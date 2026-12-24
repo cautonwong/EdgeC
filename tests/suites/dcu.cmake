@@ -19,6 +19,12 @@ add_edge_test(test_dcu_app_platform test_dcu_app_platform.c)
 target_link_libraries(test_dcu_app_platform PRIVATE crypto_backend_test_support)
 target_include_directories(test_dcu_app_platform PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app")
 
+add_edge_test(test_dcu_app_host_v2_ports test_dcu_app_host_v2_ports.c)
+target_include_directories(test_dcu_app_host_v2_ports PRIVATE
+                           "${CMAKE_SOURCE_DIR}/targets/dcu/app")
+target_link_libraries(test_dcu_app_host_v2_ports PRIVATE crypto_backend_test_support
+                      edge_sqlite_adapters SQLite::SQLite3)
+
 add_edge_test(test_dcu_advanced_modules test_dcu_advanced_modules.c)
 
 add_edge_test(test_dcu_698_outage_bridge test_dcu_698_outage_bridge.c)
@@ -227,6 +233,10 @@ target_include_directories(test_dcu_698_p4_matrix PRIVATE "${CMAKE_SOURCE_DIR}/t
 target_link_libraries(test_dcu_698_p4_matrix PRIVATE dcu_app_lib)
 
 add_edge_test(test_dcu_poller test_dcu_poller.c)
+
+add_edge_test(test_dcu_meter_closed_loop test_dcu_meter_closed_loop.c)
+target_include_directories(test_dcu_meter_closed_loop PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app" "${CMAKE_SOURCE_DIR}/targets/common/assembly/include")
+target_link_libraries(test_dcu_meter_closed_loop PRIVATE dcu_app_lib)
 
 add_edge_test(test_dcu_scale_benchmark test_dcu_scale_benchmark.c)
 

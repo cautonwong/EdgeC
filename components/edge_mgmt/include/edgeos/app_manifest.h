@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #define APP_SPEC_ID_SIZE 64
 #define APP_SPEC_VERSION_SIZE 32
@@ -11,6 +12,9 @@
 #define APP_SPEC_LANGUAGE_SIZE 16
 #define APP_SPEC_PROFILE_SIZE 16
 #define APP_SPEC_ENTRY_SIZE 256
+#define APP_SPEC_ENTRY_HASH_SIZE 65
+#define APP_SPEC_MAX_EGRESS_HOSTS 32
+#define APP_SPEC_EGRESS_HOST_SIZE 256
 #define APP_SPEC_ARCH_SIZE 16
 #define APP_SPEC_LICENSE_SIZE 64
 #define APP_SPEC_MAX_SCOPES 32
@@ -26,12 +30,58 @@
 #define APP_SPEC_POINT_STALE_MIN_MS 100u
 #define APP_SPEC_POINT_STALE_MAX_MS 3600000u
 #define APP_SPEC_POINT_STALE_DEFAULT_MS 5000u
+#define APP_SPEC_MAX_MCP_TOOLS 8
+#define APP_SPEC_MCP_NAME_SIZE 64
+#define APP_SPEC_MCP_DESC_SIZE 192
+#define APP_SPEC_MCP_SCHEMA_SIZE 512
+#define APP_SPEC_MAX_SCHEDULES 8
+#define APP_SPEC_SCHEDULE_ID_SIZE 64
+#define APP_SPEC_SCHEDULE_CRON_SIZE 128
 
 /** Defaults for optional fields; keep in sync with the manifest contract. */
 #define APP_SPEC_DEFAULT_ARCH "any"
 #define APP_SPEC_DEFAULT_LICENSE "proprietary"
 #define APP_SPEC_DEFAULT_PRIORITY 5u
 #define APP_SPEC_DEFAULT_PIDS_MAX 32u
+
+/* Canonical manifest v2 schema helpers shared by app_manifest.c and eapp_verify.c. */
+static inline int app_manifest_sha256_hex_valid(const char *value) {
+    if (!value || strlen(value) != 64) return 0;
+    for (size_t i = 0; i < 64; i++) {
+        char c = value[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Egress allowlist entries are exact lowercase/ASCII hostnames, no wildcards or ports. */
+static inline int app_manifest_egress_host_valid(const char *value) {
+    if (!value || !value[0]) return 0;
+    size_t len = strlen(value);
+    if (len > 253) return 0;
+    size_t label = 0;
+    int prev_dash = 0;
+    for (size_t i = 0; i < len; i++) {
+        char c = value[i];
+        if (c == '.') {
+            if (label == 0 || label > 63 || prev_dash) return 0;
+            label = 0;
+            prev_dash = 0;
+            continue;
+        }
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+              c == '-')) {
+            return 0;
+        }
+        if (c == '-' && label == 0) return 0;
+        label++;
+        if (label > 63) return 0;
+        prev_dash = c == '-';
+    }
+    return label > 0 && !prev_dash;
+}
 
 /** Host policy for manifest features that ship disabled by default. */
 typedef struct {
@@ -54,6 +104,21 @@ typedef struct {
     size_t publish_count;
     int kv;
     int log;
+    /* v2 capabilities (ABI 2); declared in app.yaml and granted by registry. */
+    int device_io;
+    int command_handle;
+    int command_submit;
+    int stream_read;
+    int egress;
+    char egress_hosts[APP_SPEC_MAX_EGRESS_HOSTS][APP_SPEC_EGRESS_HOST_SIZE];
+    size_t egress_host_count;
+    int secrets_read;
+    int alarms_emit;
+    int history_read;
+    int schedule_cron;
+    int ui_pages;
+    int mcp_tools;
+    int actions;
     char tags_reason[APP_SPEC_REASON_SIZE];
     char points_reason[APP_SPEC_REASON_SIZE];
     char kv_reason[APP_SPEC_REASON_SIZE];
@@ -93,6 +158,22 @@ typedef struct {
     uint32_t stale_after_ms;
 } app_point_spec_t;
 
+/** contributes.mcp.tools entry. */
+typedef struct {
+    char name[APP_SPEC_MCP_NAME_SIZE];
+    char description[APP_SPEC_MCP_DESC_SIZE];
+    char input_schema[APP_SPEC_MCP_SCHEMA_SIZE];
+    char action_id[APP_SPEC_MCP_NAME_SIZE];
+    uint8_t security_level; /* 0=L0 .. 3=L3 */
+    uint8_t interlock_rule; /* 0=none .. 5=five-anti rule */
+} app_mcp_tool_spec_t;
+
+/** contributes.schedules entry: cron job id + UTC 5-field expression. */
+typedef struct {
+    char task_id[APP_SPEC_SCHEDULE_ID_SIZE];
+    char cron[APP_SPEC_SCHEDULE_CRON_SIZE];
+} app_schedule_spec_t;
+
 /**
  * Typed app.yaml manifest. Covers the validated identity and resource fields;
  * optional sections without a consumer yet (contributes, requires) are accepted
@@ -107,6 +188,7 @@ typedef struct {
     char language[APP_SPEC_LANGUAGE_SIZE];
     char execution_profile[APP_SPEC_PROFILE_SIZE];
     char entry[APP_SPEC_ENTRY_SIZE];
+    char entry_sha256[APP_SPEC_ENTRY_HASH_SIZE];
     app_limits_t limits;
     app_capabilities_t capabilities;
     /** requires.points, exact point names; every entry must be covered by tags.read. */
@@ -123,6 +205,12 @@ typedef struct {
     /** contributes.telemetry.points; at most APP_SPEC_MAX_POINTS per app. */
     app_point_spec_t points[APP_SPEC_MAX_POINTS];
     size_t points_count;
+    /** contributes.mcp.tools; registered only with mcp.tools capability + grant. */
+    app_mcp_tool_spec_t mcp_tools[APP_SPEC_MAX_MCP_TOOLS];
+    size_t mcp_tools_count;
+    /** contributes.schedules; cron jobs gated by schedule.cron. */
+    app_schedule_spec_t schedules[APP_SPEC_MAX_SCHEDULES];
+    size_t schedules_count;
 } app_spec_t;
 
 /** Validate an app.yaml manifest before registry mutation. */

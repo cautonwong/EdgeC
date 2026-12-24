@@ -6,6 +6,8 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 
 #include <cjson/cJSON.h>
 #include <cmocka.h>
+#include <fcntl.h>
+#include <openssl/evp.h>
 #include <setjmp.h>
 #include <sqlite3.h>
 #include <stdarg.h>
@@ -13,6 +15,7 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <uv.h>
 
@@ -224,6 +227,11 @@ static void test_rest_apps_api_endpoints(void **state) {
     resp = rest_dispatch(svc, "GET", "/api/v1/apps/list", "");
     assert_non_null(resp);
     assert_non_null(strstr(resp, "voltage-guard"));
+    assert_non_null(strstr(resp, "\"abi\":"));
+    assert_non_null(strstr(resp, "\"capabilities\":"));
+    assert_non_null(strstr(resp, "\"health\":"));
+    assert_non_null(strstr(resp, "\"data_dir_usage_bytes\":"));
+    assert_non_null(strstr(resp, "\"restart_count\":"));
     free(resp);
 
     // 3. Test POST /api/v1/apps/stop
@@ -826,7 +834,10 @@ typedef struct {
     uint8_t data[16];
     size_t len;
     char key[32];
+    char app_id[64];
     int calls;
+    int upgrade_calls;
+    int rollback_calls;
 } package_capture_t;
 
 static int _capture_install_package(void *ctx, const uint8_t *data, size_t len, const char *key,
@@ -837,6 +848,24 @@ static int _capture_install_package(void *ctx, const uint8_t *data, size_t len, 
     capture->len = len;
     if (len <= sizeof(capture->data)) memcpy(capture->data, data, len);
     snprintf(capture->key, sizeof(capture->key), "%s", key ? key : "");
+    return 0;
+}
+
+static int _capture_upgrade_package(void *ctx, const char *app_id, const uint8_t *data,
+                                    size_t len, const char *key) {
+    package_capture_t *capture = (package_capture_t *)ctx;
+    capture->upgrade_calls++;
+    capture->len = len;
+    if (len <= sizeof(capture->data)) memcpy(capture->data, data, len);
+    snprintf(capture->key, sizeof(capture->key), "%s", key ? key : "");
+    snprintf(capture->app_id, sizeof(capture->app_id), "%s", app_id ? app_id : "");
+    return 0;
+}
+
+static int _capture_rollback_app(void *ctx, const char *app_id) {
+    package_capture_t *capture = (package_capture_t *)ctx;
+    capture->rollback_calls++;
+    snprintf(capture->app_id, sizeof(capture->app_id), "%s", app_id ? app_id : "");
     return 0;
 }
 
@@ -852,6 +881,8 @@ static void test_rest_apps_package(void **state) {
     memset(&control, 0, sizeof(control));
     control.ctx = &capture;
     control.install_package = _capture_install_package;
+    control.upgrade_package = _capture_upgrade_package;
+    control.rollback_app = _capture_rollback_app;
     service_set_control_port(svc, &control);
 
     char *resp = rest_dispatch(svc, "POST", "/api/v1/apps/package",
@@ -863,6 +894,25 @@ static void test_rest_apps_package(void **state) {
     assert_int_equal(capture.len, 4);
     assert_memory_equal(capture.data, "EDGE", 4);
     assert_string_equal(capture.key, "req-7");
+
+    /* Canonical per-app upgrade/rollback routes used by the App Store UI. */
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/swap-app/upgrade",
+                         "{\"package_hex\":\"45444745\",\"idempotency_key\":\"req-8\"}");
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    assert_int_equal(capture.upgrade_calls, 1);
+    assert_int_equal(capture.len, 4);
+    assert_memory_equal(capture.data, "EDGE", 4);
+    assert_string_equal(capture.key, "req-8");
+    assert_string_equal(capture.app_id, "swap-app");
+
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/swap-app/rollback", "{}");
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    assert_int_equal(capture.rollback_calls, 1);
+    assert_string_equal(capture.app_id, "swap-app");
 
     resp = rest_dispatch(svc, "POST", "/api/v1/apps/package", "{\"package_hex\":\"zz\"}");
     assert_non_null(resp);
@@ -1134,6 +1184,110 @@ static void test_rest_apps_uninstall_purge(void **state) {
     unlink(db_path);
 }
 
+static void test_rest_apps_uninstall_data_dir(void **state) {
+    uv_loop_t *loop = (uv_loop_t *)*state;
+    const char *db_path = "test_rest_apps_data.db";
+    unlink(db_path);
+
+    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = db_path};
+    sqlite_svc_t *db = sqlite_svc_create(loop, &cfg);
+    assert_non_null(db);
+    _trust_clock(db);
+
+    size_t mgr_size = edge_app_mgr_storage_size();
+    void *mgr_mem = malloc(mgr_size);
+    edge_app_repo_t app_repo = app_repo_sqlite(db);
+    edge_app_mgr_t *mgr = edge_app_mgr_create_with_repo_in(mgr_mem, mgr_size, loop, &app_repo,
+                                                           NULL);
+    assert_non_null(mgr);
+    edge_app_mgr_set_apps_dir(mgr, TEST_APPS_DIR);
+
+    datahub_t *hub = calloc(1, sizeof(datahub_t));
+    service_t *svc = service_new(loop, hub, (arbiter_t *)0x1234, NULL, NULL);
+    assert_non_null(svc);
+    iems_control_ctx_t control_ctx;
+    rest_control_port_t control;
+    iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
+    service_set_control_port(svc, &control);
+    g_legacy_state.legacy_upload = true;
+
+    char root_tmpl[] = "/tmp/edgec-iems-appdata-XXXXXX";
+    char *data_root = mkdtemp(root_tmpl);
+    assert_non_null(data_root);
+    assert_int_equal(setenv("EDGEC_APP_DATA_ROOT", data_root, 1), 0);
+
+    char *manifest = _manifest_for("data-app", "1.0.0");
+    char *body = _upload_body("data-app", manifest, "0061736d01000000000141", "data-keep-1");
+    assert_non_null(body);
+    char *resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
+    free(body);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    _drain_app_jobs(mgr, loop);
+
+    char appdir[1024];
+    char subdir[2048];
+    char datafile[2048];
+    char outside[512];
+    char escape[2048];
+    snprintf(appdir, sizeof(appdir), "%s/data-app", data_root);
+    snprintf(subdir, sizeof(subdir), "%s/sub", appdir);
+    snprintf(datafile, sizeof(datafile), "%s/sub/db.bin", appdir);
+    snprintf(outside, sizeof(outside), "%s/outside.txt", data_root);
+    snprintf(escape, sizeof(escape), "%s/escape", appdir);
+    assert_int_equal(mkdir(appdir, 0755), 0);
+    assert_int_equal(mkdir(subdir, 0755), 0);
+    int fd = open(datafile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert_true(fd >= 0);
+    assert_int_equal((int)write(fd, "DATA", 4), 4);
+    close(fd);
+    fd = open(outside, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert_true(fd >= 0);
+    assert_int_equal((int)write(fd, "KEEP", 4), 4);
+    close(fd);
+    assert_int_equal(symlink("../outside.txt", escape), 0);
+
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/uninstall",
+                         "{\"app_id\":\"data-app\",\"disposition\":\"keep\"}");
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    _drain_app_jobs(mgr, loop);
+    assert_int_equal(access(datafile, F_OK), 0);
+    assert_int_equal(access(outside, F_OK), 0);
+
+    body = _upload_body("data-app", manifest, "0061736d01000000000141", "data-keep-2");
+    assert_non_null(body);
+    resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
+    free(body);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    _drain_app_jobs(mgr, loop);
+
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/uninstall",
+                         "{\"app_id\":\"data-app\",\"disposition\":\"purge\"}");
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    _drain_app_jobs(mgr, loop);
+    assert_int_equal(access(appdir, F_OK), -1);
+    assert_int_equal(access(outside, F_OK), 0);
+
+    char cleanup[600];
+    snprintf(cleanup, sizeof(cleanup), "rm -rf %s", data_root);
+    assert_int_equal(system(cleanup), 0);
+    unsetenv("EDGEC_APP_DATA_ROOT");
+    service_delete(svc);
+    edge_app_mgr_destroy(mgr);
+    free(mgr_mem);
+    free(manifest);
+    sqlite_svc_destroy(db);
+    free(hub);
+    unlink(db_path);
+}
+
 static void test_rest_apps_install_requires_trusted_clock(void **state) {
     uv_loop_t *loop = (uv_loop_t *)*state;
     const char *db_path = "test_rest_apps_clock.db";
@@ -1325,6 +1479,178 @@ static void test_inventory_ctx_precedence(void **state) {
     free(hub);
 }
 
+static char *hex_of_bytes(const uint8_t *data, size_t len) {
+    static const char digits[] = "0123456789abcdef";
+    char *out = malloc(len * 2 + 1);
+    if (!out) return NULL;
+    for (size_t i = 0; i < len; i++) {
+        out[i * 2] = digits[data[i] >> 4];
+        out[i * 2 + 1] = digits[data[i] & 0x0f];
+    }
+    out[len * 2] = '\0';
+    return out;
+}
+
+static void test_rest_apps_package_persist_rollback(void **state) {
+    uv_loop_t *loop = (uv_loop_t *)*state;
+    const char *db_path = "test_rest_apps_pkgstore.db";
+    const char *app_dir = TEST_APPS_DIR "/pkg-app";
+    char pkg_path[256], prev_path[280], wasm_path[280];
+    snprintf(pkg_path, sizeof(pkg_path), "%s/package.eapp", app_dir);
+    snprintf(prev_path, sizeof(prev_path), "%s/package.eapp.prev", app_dir);
+    snprintf(wasm_path, sizeof(wasm_path), "%s/app.wasm", app_dir);
+    unlink(db_path);
+    unlink(pkg_path);
+    unlink(prev_path);
+    unlink(wasm_path);
+
+    static const uint8_t seed[32] = {9,  8,  7,  6,  5,  4,  3,  2,  1,  0,  11,
+                                     12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+                                     23, 24, 25, 26, 27, 28, 29, 30, 31, 32};
+    EVP_PKEY *key = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, seed, sizeof(seed));
+    assert_non_null(key);
+    uint8_t pub[32];
+    size_t pub_len = sizeof(pub);
+    assert_int_equal(EVP_PKEY_get_raw_public_key(key, pub, &pub_len), 1);
+    EVP_PKEY_free(key);
+    char *pubhex = hex_of_bytes(pub, sizeof(pub));
+    assert_non_null(pubhex);
+    setenv("EDGEC_PACKAGE_PUBKEY", pubhex, 1);
+    free(pubhex);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = db_path};
+    sqlite_svc_t *db = sqlite_svc_create(loop, &cfg);
+    assert_non_null(db);
+    _trust_clock(db);
+
+    size_t mgr_size = edge_app_mgr_storage_size();
+    void *mgr_mem = malloc(mgr_size);
+    edge_app_repo_t app_repo = app_repo_sqlite(db);
+    edge_app_mgr_t *mgr = edge_app_mgr_create_with_repo_in(mgr_mem, mgr_size, loop, &app_repo,
+                                                           NULL);
+    assert_non_null(mgr);
+    edge_app_mgr_set_apps_dir(mgr, TEST_APPS_DIR);
+    datahub_t *hub = calloc(1, sizeof(datahub_t));
+    assert_non_null(hub);
+    service_t *svc = service_new(loop, hub, (arbiter_t *)0x1234, NULL, NULL);
+    assert_non_null(svc);
+    iems_control_ctx_t control_ctx;
+    rest_control_port_t control;
+    iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
+    service_set_control_port(svc, &control);
+
+    const uint8_t payload[8] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+    char *manifest1 = _manifest_for("pkg-app", "1.0.0");
+    char *manifest2 = _manifest_for("pkg-app", "1.1.0");
+    char *manifest3 = _manifest_for("pkg-app", "1.2.0");
+    assert_non_null(manifest1);
+    assert_non_null(manifest2);
+    assert_non_null(manifest3);
+    char reason[EDGE_EAPP_REASON_SIZE];
+    void *pkg1 = NULL, *pkg2 = NULL, *pkg3 = NULL;
+    size_t len1 = 0, len2 = 0, len3 = 0;
+    assert_int_equal(edge_eapp_build(manifest1, payload, sizeof(payload), seed, &pkg1, &len1,
+                                     reason, sizeof(reason)),
+                     0);
+    assert_int_equal(edge_eapp_build(manifest2, payload, sizeof(payload), seed, &pkg2, &len2,
+                                     reason, sizeof(reason)),
+                     0);
+    assert_int_equal(edge_eapp_build(manifest3, payload, sizeof(payload), seed, &pkg3, &len3,
+                                     reason, sizeof(reason)),
+                     0);
+    char *hex1 = hex_of_bytes(pkg1, len1);
+    char *hex2 = hex_of_bytes(pkg2, len2);
+    char *hex3 = hex_of_bytes(pkg3, len3);
+    assert_non_null(hex1);
+    assert_non_null(hex2);
+    assert_non_null(hex3);
+
+    char *body = malloc(strlen(hex1) + 256);
+    assert_non_null(body);
+    snprintf(body, strlen(hex1) + 256,
+             "{\"package_hex\":\"%s\",\"idempotency_key\":\"pkg-install-1\"}", hex1);
+    char *resp = rest_dispatch(svc, "POST", "/api/v1/apps/package", body);
+    free(body);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    _drain_app_jobs(mgr, loop);
+    unsigned char got[4096];
+    assert_int_equal(_read_bytes(pkg_path, got, sizeof(got)), (int)len1);
+    assert_memory_equal(got, pkg1, len1);
+
+    body = malloc(strlen(hex2) + 256);
+    assert_non_null(body);
+    snprintf(body, strlen(hex2) + 256,
+             "{\"package_hex\":\"%s\",\"idempotency_key\":\"pkg-upgrade-1\"}", hex2);
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/pkg-app/upgrade", body);
+    free(body);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    _drain_app_jobs(mgr, loop);
+    assert_int_equal(_read_bytes(pkg_path, got, sizeof(got)), (int)len2);
+    assert_memory_equal(got, pkg2, len2);
+    assert_int_equal(_read_bytes(prev_path, got, sizeof(got)), (int)len1);
+    assert_memory_equal(got, pkg1, len1);
+
+    /* Replaying the upgrade key must not overwrite the package with 1.2.0. */
+    body = malloc(strlen(hex3) + 256);
+    assert_non_null(body);
+    snprintf(body, strlen(hex3) + 256,
+             "{\"package_hex\":\"%s\",\"idempotency_key\":\"pkg-upgrade-1\"}", hex3);
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/pkg-app/upgrade", body);
+    free(body);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    _drain_app_jobs(mgr, loop);
+    app_manifest_t stored;
+    assert_int_equal(edge_app_mgr_get_app(mgr, "pkg-app", &stored), 0);
+    assert_string_equal(stored.version, "1.1.0");
+    assert_int_equal(_read_bytes(pkg_path, got, sizeof(got)), (int)len2);
+    assert_memory_equal(got, pkg2, len2);
+
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/pkg-app/rollback", "{}");
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    _drain_app_jobs(mgr, loop);
+    assert_int_equal(_read_bytes(pkg_path, got, sizeof(got)), (int)len1);
+    assert_memory_equal(got, pkg1, len1);
+    assert_int_equal(access(prev_path, F_OK), -1);
+    assert_int_equal(edge_app_mgr_get_app(mgr, "pkg-app", &stored), 0);
+    assert_string_equal(stored.version, "1.0.0");
+
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/pkg-app/uninstall",
+                         "{\"disposition\":\"purge\"}");
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    assert_int_equal(access(app_dir, F_OK), -1);
+
+    free(hex1);
+    free(hex2);
+    free(hex3);
+    free(pkg1);
+    free(pkg2);
+    free(pkg3);
+    free(manifest1);
+    free(manifest2);
+    free(manifest3);
+    unlink(pkg_path);
+    unlink(prev_path);
+    unlink(wasm_path);
+    unsetenv("EDGEC_PACKAGE_PUBKEY");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+    service_delete(svc);
+    edge_app_mgr_destroy(mgr);
+    free(mgr_mem);
+    sqlite_svc_destroy(db);
+    free(hub);
+    unlink(db_path);
+}
+
 int main(void) {
     (void)iems_target_config_load(0, NULL, NULL, 0);
     test_crypto_register_openssl_gcm();
@@ -1338,8 +1664,10 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_rest_apps_secret_admin, setup, teardown),
         cmocka_unit_test_setup_teardown(test_rest_apps_upgrade_swap_rollback, setup, teardown),
         cmocka_unit_test_setup_teardown(test_rest_apps_package, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_rest_apps_package_persist_rollback, setup, teardown),
         cmocka_unit_test(test_rest_apps_package_key_env),
         cmocka_unit_test_setup_teardown(test_rest_apps_uninstall_purge, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_rest_apps_uninstall_data_dir, setup, teardown),
         cmocka_unit_test_setup_teardown(test_rest_apps_install_requires_trusted_clock, setup,
                                         teardown),
         cmocka_unit_test(test_rest_apps_package_key_file),

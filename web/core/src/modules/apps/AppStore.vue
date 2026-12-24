@@ -1,24 +1,58 @@
 <script setup lang="ts">
 /**
- * 应用商店：把 WASM 能力模块当作现场可安装的模块陈列。
- *
- * shortcut: install/start/stop/uninstall only change local state until the
- * package manager HTTP API lands; replace with /api/v1/apps calls when it does.
+ * 应用商店：实时合并 /api/v1/apps 注册表与本地目录，支持签名 .eapp 上传、
+ * 启停、升级、回滚以及 keep/purge 卸载，并可选导入签名 catalog.json。
  */
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import UiButton from '../../ui/components/Button.vue';
 import { useAuthz } from '../../app/composables/useAuthz';
 import { useDialogA11y } from '../../app/composables/useDialogA11y';
+import { ApiRequestError, request } from '../../sdk/http';
 import { APPS, CATEGORY_LABELS, type AppCategory, type StoreApp } from './catalog';
 
-type InstalledState = { state: 'installed' | 'running' | 'stopped' };
+type ServerState = 'uninstalled' | 'installed' | 'running' | 'stopped' | 'faulted';
 type Notice = { tone: 'success' | 'danger'; text: string };
-
-const STORAGE_KEY = 'edgeos.appstore.installed';
-const SEED: Record<string, InstalledState> = {
-  modbus_bridge: { state: 'running' },
-  audit_shield: { state: 'running' },
+type ServerApp = {
+  id: string;
+  name?: string;
+  version?: string;
+  author?: string;
+  abi?: number;
+  capabilities?: Record<string, unknown>;
+  health?: string;
+  data_dir_usage_bytes?: number;
+  data_dir_quota_kb?: number;
+  restart_count?: number;
+  state?: number;
+  trigger_tag?: number;
+  execution_profile?: string;
+  fault_policy?: string;
+  prev_version?: string;
 };
+type AppCard = StoreApp & {
+  source: 'catalog' | 'live';
+  serverState?: ServerState;
+  abi?: number;
+  capabilities?: string[];
+  health?: string;
+  dataDirUsageBytes?: number;
+  dataDirQuotaKb?: number;
+  restartCount?: number;
+  prevVersion?: string;
+  executionProfile?: string;
+};
+type CatalogEntry = {
+  id?: unknown;
+  name?: unknown;
+  version?: unknown;
+  author?: unknown;
+  description?: unknown;
+  versionTag?: unknown;
+};
+
+const APP_ID_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
+const MAX_EAPP_BYTES = 3 * 1024 * 1024;
+const MAX_CATALOG_BYTES = 512 * 1024;
 
 const CATEGORY_TONES: Record<AppCategory, string> = {
   power: 'var(--color-warning)',
@@ -29,52 +63,181 @@ const CATEGORY_TONES: Record<AppCategory, string> = {
   security: 'var(--color-offline)',
 };
 
-function loadInstalled(): Record<string, InstalledState> {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Record<string, InstalledState>;
-      if (parsed && typeof parsed === 'object') return parsed;
-    }
-  } catch {
-    // private mode or storage disabled: the page still works for this session
-  }
-  return { ...SEED };
-}
+const CAPABILITY_LABELS: Record<string, string> = {
+  'device_io': 'device_io 设备通道',
+  'command.handle': 'command.handle 命令处理',
+  'command.submit': 'command.submit 命令提交',
+  'stream.read': 'stream.read 北向流',
+  'egress': 'egress 外联',
+  'secrets.read': 'secrets.read 密钥',
+  'alarms.emit': 'alarms.emit 告警',
+  'history.read': 'history.read 历史',
+  'schedule.cron': 'schedule.cron 定时任务',
+  'ui.pages': 'ui.pages 页面',
+  'mcp.tools': 'mcp.tools MCP 工具',
+  'actions': 'actions 操作',
+  'tags': 'tags 点位读取',
+  'points': 'points 点位发布',
+  'kv': 'kv 键值存储',
+  'log': 'log 日志',
+};
 
 const authz = useAuthz();
-const installed = ref(loadInstalled());
+const serverApps = ref<ServerApp[]>([]);
+const importedCatalog = ref<AppCard[]>([]);
 const query = ref('');
 const category = ref<AppCategory | 'all'>('all');
-const view = ref<'all' | 'installed'>('all');
+const view = ref<'all' | 'installed' | 'tombstones'>('all');
 const selectedId = ref<string | null>(null);
-const installingId = ref<string | null>(null);
-const confirmUninstall = ref(false);
+const uploadingId = ref<string | null>(null);
 const notice = ref<Notice | null>(null);
 const drawerRef = ref<HTMLElement | null>(null);
+const fileInput = ref<HTMLInputElement | null>(null);
+const catalogInput = ref<HTMLInputElement | null>(null);
+const uploadMode = ref<'install' | 'upgrade'>('install');
+const uploadTargetId = ref<string | null>(null);
 
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-let installTimer: ReturnType<typeof setTimeout> | undefined;
 
 const canInstall = computed(() => authz.can('core.app:execute'));
-const installedCount = computed(() => Object.keys(installed.value).length);
-const featured = APPS.find((app) => app.featured) ?? APPS[0];
-const selectedApp = computed(() => APPS.find((app) => app.id === selectedId.value) ?? null);
+
+function mapServerState(state?: number): ServerState {
+  switch (state) {
+    case 0:
+      return 'uninstalled';
+    case 1:
+      return 'installed';
+    case 2:
+      return 'running';
+    case 3:
+      return 'stopped';
+    case 4:
+      return 'faulted';
+    default:
+      return 'faulted';
+  }
+}
+
+function capabilityList(caps?: Record<string, unknown>): string[] {
+  if (!caps || typeof caps !== 'object') return [];
+  const result: string[] = [];
+  for (const [key, value] of Object.entries(caps)) {
+    if (Array.isArray(value)) {
+      if (value.length > 0) result.push(CAPABILITY_LABELS[key] ?? key);
+    } else if (value && typeof value === 'object') {
+      result.push(CAPABILITY_LABELS[key] ?? key);
+    } else if (value === true) {
+      result.push(CAPABILITY_LABELS[key] ?? key);
+    }
+  }
+  return result;
+}
+
+function categoryFor(executionProfile: string | undefined, caps?: Record<string, unknown>): AppCategory {
+  if (caps && (caps['device_io'] || caps['command.handle'] || caps['stream.read'] || caps['egress'])) {
+    return 'protocol';
+  }
+  return executionProfile === 'native' ? 'protocol' : 'diagnostics';
+}
+
+function liveAppFromServer(row: ServerApp): AppCard {
+  const caps = capabilityList(row.capabilities);
+  const glyph = row.id
+    .split('-')
+    .map((part) => part.charAt(0))
+    .join('')
+    .slice(0, 2)
+    .toUpperCase() || 'EX';
+  const profile = row.execution_profile ?? '';
+  return {
+    id: row.id,
+    name: row.name && row.name.trim() ? row.name : row.id,
+    subtitle: profile ? `${profile} 扩展应用` : '扩展应用',
+    tagline: `签名包 ${row.id} 已接入本机注册表`,
+    description: `来自 /api/v1/apps 的扩展应用，声明能力：${caps.join('、') || '基础运行'}。`,
+    category: categoryFor(profile, row.capabilities),
+    version: row.version || '1.0.0',
+    author: row.author || '—',
+    sizeKb: 0,
+    rating: 0,
+    deployments: 0,
+    glyph,
+    protocols: caps.length ? caps : [profile || 'App ABI'],
+    grants: [],
+    triggerTag: typeof row.trigger_tag === 'number' ? String(row.trigger_tag) : '—',
+    heapKb: 0,
+    timeoutMs: 0,
+    faultPolicy: row.fault_policy === 'isolate_and_alarm' ? 'isolate' : 'auto-restart',
+    highlights: [],
+    changelog: [],
+    source: 'live',
+    serverState: mapServerState(row.state),
+    abi: typeof row.abi === 'number' ? row.abi : 1,
+    capabilities: caps,
+    health: row.health || 'unknown',
+    dataDirUsageBytes: row.data_dir_usage_bytes ?? 0,
+    dataDirQuotaKb: row.data_dir_quota_kb,
+    restartCount: row.restart_count ?? 0,
+    prevVersion: row.prev_version || '',
+    executionProfile: profile,
+  };
+}
+
+const liveApps = computed<AppCard[]>(() => {
+  const rows = Array.isArray(serverApps.value) ? serverApps.value : [];
+  const seen = new Set<string>();
+  const result: AppCard[] = [];
+  for (const row of rows) {
+    if (!row || typeof row.id !== 'string' || !APP_ID_PATTERN.test(row.id)) continue;
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+    result.push(liveAppFromServer(row));
+  }
+  return result;
+});
+
+const allApps = computed<AppCard[]>(() => {
+  const live = liveApps.value;
+  const liveIds = new Set(live.map((app) => app.id));
+  const catalog = APPS.filter((app) => !liveIds.has(app.id)).map(
+    (app) => ({ ...app, source: 'catalog' as const }),
+  );
+  const imported = importedCatalog.value.filter(
+    (app) => !liveIds.has(app.id) && !APPS.some((base) => base.id === app.id),
+  );
+  return [...live, ...catalog, ...imported];
+});
+
+const installedCount = computed(
+  () => liveApps.value.filter((app) => app.serverState !== 'uninstalled').length,
+);
+const featured = computed<AppCard>(
+  () => allApps.value.find((app) => app.featured) ?? allApps.value[0] ?? {
+    ...APPS[0],
+    source: 'catalog' as const,
+  },
+);
+const selectedApp = computed<AppCard | null>(
+  () => allApps.value.find((app) => app.id === selectedId.value) ?? null,
+);
 const drawerOpen = computed(() => selectedApp.value !== null);
 
 const categoryEntries = computed(() => [
-  { id: 'all' as const, label: '全部', count: APPS.length },
+  { id: 'all' as const, label: '全部', count: allApps.value.length },
   ...(Object.entries(CATEGORY_LABELS) as [AppCategory, string][]).map(([id, label]) => ({
     id,
     label,
-    count: APPS.filter((app) => app.category === id).length,
+    count: allApps.value.filter((app) => app.category === id).length,
   })),
 ]);
 
 const visibleApps = computed(() => {
   const needle = query.value.trim().toLowerCase();
-  return APPS.filter((app) => {
-    if (view.value === 'installed' && !installed.value[app.id]) return false;
+  return allApps.value.filter((app) => {
+    if (view.value === 'installed') {
+      if (!app.serverState || app.serverState === 'uninstalled') return false;
+    }
+    if (view.value === 'tombstones' && app.serverState !== 'uninstalled') return false;
     if (category.value !== 'all' && app.category !== category.value) return false;
     if (!needle) return true;
     return [app.name, app.subtitle, app.id, app.triggerTag, ...app.protocols].some((value) =>
@@ -85,39 +248,63 @@ const visibleApps = computed(() => {
 
 useDialogA11y(drawerOpen, drawerRef, closeDrawer);
 
-watch(installed, (value) => {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
-  } catch {
-    // persistence is best-effort
-  }
-}, { deep: true });
-
 watch(drawerOpen, (open) => {
   document.body.style.overflow = open ? 'hidden' : '';
 });
 
+onMounted(() => {
+  void refreshApps();
+});
+
 onBeforeUnmount(() => {
   if (noticeTimer) clearTimeout(noticeTimer);
-  if (installTimer) clearTimeout(installTimer);
   document.body.style.overflow = '';
 });
 
-function stateOf(app: StoreApp): InstalledState['state'] | undefined {
-  return installed.value[app.id]?.state;
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${Math.round(bytes)} B`;
 }
 
-function stateLabel(app: StoreApp): string {
-  const state = stateOf(app);
-  if (state === 'running') return '运行中';
-  if (state === 'stopped') return '已停止';
-  if (state === 'installed') return '已安装';
-  return '可安装';
+function stateOf(app: AppCard): ServerState | undefined {
+  return app.source === 'live' ? app.serverState : undefined;
 }
 
-function stateClass(app: StoreApp): string {
+function stateLabel(app: AppCard): string {
+  switch (stateOf(app)) {
+    case 'running':
+      return '运行中';
+    case 'stopped':
+      return '已停止';
+    case 'installed':
+      return '已安装';
+    case 'faulted':
+      return '故障';
+    case 'uninstalled':
+      return '已卸载';
+    default:
+      return '可安装';
+  }
+}
+
+function stateClass(app: AppCard): string {
   const state = stateOf(app);
   return state ? `is-${state}` : 'is-available';
+}
+
+function healthLabel(health?: string): string {
+  switch (health) {
+    case 'online':
+      return '在线';
+    case 'degraded':
+      return '降级';
+    case 'offline':
+      return '离线';
+    default:
+      return '未知';
+  }
 }
 
 function categoryTone(value: AppCategory): string {
@@ -140,71 +327,251 @@ function notify(tone: Notice['tone'], text: string): void {
   }, 4000);
 }
 
-function openApp(app: StoreApp): void {
+function openApp(app: AppCard): void {
   selectedId.value = app.id;
-  confirmUninstall.value = false;
 }
 
 function closeDrawer(): void {
   selectedId.value = null;
-  confirmUninstall.value = false;
 }
 
-function install(app: StoreApp): void {
-  if (!canInstall.value || installingId.value) return;
-  installingId.value = app.id;
-  if (installTimer) clearTimeout(installTimer);
-  installTimer = setTimeout(() => {
-    installed.value = { ...installed.value, [app.id]: { state: 'installed' } };
-    installingId.value = null;
-    notify('success', `${app.name} 已安装到本机`);
-  }, 900);
+async function refreshApps(): Promise<void> {
+  try {
+    const payload = await request<ServerApp[] | { apps?: ServerApp[] }>('/api/v1/apps');
+    serverApps.value = Array.isArray(payload) ? payload : (payload?.apps ?? []);
+  } catch {
+    notify('danger', '无法读取已安装应用列表');
+  }
 }
 
-function start(app: StoreApp): void {
+function bytesToHex(bytes: Uint8Array): string {
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+function newIdempotencyKey(prefix: string): string {
+  const uuid =
+    typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return `${prefix}-${uuid}`;
+}
+
+async function postAction(
+  app: AppCard,
+  action: string,
+  body: Record<string, unknown> = {},
+): Promise<boolean> {
+  const key = newIdempotencyKey(`${action}-${app.id}`);
+  try {
+    const result = await request<{ status?: string; reason?: string } | undefined>(
+      `/api/v1/apps/${encodeURIComponent(app.id)}/${action}`,
+      {
+        method: 'POST',
+        body: { ...body, idempotency_key: key },
+        idempotencyKey: key,
+      },
+    );
+    if (result && result.status === 'error') {
+      notify('danger', `${app.name} 操作失败：${result.reason ?? action}`);
+      return false;
+    }
+    await refreshApps();
+    return true;
+  } catch (error) {
+    notify('danger', `${app.name} 操作失败：${error instanceof Error ? error.message : action}`);
+    return false;
+  }
+}
+
+async function start(app: AppCard): Promise<void> {
   if (!canInstall.value) return;
-  installed.value = { ...installed.value, [app.id]: { state: 'running' } };
-  notify('success', `${app.name} 已启动`);
+  if (await postAction(app, 'start')) notify('success', `${app.name} 已启动`);
 }
 
-function stop(app: StoreApp): void {
+async function stop(app: AppCard): Promise<void> {
   if (!canInstall.value) return;
-  installed.value = { ...installed.value, [app.id]: { state: 'stopped' } };
-  notify('success', `${app.name} 已停止`);
+  if (await postAction(app, 'stop')) notify('success', `${app.name} 已停止`);
 }
 
-function primaryAction(app: StoreApp): void {
+async function rollback(app: AppCard): Promise<void> {
+  if (!canInstall.value || !app.prevVersion) return;
+  if (await postAction(app, 'rollback')) notify('success', `${app.name} 已回滚到 ${app.prevVersion}`);
+}
+
+async function uninstall(app: AppCard, disposition: 'keep' | 'purge'): Promise<void> {
+  if (!canInstall.value) return;
+  if (await postAction(app, 'uninstall', { disposition })) {
+    notify('success', disposition === 'purge'
+      ? `${app.name} 已彻底卸载并清除 data_dir`
+      : `${app.name} 已卸载（保留 data_dir）`);
+  }
+}
+
+function openUploadPicker(): void {
+  if (!canInstall.value || uploadingId.value) return;
+  uploadMode.value = 'install';
+  uploadTargetId.value = null;
+  fileInput.value?.click();
+}
+
+function install(app: AppCard): void {
+  if (!canInstall.value || uploadingId.value) return;
+  if (app.source !== 'live' || app.serverState === 'uninstalled') {
+    notify('danger', `${app.name} 需要从本地上传签名 .eapp 包`);
+  }
+  openUploadPicker();
+}
+
+function pickPackageForUpgrade(app: AppCard): void {
+  if (!canInstall.value || uploadingId.value) return;
+  uploadMode.value = 'upgrade';
+  uploadTargetId.value = app.id;
+  fileInput.value?.click();
+}
+
+async function onPackageSelected(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  const mode = uploadMode.value;
+  const target = uploadTargetId.value;
+  uploadMode.value = 'install';
+  uploadTargetId.value = null;
+  if (!file || !canInstall.value) return;
+  if (!file.name.toLowerCase().endsWith('.eapp')) {
+    notify('danger', '请选择签名 .eapp 安装包');
+    return;
+  }
+  if (file.size > MAX_EAPP_BYTES) {
+    notify('danger', `安装包超过 ${Math.floor(MAX_EAPP_BYTES / (1024 * 1024))} MB 上传限制`);
+    return;
+  }
+  if (mode === 'upgrade' && !target) return;
+  uploadingId.value = mode === 'upgrade' ? (target ?? file.name) : file.name;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const hex = bytesToHex(bytes);
+    const key = newIdempotencyKey(`${mode}-${target ?? file.name}`);
+    const path = mode === 'upgrade'
+      ? `/api/v1/apps/${encodeURIComponent(target ?? '')}/upgrade`
+      : '/api/v1/apps';
+    const body: Record<string, unknown> = { package_hex: hex, idempotency_key: key };
+    if (mode === 'upgrade') body.app_id = target;
+    const result = await request<{ status?: string; reason?: string } | undefined>(path, {
+      method: 'POST',
+      body,
+      idempotencyKey: key,
+    });
+    if (result && result.status === 'error') {
+      notify('danger', `安装失败：${result.reason ?? 'package_rejected'}`);
+    } else {
+      notify('success', mode === 'upgrade'
+        ? `${target} 已升级`
+        : `${file.name} 已安装到本机`);
+      await refreshApps();
+    }
+  } catch (error) {
+    notify('danger', `安装失败：${error instanceof Error ? error.message : '包被拒绝或网络不可用'}`);
+  } finally {
+    uploadingId.value = null;
+  }
+}
+
+async function onCatalogSelected(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file || !canInstall.value) return;
+  if (file.size > MAX_CATALOG_BYTES) {
+    notify('danger', 'catalog.json 超过 512 KB 限制');
+    return;
+  }
+  try {
+    const envelope = JSON.parse(await file.text()) as {
+      payload?: unknown;
+      signature?: unknown;
+    };
+    if (!envelope || typeof envelope.payload !== 'string' ||
+        typeof envelope.signature !== 'string' || !envelope.signature) {
+      notify('danger', 'catalog.json 缺少签名信封（payload/signature）');
+      return;
+    }
+    const verified = await request<{ verified?: boolean; apps?: CatalogEntry[] }>(
+      '/api/v1/apps/catalog/verify',
+      { method: 'POST', body: envelope },
+    );
+    if (!verified || verified.verified !== true || !Array.isArray(verified.apps)) {
+      notify('danger', 'catalog.json 验签未通过');
+      return;
+    }
+    const cards: AppCard[] = [];
+    for (const entry of verified.apps) {
+      if (!entry || typeof entry !== 'object' || typeof entry.id !== 'string' ||
+          !APP_ID_PATTERN.test(entry.id)) {
+        continue;
+      }
+      const id = entry.id;
+      cards.push({
+        id,
+        name: typeof entry.name === 'string' && entry.name ? entry.name : id,
+        subtitle: '签名目录应用',
+        tagline: '来自已验签 catalog.json',
+        description: typeof entry.description === 'string' ? entry.description : '目录应用',
+        category: 'diagnostics',
+        version: typeof entry.version === 'string' && entry.version ? entry.version : '1.0.0',
+        author: typeof entry.author === 'string' ? entry.author : 'Catalog',
+        sizeKb: 0,
+        rating: 0,
+        deployments: 0,
+        glyph: id.slice(0, 2).toUpperCase(),
+        protocols: ['Catalog'],
+        grants: [],
+        triggerTag: '—',
+        heapKb: 0,
+        timeoutMs: 0,
+        faultPolicy: 'auto-restart',
+        highlights: [],
+        changelog: [],
+        source: 'catalog',
+      });
+    }
+    importedCatalog.value = cards;
+    notify('success', `已导入 ${cards.length} 个目录应用`);
+  } catch (error) {
+    if (error instanceof ApiRequestError) {
+      if (error.status === 503) notify('danger', 'catalog 验签公钥未配置，已拒绝导入');
+      else if (error.status === 403) notify('danger', 'catalog 签名无效或缺失，已拒绝导入');
+      else notify('danger', `catalog.json 验签失败：${error.message}`);
+    } else {
+      notify('danger', 'catalog.json 解析失败');
+    }
+  }
+}
+
+function primaryAction(app: AppCard): void {
   const state = stateOf(app);
-  if (!state) {
+  if (!state || state === 'uninstalled') {
     install(app);
     return;
   }
   if (state === 'running') {
-    stop(app);
+    void stop(app);
     return;
   }
-  start(app);
-}
-
-function uninstall(app: StoreApp): void {
-  if (!canInstall.value) return;
-  if (!confirmUninstall.value) {
-    confirmUninstall.value = true;
-    return;
-  }
-  const next = { ...installed.value };
-  delete next[app.id];
-  installed.value = next;
-  closeDrawer();
-  notify('success', `${app.name} 已卸载`);
+  void start(app);
 }
 
 function heroAction(): void {
-  if (stateOf(featured)) {
-    openApp(featured);
+  if (!featured.value) return;
+  if (stateOf(featured.value)) {
+    openApp(featured.value);
     return;
   }
-  install(featured);
+  install(featured.value);
 }
 
 function resetFilters(): void {
@@ -219,7 +586,7 @@ function resetFilters(): void {
     <header class="store__header">
       <div class="store__intro">
         <h1>应用商店</h1>
-        <p>为这台边缘网关安装可运行的能力模块。应用在 WASM 沙箱中执行，按清单申请权限。</p>
+        <p>为这台边缘网关安装可运行的能力模块。应用在 WASM 或原生沙箱中执行，按清单申请权限。</p>
       </div>
       <div class="store__tools">
         <label class="store__search">
@@ -231,19 +598,60 @@ function resetFilters(): void {
           <button type="button" :aria-pressed="view === 'installed'" @click="view = 'installed'">
             已安装 <span>{{ installedCount }}</span>
           </button>
+          <button type="button" :aria-pressed="view === 'tombstones'" @click="view = 'tombstones'">
+            已卸载
+          </button>
         </div>
+        <input
+          ref="fileInput"
+          type="file"
+          accept=".eapp"
+          data-testid="app-upload"
+          class="ui-visually-hidden"
+          :disabled="!canInstall || !!uploadingId"
+          @change="onPackageSelected"
+        />
+        <input
+          ref="catalogInput"
+          type="file"
+          accept=".json,application/json"
+          data-testid="catalog-upload"
+          class="ui-visually-hidden"
+          :disabled="!canInstall"
+          @change="onCatalogSelected"
+        />
+        <UiButton
+          variant="secondary"
+          size="sm"
+          :disabled="!canInstall || !!uploadingId"
+          :title="!canInstall ? '需要 core.app:execute 权限' : undefined"
+          data-testid="app-upload-button"
+          @click="openUploadPicker"
+        >
+          上传 .eapp
+        </UiButton>
+        <UiButton
+          variant="secondary"
+          size="sm"
+          :disabled="!canInstall"
+          :title="!canInstall ? '需要 core.app:execute 权限' : undefined"
+          data-testid="catalog-import-button"
+          @click="catalogInput?.click()"
+        >
+          导入 catalog.json
+        </UiButton>
       </div>
     </header>
 
     <p v-if="!canInstall" class="store__role-note">
-      当前角色只能浏览。安装、启停和卸载需要 core.app:execute 权限。
+      当前角色只能浏览。安装、启停、升级、回滚和卸载需要 core.app:execute 权限。
     </p>
 
     <div v-if="notice" class="store__notice" :class="`store__notice--${notice.tone}`" role="status">
       {{ notice.text }}
     </div>
 
-    <section class="hero" :style="{ '--tile-accent': categoryTone(featured.category) }">
+    <section v-if="featured" class="hero" :style="{ '--tile-accent': categoryTone(featured.category) }">
       <div class="hero__identity">
         <div class="app-tile app-tile--hero" aria-hidden="true"><span>{{ featured.glyph }}</span></div>
         <div class="hero__copy">
@@ -253,9 +661,11 @@ function resetFilters(): void {
           <p class="hero__description">{{ featured.description }}</p>
           <div class="hero__meta">
             <span>{{ featured.version }}</span>
+            <span>ABI v{{ featured.abi ?? 1 }}</span>
             <span>{{ formatSize(featured.sizeKb) }}</span>
-            <span>评分 {{ featured.rating.toFixed(1) }}</span>
-            <span>{{ formatDeployments(featured.deployments) }} 台部署</span>
+            <span v-if="featured.source === 'live'">重启 {{ featured.restartCount ?? 0 }} 次</span>
+            <span v-else-if="featured.rating > 0">评分 {{ featured.rating.toFixed(1) }}</span>
+            <span v-else>{{ formatDeployments(featured.deployments) }} 台部署</span>
           </div>
         </div>
       </div>
@@ -268,13 +678,13 @@ function resetFilters(): void {
         </dl>
         <UiButton
           variant="primary"
-          :loading="installingId === featured.id"
-          :disabled="!canInstall || !!installingId"
+          :loading="uploadingId === featured.id"
+          :disabled="!canInstall || !!uploadingId"
           :title="!canInstall ? '需要 core.app:execute 权限' : undefined"
           data-testid="hero-install"
           @click="heroAction"
         >
-          {{ stateOf(featured) ? '查看状态' : '安装到本机' }}
+          {{ stateOf(featured) && stateOf(featured) !== 'uninstalled' ? '查看状态' : '上传签名 .eapp' }}
         </UiButton>
         <button type="button" class="hero__details" @click="openApp(featured)">查看应用清单</button>
       </div>
@@ -309,28 +719,76 @@ function resetFilters(): void {
             <h3>{{ app.name }}</h3>
             <p>{{ app.subtitle }}</p>
           </div>
-          <span class="app-state" :class="stateClass(app)" :data-testid="`state-${app.id}`">{{ stateLabel(app) }}</span>
+          <span
+            class="app-state"
+            :class="stateClass(app)"
+            :data-testid="`state-${app.id}`"
+            :data-health="app.health"
+          >{{ stateLabel(app) }}</span>
         </div>
         <p class="app-card__description">{{ app.description }}</p>
         <div class="app-card__meta">
           <span>{{ app.version }}</span>
-          <span>{{ formatSize(app.sizeKb) }}</span>
-          <span>评分 {{ app.rating.toFixed(1) }}</span>
-          <span>{{ formatDeployments(app.deployments) }} 台部署</span>
+          <span>ABI v{{ app.abi ?? 1 }}</span>
+          <span v-if="app.source === 'live'">健康 {{ healthLabel(app.health) }}</span>
+          <span v-if="app.source === 'live'">data_dir {{ formatBytes(app.dataDirUsageBytes ?? 0) }}</span>
+          <span v-if="app.source === 'live'">重启 {{ app.restartCount ?? 0 }}</span>
+          <template v-if="app.source !== 'live'">
+            <span>{{ formatSize(app.sizeKb) }}</span>
+            <span>评分 {{ app.rating.toFixed(1) }}</span>
+            <span>{{ formatDeployments(app.deployments) }} 台部署</span>
+          </template>
         </div>
         <div class="app-card__actions">
           <button type="button" class="app-card__details" @click="openApp(app)">详情</button>
           <UiButton
             size="sm"
-            :variant="stateOf(app) ? 'secondary' : 'primary'"
-            :loading="installingId === app.id"
-            :disabled="!canInstall || (!!installingId && installingId !== app.id)"
+            :variant="stateOf(app) && stateOf(app) !== 'uninstalled' ? 'secondary' : 'primary'"
+            :loading="uploadingId === app.id"
+            :disabled="!canInstall || (!!uploadingId && uploadingId !== app.id)"
             :title="!canInstall ? '需要 core.app:execute 权限' : undefined"
             :data-testid="`install-${app.id}`"
             @click="primaryAction(app)"
           >
-            {{ installingId === app.id ? '安装中…' : stateOf(app) === 'running' ? '停止' : stateOf(app) ? '启动' : '安装' }}
+            {{
+              stateOf(app) === 'running'
+                ? '停止'
+                : stateOf(app) && stateOf(app) !== 'uninstalled'
+                  ? '启动'
+                  : '上传安装'
+            }}
           </UiButton>
+          <template v-if="app.source === 'live' && app.serverState !== 'uninstalled'">
+            <UiButton
+              size="sm"
+              variant="secondary"
+              :disabled="!canInstall || !!uploadingId"
+              :loading="uploadingId === app.id"
+              :data-testid="`upgrade-${app.id}`"
+              @click="pickPackageForUpgrade(app)"
+            >升级</UiButton>
+            <UiButton
+              size="sm"
+              variant="secondary"
+              :disabled="!canInstall || !app.prevVersion"
+              :data-testid="`rollback-${app.id}`"
+              @click="rollback(app)"
+            >回滚</UiButton>
+            <UiButton
+              size="sm"
+              variant="secondary"
+              :disabled="!canInstall"
+              :data-testid="`uninstall-keep-${app.id}`"
+              @click="uninstall(app, 'keep')"
+            >卸载(保留)</UiButton>
+            <UiButton
+              size="sm"
+              variant="danger"
+              :disabled="!canInstall"
+              :data-testid="`uninstall-purge-${app.id}`"
+              @click="uninstall(app, 'purge')"
+            >彻底卸载</UiButton>
+          </template>
         </div>
       </article>
     </div>
@@ -370,15 +828,15 @@ function resetFilters(): void {
 
           <div class="drawer__actions">
             <UiButton
-              v-if="!stateOf(selectedApp)"
+              v-if="!stateOf(selectedApp) || stateOf(selectedApp) === 'uninstalled'"
               variant="primary"
-              :loading="installingId === selectedApp.id"
-              :disabled="!canInstall || (!!installingId && installingId !== selectedApp.id)"
+              :loading="uploadingId === selectedApp.id"
+              :disabled="!canInstall || (!!uploadingId && uploadingId !== selectedApp.id)"
               :title="!canInstall ? '需要 core.app:execute 权限' : undefined"
               data-testid="drawer-install"
               @click="install(selectedApp)"
             >
-              安装到本机
+              上传签名 .eapp
             </UiButton>
             <UiButton
               v-else
@@ -390,56 +848,69 @@ function resetFilters(): void {
             >
               {{ stateOf(selectedApp) === 'running' ? '停止应用' : '启动应用' }}
             </UiButton>
-            <UiButton
-              v-if="stateOf(selectedApp)"
-              variant="danger"
-              :disabled="!canInstall"
-              :title="!canInstall ? '需要 core.app:execute 权限' : undefined"
-              data-testid="drawer-uninstall"
-              @click="uninstall(selectedApp)"
-            >
-              {{ confirmUninstall ? '确认卸载' : '卸载' }}
-            </UiButton>
+            <template v-if="selectedApp.source === 'live' && selectedApp.serverState !== 'uninstalled'">
+              <UiButton
+                variant="secondary"
+                :disabled="!canInstall || !!uploadingId"
+                data-testid="drawer-upgrade"
+                @click="pickPackageForUpgrade(selectedApp)"
+              >升级 .eapp</UiButton>
+              <UiButton
+                variant="secondary"
+                :disabled="!canInstall || !selectedApp.prevVersion"
+                data-testid="drawer-rollback"
+                @click="rollback(selectedApp)"
+              >回滚 {{ selectedApp.prevVersion || '' }}</UiButton>
+              <UiButton
+                variant="secondary"
+                :disabled="!canInstall"
+                data-testid="drawer-uninstall-keep"
+                @click="uninstall(selectedApp, 'keep')"
+              >卸载(保留 data_dir)</UiButton>
+              <UiButton
+                variant="danger"
+                :disabled="!canInstall"
+                data-testid="drawer-uninstall-purge"
+                @click="uninstall(selectedApp, 'purge')"
+              >彻底卸载(清除 data_dir)</UiButton>
+            </template>
           </div>
 
-          <p v-if="confirmUninstall" class="drawer__confirm">
-            卸载会删除本机上的应用包和运行状态，正在运行的规则会立即停止。
-            <button type="button" @click="confirmUninstall = false">取消</button>
-          </p>
+          <section class="drawer__section">
+            <h3>运行清单</h3>
+            <dl class="drawer__specs">
+              <div><dt>版本</dt><dd>{{ selectedApp.version }}</dd></div>
+              <div><dt>ABI</dt><dd>v{{ selectedApp.abi ?? 1 }}</dd></div>
+              <div><dt>执行档</dt><dd>{{ selectedApp.executionProfile || 'wasm' }}</dd></div>
+              <div><dt>健康</dt><dd :data-testid="`health-${selectedApp.id}`">{{ healthLabel(selectedApp.health) }}</dd></div>
+              <div><dt>作者</dt><dd>{{ selectedApp.author }}</dd></div>
+              <div><dt>data_dir</dt><dd>{{ formatBytes(selectedApp.dataDirUsageBytes ?? 0) }}<template v-if="selectedApp.dataDirQuotaKb"> / {{ selectedApp.dataDirQuotaKb }} KB</template></dd></div>
+              <div><dt>重启次数</dt><dd>{{ selectedApp.restartCount ?? 0 }}</dd></div>
+              <div><dt>触发点位</dt><dd>{{ selectedApp.triggerTag }}</dd></div>
+              <div><dt>故障策略</dt><dd>{{ selectedApp.faultPolicy === 'auto-restart' ? '自动重启' : '隔离告警' }}</dd></div>
+            </dl>
+          </section>
 
           <section class="drawer__section">
+            <h3>能力与权限</h3>
+            <ul class="drawer__grants">
+              <li v-for="cap in selectedApp.capabilities ?? []" :key="cap">{{ cap }}</li>
+              <li v-if="!(selectedApp.capabilities && selectedApp.capabilities.length)">基础运行</li>
+            </ul>
+            <p class="drawer__hint">能力由清单声明，操作员授权后在沙箱中生效。</p>
+          </section>
+
+          <section v-if="selectedApp.highlights.length" class="drawer__section">
             <h3>它能做什么</h3>
             <ul>
               <li v-for="line in selectedApp.highlights" :key="line">{{ line }}</li>
             </ul>
           </section>
 
-          <section class="drawer__section">
-            <h3>运行清单</h3>
-            <dl class="drawer__specs">
-              <div><dt>版本</dt><dd>{{ selectedApp.version }}</dd></div>
-              <div><dt>作者</dt><dd>{{ selectedApp.author }}</dd></div>
-              <div><dt>大小</dt><dd>{{ formatSize(selectedApp.sizeKb) }}</dd></div>
-              <div><dt>触发点位</dt><dd>{{ selectedApp.triggerTag }}</dd></div>
-              <div><dt>堆上限</dt><dd>{{ selectedApp.heapKb }} KB</dd></div>
-              <div><dt>单次超时</dt><dd>{{ selectedApp.timeoutMs }} ms</dd></div>
-              <div><dt>故障策略</dt><dd>{{ selectedApp.faultPolicy === 'auto-restart' ? '自动重启' : '隔离告警' }}</dd></div>
-              <div><dt>协议</dt><dd>{{ selectedApp.protocols.join(' / ') }}</dd></div>
-            </dl>
-          </section>
-
-          <section class="drawer__section">
-            <h3>安装后授予</h3>
+          <section v-if="selectedApp.grants.length" class="drawer__section">
+            <h3>声明能力</h3>
             <ul class="drawer__grants">
               <li v-for="grant in selectedApp.grants" :key="grant">{{ grant }}</li>
-            </ul>
-            <p class="drawer__hint">权限只用于本应用的 WASM 沙箱，不会扩大其他应用的权限。</p>
-          </section>
-
-          <section class="drawer__section">
-            <h3>更新内容</h3>
-            <ul>
-              <li v-for="line in selectedApp.changelog" :key="line">{{ line }}</li>
             </ul>
           </section>
         </div>
@@ -1098,5 +1569,29 @@ function resetFilters(): void {
   .drawer {
     animation: none;
   }
+}
+
+.app-state.is-faulted {
+  border-color: color-mix(in srgb, var(--color-danger) 45%, transparent);
+  background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+  color: var(--color-danger);
+  font-weight: 600;
+}
+.app-state.is-uninstalled {
+  border-color: var(--border-default);
+  background: transparent;
+  color: var(--text-secondary);
+}
+.app-state.is-installed,
+.app-state.is-stopped {
+  border-color: color-mix(in srgb, var(--color-info) 40%, transparent);
+  background: color-mix(in srgb, var(--color-info) 10%, transparent);
+  color: var(--color-info);
+}
+.app-card__actions {
+  flex-wrap: wrap;
+}
+.drawer__actions {
+  flex-wrap: wrap;
 }
 </style>

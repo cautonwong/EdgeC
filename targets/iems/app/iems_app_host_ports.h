@@ -14,12 +14,15 @@
 #include "app_grant_cache.h"
 #include "app_host_product_ports.h"
 #include "app_point_history_sqlite.h"
+#include "iems_alarm_management.h"
 #include "contract_data_types.h"
 #include "datahub.h"
 #include "edge_app_host.h"
 #include "edge_latest_value_port.h"
 #include "point_store.h"
 #include "sqlite_service.h"
+
+struct iems_node_s;
 
 #define IEMS_MAX_POINT_SUBSCRIPTIONS APP_HOST_MAX_SUBSCRIPTIONS
 
@@ -29,6 +32,7 @@ typedef struct {
     point_store_t *store;
     edge_latest_value_port_t latest_value;
     sqlite_svc_t *db;
+    struct iems_node_s *node;
     const edge_tag_meta_t *product_tags;
     uint32_t product_tag_count;
     uint32_t app_base;
@@ -36,6 +40,8 @@ typedef struct {
     app_grant_cache_t *grants;
     /** Borrowed latest+history sink; NULL leaves app point history off. */
     app_point_history_port_t *point_history;
+    /** Borrowed persistent alarm store; NULL disables app alarms. */
+    iems_alarm_store_t *alarm_store;
     app_host_tag_t tag_array[APP_HOST_MAX_TAGS];
     size_t tag_count;
     app_host_product_ports_t product;

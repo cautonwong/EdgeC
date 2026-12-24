@@ -1,0 +1,135 @@
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::thread;
+
+use edgeos_app_sdk::json::{parse, write, Json};
+use edgeos_app_sdk::Client;
+
+fn vectors_path() -> PathBuf {
+    if let Ok(root) = std::env::var("EDGEC_SOURCE_DIR") {
+        let candidate = PathBuf::from(root).join("sdk/conformance/vectors_v2.json");
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../conformance/vectors_v2.json")
+}
+
+fn write_frame(stream: &mut UnixStream, payload: &str) {
+    let bytes = payload.as_bytes();
+    let len = u32::try_from(bytes.len()).unwrap();
+    stream.write_all(&len.to_be_bytes()).unwrap();
+    stream.write_all(bytes).unwrap();
+}
+
+fn read_frame(stream: &mut UnixStream) -> Result<String, String> {
+    let mut header = [0u8; 4];
+    stream.read_exact(&mut header).map_err(|e| e.to_string())?;
+    let len = u32::from_be_bytes(header) as usize;
+    let mut payload = vec![0u8; len];
+    stream.read_exact(&mut payload).map_err(|e| e.to_string())?;
+    String::from_utf8(payload).map_err(|e| e.to_string())
+}
+
+fn run_vector(vector: &Json) -> Result<(), String> {
+    let steps = vector.get("steps").and_then(Json::as_arr).ok_or("missing steps")?;
+    let (app, mut host) = UnixStream::pair().map_err(|e| e.to_string())?;
+    let host_steps: Vec<Json> = steps.to_vec();
+    let host = thread::spawn(move || -> Result<(), String> {
+        for (index, step) in host_steps.iter().enumerate() {
+            let frame = read_frame(&mut host)?;
+            let request = parse(&frame)?;
+            let want_fn = step.get("fn").and_then(Json::as_str).ok_or("missing fn")?;
+            let got_fn = request.get("fn").and_then(Json::as_str).unwrap_or("");
+            if got_fn != want_fn {
+                return Err(format!("step {index} fn got {got_fn} want {want_fn}"));
+            }
+            let want_args = step.get("args").ok_or("missing args")?;
+            let got_args = request.get("args").ok_or("missing request args")?;
+            if got_args != want_args {
+                return Err(format!(
+                    "step {index} args got {} want {}",
+                    write(got_args),
+                    write(want_args)
+                ));
+            }
+            let expect = step.get("expect").ok_or("missing expect")?;
+            let response = if expect.get("ok").and_then(Json::as_bool) == Some(true) {
+                Json::obj(vec![
+                    ("id", request.get("id").cloned().unwrap_or(Json::Null)),
+                    ("ok", Json::Bool(true)),
+                    (
+                        "result",
+                        expect.get("result").cloned().unwrap_or(Json::Obj(Default::default())),
+                    ),
+                ])
+            } else {
+                Json::obj(vec![
+                    ("id", request.get("id").cloned().unwrap_or(Json::Null)),
+                    ("ok", Json::Bool(false)),
+                    (
+                        "code",
+                        expect.get("code").cloned().unwrap_or(Json::Str("internal".to_string())),
+                    ),
+                ])
+            };
+            write_frame(&mut host, &write(&response));
+        }
+        Ok(())
+    });
+
+    let mut client = Client::new(app);
+    for (index, step) in steps.iter().enumerate() {
+        let fn_name = step.get("fn").and_then(Json::as_str).ok_or("missing fn")?;
+        let args = step.get("args").ok_or("missing args")?;
+        let expect = step.get("expect").ok_or("missing expect")?;
+        let result = client.call(fn_name, args);
+        if expect.get("ok").and_then(Json::as_bool) == Some(true) {
+            let want = expect.get("result").cloned().unwrap_or(Json::Obj(Default::default()));
+            match result {
+                Ok(got) if got == want => {}
+                Ok(got) => {
+                    return Err(format!(
+                        "step {index} {fn_name} result got {} want {}",
+                        write(&got),
+                        write(&want)
+                    ))
+                }
+                Err(err) => return Err(format!("step {index} {fn_name} failed: {err}")),
+            }
+        } else {
+            let want_code = expect.get("code").and_then(Json::as_str).ok_or("missing code")?;
+            match result {
+                Err(code) if code == want_code => {}
+                Err(code) => {
+                    return Err(format!("step {index} {fn_name} code got {code} want {want_code}"))
+                }
+                Ok(got) => {
+                    return Err(format!(
+                        "step {index} {fn_name} expected {want_code}, got {}",
+                        write(&got)
+                    ))
+                }
+            }
+        }
+    }
+    drop(client);
+    host.join().map_err(|_| "host thread panicked".to_string())??;
+    Ok(())
+}
+
+#[test]
+fn replays_v2_conformance_vectors() {
+    assert_eq!(edgeos_app_sdk::abi_v2::ABI_VERSION, "2.0.0");
+    let text = std::fs::read_to_string(vectors_path()).expect("read vectors_v2.json");
+    let root = parse(&text).expect("parse vectors_v2.json");
+    let vectors = root.get("vectors").and_then(Json::as_arr).expect("vectors array");
+    assert!(!vectors.is_empty());
+    for vector in vectors {
+        let name = vector.get("name").and_then(Json::as_str).unwrap_or("unnamed");
+        if let Err(err) = run_vector(vector) {
+            panic!("vector {name} failed: {err}");
+        }
+    }
+}

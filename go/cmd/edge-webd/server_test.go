@@ -3,6 +3,9 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -55,12 +58,13 @@ func testAuthStore(t *testing.T) *authStore {
 }
 
 type fakeProduct struct {
-	mu        sync.Mutex
-	lastPath  string
-	lastQuery string
-	lastBody  string
-	lastReqID string
-	lastActor string
+	mu              sync.Mutex
+	lastPath        string
+	lastQuery       string
+	lastBody        string
+	lastReqID       string
+	lastActor       string
+	lastIdempotency string
 }
 
 func newFakeUDS(t *testing.T, product *fakeProduct) string {
@@ -125,6 +129,31 @@ func newFakeUDS(t *testing.T, product *fakeProduct) string {
 		product.lastQuery = r.URL.RawQuery
 		product.mu.Unlock()
 		_, _ = io.WriteString(w, `{"data":{"items":[]},"request_id":"p8"}`)
+	})
+	mux.HandleFunc("/api/v1/apps", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		product.mu.Lock()
+		product.lastPath = r.URL.Path
+		product.lastBody = string(raw)
+		product.lastReqID = r.Header.Get("X-Request-Id")
+		product.lastIdempotency = r.Header.Get("Idempotency-Key")
+		product.mu.Unlock()
+		_, _ = io.WriteString(w, `{"data":{"status":"ok"},"request_id":"p9"}`)
+	})
+	mux.HandleFunc("/api/v1/apps/", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		product.mu.Lock()
+		product.lastPath = r.URL.Path
+		product.lastBody = string(raw)
+		product.lastReqID = r.Header.Get("X-Request-Id")
+		product.lastIdempotency = r.Header.Get("Idempotency-Key")
+		product.mu.Unlock()
+		if strings.HasSuffix(r.URL.Path, "/upgrade") || strings.HasSuffix(r.URL.Path, "/rollback") {
+			_, _ = io.WriteString(w, `{"data":{"status":"ok"},"request_id":"p10"}`)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"code":"NOT_FOUND","message":"not found","details":null,"request_id":"p404"}`)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		product.mu.Lock()
@@ -482,8 +511,8 @@ func TestSessionPermissions(t *testing.T) {
 		pass string
 		want []string
 	}{
-		{"operator", "Operator-Pass-2026", []string{"core.alarm:write"}},
-		{"admin", "Admin-Pass-2026", []string{"core.alarm:write"}},
+		{"operator", "Operator-Pass-2026", []string{"core.alarm:write", "core.app:execute"}},
+		{"admin", "Admin-Pass-2026", []string{"core.alarm:write", "core.app:execute"}},
 		{"viewer", "Viewer-Pass-2026", []string{}},
 	}
 	for _, c := range cases {
@@ -523,6 +552,96 @@ func TestSessionPermissions(t *testing.T) {
 		if !sameStrings(me.Permissions, c.want) {
 			t.Fatalf("%s me permissions = %v, want %v", c.user, me.Permissions, c.want)
 		}
+	}
+}
+
+func TestCatalogVerifyEd25519(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "app.pub")
+	if err := os.WriteFile(keyPath, []byte(hex.EncodeToString(pub)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	product := &fakeProduct{}
+	sock := newFakeUDS(t, product)
+	wd, err := newWebd(config{uds: sock, listen: "127.0.0.1:0", insecureLoopback: true,
+		appPubkeyPath: keyPath}, testAuthStore(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(wd)
+	t.Cleanup(server.Close)
+
+	operator := login(t, server.URL, "operator", "Operator-Pass-2026")
+	payload := `{"apps":[{"id":"demo-app","name":"Demo","version":"1.0.0"}]}`
+	sig := ed25519.Sign(priv, []byte(payload))
+	envelope := fmt.Sprintf(`{"payload":%q,"signature":%q}`, payload, hex.EncodeToString(sig))
+	resp, env := mutationWithBody(t, server.URL, "/api/v1/apps/catalog/verify", operator.csrf,
+		server.URL, operator.cookie, envelope)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(env.Data), `"verified":true`) ||
+		!strings.Contains(string(env.Data), `"demo-app"`) {
+		t.Fatalf("valid catalog = %d %s", resp.StatusCode, env.Data)
+	}
+	product.mu.Lock()
+	proxied := product.lastPath
+	product.mu.Unlock()
+	if proxied != "" {
+		t.Fatalf("catalog verify reached product socket path %q", proxied)
+	}
+
+	// Bodies above maxCatalogBytes are capped and rejected without full buffering.
+	oversized := strings.Repeat("x", maxCatalogBytes+2)
+	resp, env = mutationWithBody(t, server.URL, "/api/v1/apps/catalog/verify", operator.csrf,
+		server.URL, operator.cookie, oversized)
+	if resp.StatusCode != http.StatusRequestEntityTooLarge || env.Code != "CATALOG_TOO_LARGE" {
+		t.Fatalf("oversized catalog = %d/%s", resp.StatusCode, env.Code)
+	}
+
+	// Fake signature and tampered payload are both rejected.
+	fake := fmt.Sprintf(`{"payload":%q,"signature":"fake"}`, payload)
+	resp, env = mutationWithBody(t, server.URL, "/api/v1/apps/catalog/verify", operator.csrf,
+		server.URL, operator.cookie, fake)
+	if resp.StatusCode != http.StatusForbidden || env.Code != "CATALOG_SIGNATURE_INVALID" {
+		t.Fatalf("fake signature = %d/%s", resp.StatusCode, env.Code)
+	}
+	tampered := `{"apps":[{"id":"evil-app","name":"Evil","version":"1.0.0"}]}`
+	resp, env = mutationWithBody(t, server.URL, "/api/v1/apps/catalog/verify", operator.csrf,
+		server.URL, operator.cookie,
+		fmt.Sprintf(`{"payload":%q,"signature":%q}`, tampered, hex.EncodeToString(sig)))
+	if resp.StatusCode != http.StatusForbidden || env.Code != "CATALOG_SIGNATURE_INVALID" {
+		t.Fatalf("tampered payload = %d/%s", resp.StatusCode, env.Code)
+	}
+	badPayload := `{"apps":[{"id":"../bad"}]}`
+	resp, env = mutationWithBody(t, server.URL, "/api/v1/apps/catalog/verify", operator.csrf,
+		server.URL, operator.cookie,
+		fmt.Sprintf(`{"payload":%q,"signature":%q}`, badPayload,
+			hex.EncodeToString(ed25519.Sign(priv, []byte(badPayload)))))
+	if resp.StatusCode != http.StatusBadRequest || env.Code != "CATALOG_INVALID" {
+		t.Fatalf("bad payload = %d/%s", resp.StatusCode, env.Code)
+	}
+
+	// Viewer cannot call verify; missing trusted key fails closed.
+	viewer := login(t, server.URL, "viewer", "Viewer-Pass-2026")
+	resp, env = mutationWithBody(t, server.URL, "/api/v1/apps/catalog/verify", viewer.csrf,
+		server.URL, viewer.cookie, envelope)
+	if resp.StatusCode != http.StatusForbidden || env.Code != "PERMISSION_DENIED" {
+		t.Fatalf("viewer catalog verify = %d/%s", resp.StatusCode, env.Code)
+	}
+	t.Setenv("EDGEC_APP_PUBKEY_PATH", "")
+	noKey, err := newWebd(config{uds: sock, listen: "127.0.0.1:0", insecureLoopback: true},
+		testAuthStore(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	noKeyServer := httptest.NewServer(noKey)
+	t.Cleanup(noKeyServer.Close)
+	noKeyOp := login(t, noKeyServer.URL, "operator", "Operator-Pass-2026")
+	resp, env = mutationWithBody(t, noKeyServer.URL, "/api/v1/apps/catalog/verify", noKeyOp.csrf,
+		noKeyServer.URL, noKeyOp.cookie, envelope)
+	if resp.StatusCode != http.StatusServiceUnavailable || env.Code != "CATALOG_PUBKEY_UNAVAILABLE" {
+		t.Fatalf("missing pubkey = %d/%s", resp.StatusCode, env.Code)
 	}
 }
 
@@ -766,6 +885,64 @@ func TestRequestBodyLimitReturns413(t *testing.T) {
 	resp, env := doJSON(t, req)
 	if resp.StatusCode != http.StatusRequestEntityTooLarge || env.Code != "PAYLOAD_TOO_LARGE" {
 		t.Fatalf("oversized body = %d/%s", resp.StatusCode, env.Code)
+	}
+}
+
+func TestAppUpgradeRollbackAndIdempotencyForwarding(t *testing.T) {
+	product := &fakeProduct{}
+	_, server := newTestWebd(t, product)
+	operator := login(t, server.URL, "operator", "Operator-Pass-2026")
+
+	post := func(path, body, idem string, session loggedIn) (*http.Response, testEnvelope) {
+		req, _ := http.NewRequest(http.MethodPost, server.URL+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", session.csrf)
+		req.Header.Set("Origin", server.URL)
+		req.AddCookie(session.cookie)
+		if idem != "" {
+			req.Header.Set("Idempotency-Key", idem)
+		}
+		return doJSON(t, req)
+	}
+
+	resp, env := post("/api/v1/apps/ref-connector/upgrade",
+		`{"package_hex":"0061736d01000000","idempotency_key":"body-idem"}`, "idem-upgrade-1", operator)
+	if resp.StatusCode != http.StatusOK || env.Code != "" {
+		t.Fatalf("upgrade proxy = %d/%s", resp.StatusCode, env.Code)
+	}
+	product.mu.Lock()
+	path, body, idem := product.lastPath, product.lastBody, product.lastIdempotency
+	product.mu.Unlock()
+	if path != "/api/v1/apps/ref-connector/upgrade" || body != `{"package_hex":"0061736d01000000","idempotency_key":"body-idem"}` || idem != "idem-upgrade-1" {
+		t.Fatalf("upgrade forwarded path=%q body=%q idem=%q", path, body, idem)
+	}
+
+	resp, env = post("/api/v1/apps/ref-connector/rollback", `{}`, "idem-rollback-1", operator)
+	if resp.StatusCode != http.StatusOK || env.Code != "" {
+		t.Fatalf("rollback proxy = %d/%s", resp.StatusCode, env.Code)
+	}
+	product.mu.Lock()
+	path, idem = product.lastPath, product.lastIdempotency
+	product.mu.Unlock()
+	if path != "/api/v1/apps/ref-connector/rollback" || idem != "idem-rollback-1" {
+		t.Fatalf("rollback forwarded path=%q idem=%q", path, idem)
+	}
+
+	resp, env = post("/api/v1/apps", `{"package_hex":"00"}`, "idem-install-1", operator)
+	if resp.StatusCode != http.StatusOK || env.Code != "" {
+		t.Fatalf("install proxy = %d/%s", resp.StatusCode, env.Code)
+	}
+	product.mu.Lock()
+	path, idem = product.lastPath, product.lastIdempotency
+	product.mu.Unlock()
+	if path != "/api/v1/apps" || idem != "idem-install-1" {
+		t.Fatalf("install forwarded path=%q idem=%q", path, idem)
+	}
+
+	viewer := login(t, server.URL, "viewer", "Viewer-Pass-2026")
+	resp, env = post("/api/v1/apps/ref-connector/upgrade", `{}`, "viewer-idem", viewer)
+	if resp.StatusCode != http.StatusForbidden || env.Code != "PERMISSION_DENIED" {
+		t.Fatalf("viewer upgrade = %d/%s", resp.StatusCode, env.Code)
 	}
 }
 

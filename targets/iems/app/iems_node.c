@@ -687,8 +687,10 @@ int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd
         return IEMS_WRITE_DENIED_SHADOW;
     }
     const bool safety = cmd->source == IEMS_PCS_SOURCE_SAFETY;
-    /* auto 模式（本切片唯一模式）只有 strategy 持有命令写口；安全旁路例外。 */
-    if (cmd->source != IEMS_PCS_SOURCE_STRATEGY && !safety) {
+    /* auto 模式（本切片唯一模式）只有 strategy 与经 host 门控的 APP 持有命令写口；
+     * 安全旁路例外。 */
+    if (cmd->source != IEMS_PCS_SOURCE_STRATEGY && cmd->source != IEMS_PCS_SOURCE_APP &&
+        !safety) {
         if (src) src->rejected++;
         LOG_WARN(LOG_CAT_CORE, "IEMS PCS command: source %d rejected in auto mode",
                  (int)cmd->source);
@@ -727,7 +729,9 @@ int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd
         if (has_p) {
             bool heartbeat = node->last_written_ts_ms != 0 && cmd->ts_ms >= node->last_written_ts_ms &&
                              cmd->ts_ms - node->last_written_ts_ms >= IEMS_PCS_COMMAND_HEARTBEAT_MS;
-            if (node->pcs_cmd_stats.by_source[IEMS_PCS_SOURCE_STRATEGY].accepted > 0 && !heartbeat &&
+            if (cmd->source == IEMS_PCS_SOURCE_STRATEGY &&
+                node->pcs_cmd_stats.by_source[IEMS_PCS_SOURCE_STRATEGY].accepted > 0 &&
+                !heartbeat &&
                 fabs(cmd->p_kw - node->last_written_kw) < IEMS_PCS_COMMAND_DEADBAND_KW) {
                 if (src) src->dropped++;
                 return IEMS_WRITE_DENIED_DEADBAND;
@@ -786,6 +790,35 @@ int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd
     if (has_p) node->pcs_cmd_stats.last_applied_kw = actual_kw;
     node->pcs_cmd_stats.last_apply_ms = cmd->ts_ms;
     return exec_rc != 0 ? exec_rc : 0;
+}
+
+int iems_node_submit_app_command(iems_node_t *node, int bus_id, uint32_t slave_id,
+                                 uint32_t device_id, uint32_t tag_id, double value,
+                                 const char *proto) {
+    if (!node || !node->execution.write_tag) return -1;
+    if (node->execution.shadow_mode) return IEMS_WRITE_DENIED_SHADOW;
+    if (!isfinite(value)) return IEMS_WRITE_DENIED_INVALID;
+    if (!node->write_enable) return IEMS_WRITE_DENIED_WRITE_DISABLED;
+    if (node->wd_stats.watchdog_degraded) return IEMS_WRITE_DENIED_WATCHDOG;
+    if (node->fire_safety.is_pcs_emergency_stop || node->fire_safety.is_hv_breaker_tripped ||
+        node->fire_safety.current_stage >= FIRE_STAGE_2_ALARM) {
+        return IEMS_WRITE_DENIED_FIRE;
+    }
+    if (tag_id != IEMS_TAG_PCS_CONTROL) {
+        return iems_node_write_tag(node, bus_id, slave_id, device_id, tag_id, value, proto, NULL,
+                                   NULL);
+    }
+    if (!_iems_node_pcs_route_valid(bus_id, slave_id, proto)) return IEMS_WRITE_DENIED_NO_ROUTE;
+    iems_pcs_command_t cmd = {
+        .source = IEMS_PCS_SOURCE_APP,
+        .seq = ++node->pcs_cmd_seq,
+        .ts_ms = _iems_node_monotonic_ms(),
+        .p_kw = value,
+        .valid_mask = IEMS_PCS_COMMAND_VALID_P,
+        .ttl_ms = 0,
+        .group_result = IEMS_STRAT_OK,
+    };
+    return iems_node_apply_pcs_command(node, &cmd, bus_id, slave_id, proto);
 }
 
 int iems_node_emergency_trip(iems_node_t *node, const char *reason) {

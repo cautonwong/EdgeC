@@ -70,7 +70,11 @@ static int connect_service(const char *configured) {
     }
     memcpy(addr.sun_path, path, len + 1);
     socklen_t addr_len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + len + 1);
-    if (connect(fd, (struct sockaddr *)&addr, addr_len) != 0) {
+    int rc;
+    do {
+        rc = connect(fd, (struct sockaddr *)&addr, addr_len);
+    } while (rc != 0 && errno == EINTR);
+    if (rc != 0) {
         int saved = errno;
         close(fd);
         errno = saved;
@@ -136,18 +140,33 @@ int edge_launcher_spawn(const char *socket_path_config, const launch_spec_t *spe
         cmsg->cmsg_len = CMSG_LEN(spec->fd_count * sizeof(int));
         memcpy(CMSG_DATA(cmsg), inherit_fds, spec->fd_count * sizeof(int));
     }
-    if (sendmsg(fd, &msg, MSG_NOSIGNAL) != (ssize_t)wire_len) {
-        close(fd);
-        result->error_code = EDGEC_LAUNCH_ERR_SYSTEM;
-        return EDGEC_LAUNCH_ERR_SYSTEM;
+    ssize_t sent;
+    do {
+        sent = sendmsg(fd, &msg, MSG_NOSIGNAL);
+    } while (sent < 0 && errno == EINTR);
+    int early_close = 0;
+    if (sent != (ssize_t)wire_len) {
+        if (sent < 0 && (errno == EPIPE || errno == ECONNRESET)) {
+            /* The launcher may deny immediately on accept and close before
+             * reading the request; its error report is still readable. */
+            early_close = 1;
+        } else {
+            close(fd);
+            result->error_code = EDGEC_LAUNCH_ERR_SYSTEM;
+            return EDGEC_LAUNCH_ERR_SYSTEM;
+        }
     }
 
     launch_report_t rep;
-    ssize_t n = recv(fd, &rep, sizeof(rep), 0);
+    ssize_t n;
+    do {
+        n = recv(fd, &rep, sizeof(rep), 0);
+    } while (n < 0 && errno == EINTR);
     if (n != (ssize_t)sizeof(rep) || rep.magic != EDGEC_LAUNCH_REPORT_MAGIC) {
         close(fd);
-        result->error_code = EDGEC_LAUNCH_ERR_PROTOCOL;
-        return EDGEC_LAUNCH_ERR_PROTOCOL;
+        int report_rc = early_close ? EDGEC_LAUNCH_ERR_SYSTEM : EDGEC_LAUNCH_ERR_PROTOCOL;
+        result->error_code = report_rc;
+        return report_rc;
     }
     result->degraded = rep.degraded;
     result->error_code = rep.error_code;

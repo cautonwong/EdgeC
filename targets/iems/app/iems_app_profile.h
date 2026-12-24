@@ -11,9 +11,11 @@
 #include "edgeos/edge_app_mgr.h"
 
 static inline app_execution_profile_t iems_app_profile_of(const app_manifest_t *m) {
-    return (m && strcmp(m->execution_profile, "sidecar") == 0)
-               ? APP_EXECUTION_PROFILE_SIDECAR
-               : APP_EXECUTION_PROFILE_WASM;
+    if (m && (strcmp(m->execution_profile, "sidecar") == 0 ||
+              strcmp(m->execution_profile, "native") == 0)) {
+        return APP_EXECUTION_PROFILE_SIDECAR;
+    }
+    return APP_EXECUTION_PROFILE_WASM;
 }
 
 #endif /* IEMS_APP_PROFILE_H */

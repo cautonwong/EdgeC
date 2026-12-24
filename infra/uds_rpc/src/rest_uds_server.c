@@ -205,11 +205,12 @@ static int error_status_for(const char *code) {
 }
 
 static void handle_request(uds_client_t *client, const char *method, const char *path,
-                           const char *body, const char *request_id, const char *actor) {
+                           const char *body, const char *request_id, const char *actor,
+                           const char *idempotency_key) {
     int status = 200;
     char *response = rest_dispatch_product(client->server->svc, client->server->product,
                                            &client->server->state, method, path,
-                                           body ? body : "", actor, &status);
+                                           body ? body : "", actor, idempotency_key, &status);
     if (!response) {
         send_response(client, 500,
                       "{\"code\":\"INTERNAL_ERROR\",\"message\":\"no_response\",\"details\":null}");
@@ -377,6 +378,10 @@ static void process_input(uds_client_t *client) {
      * X-Edge-Actor must never become the acknowledged identity. */
     char actor_header[128] = {0};
     int has_actor = header_value(header_copy, "X-Edge-Actor", actor_header, sizeof(actor_header));
+    char idempotency_header[256] = {0};
+    int has_idempotency =
+        header_value(header_copy, "Idempotency-Key", idempotency_header,
+                     sizeof(idempotency_header));
     free(header_copy);
     if (has_transfer) {
         send_response(client, 400,
@@ -442,7 +447,17 @@ static void process_input(uds_client_t *client) {
         actor[actor_len] = '\0';
     }
 
-    handle_request(client, method, path, body, request_id, actor);
+    const char *idempotency_key = NULL;
+    if (has_idempotency) {
+        size_t key_len = strlen(idempotency_header);
+        int valid = key_len > 0 && key_len < 128;
+        for (size_t i = 0; valid && i < key_len; i++) {
+            unsigned char c = (unsigned char)idempotency_header[i];
+            if (!isprint(c) || c == ' ') valid = 0;
+        }
+        if (valid) idempotency_key = idempotency_header;
+    }
+    handle_request(client, method, path, body, request_id, actor, idempotency_key);
     free(path);
     free(body);
 }

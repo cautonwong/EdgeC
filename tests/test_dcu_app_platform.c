@@ -8,6 +8,7 @@
 #include <cmocka.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <openssl/evp.h>
 #include <setjmp.h>
 #include <sqlite3.h>
@@ -40,6 +41,7 @@
 #include "dcu_north_adapter.h"
 #include "dcu_product_profile.h"
 #include "dcu_router.h"
+#include "dcu_soe_event_engine.h"
 #include "edgeos/edge_app_export.h"
 #include "edge_app_host.h"
 #include "edge_authz_sqlite.h"
@@ -49,6 +51,7 @@
 #include "edge_time_trust.h"
 #include "edgeos/app_manifest.h"
 #include "edgeos/app_secret.h"
+#include "edgeos/edge_mcp_bus.h"
 #include "edgeos/edge_app_mgr.h"
 #include "edgeos/edge_authz.h"
 #include "edgeos/edge_eapp.h"
@@ -85,6 +88,7 @@ typedef struct {
     char db_path[400];
     char apps_dir[384];
     char registry_dir[384];
+    char data_root[384];
     char key_path[256];
     char shm_name[96];
     test_tmpdir_t tmpdir;
@@ -113,6 +117,7 @@ static void env_init(fixture_t *f) {
     snprintf(f->root, sizeof(f->root), "%s", test_tmpdir_path(&f->tmpdir));
     snprintf(f->apps_dir, sizeof(f->apps_dir), "%s/apps", f->root);
     snprintf(f->registry_dir, sizeof(f->registry_dir), "%s/registry", f->root);
+    snprintf(f->data_root, sizeof(f->data_root), "%s/app-data", f->root);
     assert_int_equal(mkdir(f->apps_dir, 0755), 0);
     assert_int_equal(mkdir(f->registry_dir, 0755), 0);
     snprintf(f->db_path, sizeof(f->db_path), "%s/platform.db", f->root);
@@ -129,6 +134,7 @@ static void env_init(fixture_t *f) {
     setenv("EDGE_SHM_NAME", f->shm_name, 1);
     setenv("EDGEC_APPS_ROOT", f->apps_dir, 1);
     setenv("EDGEC_REGISTRY_DIR", f->registry_dir, 1);
+    setenv("EDGEC_APP_DATA_ROOT", f->data_root, 1);
     setenv("EDGEC_APP_HOST_PATH", host_path, 1);
     setenv("EDGEC_LAUNCHER", "0", 1);
     setenv("EDGEC_LAUNCHER_REQUIRE_ISOLATION", "0", 1);
@@ -282,6 +288,64 @@ static char *manifest_build(const char *id, const char *version, const char *pro
     cJSON_Delete(root);
     assert_non_null(printed);
     return printed;
+}
+
+static char *manifest_build_v2(const char *id, const char *version, const char *contributes_json) {
+    cJSON *root = cJSON_CreateObject();
+    assert_non_null(root);
+    cJSON_AddNumberToObject(root, "abi", 2);
+    cJSON_AddStringToObject(root, "id", id);
+    cJSON_AddStringToObject(root, "version", version);
+    cJSON_AddStringToObject(root, "language", "c");
+    cJSON_AddStringToObject(root, "execution_profile", "wasm");
+    cJSON_AddStringToObject(root, "entry", "app.wasm");
+    cJSON *limits = cJSON_AddObjectToObject(root, "limits");
+    cJSON_AddNumberToObject(limits, "heapKb", 64);
+    cJSON_AddNumberToObject(limits, "storage_kb", 8);
+    cJSON_AddNumberToObject(limits, "cpuMsPerSec", 50);
+    cJSON_AddNumberToObject(limits, "callsPerSec", 100);
+    cJSON_AddNumberToObject(limits, "publishPerSec", 10);
+    cJSON_AddNumberToObject(limits, "pidsMax", 4);
+    cJSON *caps = cJSON_AddObjectToObject(root, "capabilities");
+    cJSON_AddBoolToObject(caps, "mcp.tools", true);
+    cJSON_AddBoolToObject(caps, "schedule.cron", true);
+    cJSON *products = cJSON_AddArrayToObject(root, "products");
+    cJSON_AddItemToArray(products, cJSON_CreateString("dcu@1"));
+    cJSON_AddItemToObject(root, "settings", cJSON_Parse(kSettingsV1));
+    if (contributes_json) cJSON_AddItemToObject(root, "contributes", cJSON_Parse(contributes_json));
+    char *printed = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    assert_non_null(printed);
+    return printed;
+}
+
+static int hub_has_tool(mcp_bus_hub_t *hub, const char *name) {
+    if (!hub) return 0;
+    cJSON *tools = edge_mcp_list_tools_json(mcp_bus_get_dispatcher(hub));
+    assert_non_null(tools);
+    char *text = cJSON_PrintUnformatted(tools);
+    cJSON_Delete(tools);
+    assert_non_null(text);
+    char needle[128];
+    snprintf(needle, sizeof(needle), "\"%s\"", name);
+    int found = strstr(text, needle) != NULL;
+    free(text);
+    return found;
+}
+
+static char *hub_dispatch_tool(mcp_bus_hub_t *hub, const char *tool, const char *args,
+                               mcp_security_level_t level) {
+    mcp_security_context_t sec = {.client_id = "test",
+                                  .operator_id = "op",
+                                  .role_level = level,
+                                  .request_timestamp_ns = 1};
+    char req[512];
+    int n = snprintf(req, sizeof(req),
+                     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":"
+                     "{\"name\":\"%s\",\"arguments\":%s}}",
+                     tool, args ? args : "{}");
+    assert_true(n > 0 && (size_t)n < sizeof(req));
+    return mcp_bus_dispatch_with_security(hub, req, &sec);
 }
 
 static const uint8_t kPackageSeed[32] = {
@@ -470,6 +534,11 @@ static void test_platform_install_settings_lifecycle(void **state) {
     assert_int_equal(cJSON_GetObjectItemCaseSensitive(app, "state")->valueint,
                      APP_STATE_RUNNING);
     assert_true(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(app, "desired_state")));
+    assert_true(cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(app, "abi")));
+    assert_true(cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(app, "capabilities")));
+    assert_true(cJSON_IsString(cJSON_GetObjectItemCaseSensitive(app, "health")));
+    assert_true(cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(app, "data_dir_usage_bytes")));
+    assert_true(cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(app, "restart_count")));
     cJSON_Delete(arr);
     free(apps);
 
@@ -570,6 +639,64 @@ static void test_platform_install_settings_lifecycle(void **state) {
     assert_int_equal(g_teardown_ok, 1);
 }
 
+static void test_platform_uninstall_data_dir_purge(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_open(&f, 1);
+    rest_control_port_t *p = &f.port;
+
+    char *manifest =
+        manifest_build("dcu-demo", "1.0.0", "[\"dcu@1\"]",
+                       "[\"product.dcu.area.voltage.min\"]", "[\"app.dcu-demo.value\"]",
+                       kPointsScalar, kSettingsV1);
+    const uint8_t wasm_ok[8] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+    assert_int_equal(
+        p->install_app(p->ctx, manifest, "x", 0, NULL, wasm_ok, sizeof(wasm_ok), "data-1"), 0);
+    free(manifest);
+
+    assert_int_equal(mkdir(f.data_root, 0755), 0);
+    char appdir[1024];
+    char subdir[2048];
+    char datafile[2048];
+    char outside[1024];
+    char escape[2048];
+    snprintf(appdir, sizeof(appdir), "%s/dcu-demo", f.data_root);
+    snprintf(subdir, sizeof(subdir), "%s/sub", appdir);
+    snprintf(datafile, sizeof(datafile), "%s/sub/db.bin", appdir);
+    snprintf(outside, sizeof(outside), "%s/outside.txt", f.data_root);
+    snprintf(escape, sizeof(escape), "%s/escape", appdir);
+    assert_int_equal(mkdir(appdir, 0755), 0);
+    assert_int_equal(mkdir(subdir, 0755), 0);
+    int fd = open(datafile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert_true(fd >= 0);
+    assert_int_equal((int)write(fd, "DATA", 4), 4);
+    close(fd);
+    fd = open(outside, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert_true(fd >= 0);
+    assert_int_equal((int)write(fd, "KEEP", 4), 4);
+    close(fd);
+    assert_int_equal(symlink("../outside.txt", escape), 0);
+
+    assert_int_equal(p->uninstall_app(p->ctx, "dcu-demo", "keep", NULL), 0);
+    pump_loop(&f, 8);
+    assert_int_equal(access(datafile, F_OK), 0);
+    assert_int_equal(access(outside, F_OK), 0);
+
+    manifest = manifest_build("dcu-demo", "1.0.0", "[\"dcu@1\"]",
+                              "[\"product.dcu.area.voltage.min\"]", "[\"app.dcu-demo.value\"]",
+                              kPointsScalar, kSettingsV1);
+    assert_int_equal(
+        p->install_app(p->ctx, manifest, "x", 0, NULL, wasm_ok, sizeof(wasm_ok), "data-2"), 0);
+    free(manifest);
+    assert_int_equal(p->uninstall_app(p->ctx, "dcu-demo", "purge", NULL), 0);
+    pump_loop(&f, 8);
+    assert_int_equal(access(appdir, F_OK), -1);
+    assert_int_equal(access(outside, F_OK), 0);
+
+    fixture_close(&f);
+    assert_int_equal(g_teardown_ok, 1);
+}
+
 static void test_platform_upgrade_and_grants(void **state) {
     (void)state;
     fixture_t f;
@@ -587,35 +714,35 @@ static void test_platform_upgrade_and_grants(void **state) {
                                       "tester"),
                      0);
 
-    assert_int_equal(p->upgrade_app(p->ctx, NULL, NULL, 0, "u"), -1);
+    assert_int_equal(p->upgrade_app(p->ctx, NULL, NULL, 0, "u-null"), -1);
     char *wrong_prod =
         manifest_build("dcu-demo", "1.1.0", "[\"iems@1\"]", read, pub, kPointsScalar,
                        kSettingsV1);
-    assert_int_equal(p->upgrade_app(p->ctx, wrong_prod, NULL, 0, "u"), -1);
+    assert_int_equal(p->upgrade_app(p->ctx, wrong_prod, NULL, 0, "u-wrong"), -1);
     free(wrong_prod);
     char *same_version =
         manifest_build("dcu-demo", "1.0.0", "[\"dcu@1\"]", read, pub, kPointsScalar,
                        kSettingsV1);
-    assert_int_equal(p->upgrade_app(p->ctx, same_version, NULL, 0, "u"), -1);
+    assert_int_equal(p->upgrade_app(p->ctx, same_version, NULL, 0, "u-same"), -1);
     free(same_version);
 
     /* Incompatible schema change is rejected before any registry mutation. */
     char *ghost =
         manifest_build("ghost", "1.0.0", "[\"dcu@1\"]", read, pub, kPointsScalar, kSettingsV1);
-    assert_int_equal(p->upgrade_app(p->ctx, ghost, NULL, 0, "u"), -1);
+    assert_int_equal(p->upgrade_app(p->ctx, ghost, NULL, 0, "u-ghost"), -1);
     free(ghost);
     const char *bad_settings =
         "{\"schemaVersion\":1,\"fields\":{\"threshold\":{\"type\":\"string\",\"default\":\"hi\"}}}";
     char *incompatible =
         manifest_build("dcu-demo", "1.1.0", "[\"dcu@1\"]", read, pub, kPointsScalar,
                        bad_settings);
-    assert_int_equal(p->upgrade_app(p->ctx, incompatible, NULL, 0, "u"), -1);
+    assert_int_equal(p->upgrade_app(p->ctx, incompatible, NULL, 0, "u-bad"), -1);
     free(incompatible);
 
     char *valid_upgrade =
         manifest_build("dcu-demo", "1.1.0", "[\"dcu@1\"]", read, pub, kPointsScalar,
                        kSettingsV1);
-    assert_int_equal(p->upgrade_app(p->ctx, valid_upgrade, NULL, 0, "u"), 0);
+    assert_int_equal(p->upgrade_app(p->ctx, valid_upgrade, NULL, 0, "u-valid"), 0);
     free(valid_upgrade);
     pump_loop(&f, 8);
 
@@ -722,6 +849,191 @@ static void test_platform_upgrade_package_id_must_match(void **state) {
     cJSON_Delete(arr);
     free(apps);
 
+    fixture_close(&f);
+    unsetenv("EDGEC_PACKAGE_PUBKEY");
+    assert_int_equal(g_teardown_ok, 1);
+}
+
+static int read_whole_file(const char *path, uint8_t **out, size_t *out_len) {
+    FILE *file = fopen(path, "rb");
+    if (!file) return -1;
+    if (fseek(file, 0, SEEK_END) != 0) {
+        fclose(file);
+        return -1;
+    }
+    long size = ftell(file);
+    if (size < 0 || fseek(file, 0, SEEK_SET) != 0) {
+        fclose(file);
+        return -1;
+    }
+    uint8_t *data = malloc((size_t)size + 1);
+    if (!data) {
+        fclose(file);
+        return -1;
+    }
+    size_t got = size > 0 ? fread(data, 1, (size_t)size, file) : 0;
+    fclose(file);
+    if (got != (size_t)size) {
+        free(data);
+        return -1;
+    }
+    data[size] = '\0';
+    *out = data;
+    *out_len = (size_t)size;
+    return 0;
+}
+
+static void test_platform_execution_profile_native_maps_to_launcher(void **state) {
+    (void)state;
+    app_manifest_t m;
+    memset(&m, 0, sizeof(m));
+    snprintf(m.execution_profile, sizeof(m.execution_profile), "native");
+    assert_int_equal(dcu_app_platform_execution_profile(&m), APP_EXECUTION_PROFILE_SIDECAR);
+    snprintf(m.execution_profile, sizeof(m.execution_profile), "sidecar");
+    assert_int_equal(dcu_app_platform_execution_profile(&m), APP_EXECUTION_PROFILE_SIDECAR);
+    snprintf(m.execution_profile, sizeof(m.execution_profile), "wasm");
+    assert_int_equal(dcu_app_platform_execution_profile(&m), APP_EXECUTION_PROFILE_WASM);
+    assert_int_equal(dcu_app_platform_execution_profile(NULL), APP_EXECUTION_PROFILE_WASM);
+}
+
+static int wait_app_version(rest_control_port_t *p, fixture_t *f, const char *id,
+                            const char *version) {
+    for (int i = 0; i < 500; i++) {
+        uv_run(&f->loop, UV_RUN_NOWAIT);
+        usleep(2000);
+        char *apps = p->apps_json(p->ctx);
+        cJSON *arr = apps ? cJSON_Parse(apps) : NULL;
+        free(apps);
+        if (!arr) continue;
+        int matched = 0;
+        cJSON *app = NULL;
+        cJSON_ArrayForEach(app, arr) {
+            cJSON *app_id = cJSON_GetObjectItemCaseSensitive(app, "id");
+            cJSON *ver = cJSON_GetObjectItemCaseSensitive(app, "version");
+            if (cJSON_IsString(app_id) && cJSON_IsString(ver) && strcmp(app_id->valuestring, id) == 0 &&
+                strcmp(ver->valuestring, version) == 0) {
+                matched = 1;
+                break;
+            }
+        }
+        cJSON_Delete(arr);
+        if (matched) return 0;
+    }
+    return -1;
+}
+
+static void test_platform_package_persist_rollback_idempotency(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_open(&f, 0);
+    char pubhex[65];
+    package_public_hex(pubhex);
+    setenv("EDGEC_PACKAGE_PUBKEY", pubhex, 1);
+    assert_int_equal(dcu_config_load(0, NULL, NULL, 0), 0);
+    platform_open(&f);
+    rest_control_port_t *p = &f.port;
+    mcp_bus_hub_t *hub = dcu_app_platform_get_mcp_hub(f.platform);
+    assert_non_null(hub);
+
+    const char *contrib_v1 =
+        "{\"mcp\":{\"tools\":[{\"name\":\"app.dcu-demo.alpha\",\"description\":\"alpha\","
+        "\"action_id\":\"act-alpha\",\"securityLevel\":\"L2\","
+        "\"interlockRule\":\"prevent_misclose_breaker\"}]}}";
+    const char *contrib_v2 =
+        "{\"mcp\":{\"tools\":[{\"name\":\"app.dcu-demo.beta\",\"description\":\"beta\","
+        "\"action_id\":\"act-beta\",\"securityLevel\":\"L2\","
+        "\"interlockRule\":\"none\"}]}}";
+    char *m1 = manifest_build_v2("dcu-demo", "1.0.0", contrib_v1);
+    void *pkg1 = NULL;
+    size_t len1 = 0;
+    assert_int_equal(build_signed_package(m1, &pkg1, &len1), 0);
+    free(m1);
+    assert_int_equal(p->install_package(p->ctx, pkg1, len1, "idem-install", NULL), 0);
+    pump_loop(&f, 8);
+
+    char pkg_path[640];
+    snprintf(pkg_path, sizeof(pkg_path), "%s/dcu-demo/package.eapp", f.apps_dir);
+    uint8_t *disk = NULL;
+    size_t disk_len = 0;
+    assert_int_equal(read_whole_file(pkg_path, &disk, &disk_len), 0);
+    assert_int_equal(disk_len, len1);
+    assert_memory_equal(disk, pkg1, len1);
+    free(disk);
+    char prev_path[700];
+    snprintf(prev_path, sizeof(prev_path), "%s.prev", pkg_path);
+    assert_int_equal(access(prev_path, F_OK), -1);
+
+    /* Replaying the same install key returns success without re-running. */
+    assert_int_equal(p->install_package(p->ctx, pkg1, len1, "idem-install", NULL), 0);
+
+    assert_int_equal(p->approve_grant(p->ctx, "dcu-demo", "mcp.tools",
+                                      "[\"app.dcu-demo.alpha\"]", "test", 0, 1, "tester"),
+                     0);
+    assert_true(hub_has_tool(hub, "app.dcu-demo.alpha"));
+
+    char *m2 = manifest_build_v2("dcu-demo", "1.1.0", contrib_v2);
+    void *pkg2 = NULL;
+    size_t len2 = 0;
+    assert_int_equal(build_signed_package(m2, &pkg2, &len2), 0);
+    free(m2);
+    assert_int_equal(p->upgrade_package(p->ctx, "dcu-demo", pkg2, len2, "idem-upgrade"), 0);
+    pump_loop(&f, 16);
+    assert_int_equal(p->upgrade_package(p->ctx, "dcu-demo", pkg2, len2, "idem-upgrade"), 0);
+    assert_int_equal(wait_app_version(p, &f, "dcu-demo", "1.1.0"), 0);
+
+    assert_int_equal(read_whole_file(pkg_path, &disk, &disk_len), 0);
+    assert_int_equal(disk_len, len2);
+    assert_memory_equal(disk, pkg2, len2);
+    free(disk);
+    assert_int_equal(read_whole_file(prev_path, &disk, &disk_len), 0);
+    assert_int_equal(disk_len, len1);
+    assert_memory_equal(disk, pkg1, len1);
+    free(disk);
+    char manifest_path[640];
+    snprintf(manifest_path, sizeof(manifest_path), "%s/dcu-demo/manifest.json", f.apps_dir);
+    char manifest_prev_path[700];
+    snprintf(manifest_prev_path, sizeof(manifest_prev_path), "%s.prev", manifest_path);
+    assert_int_equal(read_whole_file(manifest_path, &disk, &disk_len), 0);
+    assert_non_null(strstr((const char *)disk, "app.dcu-demo.beta"));
+    free(disk);
+    assert_int_equal(read_whole_file(manifest_prev_path, &disk, &disk_len), 0);
+    assert_non_null(strstr((const char *)disk, "app.dcu-demo.alpha"));
+    free(disk);
+
+    assert_int_equal(p->approve_grant(
+                         p->ctx, "dcu-demo", "mcp.tools",
+                         "[\"app.dcu-demo.alpha\",\"app.dcu-demo.beta\"]", "test", 0, 1,
+                         "tester"),
+                     0);
+    assert_true(hub_has_tool(hub, "app.dcu-demo.beta"));
+    assert_false(hub_has_tool(hub, "app.dcu-demo.alpha"));
+
+    assert_int_equal(p->rollback_app(p->ctx, "dcu-demo"), 0);
+    assert_int_equal(wait_app_version(p, &f, "dcu-demo", "1.0.0"), 0);
+    pump_loop(&f, 50);
+    assert_int_equal(read_whole_file(pkg_path, &disk, &disk_len), 0);
+    assert_int_equal(disk_len, len1);
+    assert_memory_equal(disk, pkg1, len1);
+    free(disk);
+    assert_int_equal(access(prev_path, F_OK), -1);
+    assert_int_equal(read_whole_file(manifest_path, &disk, &disk_len), 0);
+    assert_non_null(strstr((const char *)disk, "app.dcu-demo.alpha"));
+    assert_null(strstr((const char *)disk, "app.dcu-demo.beta"));
+    free(disk);
+    assert_true(hub_has_tool(hub, "app.dcu-demo.alpha"));
+    assert_false(hub_has_tool(hub, "app.dcu-demo.beta"));
+
+    assert_int_equal(p->uninstall_app(p->ctx, "dcu-demo", "purge", NULL), 0);
+    pump_loop(&f, 8);
+    assert_int_equal(access(pkg_path, F_OK), -1);
+    assert_int_equal(access(prev_path, F_OK), -1);
+    assert_int_equal(access(manifest_path, F_OK), -1);
+    char appdir[640];
+    snprintf(appdir, sizeof(appdir), "%s/dcu-demo", f.apps_dir);
+    assert_int_equal(rmdir(appdir), 0);
+
+    free(pkg1);
+    free(pkg2);
     fixture_close(&f);
     unsetenv("EDGEC_PACKAGE_PUBKEY");
     assert_int_equal(g_teardown_ok, 1);
@@ -997,6 +1309,7 @@ static void host_open(fixture_t *f) {
         .store = dcu_node_get_point_store(f->node),
         .latest_value = *lv,
         .db = f->host_db,
+        .node = f->node,
         .app_base = DCU_APP_BASE,
         .grants = f->cache,
     };
@@ -1462,16 +1775,156 @@ static void test_dcu_host_ports_revocation_fail_closed(void **state) {
     assert_int_equal(g_teardown_ok, 1);
 }
 
+static void test_platform_mcp_hub_and_contributes_lifecycle(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_open(&f, 1);
+    rest_control_port_t *p = &f.port;
+    mcp_bus_hub_t *hub = dcu_app_platform_get_mcp_hub(f.platform);
+    assert_non_null(hub);
+    assert_null(dcu_app_platform_get_mcp_hub(NULL));
+
+    const char *contrib_v1 =
+        "{\"mcp\":{\"tools\":[{\"name\":\"app.dcu-demo.alpha\",\"description\":\"alpha\","
+        "\"action_id\":\"act-alpha\",\"securityLevel\":\"L2\","
+        "\"interlockRule\":\"prevent_misclose_breaker\"}]},"
+        "\"schedules\":[{\"task_id\":\"task-daily\",\"cron\":\"30 12 * * 1\"}]}";
+    char *manifest = manifest_build_v2("dcu-demo", "1.0.0", contrib_v1);
+    assert_int_equal(p->install_app(p->ctx, manifest, "x", 0, NULL, NULL, 0, "mcp-1"), 0);
+    free(manifest);
+    pump_loop(&f, 8);
+    assert_false(hub_has_tool(hub, "app.dcu-demo.alpha"));
+
+    assert_int_equal(p->approve_grant(p->ctx, "dcu-demo", "mcp.tools",
+                                      "[\"app.dcu-demo.alpha\"]", "test", 0, 1, "tester"),
+                     0);
+    assert_true(hub_has_tool(hub, "app.dcu-demo.alpha"));
+    assert_int_equal(p->approve_grant(p->ctx, "dcu-demo", "schedule.cron",
+                                      "[\"task-daily\"]", "test", 0, 1, "tester"),
+                     0);
+    assert_int_equal(dcu_app_platform_schedule_count(f.platform, "dcu-demo"), 1);
+
+    /* Product hub enforces L0..L3 before any action_invoke reaches the app. */
+    char *resp = hub_dispatch_tool(hub, "app.dcu-demo.alpha", "{}", MCP_SEC_L0_SAFE_READ);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "-32002"));
+    free(resp);
+    resp = hub_dispatch_tool(hub, "app.dcu-demo.alpha", "{}", MCP_SEC_L1_PARAM_TUNING);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "-32002"));
+    free(resp);
+    resp = hub_dispatch_tool(hub, "app.dcu-demo.alpha", "{}", MCP_SEC_L2_CRITICAL_ACTION);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "-32001"));
+    assert_non_null(strstr(resp, "interlock fails closed"));
+    free(resp);
+
+    /* Upgrade replaces tools and clears/re-adds the same task_id schedule. */
+    assert_int_equal(p->approve_grant(p->ctx, "dcu-demo", "mcp.tools",
+                                      "[\"app.dcu-demo.beta\"]", "test", 0, 1, "tester"),
+                     0);
+    const char *contrib_v11 =
+        "{\"mcp\":{\"tools\":[{\"name\":\"app.dcu-demo.beta\",\"description\":\"beta\","
+        "\"action_id\":\"act-beta\",\"securityLevel\":\"L2\","
+        "\"interlockRule\":\"none\"}]},"
+        "\"schedules\":[{\"task_id\":\"task-daily\",\"cron\":\"*/5 * * * *\"}]}";
+    char *upgrade = manifest_build_v2("dcu-demo", "1.1.0", contrib_v11);
+    assert_int_equal(p->upgrade_app(p->ctx, upgrade, NULL, 0, "mcp-up"), 0);
+    free(upgrade);
+    pump_loop(&f, 16);
+    assert_false(hub_has_tool(hub, "app.dcu-demo.alpha"));
+    assert_true(hub_has_tool(hub, "app.dcu-demo.beta"));
+    assert_int_equal(dcu_app_platform_schedule_count(f.platform, "dcu-demo"), 1);
+
+    /* Revoking grants disarms cron and unregisters MCP tools immediately. */
+    assert_int_equal(p->revoke_grant(p->ctx, "dcu-demo", "mcp.tools"), 0);
+    assert_false(hub_has_tool(hub, "app.dcu-demo.beta"));
+    assert_int_equal(dcu_app_platform_schedule_count(f.platform, "dcu-demo"), 1);
+    assert_int_equal(p->revoke_grant(p->ctx, "dcu-demo", "schedule.cron"), 0);
+    assert_int_equal(dcu_app_platform_schedule_count(f.platform, "dcu-demo"), 0);
+
+    /* Restore grants, then boot restore from the persisted manifest JSON. */
+    assert_int_equal(p->approve_grant(p->ctx, "dcu-demo", "mcp.tools",
+                                      "[\"app.dcu-demo.beta\"]", "test", 0, 1, "tester"),
+                     0);
+    assert_int_equal(p->approve_grant(p->ctx, "dcu-demo", "schedule.cron",
+                                      "[\"task-daily\"]", "test", 0, 1, "tester"),
+                     0);
+    assert_true(hub_has_tool(hub, "app.dcu-demo.beta"));
+    dcu_app_platform_destroy(f.platform);
+    f.platform = NULL;
+    pump_loop(&f, 16);
+    platform_open(&f);
+    p = &f.port;
+    hub = dcu_app_platform_get_mcp_hub(f.platform);
+    assert_non_null(hub);
+    assert_false(hub_has_tool(hub, "app.dcu-demo.beta"));
+    assert_int_equal(dcu_app_platform_restore(f.platform), 1);
+    pump_loop(&f, 16);
+    assert_true(hub_has_tool(hub, "app.dcu-demo.beta"));
+    assert_int_equal(dcu_app_platform_schedule_count(f.platform, "dcu-demo"), 1);
+
+    /* Uninstall clears contributions and alarms; >8 cycles cannot exhaust slots. */
+    assert_int_equal(dcu_node_app_alarm_raise(f.node, "app.dcu-demo", "uninstall.alarm",
+                                              "warn", "d", 1),
+                     0);
+    assert_int_equal(p->uninstall_app(p->ctx, "dcu-demo", "purge", NULL), 0);
+    pump_loop(&f, 16);
+    assert_false(hub_has_tool(hub, "app.dcu-demo.beta"));
+    const dcu_soe_event_engine_t *soe = dcu_node_get_soe_engine(f.node);
+    assert_non_null(soe);
+    assert_int_equal(dcu_soe_app_alarm_active(soe, "app.dcu-demo", "uninstall.alarm"), 0);
+    for (int i = 0; i < 10; i++) {
+        char id[32];
+        char tool[64];
+        char scope[80];
+        char contrib[512];
+        snprintf(id, sizeof(id), "cycle-%d", i);
+        snprintf(tool, sizeof(tool), "app.%s.tool", id);
+        snprintf(scope, sizeof(scope), "[\"%s\"]", tool);
+        snprintf(contrib, sizeof(contrib),
+                 "{\"mcp\":{\"tools\":[{\"name\":\"%s\",\"action_id\":\"act\","
+                 "\"securityLevel\":\"L0\",\"interlockRule\":\"none\"}]},"
+                 "\"schedules\":[{\"task_id\":\"task-%d\",\"cron\":\"* * * * *\"}]}",
+                 tool, i);
+        char *m = manifest_build_v2(id, "1.0.0", contrib);
+        char cyc_key[32];
+        snprintf(cyc_key, sizeof(cyc_key), "cyc-%d", i);
+        assert_int_equal(p->install_app(p->ctx, m, "x", 0, NULL, NULL, 0, cyc_key), 0);
+        free(m);
+        pump_loop(&f, 8);
+        assert_int_equal(p->approve_grant(p->ctx, id, "mcp.tools", scope, "test", 0, 1,
+                                          "tester"),
+                         0);
+        char task_scope[64];
+        snprintf(task_scope, sizeof(task_scope), "[\"task-%d\"]", i);
+        assert_int_equal(p->approve_grant(p->ctx, id, "schedule.cron", task_scope, "test", 0, 1,
+                                          "tester"),
+                         0);
+        assert_true(hub_has_tool(hub, tool));
+        assert_int_equal(dcu_app_platform_schedule_count(f.platform, id), 1);
+        assert_int_equal(p->uninstall_app(p->ctx, id, "purge", NULL), 0);
+        pump_loop(&f, 30);
+        assert_false(hub_has_tool(hub, tool));
+    }
+    fixture_close(&f);
+    assert_int_equal(g_teardown_ok, 1);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_platform_create_fail_closed),
         cmocka_unit_test(test_platform_keyring_and_invalid_packages),
         cmocka_unit_test(test_platform_install_settings_lifecycle),
+        cmocka_unit_test(test_platform_uninstall_data_dir_purge),
         cmocka_unit_test(test_platform_upgrade_and_grants),
         cmocka_unit_test(test_platform_upgrade_package_id_must_match),
+        cmocka_unit_test(test_platform_execution_profile_native_maps_to_launcher),
+        cmocka_unit_test(test_platform_package_persist_rollback_idempotency),
         cmocka_unit_test(test_platform_grants_secrets_time_registry),
         cmocka_unit_test(test_dcu_host_ports_authorized),
         cmocka_unit_test(test_dcu_host_ports_revocation_fail_closed),
+        cmocka_unit_test(test_platform_mcp_hub_and_contributes_lifecycle),
         cmocka_unit_test(test_dcu_north_reconnect_closes_old_handle),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

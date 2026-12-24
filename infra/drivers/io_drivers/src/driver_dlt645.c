@@ -143,6 +143,8 @@ static int _decode_rsp_head(dlt645_req_t *req, const uint8_t *buf, size_t len, s
 
     *consumed = total;
     if (_cs(buf, (size_t)l + 10) != buf[l + 10]) return -1; /* 校验和错 */
+    if (buf[l + 11] != 0x16) return -1;                    /* 结束符错 */
+    if (memcmp(&buf[1], req->addr_bcd, DLT645_ADDR_LEN) != 0) return -1; /* 表地址不符 */
 
     *out_l = l;
     *out_ctrl = buf[8];

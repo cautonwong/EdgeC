@@ -15,9 +15,11 @@
 
 #include "app_grant_cache.h"
 #include "app_host_product_ports.h"
+#include "edge_app_host.h"
 #include "edge_launcher_port.h"
 
 typedef struct uv_loop_s uv_loop_t;
+typedef struct mcp_bus_hub_s mcp_bus_hub_t;
 
 #define APP_HOST_RUNTIME_MAX 8
 
@@ -32,6 +34,11 @@ typedef struct {
     app_grant_cache_t *grants;
     const char *app_host_path; /**< app-host binary; product decides the default */
     const char *apps_root;     /**< per-app package root, also the launcher target root */
+    const char *data_dir_root; /**< optional private data_dir root for launcher apps */
+    /** Ensure <data_dir_root>/<app_id> exists for uid/gid before launcher spawn. */
+    int (*prepare_data_dir)(void *ctx, const char *data_root, const char *app_id, uint32_t uid,
+                            uint32_t gid);
+    void *prepare_data_dir_ctx;
     const char *launcher_socket; /**< NULL lets the launcher client use its default */
     /** Launcher client implementation; required when use_launcher is set. */
     const edge_launcher_client_ops_t *launcher_ops;
@@ -43,6 +50,8 @@ typedef struct {
     /** A scheduled restart spawned the app again. */
     void (*on_restarted)(void *ctx, const char *app_id);
     void *on_restarted_ctx;
+    /** Optional real edge_mcp_bus hub for contributes.mcp.tools registration. */
+    mcp_bus_hub_t *mcp_hub;
 } app_host_runtime_config_t;
 
 #define APP_HOST_RESTART_CAP 5
@@ -85,6 +94,9 @@ void app_host_runtime_stop_counters(const app_host_runtime_t *rt, uint64_t *sent
 /** app-host pid for a running app, or -1. */
 int app_host_runtime_pid(app_host_runtime_t *rt, const char *app_id);
 
+/** Health status ("online", "degraded", "offline") for a running app, or NULL. */
+const char *app_host_runtime_app_health(const app_host_runtime_t *rt, const char *app_id);
+
 /** Platform app-host binary; the installer links it into each app directory. */
 const char *app_host_runtime_app_host_path(const app_host_runtime_t *rt);
 
@@ -99,6 +111,15 @@ int app_host_runtime_restart_later_ex(app_host_runtime_t *rt, const char *app_id
                                       uint32_t publish_per_sec, uint32_t tick_ms,
                                       app_execution_profile_t profile);
 
+/**
+ * Queue an ABI v2 command_write to a running app; cb settles on command_ack,
+ * timeout, or disconnect. deadline_ms is absolute CLOCK_MONOTONIC milliseconds.
+ */
+int app_host_runtime_send_command_write(app_host_runtime_t *rt, const char *app_id,
+                                        const char *req_id, uint32_t handle, double value,
+                                        uint64_t deadline_ms, app_host_command_done_cb_t cb,
+                                        void *ctx);
+
 /** Tick events queued and periods skipped; counters are 0 when absent. */
 int app_host_runtime_tick_counters(app_host_runtime_t *rt, const char *app_id,
                                    uint64_t *enqueued, uint64_t *skipped);
@@ -106,5 +127,26 @@ int app_host_runtime_tick_counters(app_host_runtime_t *rt, const char *app_id,
 /** Deliver settings_changed to an app that called setting_watch. */
 int app_host_runtime_notify_settings_changed(app_host_runtime_t *rt, const char *app_id,
                                              const char *key);
+
+/**
+ * Remember an app's manifest contributions (contributes.mcp.tools and
+ * contributes.schedules) and apply them to its running server immediately, or
+ * when it next starts. Schedules register through ports->schedule_cron and
+ * drive schedule_fire from the host libuv timer; MCP tools register only when
+ * cfg.mcp_hub is set and mcp.tools grants allow them.
+ */
+int app_host_runtime_register_contributes(app_host_runtime_t *rt, const char *app_id,
+                                          const app_spec_t *spec);
+/** Parse manifest_json, persist it beside the app, and register contributions. */
+int app_host_runtime_register_contributes_json(app_host_runtime_t *rt, const char *app_id,
+                                               const char *manifest_json);
+/** Read the persisted manifest for app_id and register its contributions. */
+int app_host_runtime_restore_contributes(app_host_runtime_t *rt, const char *app_id);
+/** Forget contributions, unregister MCP tools, clear schedules, remove manifest file. */
+void app_host_runtime_unregister_contributes(app_host_runtime_t *rt, const char *app_id);
+/** Re-apply all remembered contributions (e.g. after grant refresh/revocation). */
+void app_host_runtime_refresh_contributes(app_host_runtime_t *rt);
+/** Active cron job count on the running app's server, or -1 when not running. */
+int app_host_runtime_active_schedule_count(const app_host_runtime_t *rt, const char *app_id);
 
 #endif /* APP_HOST_RUNTIME_H */

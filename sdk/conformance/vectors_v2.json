@@ -1,0 +1,173 @@
+{
+  "abi_version": "2.0.0",
+  "sdk_version": "2.0.0",
+  "framing": {
+    "length_prefix_bytes": 4,
+    "byte_order": "big-endian",
+    "encoding": "utf-8 json"
+  },
+  "vectors": [
+    {
+      "name": "batch_publish_and_health",
+      "steps": [
+        {
+          "fn": "point_publish_batch",
+          "args": {
+            "items": [
+              {
+                "handle": 7,
+                "sample": {
+                  "value": {"float": 220.5},
+                  "quality": "good",
+                  "source_ts": 1720000000000
+                }
+              },
+              {
+                "handle": 8,
+                "sample": {
+                  "value": {"integer": 42},
+                  "quality": "good",
+                  "source_ts": 0
+                }
+              }
+            ]
+          },
+          "expect": {"ok": true, "result": {"count": 2}}
+        },
+        {
+          "fn": "health_report",
+          "args": {"status": "degraded", "error_count": 1, "detail": "sensor retry"},
+          "expect": {"ok": true, "result": {}}
+        },
+        {
+          "fn": "health_report",
+          "args": {"status": "online", "error_count": 0, "detail": null},
+          "expect": {"ok": true, "result": {}}
+        },
+        {
+          "fn": "point_publish_batch",
+          "args": {"items": []},
+          "expect": {"ok": false, "code": "invalid"}
+        }
+      ]
+    },
+    {
+      "name": "commands_and_acks",
+      "steps": [
+        {
+          "fn": "command_submit",
+          "args": {"handle": 7, "value": {"float": 230.25}, "req_id": "req-1"},
+          "expect": {"ok": true, "result": {"req_id": "req-1"}}
+        },
+        {
+          "fn": "command_ack",
+          "args": {
+            "ack": {"req_id": "req-2", "ok": true, "code": null, "detail": "applied"}
+          },
+          "expect": {"ok": true, "result": {}}
+        },
+        {
+          "fn": "command_ack",
+          "args": {
+            "ack": {"req_id": "req-3", "ok": false, "code": "denied_policy", "detail": null}
+          },
+          "expect": {"ok": false, "code": "denied_scope"}
+        },
+        {
+          "fn": "action_ack",
+          "args": {
+            "ack": {
+              "req_id": "act-1",
+              "ok": true,
+              "result_json": "{\"state\":\"ok\"}",
+              "code": null
+            }
+          },
+          "expect": {"ok": true, "result": {}}
+        }
+      ]
+    },
+    {
+      "name": "stream_and_secrets",
+      "steps": [
+        {
+          "fn": "stream_pull",
+          "args": {"after_cursor": 10, "limit": 64},
+          "expect": {
+            "ok": true,
+            "result": {
+              "records": [
+                {
+                  "cursor": 11,
+                  "handle": 7,
+                  "ts_ms": 1720000000000,
+                  "sample": {
+                    "value": {"float": 220.5},
+                    "quality": "good",
+                    "source_ts": 1720000000000
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "fn": "stream_ack",
+          "args": {"cursor": 11},
+          "expect": {"ok": true, "result": {}}
+        },
+        {
+          "fn": "secret_get",
+          "args": {"key": "vendor.token"},
+          "expect": {"ok": true, "result": {"value": "s3cr3t"}}
+        },
+        {
+          "fn": "secret_get",
+          "args": {"key": "other.app.token"},
+          "expect": {"ok": false, "code": "denied_scope"}
+        }
+      ]
+    },
+    {
+      "name": "alarms_history_and_actions",
+      "steps": [
+        {
+          "fn": "alarm_raise",
+          "args": {"code": "thermal.warn", "severity": "warn", "detail": "cell 4 hot"},
+          "expect": {"ok": true, "result": {}}
+        },
+        {
+          "fn": "alarm_clear",
+          "args": {"code": "thermal.warn"},
+          "expect": {"ok": true, "result": {}}
+        },
+        {
+          "fn": "point_history_query",
+          "args": {
+            "handle": 7,
+            "start_ms": 1719999900000,
+            "end_ms": 1720000000000,
+            "max_rows": 500
+          },
+          "expect": {
+            "ok": true,
+            "result": {
+              "rows": [
+                {
+                  "ts_ms": 1720000000000,
+                  "value": {"float": 220.5},
+                  "quality": "good"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "fn": "point_history_query",
+          "args": {"handle": 7, "start_ms": 0, "end_ms": 1, "max_rows": 501},
+          "expect": {"ok": false, "code": "invalid"}
+        }
+      ]
+    }
+  ]
+}

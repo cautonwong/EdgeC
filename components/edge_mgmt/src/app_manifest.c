@@ -4,6 +4,7 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "edgeos/app_settings.h"
@@ -52,7 +53,8 @@ static int known_language(const char *value) {
     return 0;
 }
 
-static int known_profile(const char *value) {
+static int known_profile(const char *value, int abi) {
+    if (abi == 2) return strcmp(value, "wasm") == 0 || strcmp(value, "native") == 0;
     return strcmp(value, "wasm") == 0 || strcmp(value, "sidecar") == 0 ||
            strcmp(value, "shared") == 0;
 }
@@ -188,12 +190,86 @@ static int validate_capability_reason(cJSON *capability, const char *name, char 
     return 0;
 }
 
-static int validate_capabilities(cJSON *caps, const char *app_id, app_capabilities_t *out,
+static int validate_v2_capability(cJSON *caps, const char *name, int abi, int *out,
+                                  char *reason, size_t size) {
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(caps, name);
+    if (!item) return 0;
+    if (abi != 2) {
+        snprintf(reason, size, "capabilities.%s requires abi 2", name);
+        return -1;
+    }
+    if (cJSON_IsBool(item)) {
+        if (out && cJSON_IsTrue(item)) *out = 1;
+        return 0;
+    }
+    if (!cJSON_IsObject(item)) {
+        snprintf(reason, size, "capabilities.%s must be boolean or object", name);
+        return -1;
+    }
+    const char *keys[] = {"reason"};
+    if (reject_unknown(item, keys, 1, reason, size) != 0) return -1;
+    if (validate_capability_reason(item, name, NULL, reason, size) != 0) return -1;
+    if (out) *out = 1;
+    return 0;
+}
+
+static int validate_egress_capability(cJSON *caps, int abi, app_capabilities_t *out,
+                                      char *reason, size_t size) {
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(caps, "egress");
+    if (!item) return 0;
+    if (abi != 2) {
+        snprintf(reason, size, "capabilities.egress requires abi 2");
+        return -1;
+    }
+    if (cJSON_IsBool(item)) {
+        if (out) {
+            out->egress = cJSON_IsTrue(item) ? 1 : 0;
+            out->egress_host_count = 0;
+        }
+        return 0;
+    }
+    if (!cJSON_IsObject(item)) {
+        return fail(reason, size, "capabilities.egress must be boolean or object");
+    }
+    const char *keys[] = {"reason", "hosts"};
+    if (reject_unknown(item, keys, 2, reason, size) != 0) return -1;
+    if (validate_capability_reason(item, "egress", NULL, reason, size) != 0) return -1;
+    cJSON *hosts = cJSON_GetObjectItemCaseSensitive(item, "hosts");
+    size_t count = 0;
+    if (hosts) {
+        if (!cJSON_IsArray(hosts)) {
+            return fail(reason, size, "capabilities.egress.hosts must be an array");
+        }
+        for (cJSON *host = hosts->child; host; host = host->next) {
+            if (!cJSON_IsString(host) || !app_manifest_egress_host_valid(host->valuestring)) {
+                return fail(reason, size, "capabilities.egress.hosts contains an invalid host");
+            }
+            if (count >= APP_SPEC_MAX_EGRESS_HOSTS) {
+                return fail(reason, size, "too many egress hosts");
+            }
+            if (out) {
+                size_t host_len = strlen(host->valuestring);
+                memcpy(out->egress_hosts[count], host->valuestring, host_len + 1);
+            }
+            count++;
+        }
+    }
+    if (out) {
+        out->egress = 1;
+        out->egress_host_count = count;
+    }
+    return 0;
+}
+
+static int validate_capabilities(cJSON *caps, const char *app_id, int abi, app_capabilities_t *out,
                                  char *reason, size_t size) {
     if (!caps) return 0;
     if (!cJSON_IsObject(caps)) return fail(reason, size, "capabilities must be an object");
-    const char *known[] = {"tags", "points", "kv", "log"};
-    if (reject_unknown(caps, known, 4, reason, size) != 0) return -1;
+    const char *known[] = {"tags", "points", "kv", "log", "device_io", "command.handle",
+                           "command.submit", "stream.read", "egress", "secrets.read",
+                           "alarms.emit", "history.read", "schedule.cron", "ui.pages",
+                           "mcp.tools", "actions"};
+    if (reject_unknown(caps, known, 16, reason, size) != 0) return -1;
 
     cJSON *tags = cJSON_GetObjectItemCaseSensitive(caps, "tags");
     if (tags) {
@@ -249,7 +325,27 @@ static int validate_capabilities(cJSON *caps, const char *app_id, app_capabiliti
         if (!cJSON_IsBool(log)) return fail(reason, size, "capabilities.log must be boolean");
         if (out) out->log = cJSON_IsTrue(log) ? 1 : 0;
     }
-    return 0;
+    const struct {
+        const char *name;
+        size_t offset;
+    } v2_caps[] = {
+        {"device_io", offsetof(app_capabilities_t, device_io)},
+        {"command.handle", offsetof(app_capabilities_t, command_handle)},
+        {"command.submit", offsetof(app_capabilities_t, command_submit)},
+        {"stream.read", offsetof(app_capabilities_t, stream_read)},
+        {"secrets.read", offsetof(app_capabilities_t, secrets_read)},
+        {"alarms.emit", offsetof(app_capabilities_t, alarms_emit)},
+        {"history.read", offsetof(app_capabilities_t, history_read)},
+        {"schedule.cron", offsetof(app_capabilities_t, schedule_cron)},
+        {"ui.pages", offsetof(app_capabilities_t, ui_pages)},
+        {"mcp.tools", offsetof(app_capabilities_t, mcp_tools)},
+        {"actions", offsetof(app_capabilities_t, actions)},
+    };
+    for (size_t i = 0; i < sizeof(v2_caps) / sizeof(v2_caps[0]); i++) {
+        int *slot = out ? (int *)((char *)out + v2_caps[i].offset) : NULL;
+        if (validate_v2_capability(caps, v2_caps[i].name, abi, slot, reason, size) != 0) return -1;
+    }
+    return validate_egress_capability(caps, abi, out, reason, size);
 }
 
 static int validate_requires(cJSON *requires, const char *app_id,
@@ -473,6 +569,339 @@ static int known_preview(const char *value) {    static const char *known[] = {"
     return 0;
 }
 
+static int parse_mcp_level(cJSON *item, uint8_t *out, char *reason, size_t size) {
+    if (!item) {
+        *out = 2;
+        return 0;
+    }
+    if (cJSON_IsNumber(item)) {
+        double value = item->valuedouble;
+        if (value < 0.0 || value > 3.0 || value != (double)(int)value) {
+            return fail(reason, size, "mcp tool securityLevel must be L0..L3");
+        }
+        *out = (uint8_t)value;
+        return 0;
+    }
+    if (!cJSON_IsString(item)) return fail(reason, size, "mcp tool securityLevel is invalid");
+    static const char *const names[] = {"L0", "L1", "L2", "L3"};
+    for (int i = 0; i < 4; i++) {
+        if (strcmp(item->valuestring, names[i]) == 0) {
+            *out = (uint8_t)i;
+            return 0;
+        }
+    }
+    static const struct {
+        const char *name;
+        uint8_t level;
+    } aliases[] = {{"L0_SAFE_READ", 0},
+                   {"L1_PARAM_TUNING", 1},
+                   {"L2_CRITICAL_ACTION", 2},
+                   {"L3_SYSTEM_CRITICAL", 3}};
+    for (size_t i = 0; i < sizeof(aliases) / sizeof(aliases[0]); i++) {
+        if (strcmp(item->valuestring, aliases[i].name) == 0) {
+            *out = aliases[i].level;
+            return 0;
+        }
+    }
+    return fail(reason, size, "mcp tool securityLevel must be L0..L3");
+}
+
+static int parse_mcp_interlock(cJSON *item, uint8_t *out, char *reason, size_t size) {
+    if (!item) {
+        *out = 0;
+        return 0;
+    }
+    if (cJSON_IsNumber(item)) {
+        double value = item->valuedouble;
+        if (value < 0.0 || value > 5.0 || value != (double)(int)value) {
+            return fail(reason, size, "mcp tool interlockRule must be 0..5");
+        }
+        *out = (uint8_t)value;
+        return 0;
+    }
+    if (!cJSON_IsString(item)) return fail(reason, size, "mcp tool interlockRule is invalid");
+    static const struct {
+        const char *name;
+        uint8_t rule;
+    } names[] = {{"none", 0},
+                 {"prevent_load_disconnect", 1},
+                 {"prevent_live_earthing", 2},
+                 {"prevent_earthed_closing", 3},
+                 {"prevent_misclose_breaker", 4},
+                 {"prevent_live_entry", 5}};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        if (strcmp(item->valuestring, names[i].name) == 0) {
+            *out = names[i].rule;
+            return 0;
+        }
+    }
+    return fail(reason, size, "mcp tool interlockRule is invalid");
+}
+
+static int parse_mcp_tool(cJSON *item, app_mcp_tool_spec_t *out, char *reason, size_t size) {
+    if (!cJSON_IsObject(item)) return fail(reason, size, "contributes.mcp.tools entry must be an object");
+    cJSON *name = cJSON_GetObjectItemCaseSensitive(item, "name");
+    if (!cJSON_IsString(name) || !name->valuestring[0] ||
+        strlen(name->valuestring) >= APP_SPEC_MCP_NAME_SIZE) {
+        return fail(reason, size, "mcp tool name is required and must fit 63 chars");
+    }
+    for (const char *p = name->valuestring; *p; p++) {
+        char c = *p;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+              c == '_' || c == '-' || c == '.')) {
+            return fail(reason, size, "mcp tool name has invalid characters");
+        }
+    }
+    app_mcp_tool_spec_t tool;
+    memset(&tool, 0, sizeof(tool));
+    snprintf(tool.name, sizeof(tool.name), "%s", name->valuestring);
+    snprintf(tool.action_id, sizeof(tool.action_id), "%s", name->valuestring);
+    cJSON *description = cJSON_GetObjectItemCaseSensitive(item, "description");
+    if (description) {
+        if (!cJSON_IsString(description) ||
+            strlen(description->valuestring) >= APP_SPEC_MCP_DESC_SIZE) {
+            return fail(reason, size, "mcp tool description is invalid");
+        }
+        snprintf(tool.description, sizeof(tool.description), "%s", description->valuestring);
+    }
+    cJSON *schema = cJSON_GetObjectItemCaseSensitive(item, "inputSchema");
+    if (!schema) schema = cJSON_GetObjectItemCaseSensitive(item, "input_schema");
+    if (!schema) {
+        snprintf(tool.input_schema, sizeof(tool.input_schema), "%s", "{\"type\":\"object\"}");
+    } else if (cJSON_IsString(schema)) {
+        if (strlen(schema->valuestring) >= APP_SPEC_MCP_SCHEMA_SIZE) {
+            return fail(reason, size, "mcp tool inputSchema is too long");
+        }
+        snprintf(tool.input_schema, sizeof(tool.input_schema), "%s", schema->valuestring);
+    } else if (cJSON_IsObject(schema)) {
+        char *printed = cJSON_PrintUnformatted(schema);
+        if (!printed || strlen(printed) >= APP_SPEC_MCP_SCHEMA_SIZE) {
+            free(printed);
+            return fail(reason, size, "mcp tool inputSchema is too long");
+        }
+        snprintf(tool.input_schema, sizeof(tool.input_schema), "%s", printed);
+        free(printed);
+    } else {
+        return fail(reason, size, "mcp tool inputSchema must be an object or string");
+    }
+    cJSON *action = cJSON_GetObjectItemCaseSensitive(item, "action_id");
+    if (!action) action = cJSON_GetObjectItemCaseSensitive(item, "actionId");
+    if (!action) action = cJSON_GetObjectItemCaseSensitive(item, "action");
+    if (action) {
+        if (!cJSON_IsString(action) || !action->valuestring[0] ||
+            strlen(action->valuestring) >= APP_SPEC_MCP_NAME_SIZE) {
+            return fail(reason, size, "mcp tool action_id is invalid");
+        }
+        snprintf(tool.action_id, sizeof(tool.action_id), "%s", action->valuestring);
+    }
+    cJSON *level = cJSON_GetObjectItemCaseSensitive(item, "securityLevel");
+    if (!level) level = cJSON_GetObjectItemCaseSensitive(item, "security_level");
+    if (parse_mcp_level(level, &tool.security_level, reason, size) != 0) return -1;
+    cJSON *interlock = cJSON_GetObjectItemCaseSensitive(item, "interlockRule");
+    if (!interlock) interlock = cJSON_GetObjectItemCaseSensitive(item, "interlock_rule");
+    if (parse_mcp_interlock(interlock, &tool.interlock_rule, reason, size) != 0) return -1;
+    if (out) *out = tool;
+    return 0;
+}
+
+static int manifest_cron_value(const char *s, size_t len, int *out) {
+    if (len == 0 || len > 4) return -1;
+    int value = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (s[i] < '0' || s[i] > '9') return -1;
+        value = value * 10 + (s[i] - '0');
+    }
+    *out = value;
+    return 0;
+}
+
+static int manifest_cron_field_valid(const char *field, size_t len, int min, int max) {
+    if (len == 0 || field[len - 1] == ',') return 0;
+    size_t pos = 0;
+    while (pos < len) {
+        size_t end = pos;
+        while (end < len && field[end] != ',') end++;
+        size_t item_len = end - pos;
+        if (item_len == 0) return 0;
+        const char *item = field + pos;
+        size_t slash = item_len;
+        for (size_t i = 0; i < item_len; i++) {
+            if (item[i] == '/') {
+                slash = i;
+                break;
+            }
+        }
+        int step = 1;
+        if (slash < item_len) {
+            if (slash == 0 || manifest_cron_value(item + slash + 1, item_len - slash - 1,
+                                                  &step) != 0 ||
+                step <= 0) {
+                return 0;
+            }
+        }
+        int start = min;
+        int stop = max;
+        if (slash == 1 && item[0] == '*') {
+            start = min;
+            stop = max;
+        } else if (slash == item_len && item_len == 1 && item[0] == '*') {
+            start = min;
+            stop = max;
+        } else {
+            int dash = -1;
+            for (size_t i = 0; i < slash; i++) {
+                if (item[i] == '-') {
+                    dash = (int)i;
+                    break;
+                }
+            }
+            if (dash >= 0) {
+                if (manifest_cron_value(item, (size_t)dash, &start) != 0 ||
+                    manifest_cron_value(item + dash + 1, slash - (size_t)dash - 1, &stop) != 0) {
+                    return 0;
+                }
+            } else {
+                int single = 0;
+                if (manifest_cron_value(item, slash, &single) != 0) return 0;
+                start = single;
+                stop = slash < item_len ? max : single;
+            }
+        }
+        if (start < min || stop > max || start > stop) return 0;
+        pos = end + 1;
+    }
+    return 1;
+}
+
+static int manifest_cron_valid(const char *expr) {
+    if (!expr) return 0;
+    const int mins[5] = {0, 0, 1, 1, 0};
+    const int maxs[5] = {59, 23, 31, 12, 7};
+    const char *p = expr;
+    for (int f = 0; f < 5; f++) {
+        while (*p == ' ' || *p == '\t') p++;
+        const char *start = p;
+        while (*p && *p != ' ' && *p != '\t') p++;
+        size_t len = (size_t)(p - start);
+        if (len == 0 || !manifest_cron_field_valid(start, len, mins[f], maxs[f])) return 0;
+    }
+    while (*p == ' ' || *p == '\t') p++;
+    return *p == '\0';
+}
+
+static int manifest_capability_true(cJSON *caps, const char *name) {
+    if (!caps || !cJSON_IsObject(caps)) return 0;
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(caps, name);
+    return (cJSON_IsBool(item) && cJSON_IsTrue(item)) || cJSON_IsObject(item);
+}
+
+static int parse_schedule_item(cJSON *item, app_schedule_spec_t *out, char *reason, size_t size) {
+    if (!cJSON_IsObject(item)) return fail(reason, size, "schedule entry must be an object");
+    cJSON *id = cJSON_GetObjectItemCaseSensitive(item, "task_id");
+    if (!id) id = cJSON_GetObjectItemCaseSensitive(item, "taskId");
+    if (!id) id = cJSON_GetObjectItemCaseSensitive(item, "id");
+    if (!cJSON_IsString(id) || !id->valuestring[0] ||
+        strlen(id->valuestring) >= APP_SPEC_SCHEDULE_ID_SIZE) {
+        return fail(reason, size, "schedule task_id is required and must fit 63 chars");
+    }
+    for (const char *p = id->valuestring; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c < 0x20 || c == '"' || c == '\\') {
+            return fail(reason, size, "schedule task_id has invalid characters");
+        }
+    }
+    cJSON *cron = cJSON_GetObjectItemCaseSensitive(item, "cron");
+    if (!cron) cron = cJSON_GetObjectItemCaseSensitive(item, "expression");
+    if (!cron) cron = cJSON_GetObjectItemCaseSensitive(item, "expr");
+    if (!cJSON_IsString(cron) || !cron->valuestring[0] ||
+        strlen(cron->valuestring) >= APP_SPEC_SCHEDULE_CRON_SIZE) {
+        return fail(reason, size, "schedule cron expression is required");
+    }
+    if (!manifest_cron_valid(cron->valuestring)) {
+        return fail(reason, size, "schedule cron must have 5 fields with valid syntax");
+    }
+    app_schedule_spec_t spec;
+    memset(&spec, 0, sizeof(spec));
+    snprintf(spec.task_id, sizeof(spec.task_id), "%s", id->valuestring);
+    snprintf(spec.cron, sizeof(spec.cron), "%s", cron->valuestring);
+    if (out) *out = spec;
+    return 0;
+}
+
+static int validate_contributes_v2(cJSON *contributes, int abi, cJSON *capabilities,
+                                   app_spec_t *out, char *reason, size_t size) {
+    if (out) {
+        out->mcp_tools_count = 0;
+        out->schedules_count = 0;
+    }
+    if (!contributes) return 0;
+    if (!cJSON_IsObject(contributes)) return fail(reason, size, "contributes must be an object");
+    cJSON *mcp = cJSON_GetObjectItemCaseSensitive(contributes, "mcp");
+    if (mcp && (abi != 2 || !manifest_capability_true(capabilities, "mcp.tools"))) {
+        return fail(reason, size, "contributes.mcp requires abi 2 and capabilities.mcp.tools");
+    }
+    cJSON *tools = NULL;
+    if (mcp && cJSON_IsArray(mcp)) {
+        tools = mcp;
+    } else if (mcp) {
+        if (!cJSON_IsObject(mcp)) return fail(reason, size, "contributes.mcp must be an object");
+        tools = cJSON_GetObjectItemCaseSensitive(mcp, "tools");
+        if (tools && !cJSON_IsArray(tools)) {
+            return fail(reason, size, "contributes.mcp.tools must be an array");
+        }
+    }
+    app_mcp_tool_spec_t local_tools[APP_SPEC_MAX_MCP_TOOLS];
+    app_mcp_tool_spec_t *dst_tools = out ? out->mcp_tools : local_tools;
+    size_t count = 0;
+    for (cJSON *item = tools ? tools->child : NULL; item; item = item->next) {
+        if (count >= APP_SPEC_MAX_MCP_TOOLS) {
+            return fail(reason, size, "too many contributed mcp tools");
+        }
+        app_mcp_tool_spec_t tool;
+        if (parse_mcp_tool(item, &tool, reason, size) != 0) return -1;
+        for (size_t i = 0; i < count; i++) {
+            if (strcmp(dst_tools[i].name, tool.name) == 0) {
+                return fail(reason, size, "duplicate contributed mcp tool name");
+            }
+        }
+        dst_tools[count] = tool;
+        count++;
+    }
+    if (out) out->mcp_tools_count = count;
+
+    cJSON *schedules = cJSON_GetObjectItemCaseSensitive(contributes, "schedules");
+    cJSON *schedule_section = cJSON_GetObjectItemCaseSensitive(contributes, "schedule");
+    if (!schedules && schedule_section && cJSON_IsObject(schedule_section)) {
+        schedules = cJSON_GetObjectItemCaseSensitive(schedule_section, "jobs");
+    }
+    if ((schedules || schedule_section) &&
+        (abi != 2 || !manifest_capability_true(capabilities, "schedule.cron"))) {
+        return fail(reason, size, "contributes.schedules requires abi 2 and capabilities.schedule.cron");
+    }
+    if (schedules && !cJSON_IsArray(schedules)) {
+        return fail(reason, size, "contributes.schedules must be an array");
+    }
+    app_schedule_spec_t local_schedules[APP_SPEC_MAX_SCHEDULES];
+    app_schedule_spec_t *dst_schedules = out ? out->schedules : local_schedules;
+    count = 0;
+    for (cJSON *item = schedules ? schedules->child : NULL; item; item = item->next) {
+        if (count >= APP_SPEC_MAX_SCHEDULES) {
+            return fail(reason, size, "too many contributed schedules");
+        }
+        app_schedule_spec_t spec;
+        if (parse_schedule_item(item, &spec, reason, size) != 0) return -1;
+        for (size_t i = 0; i < count; i++) {
+            if (strcmp(dst_schedules[i].task_id, spec.task_id) == 0) {
+                return fail(reason, size, "duplicate schedule task_id");
+            }
+        }
+        dst_schedules[count] = spec;
+        count++;
+    }
+    if (out) out->schedules_count = count;
+    return 0;
+}
+
 static int validate_preview(cJSON *preview, const app_manifest_policy_t *policy, app_spec_t *out,
                             char *reason, size_t size) {
     if (!preview) return 0;
@@ -521,17 +950,34 @@ static int read_u32_optional(cJSON *item, uint32_t *out, const char *msg, char *
     return read_u32(item, out, 1.0, APP_U32_MAX_VALUE, msg, reason, size);
 }
 
-static int validate_limits(cJSON *limits, app_limits_t *out, char *reason, size_t size) {
+static int validate_limits(cJSON *limits, int abi, app_limits_t *out, char *reason, size_t size) {
     if (!cJSON_IsObject(limits)) return fail(reason, size, "limits must be an object");
     if (read_u32(cJSON_GetObjectItemCaseSensitive(limits, "heapKb"), out ? &out->heap_kb : NULL,
                  1.0, APP_U32_MAX_VALUE, "limits.heapKb must be a positive integer", reason,
                  size) != 0) {
         return -1;
     }
-    if (read_u32_optional(cJSON_GetObjectItemCaseSensitive(limits, "storageKb"),
-                          out ? &out->storage_kb : NULL,
-                          "limits.storageKb must be a positive integer", reason, size) != 0) {
-        return -1;
+    cJSON *storage_kb = cJSON_GetObjectItemCaseSensitive(limits, "storage_kb");
+    cJSON *storage_alias = cJSON_GetObjectItemCaseSensitive(limits, "storageKb");
+    if (abi == 2) {
+        if (storage_alias) {
+            return fail(reason, size, "limits.storageKb is a v1 alias; use limits.storage_kb");
+        }
+        if (!storage_kb) return fail(reason, size, "limits.storage_kb is required for abi 2");
+        if (read_u32(storage_kb, out ? &out->storage_kb : NULL, 1.0, APP_U32_MAX_VALUE,
+                     "limits.storage_kb must be a positive integer", reason, size) != 0) {
+            return -1;
+        }
+    } else {
+        if (storage_kb && storage_alias) {
+            return fail(reason, size, "limits must not set both storage_kb and storageKb");
+        }
+        cJSON *chosen = storage_kb ? storage_kb : storage_alias;
+        const char *msg = storage_kb ? "limits.storage_kb must be a positive integer"
+                                     : "limits.storageKb must be a positive integer";
+        if (read_u32_optional(chosen, out ? &out->storage_kb : NULL, msg, reason, size) != 0) {
+            return -1;
+        }
     }
     if (read_u32_optional(cJSON_GetObjectItemCaseSensitive(limits, "cpuMsPerSec"),
                           out ? &out->cpu_ms_per_sec : NULL,
@@ -585,7 +1031,8 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
     static const char *const known[] = {
         "abi",         "sdk",          "minHost",      "id",
         "version",     "publisher_id", "language",     "execution_profile",
-        "entry",       "limits",       "capabilities", "runtime_engine",
+        "entry",       "entry_sha256", "limits",       "capabilities",
+        "runtime_engine",
         "name",        "description",  "products",     "settings",
         "contributes", "requires",     "fault_policy", "tick_ms",
         "python",      "javascript",   "diagnostics",  "arch",
@@ -596,11 +1043,13 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
     if (out) spec_defaults(out);
 
     cJSON *abi = cJSON_GetObjectItemCaseSensitive(root, "abi");
+    int abi_number = 0;
     if (rc == 0) {
-        if (!cJSON_IsNumber(abi) || abi->valuedouble != 1.0) {
-            rc = fail(reason, reason_size, "abi must be 1");
-        } else if (out) {
-            out->abi = 1;
+        if (!cJSON_IsNumber(abi) || (abi->valuedouble != 1.0 && abi->valuedouble != 2.0)) {
+            rc = fail(reason, reason_size, "abi must be 1 or 2");
+        } else {
+            abi_number = (int)abi->valuedouble;
+            if (out) out->abi = abi_number;
         }
     }
     cJSON *id = cJSON_GetObjectItemCaseSensitive(root, "id");
@@ -633,7 +1082,7 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
                           reason, reason_size);
     }
     cJSON *profile = cJSON_GetObjectItemCaseSensitive(root, "execution_profile");
-    if (rc == 0 && (!cJSON_IsString(profile) || !known_profile(profile->valuestring))) {
+    if (rc == 0 && (!cJSON_IsString(profile) || !known_profile(profile->valuestring, abi_number))) {
         rc = fail(reason, reason_size, "execution_profile is invalid");
     } else if (rc == 0 && out) {
         rc = store_string(out->execution_profile, APP_SPEC_PROFILE_SIZE, profile->valuestring,
@@ -647,6 +1096,20 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
         rc = store_string(out->entry, APP_SPEC_ENTRY_SIZE, entry->valuestring, "entry", reason,
                           reason_size);
     }
+    cJSON *entry_sha256 = cJSON_GetObjectItemCaseSensitive(root, "entry_sha256");
+    if (rc == 0 && entry_sha256) {
+        if (!cJSON_IsString(entry_sha256) ||
+            !app_manifest_sha256_hex_valid(entry_sha256->valuestring)) {
+            rc = fail(reason, reason_size, "entry_sha256 must be a 64-character hex string");
+        } else if (out) {
+            rc = store_string(out->entry_sha256, APP_SPEC_ENTRY_HASH_SIZE,
+                              entry_sha256->valuestring, "entry_sha256", reason, reason_size);
+        }
+    }
+    if (rc == 0 && profile && cJSON_IsString(profile) &&
+        strcmp(profile->valuestring, "native") == 0 && !entry_sha256) {
+        rc = fail(reason, reason_size, "entry_sha256 is required for native execution_profile");
+    }
     cJSON *tick_ms = cJSON_GetObjectItemCaseSensitive(root, "tick_ms");
     if (rc == 0 && tick_ms) {
         double value = cJSON_IsNumber(tick_ms) ? tick_ms->valuedouble : 0.0;
@@ -656,13 +1119,13 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
         }
     }
     if (rc == 0) {
-        rc = validate_limits(cJSON_GetObjectItemCaseSensitive(root, "limits"),
+        rc = validate_limits(cJSON_GetObjectItemCaseSensitive(root, "limits"), abi_number,
                              out ? &out->limits : NULL, reason, reason_size);
     }
     if (rc == 0) {
         rc = validate_capabilities(cJSON_GetObjectItemCaseSensitive(root, "capabilities"),
-                                   id ? id->valuestring : "", out ? &out->capabilities : NULL,
-                                   reason, reason_size);
+                                   id ? id->valuestring : "", abi_number,
+                                   out ? &out->capabilities : NULL, reason, reason_size);
     }
     if (rc == 0) {
         rc = validate_requires(cJSON_GetObjectItemCaseSensitive(root, "requires"),
@@ -677,6 +1140,12 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
                                   out ? &out->points_count : NULL, reason, reason_size);
     }
     if (rc == 0) rc = check_contributes_covered(root, reason, reason_size);
+    if (rc == 0) {
+        rc = validate_contributes_v2(cJSON_GetObjectItemCaseSensitive(root, "contributes"),
+                                     abi_number,
+                                     cJSON_GetObjectItemCaseSensitive(root, "capabilities"), out,
+                                     reason, reason_size);
+    }
 
     cJSON *arch = cJSON_GetObjectItemCaseSensitive(root, "arch");
     if (rc == 0 && arch) {

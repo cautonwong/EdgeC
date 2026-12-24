@@ -6,10 +6,12 @@
 #include "app_host_runtime.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -29,7 +31,9 @@ static void app_host_log(const char *level, const char *fmt, ...) {
 }
 
 #include "edge_app_host.h"
+#include "app_host_mcp.h"
 #include "edge_launcher_port.h"
+#include "edgeos/app_manifest.h"
 #include "app_host_product_ports.h"
 
 typedef enum {
@@ -55,16 +59,10 @@ typedef struct {
     char stop_reason[APP_HOST_REASON_SIZE];
     int process_closed;
     uint8_t server_closing; /**< destroy was called; on_closed will clear server */
+    uint8_t retired;         /**< replaced by a new app instance; never touch hub */
 } app_runtime_t;
 
-/* One app-host server may be destroyed once. The close callback frees the
- * server and clears app->server; a second destroy in the meantime is a
- * use-after-free, so the runtime owns this explicit state instead. */
-static void destroy_server(app_runtime_t *app) {
-    if (!app->server || app->server_closing) return;
-    app->server_closing = 1;
-    app_host_server_destroy(app->server);
-}
+static void destroy_server(app_runtime_t *app);
 
 typedef struct {
     uv_timer_t timer;
@@ -80,6 +78,16 @@ typedef struct {
     uint32_t tick_ms;
     app_execution_profile_t profile;
 } restart_timer_t;
+
+typedef struct {
+    int used;
+    char app_id[64];
+    int mcp_capable;
+    app_mcp_tool_spec_t tools[APP_SPEC_MAX_MCP_TOOLS];
+    size_t tool_count;
+    app_schedule_spec_t schedules[APP_SPEC_MAX_SCHEDULES];
+    size_t schedule_count;
+} runtime_contributes_t;
 
 struct app_host_runtime_s {
     uv_loop_t *loop;
@@ -99,7 +107,20 @@ struct app_host_runtime_s {
     unsigned unwind_closes; /**< handles still closing before a failed create frees rt */
     app_runtime_t *apps[APP_HOST_RUNTIME_MAX];
     restart_timer_t *restarts[APP_HOST_RUNTIME_MAX];
+    runtime_contributes_t contributes[APP_HOST_RUNTIME_MAX];
 };
+
+/* One app-host server may be destroyed once. The close callback frees the
+ * server and clears app->server; a second destroy in the meantime is a
+ * use-after-free, so the runtime owns this explicit state instead. */
+static void destroy_server(app_runtime_t *app) {
+    if (!app || !app->server || app->server_closing) return;
+    app->server_closing = 1;
+    if (!app->retired && app->owner && app->owner->cfg.mcp_hub) {
+        app_host_mcp_unregister(app->owner->cfg.mcp_hub, app->app_id);
+    }
+    app_host_server_destroy(app->server);
+}
 
 static void on_hello_acked(void *ctx) {
     app_runtime_t *app = (app_runtime_t *)ctx;
@@ -168,6 +189,46 @@ static bool build_spawn_env(const char *apps_root, char *entry, size_t entry_siz
     return true;
 }
 
+static runtime_contributes_t *find_contributes(app_host_runtime_t *rt, const char *app_id) {
+    if (!rt || !app_id) return NULL;
+    for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
+        if (rt->contributes[i].used && strcmp(rt->contributes[i].app_id, app_id) == 0) {
+            return &rt->contributes[i];
+        }
+    }
+    return NULL;
+}
+
+static void apply_contributes(app_host_runtime_t *rt, app_runtime_t *app) {
+    if (!rt || !app || !app->server) return;
+    app_host_server_clear_schedules(app->server);
+    runtime_contributes_t *spec = find_contributes(rt, app->app_id);
+    if (!spec) {
+        if (rt->cfg.mcp_hub) app_host_mcp_unregister(rt->cfg.mcp_hub, app->app_id);
+        return;
+    }
+    if (rt->cfg.mcp_hub) {
+        if (spec->mcp_capable && spec->tool_count > 0) {
+            if (app_host_mcp_register_tools(rt->cfg.mcp_hub, app->server, app->app_id,
+                                            rt->cfg.grants, spec->tools,
+                                            spec->tool_count) != 0) {
+                app_host_log("warn", "AppHost: MCP tool registration failed for %s",
+                             app->app_id);
+                app_host_mcp_unregister(rt->cfg.mcp_hub, app->app_id);
+            }
+        } else {
+            app_host_mcp_unregister(rt->cfg.mcp_hub, app->app_id);
+        }
+    }
+    for (size_t i = 0; i < spec->schedule_count; i++) {
+        if (app_host_server_add_schedule(app->server, spec->schedules[i].task_id,
+                                         spec->schedules[i].cron) != 0) {
+            app_host_log("warn", "AppHost: schedule rejected for %s: %s", app->app_id,
+                         spec->schedules[i].task_id);
+        }
+    }
+}
+
 static app_runtime_t *find_app(app_host_runtime_t *rt, const char *app_id) {    if (!rt || !app_id) return NULL;
     for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
         if (rt->apps[i] && strcmp(rt->apps[i]->app_id, app_id) == 0) return rt->apps[i];
@@ -179,11 +240,24 @@ static void maybe_free_app(app_runtime_t *app) {
     if (app->process_closed && !app->server) free(app);
 }
 
+static void mark_app_points_offline(app_runtime_t *app) {
+    if (!app || app->ports_ctx.health_expired) return;
+    if (app->ports.health_report) {
+        char why[APP_HOST_REASON_SIZE] = "";
+        (void)app->ports.health_report(app->ports.ctx, APP_HOST_HEALTH_OFFLINE, 0, "disconnected",
+                                       why, sizeof(why));
+    }
+}
+
 static void on_abi_server_closed(void *ctx) {
     app_runtime_t *app = (app_runtime_t *)ctx;
     app_host_server_t *server = app->server;
     app->server = NULL;
     app->server_closing = 0;
+    mark_app_points_offline(app);
+    if (!app->retired && app->owner && app->owner->cfg.mcp_hub) {
+        app_host_mcp_unregister(app->owner->cfg.mcp_hub, app->app_id);
+    }
     if (server) app_host_server_destroy(server);
     memset(app->ports_ctx.subscriptions, 0, sizeof(app->ports_ctx.subscriptions));
     maybe_free_app(app);
@@ -197,6 +271,7 @@ static void on_process_close(uv_handle_t *handle) {
 
 static void finish_app(app_host_runtime_t *rt, app_runtime_t *app, int64_t exit_status,
                        int term_signal, int via_uv) {
+    mark_app_points_offline(app);
     if (app->state == APP_RUNTIME_RUNNING) {
         app_host_log("warn", "AppHost: %s exited unexpectedly (status=%lld signal=%d)",
                  app->app_id, (long long)exit_status, term_signal);
@@ -205,6 +280,7 @@ static void finish_app(app_host_runtime_t *rt, app_runtime_t *app, int64_t exit_
         }
     }
     app->state = APP_RUNTIME_STOPPED;
+    if (!app->retired && rt->cfg.mcp_hub) app_host_mcp_unregister(rt->cfg.mcp_hub, app->app_id);
     for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
         if (rt->apps[i] == app) rt->apps[i] = NULL;
     }
@@ -466,6 +542,24 @@ int app_host_runtime_pid(app_host_runtime_t *rt, const char *app_id) {
     return (int)app->process.pid;
 }
 
+const char *app_host_runtime_app_health(const app_host_runtime_t *rt, const char *app_id) {
+    if (!rt || !app_id) return NULL;
+    for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
+        const app_runtime_t *app = rt->apps[i];
+        if (!app || strcmp(app->app_id, app_id) != 0 || !app->server) continue;
+        if (app->ports_ctx.health_expired) return "offline";
+        if (app->ports.health_deadline_ms) {
+            uint64_t deadline = app->ports.health_deadline_ms(app->ports.ctx);
+            uint64_t now = app->ports.now_ms ? app->ports.now_ms(app->ports.ctx) : 0;
+            if (deadline != 0 && deadline != UINT64_MAX && now >= deadline) return "offline";
+        }
+        if (app->ports_ctx.health_status == APP_HOST_HEALTH_DEGRADED) return "degraded";
+        if (app->ports_ctx.health_status == APP_HOST_HEALTH_OFFLINE) return "offline";
+        return "online";
+    }
+    return NULL;
+}
+
 int app_host_runtime_tick_counters(app_host_runtime_t *rt, const char *app_id,
                                    uint64_t *enqueued, uint64_t *skipped) {
     app_runtime_t *app = find_app(rt, app_id);
@@ -486,6 +580,22 @@ int app_host_runtime_notify_settings_changed(app_host_runtime_t *rt, const char 
     app_runtime_t *app = find_app(rt, app_id);
     if (!app || !app->server) return -1;
     return app_host_server_post_settings_changed(app->server, key);
+}
+
+int app_host_runtime_send_command_write(app_host_runtime_t *rt, const char *app_id,
+                                        const char *req_id, uint32_t handle, double value,
+                                        uint64_t deadline_ms, app_host_command_done_cb_t cb,
+                                        void *ctx) {
+    if (!rt || !app_id || !req_id || !req_id[0]) return -1;
+    app_runtime_t *app = find_app(rt, app_id);
+    if (!app || !app->server) return -1;
+    app_host_sample_t sample;
+    memset(&sample, 0, sizeof(sample));
+    sample.kind = APP_HOST_VALUE_FLOAT;
+    sample.number = value;
+    sample.quality = APP_HOST_QUALITY_GOOD;
+    return app_host_server_send_command_write(app->server, req_id, handle, &sample, deadline_ms,
+                                              cb, ctx);
 }
 
 static void on_timer_close(uv_handle_t *handle) {
@@ -621,6 +731,17 @@ static int start_via_launcher(app_host_runtime_t *rt, app_runtime_t *app, int ab
     spec.cpu_ms_per_sec = cpu_ms_per_sec;
     spec.mem_max_bytes = (uint64_t)(heap_kb ? heap_kb : 64) * 1024ULL + (64ULL << 20);
     spec.fd_count = 1;
+    if (rt->cfg.data_dir_root && rt->cfg.data_dir_root[0]) {
+        int dn = snprintf(spec.data_dir, sizeof(spec.data_dir), "%s/%s", rt->cfg.data_dir_root,
+                          app->app_id);
+        if (dn <= 0 || (size_t)dn >= sizeof(spec.data_dir)) return -1;
+        if (rt->cfg.prepare_data_dir &&
+            rt->cfg.prepare_data_dir(rt->cfg.prepare_data_dir_ctx, rt->cfg.data_dir_root,
+                                     app->app_id, spec.uid, spec.gid) != 0) {
+            app_host_log("warn", "AppHost: data_dir unavailable for %s", app->app_id);
+            return -1;
+        }
+    }
 
     const char *args[8];
     /* Keep the formatted numbers alive until the launcher spawn returns. */
@@ -677,7 +798,15 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
     if (profile != APP_EXECUTION_PROFILE_WASM && profile != APP_EXECUTION_PROFILE_SIDECAR) {
         return -1;
     }
-    if (find_app(rt, app_id)) return 0;
+    app_runtime_t *existing = find_app(rt, app_id);
+    if (existing) {
+        if (existing->state != APP_RUNTIME_STOPPED) return 0;
+        existing->retired = 1;
+        for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
+            if (rt->apps[i] == existing) rt->apps[i] = NULL;
+        }
+    }
+    if (!find_contributes(rt, app_id)) (void)app_host_runtime_restore_contributes(rt, app_id);
 
     int slot = -1;
     for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
@@ -749,6 +878,7 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
             return -1;
         }
         rt->apps[slot] = app;
+        apply_contributes(rt, app);
         return 0;
     }
 
@@ -794,6 +924,7 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
             return -1;
         }
         rt->apps[slot] = app;
+        apply_contributes(rt, app);
         return 0;
     }
 
@@ -847,7 +978,159 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
         return -1;
     }
     rt->apps[slot] = app;
+    apply_contributes(rt, app);
     return 0;
+}
+
+int app_host_runtime_register_contributes(app_host_runtime_t *rt, const char *app_id,
+                                          const app_spec_t *spec) {
+    if (!rt || !app_id || !app_id[0] || !spec) return -1;
+    if (spec->mcp_tools_count == 0 && spec->schedules_count == 0) {
+        runtime_contributes_t *prior = find_contributes(rt, app_id);
+        if (prior) memset(prior, 0, sizeof(*prior));
+        if (rt->cfg.mcp_hub) app_host_mcp_unregister(rt->cfg.mcp_hub, app_id);
+        app_runtime_t *running = find_app(rt, app_id);
+        if (running && running->server) app_host_server_clear_schedules(running->server);
+        return 0;
+    }
+    runtime_contributes_t *slot = find_contributes(rt, app_id);
+    if (!slot) {
+        for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
+            if (!rt->contributes[i].used) {
+                slot = &rt->contributes[i];
+                break;
+            }
+        }
+    }
+    if (!slot) return -1;
+    memset(slot, 0, sizeof(*slot));
+    slot->used = 1;
+    snprintf(slot->app_id, sizeof(slot->app_id), "%s", app_id);
+    slot->mcp_capable = spec->capabilities.mcp_tools != 0;
+    slot->tool_count = spec->mcp_tools_count > APP_SPEC_MAX_MCP_TOOLS
+                           ? APP_SPEC_MAX_MCP_TOOLS
+                           : spec->mcp_tools_count;
+    for (size_t i = 0; i < slot->tool_count; i++) slot->tools[i] = spec->mcp_tools[i];
+    slot->schedule_count = spec->schedules_count > APP_SPEC_MAX_SCHEDULES
+                               ? APP_SPEC_MAX_SCHEDULES
+                               : spec->schedules_count;
+    for (size_t i = 0; i < slot->schedule_count; i++) {
+        slot->schedules[i] = spec->schedules[i];
+    }
+    app_runtime_t *app = find_app(rt, app_id);
+    if (app) apply_contributes(rt, app);
+    return 0;
+}
+
+static int manifest_path(const app_host_runtime_t *rt, const char *app_id, char *path,
+                         size_t cap) {
+    if (!rt || !app_id || !app_id[0] || strchr(app_id, '/') || strstr(app_id, "..")) return -1;
+    int n = snprintf(path, cap, "%s/%s/manifest.json", rt->apps_root, app_id);
+    return n > 0 && (size_t)n < cap ? 0 : -1;
+}
+
+static int store_manifest_file(app_host_runtime_t *rt, const char *app_id,
+                               const char *manifest_json) {
+    if (!manifest_json) return -1;
+    char path[512];
+    char tmp[512];
+    char dir[512];
+    if (manifest_path(rt, app_id, path, sizeof(path)) != 0) return -1;
+    int n = snprintf(dir, sizeof(dir), "%s/%s", rt->apps_root, app_id);
+    if (n <= 0 || (size_t)n >= sizeof(dir)) return -1;
+    if (mkdir(dir, 0755) != 0 && errno != EEXIST) return -1;
+    n = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    if (n <= 0 || (size_t)n >= sizeof(tmp)) return -1;
+    FILE *file = fopen(tmp, "wb");
+    if (!file) return -1;
+    size_t len = strlen(manifest_json);
+    size_t wrote = len ? fwrite(manifest_json, 1, len, file) : 0;
+    int close_rc = fclose(file);
+    if (wrote != len || close_rc != 0 || rename(tmp, path) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
+}
+
+static int load_manifest_file(const app_host_runtime_t *rt, const char *app_id,
+                              app_spec_t *spec) {
+    char path[512];
+    if (manifest_path(rt, app_id, path, sizeof(path)) != 0) return -1;
+    FILE *file = fopen(path, "rb");
+    if (!file) return -1;
+    struct stat st;
+    if (fstat(fileno(file), &st) != 0 || st.st_size <= 0 || st.st_size > 65535) {
+        fclose(file);
+        return -1;
+    }
+    size_t size = (size_t)st.st_size;
+    char *buf = mmap(NULL, size + 1, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (buf == MAP_FAILED) {
+        fclose(file);
+        return -1;
+    }
+    size_t off = fread(buf, 1, size, file);
+    fclose(file);
+    if (off != size) {
+        munmap(buf, size + 1);
+        return -1;
+    }
+    buf[size] = '\0';
+    char reason[160] = "";
+    int rc = edge_app_manifest_parse(buf, spec, reason, sizeof(reason));
+    munmap(buf, size + 1);
+    return rc == 0 ? 0 : -1;
+}
+
+int app_host_runtime_register_contributes_json(app_host_runtime_t *rt, const char *app_id,
+                                               const char *manifest_json) {
+    if (!rt || !app_id || !app_id[0] || !manifest_json) return -1;
+    app_spec_t spec;
+    char reason[160] = "";
+    if (edge_app_manifest_parse(manifest_json, &spec, reason, sizeof(reason)) != 0) return -1;
+    if (store_manifest_file(rt, app_id, manifest_json) != 0) return -1;
+    return app_host_runtime_register_contributes(rt, app_id, &spec);
+}
+
+int app_host_runtime_restore_contributes(app_host_runtime_t *rt, const char *app_id) {
+    if (!rt || !app_id || !app_id[0]) return -1;
+    app_spec_t spec;
+    if (load_manifest_file(rt, app_id, &spec) != 0) return -1;
+    return app_host_runtime_register_contributes(rt, app_id, &spec);
+}
+
+void app_host_runtime_unregister_contributes(app_host_runtime_t *rt, const char *app_id) {
+    if (!rt || !app_id || !app_id[0]) return;
+    runtime_contributes_t *slot = find_contributes(rt, app_id);
+    if (slot) memset(slot, 0, sizeof(*slot));
+    if (rt->cfg.mcp_hub) app_host_mcp_unregister(rt->cfg.mcp_hub, app_id);
+    app_runtime_t *app = find_app(rt, app_id);
+    if (app && app->server) app_host_server_clear_schedules(app->server);
+    char path[512];
+    if (manifest_path(rt, app_id, path, sizeof(path)) == 0) unlink(path);
+}
+
+int app_host_runtime_active_schedule_count(const app_host_runtime_t *rt, const char *app_id) {
+    if (!rt || !app_id) return -1;
+    const app_runtime_t *app = NULL;
+    for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
+        if (rt->apps[i] && strcmp(rt->apps[i]->app_id, app_id) == 0) {
+            app = rt->apps[i];
+            break;
+        }
+    }
+    if (!app || !app->server) return -1;
+    return (int)app_host_server_schedule_count(app->server);
+}
+
+void app_host_runtime_refresh_contributes(app_host_runtime_t *rt) {
+    if (!rt) return;
+    for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
+        if (!rt->contributes[i].used) continue;
+        app_runtime_t *app = find_app(rt, rt->contributes[i].app_id);
+        if (app && app->server) apply_contributes(rt, app);
+    }
 }
 
 const char *app_host_runtime_app_host_path(const app_host_runtime_t *rt) {
@@ -893,6 +1176,11 @@ static void on_destroy_kill_timer(uv_timer_t *timer) {
 
 void app_host_runtime_destroy(app_host_runtime_t *rt) {
     if (!rt) return;
+    if (rt->cfg.mcp_hub) {
+        for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
+            if (rt->apps[i]) app_host_mcp_unregister(rt->cfg.mcp_hub, rt->apps[i]->app_id);
+        }
+    }
     /* Product shutdown skips the app_will_stop wait: the loop is going away. */
     app_host_runtime_stop_all(rt);
     for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {

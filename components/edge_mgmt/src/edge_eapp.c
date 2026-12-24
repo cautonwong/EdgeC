@@ -46,13 +46,14 @@ int edge_app_payload_validate(const char *execution_profile, const void *payload
     if (execution_profile && strcmp(execution_profile, "shared") == 0) {
         return fail(reason, reason_size, "execution_profile shared is not supported");
     }
-    if (!execution_profile || strcmp(execution_profile, "sidecar") != 0) {
+    if (!execution_profile || (strcmp(execution_profile, "sidecar") != 0 &&
+                               strcmp(execution_profile, "native") != 0)) {
         return edge_wasm_imports_validate(payload, payload_len, reason, reason_size);
     }
     const uint8_t *bytes = (const uint8_t *)payload;
     if (!bytes || payload_len == 0) return fail(reason, reason_size, "payload is empty");
     if (payload_len >= 4 && memcmp(bytes, "\x7f" "ELF", 4) == 0) return 0;
-    /* A shebang payload is an unverified script; sidecar packages are ELF only. */
+    /* A shebang payload is an unverified script; sidecar/native packages are ELF only. */
     return fail(reason, reason_size, "payload is not an ELF executable");
 }
 

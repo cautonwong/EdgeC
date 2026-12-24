@@ -134,6 +134,13 @@ dcu_event_obj_t *dcu_node_get_event_3005(dcu_node_t *node);
 /** @brief 只读访问器：采样缝产生的停上电 SOE 事件（3011/3106）。 */
 const dcu_soe_event_engine_t *dcu_node_get_soe_engine(const dcu_node_t *node);
 
+/** App-attributed alarm raise/clear through the node's real SOE alarm engine. */
+int dcu_node_app_alarm_raise(dcu_node_t *node, const char *source, const char *code,
+                             const char *severity, const char *detail, uint64_t timestamp_ms);
+int dcu_node_app_alarm_clear(dcu_node_t *node, const char *source, const char *code,
+                             uint64_t timestamp_ms);
+int dcu_node_app_alarm_clear_source(dcu_node_t *node, const char *source);
+
 /**
  * @brief 领域事件类型定义 (微服务架构消息解耦)
  */
@@ -189,6 +196,18 @@ int dcu_node_set_relay(dcu_node_t *node, uint32_t relay_oad, const char *meter_a
 
 /** @brief 查本节点的继电器映射；未命中返回 NULL。 */
 const dcu_relay_entry_t *dcu_node_find_relay(const dcu_node_t *node, uint32_t relay_oad);
+
+/** @brief Read-only view of the node's relay map (never NULL for a valid node). */
+const dcu_relay_map_t *dcu_node_relay_map(const dcu_node_t *node);
+
+/** Test/composition seam replacing edge_api_control in execute_control. */
+typedef struct {
+    void *ctx;
+    int (*submit)(void *ctx, int bus_id, const char *protocol, uint32_t meter_idx,
+                  const void *desc, size_t desc_len, dcu_control_done_cb done, void *user_data);
+} dcu_control_port_t;
+
+int dcu_node_set_control_port(dcu_node_t *node, dcu_control_port_t port);
 
 /**
  * @brief Destroy the DCU Node and clean up all resources

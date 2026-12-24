@@ -27,6 +27,7 @@ extern "C" {
 #endif
 
 typedef struct iems_app_s iems_app_t;
+typedef struct mcp_bus_hub_s mcp_bus_hub_t;
 
 typedef struct {
     const char *db_path;
@@ -211,6 +212,9 @@ typedef struct iems_vendor_control_s iems_vendor_control_t;
 
 /** @brief Vendor control path (NULL when vendor_cfg.json is absent/disabled). */
 iems_vendor_control_t *iems_app_get_vendor(iems_app_t *app);
+
+/** @brief Product MCP bus hub owning contributes.mcp.tools (NULL if unavailable). */
+mcp_bus_hub_t *iems_app_get_mcp_hub(iems_app_t *app);
 
 
 /* DataHub 影子布局：产品 tag 在 app_base 以下，应用点位在其上；容量必须覆盖

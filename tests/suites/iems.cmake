@@ -31,6 +31,12 @@ add_edge_test(test_iems_app_host_ports test_iems_app_host_ports.c
 target_include_directories(test_iems_app_host_ports PRIVATE ${CMAKE_SOURCE_DIR}/sdk/c)
 target_link_libraries(test_iems_app_host_ports PRIVATE cjson edge_sqlite_adapters)
 
+add_edge_test(test_iems_app_host_v2_ports test_iems_app_host_v2_ports.c)
+target_include_directories(test_iems_app_host_v2_ports PRIVATE
+                           "${CMAKE_SOURCE_DIR}/targets/iems/app")
+target_link_libraries(test_iems_app_host_v2_ports PRIVATE crypto_backend_test_support
+                      edge_sqlite_adapters SQLite::SQLite3)
+
 # Design 06 app point history: separate DB, batch append, retention/quota, 1m rollup.
 add_edge_test(test_app_point_history test_app_point_history.c)
 target_link_libraries(test_app_point_history PRIVATE edge_sqlite_adapters)
@@ -43,9 +49,12 @@ set_property(TEST test_app_host_process APPEND PROPERTY
 add_executable(test_fake_app_host fake_app_host.c)
 
 add_edge_test(test_iems_app_runtime test_iems_app_runtime.c)
+target_include_directories(test_iems_app_runtime PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
 add_dependencies(test_iems_app_runtime test_fake_app_host)
 target_compile_definitions(test_iems_app_runtime PRIVATE
-    IEMS_APP_RUNTIME_SOURCE="${CMAKE_SOURCE_DIR}/targets/iems/app/iems_app_runtime.c")
+    IEMS_APP_RUNTIME_SOURCE="${CMAKE_SOURCE_DIR}/targets/iems/app/iems_app_runtime.c"
+    IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden"
+    IEMS_ALARM_REAL_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 set_property(TEST test_iems_app_runtime APPEND PROPERTY
     ENVIRONMENT "EDGEC_APP_HOST_PATH=$<TARGET_FILE:app-host>;EDGEC_ABI_PROBE_WASM=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/abi_probe.wasm;EDGEC_FAKE_APP_HOST_PATH=$<TARGET_FILE:test_fake_app_host>")
 
@@ -101,6 +110,9 @@ if(ENABLE_UBSAN)
 endif()
 set_tests_properties(test_edge_launcher PROPERTIES ENVIRONMENT "${_launcher_test_env}")
 unset(_launcher_test_env)
+
+add_edge_test(test_edge_app_data test_edge_app_data.c)
+target_include_directories(test_edge_app_data PRIVATE ${CMAKE_SOURCE_DIR}/infra/platform/include)
 
 add_edge_test(test_no_exec_filter test_no_exec_filter.c
               ${CMAKE_SOURCE_DIR}/targets/app-host/no_exec_filter.c)

@@ -24,6 +24,7 @@ type config struct {
 	tlsKey           string
 	www              string
 	authStore        string
+	appPubkeyPath    string
 	insecureLoopback bool
 }
 
@@ -37,6 +38,8 @@ func main() {
 	flag.StringVar(&cfg.authStore, "auth-store", "", "hashed credential store path")
 	flag.BoolVar(&cfg.insecureLoopback, "insecure-loopback", false,
 		"allow plaintext HTTP bound to a loopback address")
+	flag.StringVar(&cfg.appPubkeyPath, "app-pubkey", os.Getenv("EDGEC_APP_PUBKEY_PATH"),
+		"app signing Ed25519 public key file (raw 32 bytes or 64 hex chars)")
 	flag.Parse()
 
 	if cfg.uds == "" {

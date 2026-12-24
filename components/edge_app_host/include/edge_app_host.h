@@ -47,6 +47,38 @@ typedef struct {
     uint64_t source_ts;
 } app_host_sample_t;
 
+/** edgeos:app@2.0.0 host-v2 value records. */
+typedef enum {
+    APP_HOST_HEALTH_ONLINE = 0,
+    APP_HOST_HEALTH_DEGRADED = 1,
+    APP_HOST_HEALTH_OFFLINE = 2,
+} app_host_health_t;
+
+typedef struct {
+    uint32_t handle;
+    app_host_sample_t sample;
+} app_host_batch_item_t;
+
+typedef struct {
+    uint64_t cursor;
+    uint32_t handle;
+    uint64_t ts_ms;
+    app_host_sample_t sample;
+} app_host_stream_record_t;
+
+typedef struct {
+    char req_id[64];
+    int ok;
+    char code[APP_HOST_REASON_SIZE];
+    char detail[128];
+} app_host_command_ack_t;
+
+/** One bounded point history row returned by point_history_query. */
+typedef struct {
+    uint64_t ts_ms;
+    app_host_sample_t sample;
+} app_host_history_row_t;
+
 /**
  * Change-stream sink. Invoked from the publisher's thread while the data source
  * holds its subscription lock. It copies *sample and returns; it must not call
@@ -118,7 +150,40 @@ typedef struct {
     uint32_t publish_per_sec;
     /** Manifest tick period; 0 disables the periodic tick event. */
     uint32_t tick_ms;
+    /* edgeos:app@2.0.0 host-v2 ports; NULL returns not_supported/invalid. */
+    int (*publish_batch)(void *ctx, const app_host_batch_item_t *items, size_t count,
+                         uint32_t *accepted, char *reason, size_t reason_size);
+    int (*health_report)(void *ctx, uint8_t status, uint32_t error_count, const char *detail,
+                         char *reason, size_t reason_size);
+    void (*health_tick)(void *ctx);
+    /** Absolute product-clock ms of the next health expiry, or 0 when none. */
+    uint64_t (*health_deadline_ms)(void *ctx);
+    int (*command_submit)(void *ctx, uint32_t handle, const app_host_sample_t *value,
+                          const char *req_id, char *out_req_id, size_t out_req_id_cap,
+                          char *reason, size_t reason_size);
+    int (*stream_pull)(void *ctx, uint64_t after_cursor, uint32_t limit,
+                       app_host_stream_record_t *records, size_t cap, size_t *count, char *reason,
+                       size_t reason_size);
+    int (*stream_ack)(void *ctx, uint64_t cursor, char *reason, size_t reason_size);
+    int (*secret_get)(void *ctx, const char *key, char *out, size_t cap, char *reason,
+                      size_t reason_size);
+    int (*alarm_raise)(void *ctx, const char *code, const char *severity, const char *detail,
+                       char *reason, size_t reason_size);
+    int (*alarm_clear)(void *ctx, const char *code, char *reason, size_t reason_size);
+    int (*point_history_query)(void *ctx, uint32_t handle, uint64_t start_ms, uint64_t end_ms,
+                               uint32_t max_rows, app_host_history_row_t *rows, size_t cap,
+                               size_t *count, char *reason, size_t reason_size);
+    int (*action_ack)(void *ctx, const char *req_id, int ok, const char *result_json,
+                      const char *code, char *reason, size_t reason_size);
+    /** Gate schedule.cron job registration; NULL rejects every job. */
+    int (*schedule_cron)(void *ctx, const char *task_id, const char *cron_expr, char *reason,
+                         size_t reason_size);
+    /** Wall-clock epoch milliseconds for UTC cron evaluation; NULL uses CLOCK_REALTIME. */
+    uint64_t (*wall_ms)(void *ctx);
 } app_host_ports_t;
+
+typedef void (*app_host_command_done_cb_t)(void *ctx, const char *req_id, int ok, const char *code,
+                                           const char *detail);
 
 typedef struct app_host_server_s app_host_server_t;
 
@@ -180,6 +245,54 @@ int app_host_server_post_platform_event(app_host_server_t *srv, const char *kind
  * or key/payload does not fit the bounded sizes. Safe from any thread.
  */
 int app_host_server_post_settings_changed(app_host_server_t *srv, const char *key);
+
+/**
+ * Core-to-driver command write (v2). The product safety pipeline must approve
+ * the write before calling this. Queues app_on_event kind="command_write" with
+ * payload {req_id, handle, value, deadline_ms}; deadline_ms is an absolute
+ * CLOCK_MONOTONIC millisecond timestamp. The app settles with command_ack;
+ * missing ack or disconnect settles fail-closed via cb. Returns 0 queued,
+ * -1 invalid, -2 busy (16 in flight).
+ */
+int app_host_server_send_command_write(app_host_server_t *srv, const char *req_id, uint32_t handle,
+                                       const app_host_sample_t *value, uint64_t deadline_ms,
+                                       app_host_command_done_cb_t cb, void *ctx);
+
+/**
+ * MCP/UI action invoke (v2). edge_mcp_bus must enforce L0..L3 and five-anti
+ * before calling this. Queues app_on_event kind="action_invoke" with payload
+ * {action_id, req_id, args, deadline_ms}; deadline_ms is absolute CLOCK_MONOTONIC.
+ * The app settles with action_ack; timeout or disconnect settles fail-closed
+ * via cb. Returns 0 queued, -1 invalid, -2 busy (16 in flight).
+ */
+int app_host_server_send_action_invoke(app_host_server_t *srv, const char *action_id,
+                                       const char *req_id, const char *args_json,
+                                       uint64_t deadline_ms, app_host_command_done_cb_t cb,
+                                       void *ctx);
+
+/**
+ * Cron schedule fire (v2). Queues app_on_event kind="schedule_fire" with
+ * payload {task_id, wall_ms}. Returns 0 queued, -1 invalid/closing.
+ */
+int app_host_server_send_schedule_fire(app_host_server_t *srv, const char *task_id,
+                                       uint64_t wall_ms);
+
+/**
+ * Add/remove a UTC 5-field cron job whose schedule_fire events are driven by
+ * the server's libuv scheduler timer using ports->wall_ms. Registration is
+ * checked through ports->schedule_cron (capability schedule.cron). Returns 0
+ * ok, -1 invalid/denied/duplicate/full.
+ */
+int app_host_server_add_schedule(app_host_server_t *srv, const char *task_id,
+                                 const char *cron_expr);
+int app_host_server_remove_schedule(app_host_server_t *srv, const char *task_id);
+/** Remove every registered cron job and stop the scheduler timer. */
+void app_host_server_clear_schedules(app_host_server_t *srv);
+/** Number of currently registered cron jobs (diagnostics/tests). */
+size_t app_host_server_schedule_count(const app_host_server_t *srv);
+
+/** Product-clock milliseconds from ports->now_ms (virtual clock in tests). */
+uint64_t app_host_server_now_ms(const app_host_server_t *srv);
 
 /**
  * Tick counters for telemetry and tests. enqueued counts tick events queued;

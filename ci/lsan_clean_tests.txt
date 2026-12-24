@@ -50,6 +50,7 @@ test_bus_orchestrator
 test_dcu_698_archive
 test_dcu_node
 test_dcu_poller
+test_dcu_meter_closed_loop
 test_edge_api_isolation
 test_iems_capability_launch
 test_iems_dlt645_uart_pty
@@ -100,3 +101,8 @@ test_opcua_server_paths
 test_opcua_server_e2e
 test_protocol_golden_vectors
 test_tmpdir_helper
+test_extension_app_host_v2
+test_dcu_app_host_v2_ports
+test_iems_app_host_v2_ports
+test_edge_app_data
+test_extension_app_e2e

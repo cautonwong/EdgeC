@@ -327,6 +327,8 @@ void iems_app_destroy(iems_app_t *app) {
 
     iems_app_runtime_destroy(app->app_runtime);
     app->app_runtime = NULL;
+    mcp_bus_hub_destroy(app->mcp_hub);
+    app->mcp_hub = NULL;
 
     iems_internal_bus_join(&app->internal_bus);
 

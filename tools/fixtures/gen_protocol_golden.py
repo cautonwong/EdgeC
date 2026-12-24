@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate and check independent DL/T 698.45 and IEC 60870-5-104 golden frames.
+"""Generate and check independent DL/T 645-2007, DL/T 698.45 and IEC 60870-5-104 golden frames.
 
 Every frame is built from spec structure in pure Python (no EdgeC binaries or
 libraries are called). The committed manifest records each frame's hex,
@@ -17,6 +17,8 @@ import tempfile
 
 HEAD_698 = 0x68
 END_698 = 0x16
+HEAD_645 = 0x68
+END_645 = 0x16
 
 
 def fcs16(data):
@@ -109,6 +111,112 @@ def _entry(vid, protocol, direction, expect_valid, spec_ref, assumption, raw,
         "sha256": hashlib.sha256(raw).hexdigest(),
         "expected": expected,
     }
+
+
+
+
+def build_645_frame(addr_bcd, ctrl, data=b"", wakeup=0, corrupt_cs=False):
+    """Build a DL/T 645-2007 frame from spec structure (offset +0x33 data)."""
+    if len(addr_bcd) != 6:
+        raise ValueError("645 address must be 6 bytes")
+    body = bytes([HEAD_645]) + addr_bcd + bytes([HEAD_645, ctrl, len(data)]) + data
+    cs = sum(body) & 0xFF
+    if corrupt_cs:
+        cs ^= 0x01
+    return (bytes([0xFE]) * wakeup) + body + bytes([cs, END_645])
+
+
+def _dlt645_di_wire(di):
+    return bytes((((di >> (8 * i)) & 0xFF) + 0x33) & 0xFF for i in range(4))
+
+
+def _dlt645_bcd(value, nbytes):
+    out = bytearray()
+    for _ in range(nbytes):
+        d = value % 100
+        value //= 100
+        out.append((((d // 10) << 4) | (d % 10)) + 0x33)
+    return bytes(out)
+
+
+def _decode_645(raw, req_addr=None, allow_wakeup=False):
+    skip = 0
+    if allow_wakeup:
+        while skip < len(raw) and raw[skip] == 0xFE:
+            skip += 1
+    f = raw[skip:]
+    if not f:
+        raise ValueError("incomplete: empty 645 frame")
+    if f[0] != HEAD_645:
+        raise ValueError("bad start sentinel")
+    if len(f) < 12:
+        raise ValueError("incomplete: 645 frame too short")
+    if f[7] != HEAD_645:
+        raise ValueError("bad second sentinel")
+    l_field = f[9]
+    total = l_field + 12
+    if len(f) < total:
+        raise ValueError("incomplete: truncated 645 frame")
+    if len(f) != total:
+        raise ValueError("trailing bytes after 645 frame")
+    if f[-1] != END_645:
+        raise ValueError("bad end sentinel")
+    if sum(f[:l_field + 10]) & 0xFF != f[l_field + 10]:
+        raise ValueError("checksum mismatch")
+    addr = f[1:7]
+    if req_addr is not None and addr != bytes.fromhex(req_addr):
+        raise ValueError("address mismatch")
+    ctrl = f[8]
+    if ctrl == 0xD1:
+        if l_field != 1:
+            raise ValueError("abnormal reply length mismatch")
+        raise ValueError(f"abnormal reply error=0x{(f[10] - 0x33) & 0xFF:02x}")
+    if ctrl != 0x91:
+        raise ValueError(f"unsupported ctrl 0x{ctrl:02x}")
+    if l_field < 4:
+        raise ValueError("read reply missing DI")
+    for b in f[10:14]:
+        if b < 0x33:
+            raise ValueError("invalid DI byte")
+    di = 0
+    for i in range(4):
+        di |= (f[10 + i] - 0x33) << (8 * i)
+    data = f[14:14 + (l_field - 4)]
+    raw_val = 0
+    mul = 1
+    for b in data:
+        if b < 0x33:
+            raise ValueError("invalid BCD byte")
+        v = b - 0x33
+        hi, lo = v >> 4, v & 0x0F
+        if hi > 9 or lo > 9:
+            raise ValueError("invalid BCD nibble")
+        raw_val += (hi * 10 + lo) * mul
+        mul *= 100
+    return {
+        "skip": skip,
+        "addr": addr.hex(),
+        "ctrl": ctrl,
+        "di": di,
+        "data_len": len(data),
+        "raw": raw_val,
+    }
+
+
+def _decode_645_stream(raw, req_addr=None):
+    frames = []
+    off = 0
+    while off < len(raw):
+        if raw[off] != HEAD_645:
+            raise ValueError("bad start sentinel")
+        if len(raw) - off < 12:
+            raise ValueError("incomplete: 645 frame too short")
+        total = raw[off + 9] + 12
+        if len(raw) - off < total:
+            raise ValueError("incomplete: truncated 645 frame")
+        frames.append(_decode_645(raw[off:off + total], req_addr=req_addr))
+        off += total
+    return frames
 
 
 def _dlt698_vectors():
@@ -627,15 +735,115 @@ def _iec104_vectors():
     return vectors
 
 
+def _dlt645_vectors():
+    addr = bytes.fromhex("010000000000")
+    other = bytes.fromhex("aa0000000000")
+    di_voltage = 0x02010100
+    di_energy = 0x00010000
+    data2 = _dlt645_di_wire(di_voltage) + _dlt645_bcd(2317, 2)
+    data4 = _dlt645_di_wire(di_energy) + _dlt645_bcd(12345678, 4)
+    f2 = build_645_frame(addr, 0x91, data2)
+    f4 = build_645_frame(addr, 0x91, data4)
+
+    def entry(vid, direction, valid, spec_ref, raw, expected):
+        return _entry(vid, "dlt645", direction, valid, spec_ref, False, raw, expected)
+
+    def positive(vid, raw, leading_skip, frames):
+        return entry(
+            vid,
+            "server_to_master",
+            True,
+            "DL/T 645-2007 6.2/6.3 (frame 68H addr 68H C L data CS 16H, +33H offset)",
+            raw,
+            {
+                "req_addr": addr.hex(),
+                "leading_skip": leading_skip,
+                "frames": frames,
+            },
+        )
+
+    out = [
+        positive(
+            "dlt645_read_reply_2b",
+            f2,
+            0,
+            [{"ctrl": 0x91, "di": di_voltage, "data_len": 2, "raw": 2317}],
+        ),
+        positive(
+            "dlt645_read_reply_4b",
+            f4,
+            0,
+            [{"ctrl": 0x91, "di": di_energy, "data_len": 4, "raw": 12345678}],
+        ),
+        positive(
+            "dlt645_read_reply_2b_wakeup",
+            bytes([0xFE]) * 4 + f2,
+            4,
+            [{"ctrl": 0x91, "di": di_voltage, "data_len": 2, "raw": 2317}],
+        ),
+        positive(
+            "dlt645_sticky_two_frames",
+            f2 + f4,
+            0,
+            [
+                {"ctrl": 0x91, "di": di_voltage, "data_len": 2, "raw": 2317},
+                {"ctrl": 0x91, "di": di_energy, "data_len": 4, "raw": 12345678},
+            ],
+        ),
+        entry(
+            "dlt645_neg_bad_checksum",
+            "server_to_master",
+            False,
+            "DL/T 645-2007 6.2 CS = sum(68H..data) mod 256",
+            build_645_frame(addr, 0x91, data2, corrupt_cs=True),
+            {"reject": "checksum", "req_addr": addr.hex()},
+        ),
+        entry(
+            "dlt645_neg_wrong_address",
+            "server_to_master",
+            False,
+            "DL/T 645-2007 6.2 address field must match requested meter",
+            build_645_frame(other, 0x91, data2),
+            {"reject": "address", "req_addr": addr.hex()},
+        ),
+        entry(
+            "dlt645_neg_abnormal_0xd1",
+            "server_to_master",
+            False,
+            "DL/T 645-2007 6.4 abnormal response ctrl=0xD1 L=1 error code",
+            build_645_frame(addr, 0xD1, bytes([0x01 + 0x33])),
+            {"reject": "abnormal", "req_addr": addr.hex()},
+        ),
+        entry(
+            "dlt645_neg_truncated",
+            "server_to_master",
+            False,
+            "DL/T 645-2007 6.2 total frame length = L + 12",
+            f2[:-1],
+            {"reject": "incomplete", "req_addr": addr.hex()},
+        ),
+        entry(
+            "dlt645_neg_half_frame",
+            "server_to_master",
+            False,
+            "DL/T 645-2007 6.2 split frame must wait for remaining bytes",
+            f2[:9],
+            {"reject": "incomplete", "req_addr": addr.hex()},
+        ),
+    ]
+    return out
+
+
 def build_manifest():
     return {
         "schema": 1,
         "generator": "tools/fixtures/gen_protocol_golden.py",
         "protocols": {
+            "dlt645": "DL/T 645-2007",
             "dlt698": "DL/T 698.45",
             "iec104": "IEC 60870-5-104 / DL/T 634.5104",
         },
-        "vectors": _dlt698_vectors() + _iec104_vectors(),
+        "vectors": _dlt645_vectors() + _dlt698_vectors() + _iec104_vectors(),
     }
 
 
@@ -896,6 +1104,43 @@ def _validate_vector(vec, errors):
                         pass
                 else:
                     errors.append(f"{vid}: unknown reject_stage {stage!r}")
+        elif vec["protocol"] == "dlt645":
+            req_addr = exp.get("req_addr")
+            if vec["expect_valid"]:
+                frames_exp = exp.get("frames")
+                if not isinstance(frames_exp, list) or not frames_exp:
+                    raise ValueError("expected.frames missing or empty")
+                if len(frames_exp) > 1:
+                    got_frames = _decode_645_stream(raw, req_addr=req_addr)
+                else:
+                    got = _decode_645(
+                        raw,
+                        req_addr=req_addr,
+                        allow_wakeup=bool(exp.get("leading_skip", 0)),
+                    )
+                    if got.pop("skip") != exp.get("leading_skip", 0):
+                        errors.append(f"{vid}: leading_skip mismatch")
+                    got_frames = [got]
+                if len(got_frames) != len(frames_exp):
+                    errors.append(
+                        f"{vid}: frame count {len(got_frames)} != {len(frames_exp)}"
+                    )
+                for idx, (got, want) in enumerate(zip(got_frames, frames_exp)):
+                    for key in ("addr", "ctrl", "di", "data_len", "raw"):
+                        if key in want and got.get(key) != want[key]:
+                            errors.append(f"{vid}[{idx}]: {key} {got.get(key)} != {want[key]}")
+            else:
+                try:
+                    _decode_645(raw, req_addr=req_addr, allow_wakeup=False)
+                    errors.append(f"{vid}: negative 645 frame accepted")
+                except ValueError as exc:
+                    want_reject = exp.get("reject")
+                    if not want_reject:
+                        errors.append(f"{vid}: expected.reject missing")
+                    elif want_reject not in str(exc):
+                        errors.append(
+                            f"{vid}: reject {want_reject} mismatch ({exc})"
+                        )
         else:
             errors.append(f"{vid}: unknown protocol {vec['protocol']!r}")
     except (KeyError, IndexError, struct.error, ValueError) as exc:
@@ -920,6 +1165,15 @@ def validate_manifest(data):
         seen.add(vid)
         _validate_vector(vector, errors)
     required_ids = {
+        "dlt645_read_reply_2b",
+        "dlt645_read_reply_4b",
+        "dlt645_read_reply_2b_wakeup",
+        "dlt645_sticky_two_frames",
+        "dlt645_neg_bad_checksum",
+        "dlt645_neg_wrong_address",
+        "dlt645_neg_abnormal_0xd1",
+        "dlt645_neg_truncated",
+        "dlt645_neg_half_frame",
         "dlt698_get_request_normal",
         "dlt698_get_request_normal_list",
         "dlt698_set_request_normal",
@@ -1021,6 +1275,10 @@ def run_selftest(root):
         by_id["dlt698_get_response_normal"]["hex"]
         == "681c00c30001108693850101400102000109061234567890120000cb8916",
         "698 GET-Response-Normal matches Appendix H.3.1 known answer",
+    )
+    expect(
+        by_id["dlt645_read_reply_2b"]["hex"] == "68010000000000689106333434354a56d816",
+        "DLT645 6-byte read reply known answer",
     )
     expect(
         by_id["iec104_startdt_act"]["hex"] == "680407000000",

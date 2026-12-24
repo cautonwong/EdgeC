@@ -49,7 +49,23 @@ static void test_app_store_page_contract(void **state) {
     assert_non_null(strstr(content, "core.app:execute"));
     assert_non_null(strstr(content, "useDialogA11y"));
     assert_non_null(strstr(content, "role=\"dialog\""));
-    assert_non_null(strstr(content, "edgeos.appstore.installed"));
+    assert_null(strstr(content, "localStorage"));
+    assert_non_null(strstr(content, "/api/v1/apps"));
+    assert_non_null(strstr(content, "data-testid=\"app-upload\""));
+    assert_non_null(strstr(content, "data-testid=\"catalog-upload\""));
+    assert_non_null(strstr(content, "mapServerState"));
+    assert_non_null(strstr(content, "uninstalled"));
+    assert_non_null(strstr(content, "faulted"));
+    assert_non_null(strstr(content, "data_dir_usage_bytes"));
+    assert_non_null(strstr(content, "capabilities"));
+    assert_non_null(strstr(content, "restart_count"));
+    assert_non_null(strstr(content, "MAX_EAPP_BYTES"));
+    assert_non_null(strstr(content, "upgrade"));
+    assert_non_null(strstr(content, "rollback"));
+    assert_non_null(strstr(content, "'purge'"));
+    assert_non_null(strstr(content, "/api/v1/apps/catalog/verify"));
+    assert_non_null(strstr(content, "openUploadPicker"));
+    assert_null(strstr(content, "typeof parsed.signature"));
 }
 
 static void test_app_catalog_contract(void **state) {

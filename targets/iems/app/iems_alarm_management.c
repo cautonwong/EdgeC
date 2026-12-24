@@ -283,6 +283,41 @@ int iems_alarm_store_recover(iems_alarm_store_t *store, const char *source, uint
     return _prune_archive(store, now_ms);
 }
 
+int iems_alarm_store_active_count_source(iems_alarm_store_t *store, const char *source,
+                                         uint32_t *out_count) {
+    if (!store || !source || source[0] == '\0' || !out_count) return IEMS_ALARM_STORE_INVALID;
+    static const char sql[] =
+        "SELECT COUNT(*) FROM iems_alarm_mgmt WHERE source = ? AND active = 1";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(store->db, sql, -1, &stmt, NULL) != SQLITE_OK)
+        return IEMS_ALARM_STORE_ERROR;
+    sqlite3_bind_text(stmt, 1, source, -1, SQLITE_STATIC);
+    int rc = IEMS_ALARM_STORE_ERROR;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        *out_count = (uint32_t)sqlite3_column_int64(stmt, 0);
+        rc = IEMS_ALARM_STORE_OK;
+    }
+    sqlite3_finalize(stmt);
+    return rc;
+}
+
+int iems_alarm_store_code_active(iems_alarm_store_t *store, const char *source, uint32_t code,
+                                 int *active) {
+    if (!store || !source || source[0] == '\0' || !active) return IEMS_ALARM_STORE_INVALID;
+    char code_text[IEMS_ALARM_MGMT_CODE_MAX];
+    snprintf(code_text, sizeof(code_text), "%" PRIu32, code);
+    static const char sql[] =
+        "SELECT 1 FROM iems_alarm_mgmt WHERE source = ? AND code = ? AND active = 1 LIMIT 1";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(store->db, sql, -1, &stmt, NULL) != SQLITE_OK)
+        return IEMS_ALARM_STORE_ERROR;
+    sqlite3_bind_text(stmt, 1, source, -1, SQLITE_STATIC);
+    sqlite3_bind_text(stmt, 2, code_text, -1, SQLITE_STATIC);
+    *active = sqlite3_step(stmt) == SQLITE_ROW ? 1 : 0;
+    sqlite3_finalize(stmt);
+    return IEMS_ALARM_STORE_OK;
+}
+
 int iems_alarm_store_ack(iems_alarm_store_t *store, uint64_t id, const char *actor,
                          int64_t now_ms, iems_alarm_mgmt_row_t *out) {
     if (!store || !_fits(actor, sizeof(((iems_alarm_mgmt_row_t *)0)->ack_by)))

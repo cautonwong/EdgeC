@@ -868,16 +868,31 @@ static void _best_effort_ti(uint32_t interval_s, uint8_t* unit, uint16_t* value)
     }
 }
 
-static void _task_clock_init(dcu_task_unit_t* task) {
+static uint64_t _poller_clock_us(void* ctx) {
+    dcu_poller_t* poller = (dcu_poller_t*)ctx;
+    if (poller && poller->clock.mono_ns) return poller->clock.mono_ns(poller->clock.ctx) / 1000ULL;
+    return uv_hrtime() / 1000ULL;
+}
+
+static void _task_clock_init(dcu_poller_t* poller, dcu_task_unit_t* task) {
     edge_periodic_clock_config_t cfg = {
         .interval_us = (task->interval_s > 0) ? ((uint64_t)task->interval_s * 1000000ULL) : 1ULL,
         .policy = EDGE_OVERRUN_SKIP,
         .wall_clock_align = (task->interval_s > 0),
-        .custom_clock = NULL,
-        .clock_ctx = NULL,
+        .custom_clock = _poller_clock_us,
+        .clock_ctx = poller,
     };
     edge_periodic_clock_init(&task->clock, &cfg);
     task->clock.next_tick_us = 0; /* 首次允许立即执行 */
+}
+
+void dcu_poller_set_clock(dcu_poller_t* poller, edge_clock_port_t clock) {
+    if (!poller) return;
+    poller->clock = clock;
+    for (int i = 0; i < poller->task_count; i++) {
+        if (poller->tasks[i].status != DCU_TASK_STATUS_FREE)
+            _task_clock_init(poller, &poller->tasks[i]);
+    }
 }
 
 int dcu_poller_add_task_ex(dcu_poller_t* poller, uint32_t task_id, uint32_t interval_s,
@@ -895,7 +910,7 @@ int dcu_poller_add_task_ex(dcu_poller_t* poller, uint32_t task_id, uint32_t inte
     t->cursor_meter_idx = 0;
     _best_effort_ti(interval_s, &t->interval_unit, &t->interval_value);
 
-    _task_clock_init(t);
+    _task_clock_init(poller, t);
     return 0;
 }
 
@@ -955,7 +970,7 @@ int dcu_poller_upsert_task(dcu_poller_t* poller, const dcu_task_unit_t* task) {
         poller->tasks[slot].scheme_type = task->scheme_type;
         poller->tasks[slot].scheme_id = task->scheme_id;
         poller->tasks[slot].item_mask = task->item_mask;
-        _task_clock_init(&poller->tasks[slot]);
+        _task_clock_init(poller, &poller->tasks[slot]);
         return 0;
     }
 
@@ -981,7 +996,7 @@ int dcu_poller_upsert_task(dcu_poller_t* poller, const dcu_task_unit_t* task) {
      * item_mask 一并同步（6012 当前没有该字段，恒传 0，会清掉既有 mask）。
      * 执行身份变化只重开被改任务的 ACTIVE 执行：其它任务与在途访问不受影响，
      * 旧访问因代际落后不结算新执行。 */
-    if (interval_changed || resumed) _task_clock_init(cur);
+    if (interval_changed || resumed) _task_clock_init(poller, cur);
     if (config_changed) _task_reopen(poller, slot, poller->inv);
     return 0;
 }
@@ -1014,7 +1029,7 @@ int dcu_poller_set_task_status(dcu_poller_t* poller, uint32_t task_id, uint8_t s
         dcu_task_unit_t* t = &poller->tasks[i];
         if (t->status == DCU_TASK_STATUS_FREE || t->task_id != task_id) continue;
         if (t->status == DCU_TASK_STATUS_DISABLED && status == DCU_TASK_STATUS_NORMAL) {
-            _task_clock_init(t); /* 恢复时从新周期开始，不补发停用期间的拍 */
+            _task_clock_init(poller, t); /* 恢复时从新周期开始，不补发停用期间的拍 */
         }
         t->status = status;
         if (status == DCU_TASK_STATUS_DISABLED) {

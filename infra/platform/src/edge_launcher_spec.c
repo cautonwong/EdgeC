@@ -63,7 +63,7 @@ int edge_launcher_validate_spec(const launch_spec_t *spec) {
         return EDGEC_LAUNCH_ERR_UID;
     }
     if (spec->argv_count > EDGEC_LAUNCH_ARG_MAX || spec->env_count > EDGEC_LAUNCH_ARG_MAX ||
-        spec->fd_count > EDGEC_LAUNCH_FD_MAX) {
+        spec->fd_count > EDGEC_LAUNCH_DEVICE_FD_MAX + 1u) {
         return EDGEC_LAUNCH_ERR_ARG;
     }
     if (spec->seccomp_profile > EDGEC_LAUNCH_SECCOMP_MINIMAL) return EDGEC_LAUNCH_ERR_ARG;
@@ -90,7 +90,8 @@ int edge_launcher_env_entry_valid(const char *entry) {
     };
     static const char *deny_exact[] = {
         "PATH", "HOME", "TMPDIR", "IFS", "ENV", "BASH_ENV", "SHELLOPTS",
-        "RUBYOPT", "NODE_OPTIONS", "TZDIR", "HOSTALIASES", NULL
+        "RUBYOPT", "NODE_OPTIONS", "TZDIR", "HOSTALIASES",
+        "EDGEC_DEVICE_FDS", "EDGEC_EGRESS_PROXY_FD", NULL
     };
     if (!entry) return EDGEC_LAUNCH_ERR_ARG;
     const char *eq = strchr(entry, '=');

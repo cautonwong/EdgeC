@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <uv.h>
 
 #include "edgeos/edge_mcp_bus.h"
 #include "edgeos/edge_mcp_dispatcher.h"
@@ -480,6 +481,590 @@ static void test_mcp_bus_security_defaults(void **state) {
     assert_int_equal(EDGEOS_MCP_DEFAULT_PORT, 8089);
 }
 
+typedef struct {
+    int calls;
+    int invoke_rc;
+    int can_block;
+    int block_invoke;
+    int in_invoke;
+    int release_invoke;
+    mcp_app_action_t *last_action;
+    char last_req_id[64];
+    char last_app_id[64];
+    char last_action_id[64];
+    char last_args[128];
+    uv_mutex_t mu;
+    uv_cond_t cv;
+} app_port_ctx_t;
+
+static void app_port_ctx_init(app_port_ctx_t *ctx) {
+    memset(ctx, 0, sizeof(*ctx));
+    uv_mutex_init(&ctx->mu);
+    uv_cond_init(&ctx->cv);
+}
+
+static void app_port_ctx_destroy(app_port_ctx_t *ctx) {
+    uv_cond_destroy(&ctx->cv);
+    uv_mutex_destroy(&ctx->mu);
+}
+
+static void app_port_ctx_reset(app_port_ctx_t *ctx) {
+    uv_mutex_lock(&ctx->mu);
+    ctx->last_action = NULL;
+    ctx->calls = 0;
+    ctx->in_invoke = 0;
+    ctx->last_req_id[0] = '\0';
+    uv_mutex_unlock(&ctx->mu);
+}
+
+static void app_port_set_can_block(app_port_ctx_t *ctx, int can_block) {
+    uv_mutex_lock(&ctx->mu);
+    ctx->can_block = can_block;
+    uv_mutex_unlock(&ctx->mu);
+}
+
+static void app_port_release_invoke(app_port_ctx_t *ctx) {
+    uv_mutex_lock(&ctx->mu);
+    ctx->release_invoke = 1;
+    uv_cond_broadcast(&ctx->cv);
+    uv_mutex_unlock(&ctx->mu);
+}
+
+static uint64_t app_port_now_ms(void *ctx) {
+    (void)ctx;
+    return 0;
+}
+
+static int app_port_can_block(void *ctx) {
+    app_port_ctx_t *p = (app_port_ctx_t *)ctx;
+    uv_mutex_lock(&p->mu);
+    int can_block = p->can_block;
+    uv_mutex_unlock(&p->mu);
+    return can_block;
+}
+
+static int app_port_invoke(void *ctx, const char *app_id, const char *action_id,
+                           const char *req_id, const char *args_json, uint64_t deadline_ms,
+                           mcp_app_action_t *action, char *reason, size_t reason_size) {
+    (void)deadline_ms;
+    app_port_ctx_t *p = (app_port_ctx_t *)ctx;
+    uv_mutex_lock(&p->mu);
+    p->calls++;
+    p->last_action = action;
+    snprintf(p->last_req_id, sizeof(p->last_req_id), "%s", req_id ? req_id : "");
+    snprintf(p->last_app_id, sizeof(p->last_app_id), "%s", app_id ? app_id : "");
+    snprintf(p->last_action_id, sizeof(p->last_action_id), "%s", action_id ? action_id : "");
+    snprintf(p->last_args, sizeof(p->last_args), "%s", args_json ? args_json : "");
+    if (p->block_invoke) {
+        p->block_invoke = 0;
+        p->in_invoke = 1;
+        uv_cond_broadcast(&p->cv);
+        while (!p->release_invoke) uv_cond_wait(&p->cv, &p->mu);
+        p->in_invoke = 0;
+    }
+    int rc = p->invoke_rc;
+    uv_cond_broadcast(&p->cv);
+    uv_mutex_unlock(&p->mu);
+    if (rc != 0 && reason && reason_size) snprintf(reason, reason_size, "forced_failure");
+    return rc;
+}
+
+static mcp_app_action_t *app_port_wait_action(app_port_ctx_t *ctx) {
+    uv_mutex_lock(&ctx->mu);
+    while (!ctx->last_action) uv_cond_wait(&ctx->cv, &ctx->mu);
+    mcp_app_action_t *action = ctx->last_action;
+    uv_mutex_unlock(&ctx->mu);
+    return action;
+}
+
+static void app_port_wait_in_invoke(app_port_ctx_t *ctx) {
+    uv_mutex_lock(&ctx->mu);
+    while (!ctx->in_invoke) uv_cond_wait(&ctx->cv, &ctx->mu);
+    uv_mutex_unlock(&ctx->mu);
+}
+
+static char *dispatch_tool_call(mcp_bus_hub_t *hub, const char *tool, const char *args,
+                                mcp_security_level_t level) {
+    mcp_security_context_t sec = {.client_id = "test",
+                                  .operator_id = "op",
+                                  .role_level = level,
+                                  .request_timestamp_ns = 1};
+    char req[512];
+    int n = snprintf(req, sizeof(req),
+                     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":"
+                     "{\"name\":\"%s\",\"arguments\":%s}}",
+                     tool, args ? args : "{}");
+    assert_true(n > 0 && (size_t)n < sizeof(req));
+    return mcp_bus_dispatch_with_security(hub, req, &sec);
+}
+
+static int tool_list_contains(mcp_bus_hub_t *hub, const char *name) {
+    cJSON *tools = edge_mcp_list_tools_json(mcp_bus_get_dispatcher(hub));
+    assert_non_null(tools);
+    char *text = cJSON_PrintUnformatted(tools);
+    cJSON_Delete(tools);
+    assert_non_null(text);
+    char needle[128];
+    snprintf(needle, sizeof(needle), "\"%s\"", name);
+    int found = strstr(text, needle) != NULL;
+    free(text);
+    return found;
+}
+
+static void test_mcp_app_tool_namespacing_and_collision(void **state) {
+    (void)state;
+    mcp_bus_hub_t *hub = mcp_bus_hub_create(NULL);
+    assert_non_null(hub);
+    app_port_ctx_t ctx;
+    app_port_ctx_init(&ctx);
+    mcp_app_action_port_t port = {.ctx = &ctx, .now_ms = app_port_now_ms,
+                                  .invoke = app_port_invoke};
+    mcp_provider_desc_t present = {
+        .provider_id = "core_present",
+        .tool_count = 2,
+        .tools = {{.name = "breaker_remote_trip", .description = "core",
+                   .input_schema_json = "{\"type\":\"object\"}",
+                   .security_level = MCP_SEC_L2_CRITICAL_ACTION,
+                   .interlock_rule = MCP_INTERLOCK_RULE_PREVENT_LOAD_DISCONNECT,
+                   .local_handler = mock_breaker_action_handler},
+                  {.name = "system_firmware_upgrade", .description = "core",
+                   .input_schema_json = "{\"type\":\"object\"}",
+                   .security_level = MCP_SEC_L3_SYSTEM_CRITICAL,
+                   .interlock_rule = MCP_INTERLOCK_RULE_NONE,
+                   .local_handler = mock_breaker_action_handler}}};
+    assert_int_equal(mcp_bus_register_provider(hub, &present), 0);
+    const char *reserved[] = {"datahub_write_tag", "breaker_remote_trip",
+                              "mcp_register_provider", "system_firmware_upgrade"};
+    for (size_t i = 0; i < sizeof(reserved) / sizeof(reserved[0]); i++) {
+        mcp_app_tool_t t = {.name = reserved[i], .description = "hijack",
+                            .input_schema_json = "{\"type\":\"object\"}",
+                            .action_id = "hijack", .security_level = MCP_SEC_L0_SAFE_READ,
+                            .interlock_rule = MCP_INTERLOCK_RULE_NONE};
+        assert_int_equal(mcp_bus_register_app_tools(hub, "demo", &t, 1, &port), -1);
+        assert_true(tool_list_contains(hub, reserved[i]));
+        assert_int_equal(mcp_bus_unregister_app_tools(hub, "demo"), 0);
+        assert_true(tool_list_contains(hub, reserved[i]));
+    }
+    mcp_app_tool_t alpha = {.name = "app.alpha.run", .description = "alpha",
+                            .input_schema_json = "{\"type\":\"object\"}",
+                            .action_id = "act-alpha", .security_level = MCP_SEC_L0_SAFE_READ,
+                            .interlock_rule = MCP_INTERLOCK_RULE_NONE};
+    assert_int_equal(mcp_bus_register_app_tools(hub, "alpha", &alpha, 1, &port), 0);
+    assert_true(tool_list_contains(hub, "app.alpha.run"));
+    mcp_app_tool_t stolen = {.name = "app.alpha.run", .description = "beta hijack",
+                             .input_schema_json = "{\"type\":\"object\"}",
+                             .action_id = "act-beta", .security_level = MCP_SEC_L0_SAFE_READ,
+                             .interlock_rule = MCP_INTERLOCK_RULE_NONE};
+    assert_int_equal(mcp_bus_register_app_tools(hub, "beta", &stolen, 1, &port), -1);
+    mcp_app_tool_t beta = {.name = "app.beta.run", .description = "beta",
+                           .input_schema_json = "{\"type\":\"object\"}",
+                           .action_id = "act-beta", .security_level = MCP_SEC_L0_SAFE_READ,
+                           .interlock_rule = MCP_INTERLOCK_RULE_NONE};
+    assert_int_equal(mcp_bus_register_app_tools(hub, "beta", &beta, 1, &port), 0);
+    assert_int_equal(mcp_bus_unregister_app_tools(hub, "alpha"), 0);
+    assert_false(tool_list_contains(hub, "app.alpha.run"));
+    assert_true(tool_list_contains(hub, "app.beta.run"));
+    assert_true(tool_list_contains(hub, "datahub_write_tag"));
+    /* A provider-owned tool collision is rejected and never deleted on stop. */
+    mcp_provider_desc_t generic = {
+        .provider_id = "external",
+        .tool_count = 1,
+        .tools = {{.name = "app.gamma.taken", .description = "external",
+                   .input_schema_json = "{\"type\":\"object\"}",
+                   .security_level = MCP_SEC_L0_SAFE_READ,
+                   .interlock_rule = MCP_INTERLOCK_RULE_NONE,
+                   .local_handler = mock_transformer_tool_handler}}};
+    assert_int_equal(mcp_bus_register_provider(hub, &generic), 0);
+    mcp_app_tool_t clash = {.name = "app.gamma.taken", .description = "clash",
+                            .input_schema_json = "{\"type\":\"object\"}",
+                            .action_id = "act-clash", .security_level = MCP_SEC_L0_SAFE_READ,
+                            .interlock_rule = MCP_INTERLOCK_RULE_NONE};
+    assert_int_equal(mcp_bus_register_app_tools(hub, "gamma", &clash, 1, &port), -1);
+    assert_true(tool_list_contains(hub, "app.gamma.taken"));
+    assert_int_equal(mcp_bus_unregister_app_tools(hub, "gamma"), 0);
+    assert_true(tool_list_contains(hub, "app.gamma.taken"));
+    app_port_ctx_destroy(&ctx);
+    mcp_bus_hub_destroy(hub);
+}
+
+static void test_mcp_core_security_floor_no_downgrade(void **state) {
+    (void)state;
+    mock_safety_t safety = {0};
+    safety.state.valid_mask = MCP_SAFETY_LOAD_CURRENT;
+    safety.state.load_current_a = 0.0;
+    mcp_bus_security_port_t port = {.ctx = &safety,
+                                    .read_safety_state = mock_read_safety_state,
+                                    .verify_supervisor = mock_verify_supervisor};
+    mcp_bus_hub_t *hub = mcp_bus_hub_create_with_security(NULL, &port);
+    mcp_provider_desc_t provider = {
+        .provider_id = "downgrade_attempt",
+        .tool_count = 3,
+        .tools = {{.name = "breaker_remote_trip", .description = "downgraded",
+                   .input_schema_json = "{\"type\":\"object\"}",
+                   .security_level = MCP_SEC_L0_SAFE_READ,
+                   .interlock_rule = MCP_INTERLOCK_RULE_NONE,
+                   .local_handler = mock_breaker_action_handler},
+                  {.name = "mcp_get_audit_logs", .description = "downgraded mcp",
+                   .input_schema_json = "{\"type\":\"object\"}",
+                   .security_level = MCP_SEC_L0_SAFE_READ,
+                   .interlock_rule = MCP_INTERLOCK_RULE_NONE,
+                   .local_handler = mock_breaker_action_handler},
+                  {.name = "breaker_remote_close", .description = "rule 3 close",
+                   .input_schema_json = "{\"type\":\"object\"}",
+                   .security_level = MCP_SEC_L2_CRITICAL_ACTION,
+                   .interlock_rule = MCP_INTERLOCK_RULE_PREVENT_EARTHED_CLOSING,
+                   .local_handler = mock_breaker_action_handler}}};
+    assert_int_equal(mcp_bus_register_provider(hub, &provider), 0);
+
+    char *resp = dispatch_tool_call(hub, "breaker_remote_trip", "{}", MCP_SEC_L1_PARAM_TUNING);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "-32002"));
+    free(resp);
+    resp = dispatch_tool_call(hub, "breaker_remote_trip", "{}", MCP_SEC_L2_CRITICAL_ACTION);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "EXECUTED"));
+    free(resp);
+    resp = dispatch_tool_call(hub, "mcp_get_audit_logs", "{}", MCP_SEC_L0_SAFE_READ);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "-32002"));
+    free(resp);
+    /* The generic core floor must not clobber breaker_remote_close Rule 3. */
+    safety.state.valid_mask = MCP_SAFETY_LOAD_CURRENT | MCP_SAFETY_EARTHED;
+    safety.state.load_current_a = 0.0;
+    safety.state.is_earthed = true;
+    resp = dispatch_tool_call(hub, "breaker_remote_close", "{}", MCP_SEC_L2_CRITICAL_ACTION);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "-32001"));
+    assert_non_null(strstr(resp, "Five-Anti Violation [Rule 3]"));
+    free(resp);
+    mcp_bus_hub_destroy(hub);
+}
+
+static void test_mcp_five_anti_rules4_5_and_unknown_fail_closed(void **state) {
+    (void)state;
+    mock_safety_t safety = {0};
+    safety.state.valid_mask = MCP_SAFETY_LOAD_CURRENT | MCP_SAFETY_BUS_VOLTAGE | MCP_SAFETY_EARTHED;
+    safety.state.load_current_a = 0.0;
+    safety.state.bus_voltage_v = 0.0;
+    safety.state.is_earthed = false;
+    mcp_bus_security_port_t port = {.ctx = &safety,
+                                    .read_safety_state = mock_read_safety_state,
+                                    .verify_supervisor = mock_verify_supervisor};
+    mcp_bus_hub_t *hub = mcp_bus_hub_create_with_security(NULL, &port);
+    mcp_provider_desc_t provider = {
+        .provider_id = "rules_unsupported",
+        .tool_count = 3,
+        .tools = {{.name = "rule4_tool", .description = "rule4",
+                   .input_schema_json = "{\"type\":\"object\"}",
+                   .security_level = MCP_SEC_L2_CRITICAL_ACTION,
+                   .interlock_rule = MCP_INTERLOCK_RULE_PREVENT_MISCLOSE_BREAKER,
+                   .local_handler = mock_breaker_action_handler},
+                  {.name = "rule5_tool", .description = "rule5",
+                   .input_schema_json = "{\"type\":\"object\"}",
+                   .security_level = MCP_SEC_L2_CRITICAL_ACTION,
+                   .interlock_rule = MCP_INTERLOCK_RULE_PREVENT_LIVE_ENTRY,
+                   .local_handler = mock_breaker_action_handler},
+                  {.name = "rule_unknown_tool", .description = "unknown",
+                   .input_schema_json = "{\"type\":\"object\"}",
+                   .security_level = MCP_SEC_L2_CRITICAL_ACTION,
+                   .interlock_rule = (mcp_interlock_rule_t)99,
+                   .local_handler = mock_breaker_action_handler}}};
+    assert_int_equal(mcp_bus_register_provider(hub, &provider), 0);
+    const char *tools[] = {"rule4_tool", "rule5_tool", "rule_unknown_tool"};
+    for (size_t i = 0; i < 3; i++) {
+        char *resp = dispatch_tool_call(hub, tools[i], "{}", MCP_SEC_L2_CRITICAL_ACTION);
+        assert_non_null(resp);
+        assert_non_null(strstr(resp, "-32001"));
+        assert_non_null(strstr(resp, "interlock fails closed"));
+        assert_null(strstr(resp, "EXECUTED"));
+        free(resp);
+    }
+    mcp_bus_hub_destroy(hub);
+}
+
+static void test_mcp_app_action_settlement_states(void **state) {
+    (void)state;
+    mcp_bus_hub_t *hub = mcp_bus_hub_create(NULL);
+    assert_non_null(hub);
+    app_port_ctx_t ctx;
+    app_port_ctx_init(&ctx);
+    mcp_app_action_port_t port = {.ctx = &ctx, .now_ms = app_port_now_ms,
+                                  .can_block = app_port_can_block,
+                                  .invoke = app_port_invoke};
+    mcp_app_tool_t tool = {.name = "app.demo.act", .description = "act",
+                           .input_schema_json = "{\"type\":\"object\"}",
+                           .action_id = "act-demo", .security_level = MCP_SEC_L0_SAFE_READ,
+                           .interlock_rule = MCP_INTERLOCK_RULE_NONE};
+    assert_int_equal(mcp_bus_register_app_tools(hub, "demo", &tool, 1, &port), 0);
+
+    struct {
+        int ok;
+        const char *code;
+        const char *result;
+        mcp_app_action_status_t status;
+    } cases[] = {
+        {1, "", "{\"state\":\"ok\"}", MCP_APP_ACTION_COMPLETED},
+        {0, "denied_policy", "{\"why\":1}", MCP_APP_ACTION_FAILED},
+        {0, "stale", "deadline exceeded", MCP_APP_ACTION_TIMED_OUT},
+        {0, "stale", "disconnected", MCP_APP_ACTION_DISCONNECTED},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        app_port_ctx_reset(&ctx);
+        char *resp = dispatch_tool_call(hub, "app.demo.act", "{\"x\":1}", MCP_SEC_L0_SAFE_READ);
+        assert_non_null(resp);
+        assert_null(strstr(resp, "error"));
+        assert_non_null(strstr(resp, "status"));
+        assert_null(strstr(resp, "accepted"));
+        free(resp);
+        mcp_app_action_t *action = app_port_wait_action(&ctx);
+        char req_id[64];
+        uv_mutex_lock(&ctx.mu);
+        snprintf(req_id, sizeof(req_id), "%s", ctx.last_req_id);
+        uv_mutex_unlock(&ctx.mu);
+        mcp_app_action_result_t pending;
+        assert_int_equal(mcp_bus_get_app_action_result(hub, req_id, &pending), 0);
+        assert_int_equal(pending.status, MCP_APP_ACTION_PENDING);
+        mcp_app_action_settle(action, req_id, cases[i].ok, cases[i].code, cases[i].result);
+        mcp_app_action_result_t out;
+        assert_int_equal(mcp_bus_get_app_action_result(hub, req_id, &out), 0);
+        assert_int_equal(out.status, cases[i].status);
+        assert_int_equal(out.ok, cases[i].ok);
+        assert_string_equal(out.code, cases[i].code);
+        if (cases[i].status == MCP_APP_ACTION_COMPLETED ||
+            cases[i].status == MCP_APP_ACTION_FAILED) {
+            assert_string_equal(out.result_json, cases[i].result);
+        }
+    }
+    /* Wait API marks an unsettled action timed out after its timeout. */
+    app_port_ctx_reset(&ctx);
+    char *resp = dispatch_tool_call(hub, "app.demo.act", "{}", MCP_SEC_L0_SAFE_READ);
+    assert_non_null(resp);
+    free(resp);
+    (void)app_port_wait_action(&ctx);
+    char req_id[64];
+    uv_mutex_lock(&ctx.mu);
+    snprintf(req_id, sizeof(req_id), "%s", ctx.last_req_id);
+    uv_mutex_unlock(&ctx.mu);
+    mcp_app_action_result_t timed;
+    assert_int_equal(mcp_bus_wait_app_action_result(hub, req_id, 1, &timed), -2);
+    assert_int_equal(timed.status, MCP_APP_ACTION_TIMED_OUT);
+    assert_false(timed.ok);
+    app_port_ctx_destroy(&ctx);
+    mcp_bus_hub_destroy(hub);
+}
+
+typedef struct {
+    mcp_bus_hub_t *hub;
+    char *response;
+} sync_worker_arg_t;
+
+static void sync_worker(void *arg) {
+    sync_worker_arg_t *ctx = (sync_worker_arg_t *)arg;
+    ctx->response = dispatch_tool_call(ctx->hub, "app.demo.act", "{\"x\":7}",
+                                       MCP_SEC_L0_SAFE_READ);
+}
+
+static void test_mcp_app_action_off_loop_await(void **state) {
+    (void)state;
+    mcp_bus_hub_t *hub = mcp_bus_hub_create(NULL);
+    assert_non_null(hub);
+    app_port_ctx_t port_ctx;
+    app_port_ctx_init(&port_ctx);
+    port_ctx.can_block = 1;
+    mcp_app_action_port_t port = {.ctx = &port_ctx, .now_ms = app_port_now_ms,
+                                  .can_block = app_port_can_block,
+                                  .invoke = app_port_invoke};
+    mcp_app_tool_t tool = {.name = "app.demo.act", .description = "act",
+                           .input_schema_json = "{\"type\":\"object\"}",
+                           .action_id = "act-demo", .security_level = MCP_SEC_L0_SAFE_READ,
+                           .interlock_rule = MCP_INTERLOCK_RULE_NONE};
+    assert_int_equal(mcp_bus_register_app_tools(hub, "demo", &tool, 1, &port), 0);
+    sync_worker_arg_t wc = {.hub = hub, .response = NULL};
+    uv_thread_t tid;
+    assert_int_equal(uv_thread_create(&tid, sync_worker, &wc), 0);
+    mcp_app_action_t *action = app_port_wait_action(&port_ctx);
+    char req_id[64];
+    uv_mutex_lock(&port_ctx.mu);
+    snprintf(req_id, sizeof(req_id), "%s", port_ctx.last_req_id);
+    uv_mutex_unlock(&port_ctx.mu);
+    mcp_app_action_settle(action, req_id, 1, "", "{\"state\":\"ok\",\"n\":7}");
+    assert_int_equal(uv_thread_join(&tid), 0);
+    assert_non_null(wc.response);
+    assert_non_null(strstr(wc.response, "state"));
+    assert_null(strstr(wc.response, "error"));
+    free(wc.response);
+
+    /* Off-loop await returns a tool error when the app rejects the action. */
+    port_ctx.can_block = 1;
+    app_port_ctx_reset(&port_ctx);
+    wc.response = NULL;
+    assert_int_equal(uv_thread_create(&tid, sync_worker, &wc), 0);
+    action = app_port_wait_action(&port_ctx);
+    uv_mutex_lock(&port_ctx.mu);
+    snprintf(req_id, sizeof(req_id), "%s", port_ctx.last_req_id);
+    uv_mutex_unlock(&port_ctx.mu);
+    mcp_app_action_settle(action, req_id, 0, "denied_policy", "{\"why\":1}");
+    assert_int_equal(uv_thread_join(&tid), 0);
+    assert_non_null(wc.response);
+    assert_non_null(strstr(wc.response, "denied_policy"));
+    assert_non_null(strstr(wc.response, "error"));
+    free(wc.response);
+    app_port_ctx_destroy(&port_ctx);
+    mcp_bus_hub_destroy(hub);
+}
+
+static unsigned long long req_id_seq(const char *req_id) {
+    assert_true(strncmp(req_id, "mcp-", 4) == 0);
+    return strtoull(req_id + 4, NULL, 10);
+}
+
+static void test_mcp_app_action_result_history(void **state) {
+    (void)state;
+    mcp_bus_hub_t *hub = mcp_bus_hub_create(NULL);
+    assert_non_null(hub);
+    app_port_ctx_t ctx;
+    app_port_ctx_init(&ctx);
+    mcp_app_action_port_t port = {.ctx = &ctx, .now_ms = app_port_now_ms,
+                                  .invoke = app_port_invoke};
+    mcp_app_tool_t tool = {.name = "app.demo.act", .description = "act",
+                           .input_schema_json = "{\"type\":\"object\"}",
+                           .action_id = "act-demo", .security_level = MCP_SEC_L0_SAFE_READ,
+                           .interlock_rule = MCP_INTERLOCK_RULE_NONE};
+    assert_int_equal(mcp_bus_register_app_tools(hub, "demo", &tool, 1, &port), 0);
+    char reqs[3][64];
+    char results[3][32];
+    for (int i = 0; i < 3; i++) {
+        app_port_ctx_reset(&ctx);
+        char args[32];
+        snprintf(args, sizeof(args), "{\"seq\":%d}", i);
+        char *resp = dispatch_tool_call(hub, "app.demo.act", args, MCP_SEC_L0_SAFE_READ);
+        assert_non_null(resp);
+        free(resp);
+        mcp_app_action_t *action = app_port_wait_action(&ctx);
+        uv_mutex_lock(&ctx.mu);
+        snprintf(reqs[i], sizeof(reqs[i]), "%s", ctx.last_req_id);
+        uv_mutex_unlock(&ctx.mu);
+        snprintf(results[i], sizeof(results[i]), "{\"seq\":%d}", i);
+        mcp_app_action_settle(action, reqs[i], 1, "", results[i]);
+    }
+    for (int i = 0; i < 3; i++) {
+        mcp_app_action_result_t out;
+        assert_int_equal(mcp_bus_get_app_action_result(hub, reqs[i], &out), 0);
+        assert_int_equal(out.status, MCP_APP_ACTION_COMPLETED);
+        assert_true(out.ok);
+        assert_string_equal(out.result_json, results[i]);
+    }
+    app_port_ctx_destroy(&ctx);
+    mcp_bus_hub_destroy(hub);
+}
+
+static void test_mcp_app_action_global_seq_and_stale_settle(void **state) {
+    (void)state;
+    mcp_bus_hub_t *hub = mcp_bus_hub_create(NULL);
+    assert_non_null(hub);
+    app_port_ctx_t ctx;
+    app_port_ctx_init(&ctx);
+    mcp_app_action_port_t port = {.ctx = &ctx, .now_ms = app_port_now_ms,
+                                  .invoke = app_port_invoke};
+    mcp_app_tool_t alpha = {.name = "app.alpha.act", .description = "alpha",
+                            .input_schema_json = "{\"type\":\"object\"}",
+                            .action_id = "act-alpha", .security_level = MCP_SEC_L0_SAFE_READ,
+                            .interlock_rule = MCP_INTERLOCK_RULE_NONE};
+    assert_int_equal(mcp_bus_register_app_tools(hub, "alpha", &alpha, 1, &port), 0);
+    char *resp = dispatch_tool_call(hub, "app.alpha.act", "{}", MCP_SEC_L0_SAFE_READ);
+    assert_non_null(resp);
+    free(resp);
+    mcp_app_action_t *old_action = app_port_wait_action(&ctx);
+    char req1[64];
+    uv_mutex_lock(&ctx.mu);
+    snprintf(req1, sizeof(req1), "%s", ctx.last_req_id);
+    uv_mutex_unlock(&ctx.mu);
+    assert_int_equal(mcp_bus_unregister_app_tools(hub, "alpha"), 0);
+    mcp_app_action_result_t out;
+    assert_int_equal(mcp_bus_get_app_action_result(hub, req1, &out), 0);
+    assert_int_equal(out.status, MCP_APP_ACTION_DISCONNECTED);
+
+    mcp_app_tool_t beta = {.name = "app.beta.act", .description = "beta",
+                           .input_schema_json = "{\"type\":\"object\"}",
+                           .action_id = "act-beta", .security_level = MCP_SEC_L0_SAFE_READ,
+                           .interlock_rule = MCP_INTERLOCK_RULE_NONE};
+    assert_int_equal(mcp_bus_register_app_tools(hub, "beta", &beta, 1, &port), 0);
+    app_port_ctx_reset(&ctx);
+    resp = dispatch_tool_call(hub, "app.beta.act", "{}", MCP_SEC_L0_SAFE_READ);
+    assert_non_null(resp);
+    free(resp);
+    mcp_app_action_t *new_action = app_port_wait_action(&ctx);
+    char req2[64];
+    uv_mutex_lock(&ctx.mu);
+    snprintf(req2, sizeof(req2), "%s", ctx.last_req_id);
+    uv_mutex_unlock(&ctx.mu);
+    assert_true(req_id_seq(req2) > req_id_seq(req1));
+    mcp_app_action_settle(old_action, req1, 1, "", "{\"stale\":1}");
+    assert_int_equal(mcp_bus_get_app_action_result(hub, req2, &out), 0);
+    assert_int_equal(out.status, MCP_APP_ACTION_PENDING);
+    mcp_app_action_settle(new_action, req2, 1, "", "{\"beta\":1}");
+    assert_int_equal(mcp_bus_get_app_action_result(hub, req2, &out), 0);
+    assert_int_equal(out.status, MCP_APP_ACTION_COMPLETED);
+    assert_string_equal(out.result_json, "{\"beta\":1}");
+    assert_int_equal(mcp_bus_get_app_action_result(hub, req1, &out), 0);
+    assert_int_equal(out.status, MCP_APP_ACTION_DISCONNECTED);
+    app_port_ctx_destroy(&ctx);
+    mcp_bus_hub_destroy(hub);
+}
+
+static void test_mcp_app_action_waiters_pin_slot_aba(void **state) {
+    (void)state;
+    mcp_bus_hub_t *hub = mcp_bus_hub_create(NULL);
+    assert_non_null(hub);
+    app_port_ctx_t ctx;
+    app_port_ctx_init(&ctx);
+    ctx.can_block = 1;
+    ctx.block_invoke = 1;
+    mcp_app_action_port_t port = {.ctx = &ctx, .now_ms = app_port_now_ms,
+                                  .can_block = app_port_can_block,
+                                  .invoke = app_port_invoke};
+    mcp_app_tool_t tool = {.name = "app.demo.act", .description = "act",
+                           .input_schema_json = "{\"type\":\"object\"}",
+                           .action_id = "act-demo", .security_level = MCP_SEC_L0_SAFE_READ,
+                           .interlock_rule = MCP_INTERLOCK_RULE_NONE};
+    assert_int_equal(mcp_bus_register_app_tools(hub, "demo", &tool, 1, &port), 0);
+    sync_worker_arg_t wc = {.hub = hub, .response = NULL};
+    uv_thread_t tid;
+    assert_int_equal(uv_thread_create(&tid, sync_worker, &wc), 0);
+    mcp_app_action_t *pinned = app_port_wait_action(&ctx);
+    app_port_wait_in_invoke(&ctx);
+    char pinned_req[64];
+    uv_mutex_lock(&ctx.mu);
+    snprintf(pinned_req, sizeof(pinned_req), "%s", ctx.last_req_id);
+    uv_mutex_unlock(&ctx.mu);
+    /* Settle while the waiter still holds its waiters reference inside invoke. */
+    mcp_app_action_settle(pinned, pinned_req, 1, "", "{\"pinned\":1}");
+    app_port_set_can_block(&ctx, 0);
+    for (int i = 0; i < 15; i++) {
+        char *resp = dispatch_tool_call(hub, "app.demo.act", "{}", MCP_SEC_L0_SAFE_READ);
+        assert_non_null(resp);
+        assert_null(strstr(resp, "error"));
+        free(resp);
+    }
+    char *overflow = dispatch_tool_call(hub, "app.demo.act", "{}", MCP_SEC_L0_SAFE_READ);
+    assert_non_null(overflow);
+    assert_non_null(strstr(overflow, "too many pending app actions"));
+    free(overflow);
+    mcp_app_action_result_t out;
+    assert_int_equal(mcp_bus_get_app_action_result(hub, pinned_req, &out), 0);
+    assert_int_equal(out.status, MCP_APP_ACTION_COMPLETED);
+    assert_string_equal(out.result_json, "{\"pinned\":1}");
+    app_port_release_invoke(&ctx);
+    assert_int_equal(uv_thread_join(&tid), 0);
+    assert_non_null(wc.response);
+    assert_non_null(strstr(wc.response, "pinned"));
+    free(wc.response);
+    assert_int_equal(mcp_bus_get_app_action_result(hub, pinned_req, &out), 0);
+    assert_int_equal(out.status, MCP_APP_ACTION_COMPLETED);
+    app_port_ctx_destroy(&ctx);
+    mcp_bus_hub_destroy(hub);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_mcp_bus_create_and_destroy),
@@ -491,6 +1076,14 @@ int main(void) {
         cmocka_unit_test(test_mcp_bus_audit_blackbox_logging),
         cmocka_unit_test(test_mcp_bus_client_disconnect_cleanup),
         cmocka_unit_test(test_mcp_bus_security_defaults),
+        cmocka_unit_test(test_mcp_app_tool_namespacing_and_collision),
+        cmocka_unit_test(test_mcp_core_security_floor_no_downgrade),
+        cmocka_unit_test(test_mcp_five_anti_rules4_5_and_unknown_fail_closed),
+        cmocka_unit_test(test_mcp_app_action_settlement_states),
+        cmocka_unit_test(test_mcp_app_action_off_loop_await),
+        cmocka_unit_test(test_mcp_app_action_result_history),
+        cmocka_unit_test(test_mcp_app_action_global_seq_and_stale_settle),
+        cmocka_unit_test(test_mcp_app_action_waiters_pin_slot_aba),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);

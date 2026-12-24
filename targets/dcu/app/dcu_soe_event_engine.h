@@ -15,6 +15,10 @@ extern "C" {
 #include <stdint.h>
 
 #define DCU_MAX_SOE_EVENTS 512
+#define DCU_MAX_APP_ALARMS 64
+#define DCU_MAX_APP_ALARMS_PER_SOURCE 8
+#define DCU_APP_ALARM_ERR_INVALID (-1)
+#define DCU_APP_ALARM_ERR_QUOTA (-2)
 
 typedef enum {
     OAD_EVT_OVERVOLTAGE = 0x3000,       // 3000: 过压事件 (Overvoltage)
@@ -45,10 +49,20 @@ typedef struct {
 } dcu_soe_event_record_t;
 
 typedef struct {
+    char source[96];
+    char code[64];
+    char level[16];
+    char detail[128];
+    uint64_t raised_ms;
+    uint8_t active;
+} dcu_app_alarm_t;
+
+typedef struct {
     dcu_soe_event_record_t records[DCU_MAX_SOE_EVENTS];
     uint32_t head;
     uint32_t total_events_logged;
     uint32_t active_alarm_count;
+    dcu_app_alarm_t app_alarms[DCU_MAX_APP_ALARMS];
 } dcu_soe_event_engine_t;
 
 /**
@@ -67,6 +81,16 @@ int dcu_soe_record_event(dcu_soe_event_engine_t* engine, uint16_t oad_code, cons
  * @brief 获取最近未确认的活动告警总数
  */
 uint32_t dcu_soe_get_active_alarms(const dcu_soe_event_engine_t* engine);
+
+/** App-attributed alarm source isolation keyed by (source, code); source is app.<id>. */
+int dcu_soe_raise_app_alarm(dcu_soe_event_engine_t* engine, const char* source, const char* code,
+                            const char* severity, const char* detail, uint64_t timestamp_ms);
+int dcu_soe_clear_app_alarm(dcu_soe_event_engine_t* engine, const char* source, const char* code,
+                            uint64_t timestamp_ms);
+/** Clear every active alarm owned by source (e.g. on app uninstall). */
+int dcu_soe_clear_app_source(dcu_soe_event_engine_t* engine, const char* source);
+int dcu_soe_app_alarm_active(const dcu_soe_event_engine_t* engine, const char* source,
+                             const char* code);
 
 #ifdef __cplusplus
 }

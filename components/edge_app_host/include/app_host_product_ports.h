@@ -54,6 +54,10 @@ typedef struct app_host_product_ports {
     int (*tag_map)(void *ctx, uint32_t tag_id, uint32_t *dense);
     /** Resolve a legacy exact tag name to its id. Returns 0 or -1. */
     int (*tag_id_by_name)(void *ctx, const char *name, uint32_t *id);
+    /** Optional dynamic tag table refresh (e.g. relay OADs) before resolution. */
+    void (*refresh_tags)(void *ctx);
+    /** Optional scope for a product handle not present in the static tag table. */
+    int (*tag_scope)(void *ctx, uint32_t handle, char *scope, size_t cap);
     /** Subscribe to a product point; returns an opaque token > 0. */
     int (*subscribe)(void *ctx, uint32_t handle, app_host_event_cb_t on_event, void *event_ctx,
                      int32_t *out_sub_id, char *reason, size_t reason_size);
@@ -73,6 +77,31 @@ typedef struct app_host_product_ports {
                   size_t reason_size);
     void (*log)(void *ctx, const char *app_id, int level, const char *message);
     uint64_t (*now_ms)(void *ctx);
+    /** Wall-clock epoch ms for UTC cron evaluation; NULL uses CLOCK_REALTIME. */
+    uint64_t (*wall_ms)(void *ctx);
+    /* edgeos:app@2.0.0 product backends; NULL returns not_supported. */
+    int (*command_submit)(void *ctx, const char *app_id, uint32_t handle,
+                          const app_host_sample_t *value, const char *req_id, char *out_req_id,
+                          size_t out_req_id_cap, char *reason, size_t reason_size);
+    int (*stream_pull)(void *ctx, const char *app_id, const uint32_t *allowed_handles,
+                       size_t allowed_count, uint64_t after_cursor, uint32_t limit,
+                       app_host_stream_record_t *records, size_t cap, size_t *count, char *reason,
+                       size_t reason_size);
+    int (*stream_ack)(void *ctx, const char *app_id, uint64_t cursor, char *reason,
+                      size_t reason_size);
+    int (*secret_get)(void *ctx, const char *app_id, const char *key, char *out, size_t cap,
+                      char *reason, size_t reason_size);
+    int (*alarm_raise)(void *ctx, const char *source, const char *code, const char *severity,
+                       const char *detail, char *reason, size_t reason_size);
+    int (*alarm_clear)(void *ctx, const char *source, const char *code, char *reason,
+                       size_t reason_size);
+    int (*history_query)(void *ctx, const char *app_id, uint32_t handle, const char *scope,
+                         uint64_t start_ms, uint64_t end_ms, uint32_t max_rows,
+                         app_host_history_row_t *rows, size_t cap, size_t *count, char *reason,
+                         size_t reason_size);
+    int (*action_ack)(void *ctx, const char *app_id, const char *req_id, int ok,
+                      const char *result_json, const char *code, char *reason,
+                      size_t reason_size);
 } app_host_product_ports_t;
 
 typedef struct {
@@ -94,8 +123,16 @@ typedef struct {
     acl_resolver_t resolver;
     app_host_point_sub_t subscriptions[APP_HOST_MAX_SUBSCRIPTIONS];
     app_host_resolved_t resolved[APP_HOST_MAX_RESOLVED];
+    /** Product handles the caller may read through stream_pull (set per call). */
+    uint32_t allowed_handles[APP_HOST_MAX_TAGS];
     /** Orders app point publishes sharing one source_ts (history dedup key). */
     uint64_t publish_seq;
+    /* health_report state (in-memory, CLOCK_MONOTONIC via product now_ms). */
+    uint8_t health_status;
+    uint32_t health_error_count;
+    uint64_t health_last_ms;
+    uint32_t health_timeout_ms;
+    int health_expired;
 } app_host_product_ctx_t;
 
 /** Wire the Host ABI callbacks. ctx must outlive the server. */

@@ -150,7 +150,7 @@
 |---|---|---|
 | 【已完成 2026-12-03，W0-02】删除无生产消费者的目标与演示安装：`edge_algo_stream`、`edge_security_policy`、`nexus_lab`；smoke 脚本死路径仍开放 | D-07 | CMake 与脚本 diff |
 | 删除或修复空跑检查：`check_tag_consistency.sh`、`check_contract_collisions.py`；删除 `build.sh:55` 的假调用 | D-05、D-30 | 守卫与脚本 diff |
-| 把测试专用驱动与 `protocol_bridge` 移入 `tests/` 或删除；清理 `driver_hotplug` 死路径 | D-23 | 文件移动与测试更新 |
+| 【部分完成 2026-12-21，EAP-1】删除进程内热插拔死桩（`driver_hotplug.{h,c}` 与 `test_driver_hotplug.c`）并禁止 `.so` 插件（ADR-0020）；`protocol_bridge` 等测试专用驱动清理仍开放 | D-23 | 文件删减与测试更新 |
 | 决定 Go 开发件：`edge-gateway`、`ui-backend`、`p2p`、`twin`、`webrtc`、`logger` 删除或移到 `tools/dev/` | D-35 | Go 目录与构建 diff |
 | `services/northbound` 删除或并入 `edge_north` 测试 | D-07 | 文件删减 |
 | 删除 `components/edge_io/src` 下五个一行墓碑文件；其中四个与 `targets/dcu/app` 同名，但不当作双胞胎模块 | D-56 | 文件删减与测试更新 |

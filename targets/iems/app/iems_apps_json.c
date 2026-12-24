@@ -4,22 +4,111 @@
  */
 #include "iems_apps_json.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <cjson/cJSON.h>
 
-char *iems_apps_json(const app_manifest_t *apps, int count) {
+#include "edge_app_data.h"
+
+static int valid_manifest_app_id(const char *id) {
+    if (!id || !id[0] || strlen(id) >= 64 || strcmp(id, ".") == 0 || strchr(id, '/') ||
+        strstr(id, "..")) {
+        return 0;
+    }
+    return 1;
+}
+
+static void read_manifest_metadata(const char *apps_root, const char *app_id, int *abi,
+                                   cJSON **capabilities, double *storage_kb) {
+    *abi = 1;
+    *capabilities = NULL;
+    *storage_kb = 0.0;
+    if (!apps_root || !apps_root[0] || !valid_manifest_app_id(app_id)) return;
+    char path[512];
+    int n = snprintf(path, sizeof(path), "%s/%s/manifest.json", apps_root, app_id);
+    if (n <= 0 || (size_t)n >= sizeof(path)) return;
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+        st.st_size > 65535) {
+        close(fd);
+        return;
+    }
+    char *buffer = malloc(65536);
+    if (!buffer) {
+        close(fd);
+        return;
+    }
+    size_t got = 0;
+    while (got < (size_t)st.st_size) {
+        ssize_t r = read(fd, buffer + got, (size_t)st.st_size - got);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (r == 0) break;
+        got += (size_t)r;
+    }
+    close(fd);
+    if (got == 0) {
+        free(buffer);
+        return;
+    }
+    buffer[got] = '\0';
+    cJSON *root = cJSON_Parse(buffer);
+    free(buffer);
+    if (!root) return;
+    cJSON *abi_item = cJSON_GetObjectItemCaseSensitive(root, "abi");
+    if (cJSON_IsNumber(abi_item)) *abi = abi_item->valueint;
+    cJSON *caps = cJSON_GetObjectItemCaseSensitive(root, "capabilities");
+    if (cJSON_IsObject(caps)) {
+        *capabilities = cJSON_Duplicate(caps, 1);
+    }
+    cJSON *limits = cJSON_GetObjectItemCaseSensitive(root, "limits");
+    cJSON *storage = limits ? cJSON_GetObjectItemCaseSensitive(limits, "storage_kb") : NULL;
+    if (!cJSON_IsNumber(storage) && limits) {
+        storage = cJSON_GetObjectItemCaseSensitive(limits, "storageKb");
+    }
+    if (cJSON_IsNumber(storage) && storage->valuedouble > 0.0) {
+        *storage_kb = storage->valuedouble;
+    }
+    cJSON_Delete(root);
+}
+
+char *iems_apps_json(const app_manifest_t *apps, int count, const char *apps_root,
+                     const char *data_root, const iems_app_runtime_t *runtime) {
     cJSON *arr = cJSON_CreateArray();
     if (!arr) return NULL;
     for (int i = 0; i < count; i++) {
         cJSON *item = cJSON_CreateObject();
         if (!item) continue;
+        int abi = 1;
+        cJSON *capabilities = NULL;
+        double storage_kb = 0.0;
+        read_manifest_metadata(apps_root, apps[i].id, &abi, &capabilities, &storage_kb);
         cJSON_AddStringToObject(item, "id", apps[i].id);
         cJSON_AddStringToObject(item, "name", apps[i].name);
         cJSON_AddStringToObject(item, "version", apps[i].version);
         cJSON_AddStringToObject(item, "author", apps[i].author);
         cJSON_AddStringToObject(item, "wasm_path", apps[i].wasm_path);
         cJSON_AddStringToObject(item, "execution_profile", apps[i].execution_profile);
+        cJSON_AddNumberToObject(item, "abi", abi);
+        cJSON_AddItemToObject(item, "capabilities",
+                              capabilities ? capabilities : cJSON_CreateObject());
+        const char *health = runtime ? iems_app_runtime_health(runtime, apps[i].id) : NULL;
+        if (!health) health = apps[i].state == APP_STATE_RUNNING ? "unknown" : "offline";
+        cJSON_AddStringToObject(item, "health", health);
+        uint64_t usage = 0;
+        if (data_root && edge_app_data_usage(data_root, apps[i].id, &usage) != 0) usage = 0;
+        cJSON_AddNumberToObject(item, "data_dir_usage_bytes", (double)usage);
+        if (storage_kb > 0.0) cJSON_AddNumberToObject(item, "data_dir_quota_kb", storage_kb);
         cJSON_AddNumberToObject(item, "trigger_tag", apps[i].trigger_tag);
         cJSON_AddStringToObject(item, "entry_func", apps[i].entry_func);
         cJSON_AddStringToObject(
@@ -28,6 +117,7 @@ char *iems_apps_json(const app_manifest_t *apps, int count) {
                                                                   : "auto_restart");
         cJSON_AddNumberToObject(item, "state", apps[i].state);
         cJSON_AddNumberToObject(item, "restart_count", apps[i].restart_count);
+        cJSON_AddStringToObject(item, "prev_version", apps[i].prev_version);
         cJSON_AddItemToArray(arr, item);
     }
     char *json = cJSON_PrintUnformatted(arr);

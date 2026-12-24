@@ -2,10 +2,11 @@
 
 #include "eapp_verify.h"
 
-#include <ctype.h>
+#include <cjson/cJSON.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <linux/memfd.h>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <stdint.h>
@@ -14,7 +15,27 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
+
+#ifndef F_ADD_SEALS
+#define F_ADD_SEALS 1033
+#endif
+#ifndef F_SEAL_SEAL
+#define F_SEAL_SEAL 0x0001
+#endif
+#ifndef F_SEAL_SHRINK
+#define F_SEAL_SHRINK 0x0002
+#endif
+#ifndef F_SEAL_GROW
+#define F_SEAL_GROW 0x0004
+#endif
+#ifndef F_SEAL_WRITE
+#define F_SEAL_WRITE 0x0008
+#endif
+#ifndef SYS_memfd_create
+#define SYS_memfd_create __NR_memfd_create
+#endif
 
 #include "edge_launcher_port.h"
 
@@ -70,54 +91,265 @@ static int read_pubkey(const char *path, uint8_t key[32], char *reason, size_t s
     return -1;
 }
 
-/* The signed manifest must name the app directory it was installed under. */
-static int manifest_id_matches(const uint8_t *manifest, size_t len, const char *app_id) {
-    static const char needle[] = "\"id\"";
-    size_t needle_len = sizeof(needle) - 1;
-    for (size_t i = 0; i + needle_len <= len; i++) {
-        if (memcmp(manifest + i, needle, needle_len) != 0) continue;
-        size_t p = i + needle_len;
-        while (p < len && isspace((unsigned char)manifest[p])) p++;
-        if (p >= len || manifest[p] != ':') return -1;
-        p++;
-        while (p < len && isspace((unsigned char)manifest[p])) p++;
-        if (p >= len || manifest[p] != '"') return -1;
-        p++;
-        size_t start = p;
-        while (p < len && manifest[p] != '"') {
-            if (manifest[p] == '\\') return -1;
-            p++;
-        }
-        if (p >= len) return -1;
-        size_t id_len = p - start;
-        size_t app_len = strlen(app_id);
-        return id_len == app_len && memcmp(manifest + start, app_id, app_len) == 0 ? 0 : -1;
+static int hex_to_digest(const char *hex, uint8_t digest[32]) {
+    if (!app_manifest_sha256_hex_valid(hex)) return -1;
+    for (size_t i = 0; i < 32; i++) {
+        int hi = hex_value(hex[i * 2]);
+        int lo = hex_value(hex[i * 2 + 1]);
+        if (hi < 0 || lo < 0) return -1;
+        digest[i] = (uint8_t)((hi << 4) | lo);
     }
-    return -1;
+    return 0;
 }
 
-/* The signed manifest decides the execution profile; absent means v1 wasm. */
-static int manifest_profile(const uint8_t *manifest, size_t len, char *out, size_t cap) {
-    static const char needle[] = "\"execution_profile\"";
-    size_t needle_len = sizeof(needle) - 1;
-    for (size_t i = 0; i + needle_len <= len; i++) {
-        if (memcmp(manifest + i, needle, needle_len) != 0) continue;
-        size_t p = i + needle_len;
-        while (p < len && isspace((unsigned char)manifest[p])) p++;
-        if (p >= len || manifest[p] != ':') return -1;
-        p++;
-        while (p < len && isspace((unsigned char)manifest[p])) p++;
-        if (p >= len || manifest[p] != '"') return -1;
-        p++;
-        size_t start = p;
-        while (p < len && manifest[p] != '"') p++;
-        if (p >= len || p == start || p - start >= cap) return -1;
-        memcpy(out, manifest + start, p - start);
-        out[p - start] = '\0';
+static int digest_matches_hex(const uint8_t digest[32], const char *hex) {
+    uint8_t expected[32];
+    if (hex_to_digest(hex, expected) != 0) return 0;
+    return CRYPTO_memcmp(digest, expected, sizeof(expected)) == 0;
+}
+
+static int parse_positive_u32(cJSON *item, uint32_t *out, const char *message, char *reason,
+                              size_t size) {
+    if (!cJSON_IsNumber(item)) {
+        set_reason(reason, size, message);
+        return -1;
+    }
+    double value = item->valuedouble;
+    if (!(value >= 1.0) || !(value <= (double)UINT32_MAX) || value != (double)(uint32_t)value) {
+        set_reason(reason, size, message);
+        return -1;
+    }
+    *out = (uint32_t)value;
+    return 0;
+}
+
+static int parse_manifest_identity(cJSON *root, const char *app_id, int *abi_out,
+                                   const char **profile_out, char *reason, size_t size) {
+    if (cJSON_GetObjectItemCaseSensitive(root, "egress") ||
+        cJSON_GetObjectItemCaseSensitive(root, "egress_allowlist")) {
+        set_reason(reason, size, "manifest egress must be declared under capabilities.egress");
+        return -1;
+    }
+    cJSON *id = cJSON_GetObjectItemCaseSensitive(root, "id");
+    if (!cJSON_IsString(id) || strcmp(id->valuestring, app_id) != 0) {
+        set_reason(reason, size, "manifest id does not match app_id");
+        return -1;
+    }
+    int abi = 1;
+    cJSON *abi_item = cJSON_GetObjectItemCaseSensitive(root, "abi");
+    if (abi_item) {
+        if (!cJSON_IsNumber(abi_item) ||
+            !(abi_item->valuedouble == 1.0 || abi_item->valuedouble == 2.0)) {
+            set_reason(reason, size, "manifest abi is invalid");
+            return -1;
+        }
+        abi = (int)abi_item->valuedouble;
+    }
+    cJSON *profile = cJSON_GetObjectItemCaseSensitive(root, "execution_profile");
+    const char *profile_value = "wasm";
+    if (!profile && abi == 2) {
+        set_reason(reason, size, "manifest execution_profile is required for abi 2");
+        return -1;
+    }
+    if (profile) {
+        if (!cJSON_IsString(profile)) {
+            set_reason(reason, size, "manifest execution_profile is invalid");
+            return -1;
+        }
+        profile_value = profile->valuestring;
+    }
+    int profile_ok;
+    if (abi == 2) {
+        profile_ok = strcmp(profile_value, "wasm") == 0 || strcmp(profile_value, "native") == 0;
+    } else {
+        profile_ok = strcmp(profile_value, "wasm") == 0 ||
+                     strcmp(profile_value, "sidecar") == 0 ||
+                     strcmp(profile_value, "shared") == 0;
+    }
+    if (!profile_ok) {
+        set_reason(reason, size, "manifest execution_profile is invalid");
+        return -1;
+    }
+    *abi_out = abi;
+    *profile_out = profile_value;
+    return 0;
+}
+
+static int parse_manifest_limits(cJSON *limits, int abi, eapp_manifest_info_t *out, char *reason,
+                                 size_t size) {
+    if (abi == 2 && !limits) {
+        set_reason(reason, size, "manifest limits.storage_kb is required for abi 2");
+        return -1;
+    }
+    if (!limits) return 0;
+    if (!cJSON_IsObject(limits)) {
+        set_reason(reason, size, "manifest limits must be an object");
+        return -1;
+    }
+    cJSON *storage_kb = cJSON_GetObjectItemCaseSensitive(limits, "storage_kb");
+    cJSON *storage_alias = cJSON_GetObjectItemCaseSensitive(limits, "storageKb");
+    if (abi == 2) {
+        if (storage_alias) {
+            set_reason(reason, size,
+                       "manifest limits.storageKb is a v1 alias; use limits.storage_kb");
+            return -1;
+        }
+        if (!storage_kb) {
+            set_reason(reason, size, "manifest limits.storage_kb is required for abi 2");
+            return -1;
+        }
+        if (parse_positive_u32(storage_kb, &out->storage_kb,
+                               "manifest limits.storage_kb must be a positive integer", reason,
+                               size) != 0) {
+            return -1;
+        }
+        out->has_storage_kb = 1;
         return 0;
     }
-    snprintf(out, cap, "%s", "wasm");
+    if (storage_kb && storage_alias) {
+        set_reason(reason, size, "manifest limits must not set both storage_kb and storageKb");
+        return -1;
+    }
+    cJSON *chosen = storage_kb ? storage_kb : storage_alias;
+    if (chosen) {
+        if (parse_positive_u32(chosen, &out->storage_kb,
+                               "manifest limits.storage_kb must be a positive integer", reason,
+                               size) != 0) {
+            return -1;
+        }
+        out->has_storage_kb = 1;
+    }
     return 0;
+}
+
+static int parse_manifest_egress(cJSON *caps, int abi, eapp_manifest_info_t *out, char *reason,
+                                 size_t size) {
+    if (!caps) return 0;
+    if (!cJSON_IsObject(caps)) {
+        set_reason(reason, size, "manifest capabilities must be an object");
+        return -1;
+    }
+    cJSON *egress = cJSON_GetObjectItemCaseSensitive(caps, "egress");
+    if (!egress) return 0;
+    if (abi != 2) {
+        set_reason(reason, size, "manifest capabilities.egress requires abi 2");
+        return -1;
+    }
+    if (cJSON_IsBool(egress)) return 0;
+    if (!cJSON_IsObject(egress)) {
+        set_reason(reason, size, "manifest capabilities.egress must be boolean or object");
+        return -1;
+    }
+    for (cJSON *field = egress->child; field; field = field->next) {
+        if (strcmp(field->string, "reason") != 0 && strcmp(field->string, "hosts") != 0) {
+            set_reason(reason, size, "manifest capabilities.egress has an unknown field");
+            return -1;
+        }
+    }
+    cJSON *egress_reason = cJSON_GetObjectItemCaseSensitive(egress, "reason");
+    if (egress_reason && (!cJSON_IsString(egress_reason) || !egress_reason->valuestring[0])) {
+        set_reason(reason, size,
+                   "manifest capabilities.egress.reason must be a non-empty string");
+        return -1;
+    }
+    cJSON *hosts = cJSON_GetObjectItemCaseSensitive(egress, "hosts");
+    if (!hosts) return 0;
+    if (!cJSON_IsArray(hosts)) {
+        set_reason(reason, size, "manifest capabilities.egress.hosts must be an array");
+        return -1;
+    }
+    for (cJSON *host = hosts->child; host; host = host->next) {
+        if (!cJSON_IsString(host) || !app_manifest_egress_host_valid(host->valuestring)) {
+            set_reason(reason, size,
+                       "manifest capabilities.egress.hosts contains an invalid host");
+            return -1;
+        }
+        if (out->egress_host_count >= APP_SPEC_MAX_EGRESS_HOSTS) {
+            set_reason(reason, size, "too many egress hosts");
+            return -1;
+        }
+        size_t host_len = strlen(host->valuestring);
+        memcpy(out->egress_hosts[out->egress_host_count], host->valuestring, host_len + 1);
+        out->egress_host_count++;
+    }
+    return 0;
+}
+
+int launcher_parse_eapp_manifest(const uint8_t *manifest, size_t len, const char *app_id,
+                                 eapp_manifest_info_t *out, char *reason, size_t reason_size) {
+    char dummy[1];
+    if (!reason || reason_size == 0) {
+        reason = dummy;
+        reason_size = sizeof(dummy);
+    }
+    reason[0] = '\0';
+    if (!manifest || len == 0 || !app_id || !out) {
+        set_reason(reason, reason_size, "bad manifest arguments");
+        return -1;
+    }
+    memset(out, 0, sizeof(*out));
+    if (memchr(manifest, '\0', len) != NULL) {
+        set_reason(reason, reason_size, "manifest is not valid JSON");
+        return -1;
+    }
+    char *json = malloc(len + 1u);
+    if (!json) {
+        set_reason(reason, reason_size, "out of memory");
+        return -1;
+    }
+    memcpy(json, manifest, len);
+    json[len] = '\0';
+    cJSON *root = cJSON_Parse(json);
+    free(json);
+    if (!root) {
+        set_reason(reason, reason_size, "manifest is not valid JSON");
+        return -1;
+    }
+    int rc = -1;
+    int abi = 1;
+    const char *profile_value = "wasm";
+    size_t profile_len = 0;
+    cJSON *entry_sha256 = NULL;
+    if (!cJSON_IsObject(root)) {
+        set_reason(reason, reason_size, "manifest is not valid JSON");
+        goto done;
+    }
+    if (parse_manifest_identity(root, app_id, &abi, &profile_value, reason, reason_size) != 0) {
+        goto done;
+    }
+    profile_len = strlen(profile_value);
+    if (profile_len >= sizeof(out->execution_profile)) {
+        set_reason(reason, reason_size, "manifest execution_profile is invalid");
+        goto done;
+    }
+    memcpy(out->execution_profile, profile_value, profile_len + 1);
+    entry_sha256 = cJSON_GetObjectItemCaseSensitive(root, "entry_sha256");
+    if (entry_sha256) {
+        if (!cJSON_IsString(entry_sha256) ||
+            !app_manifest_sha256_hex_valid(entry_sha256->valuestring)) {
+            set_reason(reason, reason_size, "manifest entry_sha256 is invalid");
+            goto done;
+        }
+        memcpy(out->entry_sha256, entry_sha256->valuestring, APP_SPEC_ENTRY_HASH_SIZE);
+        out->has_entry_sha256 = 1;
+    }
+    if (strcmp(profile_value, "native") == 0 && !entry_sha256) {
+        set_reason(reason, reason_size, "manifest entry_sha256 is required for native");
+        goto done;
+    }
+    if (parse_manifest_limits(cJSON_GetObjectItemCaseSensitive(root, "limits"), abi, out, reason,
+                              reason_size) != 0) {
+        goto done;
+    }
+    if (parse_manifest_egress(cJSON_GetObjectItemCaseSensitive(root, "capabilities"), abi, out,
+                              reason, reason_size) != 0) {
+        goto done;
+    }
+    rc = 0;
+done:
+    cJSON_Delete(root);
+    if (rc != 0) memset(out, 0, sizeof(*out));
+    return rc;
 }
 
 static int verify_signature(const uint8_t *message, size_t message_len,
@@ -143,13 +375,13 @@ static int verify_signature(const uint8_t *message, size_t message_len,
 }
 
 int launcher_read_eapp(const char *apps_root, const char *app_id, const char *pubkey_path,
-                       char *profile, size_t profile_size, uint8_t **payload,
+                       eapp_manifest_info_t *info_out, uint8_t **payload,
                        size_t *payload_len, char *reason, size_t reason_size) {
-    if (!apps_root || !app_id || !pubkey_path || !profile || !profile_size || !payload ||
-        !payload_len) {
+    if (!apps_root || !app_id || !pubkey_path || !info_out || !payload || !payload_len) {
         set_reason(reason, reason_size, "bad package arguments");
         return -1;
     }
+    memset(info_out, 0, sizeof(*info_out));
     *payload = NULL;
     *payload_len = 0;
 
@@ -196,6 +428,7 @@ int launcher_read_eapp(const char *apps_root, const char *app_id, const char *pu
     const uint8_t *manifest = NULL;
     const uint8_t *body = NULL;
     uint8_t *copy = NULL;
+    eapp_manifest_info_t *info = NULL;
     if (memcmp(map, EAPP_MAGIC, EAPP_MAGIC_LEN) != 0) {
         set_reason(reason, reason_size, "bad .eapp magic");
         goto out;
@@ -228,15 +461,37 @@ int launcher_read_eapp(const char *apps_root, const char *app_id, const char *pu
         goto out;
     }
     if (verify_signature(map, pos, map + pos, pubkey_path, reason, reason_size) != 0) goto out;
-    if (manifest_id_matches(manifest, manifest_len, app_id) != 0) {
-        set_reason(reason, reason_size, "manifest id does not match app_id");
+    info = calloc(1, sizeof(*info));
+    if (!info) {
+        set_reason(reason, reason_size, "out of memory");
         goto out;
     }
-    if (manifest_profile(manifest, manifest_len, profile, profile_size) != 0) {
-        set_reason(reason, reason_size, "manifest execution_profile is invalid");
+    if (launcher_parse_eapp_manifest(manifest, manifest_len, app_id, info, reason,
+                                     reason_size) != 0) {
         goto out;
     }
-
+    if (strcmp(info->execution_profile, "native") == 0) {
+        if (!info->has_entry_sha256 || !app_manifest_sha256_hex_valid(info->entry_sha256)) {
+            set_reason(reason, reason_size, "manifest entry_sha256 is required for native");
+            goto out;
+        }
+        uint8_t digest[32];
+        unsigned int digest_len = 0;
+        if (EVP_Digest(body, body_len, digest, &digest_len, EVP_sha256(), NULL) != 1 ||
+            digest_len != sizeof(digest)) {
+            set_reason(reason, reason_size, "cannot hash native payload");
+            goto out;
+        }
+        if (!digest_matches_hex(digest, info->entry_sha256)) {
+            set_reason(reason, reason_size, "native payload sha256 mismatch");
+            goto out;
+        }
+        if (body_len < 4 || memcmp(body, "\x7f" "ELF", 4) != 0) {
+            set_reason(reason, reason_size, "native payload must be an ELF binary");
+            goto out;
+        }
+    }
+    *info_out = *info;
     copy = malloc(body_len ? body_len : 1u);
     if (!copy) {
         set_reason(reason, reason_size, "out of memory");
@@ -247,6 +502,7 @@ int launcher_read_eapp(const char *apps_root, const char *app_id, const char *pu
     *payload_len = body_len;
     rc = 0;
 out:
+    free(info);
     munmap(map, len);
     return rc;
 }
@@ -275,11 +531,75 @@ static int hash_file(int fd, uint8_t out[32]) {
 static int write_all(int fd, const uint8_t *data, size_t len) {
     while (len) {
         ssize_t n = write(fd, data, len);
-        if (n <= 0) return -1;
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (n == 0) return -1;
         data += n;
         len -= (size_t)n;
     }
     return 0;
+}
+
+/* Native ELF runs from a sealed memfd verified in place, never a disk path. */
+int launcher_materialize_native(const char *apps_root, const char *app_id,
+                                const uint8_t *payload, size_t payload_len,
+                                const char *entry_sha256, char *out, size_t out_size,
+                                int *out_fd, char *reason, size_t reason_size) {
+    (void)apps_root;
+    (void)app_id;
+    if (!payload || payload_len == 0 || !out || !out_fd || !entry_sha256 ||
+        !app_manifest_sha256_hex_valid(entry_sha256)) {
+        set_reason(reason, reason_size, "manifest entry_sha256 is required for native");
+        return EDGEC_LAUNCH_ERR_SIGNATURE;
+    }
+    uint8_t expected[32];
+    if (hex_to_digest(entry_sha256, expected) != 0) {
+        set_reason(reason, reason_size, "manifest entry_sha256 is invalid");
+        return EDGEC_LAUNCH_ERR_SIGNATURE;
+    }
+    if (payload_len < 4 || memcmp(payload, "\x7f" "ELF", 4) != 0) {
+        set_reason(reason, reason_size, "native payload must be an ELF binary");
+        return EDGEC_LAUNCH_ERR_SIGNATURE;
+    }
+    int fd = (int)syscall(SYS_memfd_create, "edgeos-native", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0) {
+        set_reason(reason, reason_size, "cannot create sealed native memfd");
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    uint8_t memfd_hash[32];
+    if (write_all(fd, payload, payload_len) != 0 || lseek(fd, 0, SEEK_SET) != 0 ||
+        hash_file(fd, memfd_hash) != 0) {
+        close(fd);
+        set_reason(reason, reason_size, "cannot verify sealed native memfd");
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    if (CRYPTO_memcmp(expected, memfd_hash, sizeof(expected)) != 0) {
+        close(fd);
+        set_reason(reason, reason_size, "native payload sha256 mismatch");
+        return EDGEC_LAUNCH_ERR_SIGNATURE;
+    }
+    if (lseek(fd, 0, SEEK_SET) != 0 ||
+        fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) != 0) {
+        close(fd);
+        set_reason(reason, reason_size, "cannot seal native memfd");
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    int high = fcntl(fd, F_DUPFD_CLOEXEC, 256);
+    close(fd);
+    if (high < 0) {
+        set_reason(reason, reason_size, "cannot hold sealed native memfd");
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    int path_len = snprintf(out, out_size, "memfd:edgeos-native");
+    if (path_len < 0 || (size_t)path_len >= out_size) {
+        close(high);
+        set_reason(reason, reason_size, "payload path too long");
+        return EDGEC_LAUNCH_ERR_PATH;
+    }
+    *out_fd = high;
+    return EDGEC_LAUNCH_OK;
 }
 
 int launcher_materialize_sidecar(const char *apps_root, const char *app_id,
@@ -287,26 +607,34 @@ int launcher_materialize_sidecar(const char *apps_root, const char *app_id,
                                  size_t out_size, int *out_fd, char *reason,
                                  size_t reason_size) {
     if (!apps_root || !app_id || !payload || payload_len == 0 || !out || !out_fd) {
-        set_reason(reason, reason_size, "bad sidecar payload arguments");
+        set_reason(reason, reason_size, "bad payload arguments");
         return EDGEC_LAUNCH_ERR_ARG;
     }
-    if (payload_len < 4 || (memcmp(payload, "\x7f" "ELF", 4) != 0 &&
-                            !(payload_len >= 2 && payload[0] == '#' && payload[1] == '!'))) {
+    int is_script = payload_len >= 2 && payload[0] == '#' && payload[1] == '!';
+    if (payload_len < 4 || (memcmp(payload, "\x7f" "ELF", 4) != 0 && !is_script)) {
         set_reason(reason, reason_size, "sidecar payload is not an executable entry");
         return EDGEC_LAUNCH_ERR_PATH;
+    }
+
+    uint8_t payload_hash[32];
+    unsigned int hash_len = 0;
+    if (EVP_Digest(payload, payload_len, payload_hash, &hash_len, EVP_sha256(), NULL) != 1 ||
+        hash_len != sizeof(payload_hash)) {
+        set_reason(reason, reason_size, "cannot hash payload");
+        return EDGEC_LAUNCH_ERR_SYSTEM;
     }
 
     char root_real[PATH_MAX]; // stack-ok: launcher is single-threaded, one spawn at a time
     char dir[PATH_MAX]; // stack-ok: launcher is single-threaded, one spawn at a time
     char expected[PATH_MAX]; // stack-ok: launcher is single-threaded, one spawn at a time
     if (!realpath(apps_root, root_real)) {
-        set_reason(reason, reason_size, "sidecar app directory escapes apps root");
+        set_reason(reason, reason_size, "app directory escapes apps root");
         return EDGEC_LAUNCH_ERR_PATH;
     }
     int n = snprintf(dir, sizeof(dir), "%s/%s", root_real, app_id);
     if (n < 0 || (size_t)n >= sizeof(dir) || !realpath(dir, expected) ||
         strcmp(dir, expected) != 0) {
-        set_reason(reason, reason_size, "sidecar app directory escapes apps root");
+        set_reason(reason, reason_size, "app directory escapes apps root");
         return EDGEC_LAUNCH_ERR_PATH;
     }
 
@@ -314,69 +642,71 @@ int launcher_materialize_sidecar(const char *apps_root, const char *app_id,
     char tmp[PATH_MAX]; // stack-ok: launcher is single-threaded, one spawn at a time
     n = snprintf(target, sizeof(target), "%s/app.payload", expected);
     if (n < 0 || (size_t)n >= sizeof(target)) {
-        set_reason(reason, reason_size, "sidecar payload path too long");
+        set_reason(reason, reason_size, "payload path too long");
         return EDGEC_LAUNCH_ERR_PATH;
     }
-    n = snprintf(tmp, sizeof(tmp), "%s.tmp", target);
+    n = snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", target, (long)getpid());
     if (n < 0 || (size_t)n >= sizeof(tmp)) {
-        set_reason(reason, reason_size, "sidecar payload path too long");
+        set_reason(reason, reason_size, "payload path too long");
         return EDGEC_LAUNCH_ERR_PATH;
     }
 
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0755);
+    unlink(tmp);
+    int fd = open(tmp, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0700);
     if (fd < 0 || write_all(fd, payload, payload_len) != 0 || fchmod(fd, 0755) != 0 ||
         fsync(fd) != 0) {
         int saved = errno;
         if (fd >= 0) close(fd);
         unlink(tmp);
         errno = saved;
-        set_reason(reason, reason_size, "cannot write sidecar payload");
+        set_reason(reason, reason_size, "cannot write payload");
         return EDGEC_LAUNCH_ERR_SYSTEM;
     }
-    close(fd);
-
-    uint8_t expected_hash[32];
-    unsigned int hash_len = 0;
-    if (EVP_Digest(payload, payload_len, expected_hash, &hash_len, EVP_sha256(), NULL) != 1 ||
-        hash_len != sizeof(expected_hash)) {
-        unlink(tmp);
-        set_reason(reason, reason_size, "cannot hash sidecar payload");
-        return EDGEC_LAUNCH_ERR_SYSTEM;
-    }
-    fd = open(tmp, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     uint8_t file_hash[32];
-    int hash_rc = fd >= 0 ? hash_file(fd, file_hash) : -1;
-    if (fd >= 0) close(fd);
-    if (hash_rc != 0 || CRYPTO_memcmp(expected_hash, file_hash, sizeof(file_hash)) != 0) {
+    if (lseek(fd, 0, SEEK_SET) != 0 || hash_file(fd, file_hash) != 0 ||
+        CRYPTO_memcmp(payload_hash, file_hash, sizeof(file_hash)) != 0) {
+        close(fd);
         unlink(tmp);
-        set_reason(reason, reason_size, "sidecar payload hash mismatch");
+        set_reason(reason, reason_size, "payload hash mismatch");
         return EDGEC_LAUNCH_ERR_SIGNATURE;
     }
-    if (rename(tmp, target) != 0) {
+    struct stat written_st;
+    if (fstat(fd, &written_st) != 0 || !S_ISREG(written_st.st_mode) ||
+        written_st.st_uid != 0 || (written_st.st_mode & (S_ISUID | S_ISGID)) ||
+        (written_st.st_mode & S_IXUSR) == 0) {
+        close(fd);
         unlink(tmp);
-        set_reason(reason, reason_size, "cannot publish sidecar payload");
+        set_reason(reason, reason_size, "payload is not a root-owned executable");
+        return EDGEC_LAUNCH_ERR_PATH;
+    }
+    if (rename(tmp, target) != 0) {
+        close(fd);
+        unlink(tmp);
+        set_reason(reason, reason_size, "cannot publish payload");
         return EDGEC_LAUNCH_ERR_SYSTEM;
     }
-
-    int is_script = payload[0] == '#' && payload[1] == '!';
-    int opened = open(target, (is_script ? O_RDONLY : O_PATH) | O_CLOEXEC);
+    char proc_path[48];
+    snprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", fd);
+    int opened = open(proc_path, (is_script ? O_RDONLY : O_PATH) | O_CLOEXEC);
+    close(fd);
     struct stat st;
-    if (opened < 0 || fstat(opened, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != 0 ||
-        (st.st_mode & (S_ISUID | S_ISGID)) || (st.st_mode & S_IXUSR) == 0) {
+    if (opened < 0 || fstat(opened, &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_dev != written_st.st_dev || st.st_ino != written_st.st_ino ||
+        st.st_uid != 0 || (st.st_mode & (S_ISUID | S_ISGID)) || (st.st_mode & S_IXUSR) == 0) {
         if (opened >= 0) close(opened);
-        set_reason(reason, reason_size, "sidecar payload is not a root-owned executable");
+        set_reason(reason, reason_size, "payload is not a root-owned executable");
         return EDGEC_LAUNCH_ERR_PATH;
     }
     int high = fcntl(opened, F_DUPFD_CLOEXEC, 256);
     close(opened);
     if (high < 0) {
-        set_reason(reason, reason_size, "cannot hold sidecar payload fd");
+        set_reason(reason, reason_size, "cannot hold payload fd");
         return EDGEC_LAUNCH_ERR_SYSTEM;
     }
     int path_len = snprintf(out, out_size, "%s", target);
     if (path_len < 0 || (size_t)path_len >= out_size) {
         close(high);
-        set_reason(reason, reason_size, "sidecar payload path too long");
+        set_reason(reason, reason_size, "payload path too long");
         return EDGEC_LAUNCH_ERR_PATH;
     }
     *out_fd = high;

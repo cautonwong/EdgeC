@@ -95,9 +95,10 @@ EdgeC 的终态是一套纯净 C11 六层工程底座，按声明式 `product.ya
 
 ### 3.3 应用平台契约 (IEMS + DCU 必选，DTU 可选，FTU 豁免)
 
-- **单一 WASM 运行时:** 全仓只保留每应用一独立 OS 进程的 `cmd/app-host`（删除进程内第二套 WASM 栈），配合 `MS_REC | MS_RDONLY` 递归只读根与无降级后门的 no-exec seccomp，实现真 OS 进程隔离。
-- **单一原子事务与内存授权缓存:** 注册表、`app_points` 与 `app_grant(app_id, capability, scope)` 同处一个 `BEGIN IMMEDIATE` SQLite 事务；热路径 IPC 读/发校验内存 `grant_generation` 缓存，零同步查库。v1 明确不支持跨应用点位订阅。
-- **WIT 单源生成:** `sdk/c/edge_app_sdk.h` 由 `sdk/wit/app.v1.wit` 自动生成，CI 对比生成字节流拦截手工篡改。
+- **单一 Extension App 运行时（WASM + Native）:** 每个扩展应用运行在独立 OS 进程中；`execution_profile: "wasm"` 走 `targets/app-host`（WAMR），`execution_profile: "native"` 走最小受限 `edgeos-launcher` 沙箱，两者共用 `fd 3` 长度前缀 JSON 线协议与只读根/no-exec 隔离。第三方代码永不进入核心 `iems`/`dcu` 地址空间，禁止进程内 `.so` / `dlopen` 热插拔（ADR-0020）。
+- **统一增量 SDK 契约:** 冻结 `edgeos:app@1.0.0`（`sdk/wit/app.v1.wit`）保持既有 WASM 应用与 v1 一致性向量兼容；以 `edgeos:app@2.0.0`（`sdk/wit/app.v2.wit`）作为统一增量超集，覆盖计算、南向设备驱动、北向连接、告警/历史/计费、MCP 工具与声明式 UI 等扩展应用；清单以 `abi` 1|2 与 `execution_profile: "wasm"|"native"` 区分。
+- **最小权限与核心安全门控:** 所有敏感能力（`device_io`、`command.handle`、`command.submit`、`stream.read`、`egress`、`secrets.read`、`alarms.emit`、`history.read`、`schedule.cron`、`ui.pages`、`mcp.tools`、`actions`）默认拒绝，须清单声明并经注册表 `app_grant` 授权；`command_write`/`command_submit` 必须先通过 `iems` 消防/SOC/rating/影子门控或 `dcu` ACL 等核心安全管线。注册表、`app_points` 与 `app_grant(app_id, capability, scope)` 同处一个 `BEGIN IMMEDIATE` SQLite 事务；热路径 IPC 读/发校验内存 `grant_generation` 缓存，零同步查库。v1 明确不支持跨应用点位订阅。
+- **三层隔离存储与单源生成:** 扩展应用数据分为宿主 KV（`app_kv`）、私有 `data_dir`（`MS_NOEXEC|MS_NOSUID|MS_NODEV` 绑定挂载并按 `limits.storage_kb` 核算配额）与只读 `.eapp` 包；升级只替换只读包并保留 `data_dir`/`app_kv`。`sdk/c/edge_app_sdk.h` 由 `sdk/wit/app.v1.wit` 单源生成，CI 对比生成字节流拦截手工篡改；v2 绑定由 `tools/gen_sdk.py` 从 `sdk/wit/app.v2.wit` 增量生成并纳入 CI 校验。
 
 ### 3.4 具身机器人数据面与实时契约 (Profile B · 独立立项，目标态)
 

@@ -14,6 +14,7 @@
 #include "edge_api.h"
 #include "edge_params_sqlite_adapter.h"
 #include "edgeos/edge_app_mgr.h"
+#include "edgeos/edge_mcp_bus.h"
 #include "iems_app.h"
 #include "iems_app_manager_adapter.h"
 #include "iems_app_observe.h"
@@ -145,6 +146,7 @@ struct iems_app_s {
     bool opcua_config_invalid; /* 配置了但被拒：iems_app_start 拒绝启动 */
     rest_uds_server_t* ctl_server;
     iems_app_runtime_t* app_runtime;
+    mcp_bus_hub_t* mcp_hub;
 };
 
 /* One live iems_app per process: the adapters behind the aggregate root rebind

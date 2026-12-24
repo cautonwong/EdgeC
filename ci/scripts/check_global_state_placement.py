@@ -115,6 +115,48 @@ def _readelf(args, path):
     return result.stdout
 
 
+def _resolve_object_path(entry, build, exists=os.path.isfile):
+    """Resolve a compile_commands object path for Ninja and Unix Makefiles.
+
+    Ninja stores an absolute output path or one relative to the build root
+    (`directory` is the build root). CMake's Unix Makefiles generator sets
+    `directory` to `<build>/<subdir>` and writes `output` relative to `<build>`
+    while `-o` in `command` is relative to `<subdir>`. Trying both bases avoids
+    duplicating `<subdir>/<subdir>`.
+    """
+    directory = os.path.abspath(entry.get("directory") or build)
+    build_abs = os.path.abspath(build)
+    obj = entry.get("output")
+    if not obj:
+        parts = shlex.split(entry.get("command", ""))
+        for i, part in enumerate(parts):
+            if part == "-o" and i + 1 < len(parts):
+                obj = parts[i + 1]
+                break
+            if part.startswith("-o") and len(part) > 2:
+                obj = part[2:]
+                break
+    if not obj:
+        return None
+    if os.path.isabs(obj):
+        return os.path.normpath(obj)
+    candidates = [
+        os.path.normpath(os.path.join(directory, obj)),
+        os.path.normpath(os.path.join(build_abs, obj)),
+    ]
+    if candidates[1] == candidates[0]:
+        candidates = candidates[:1]
+    for candidate in candidates:
+        if exists(candidate):
+            return candidate
+    rel_dir = os.path.relpath(directory, build_abs)
+    if len(candidates) > 1 and rel_dir not in (".", os.curdir) \
+            and not rel_dir.startswith("..") \
+            and (obj == rel_dir or obj.startswith(rel_dir + os.sep)):
+        return candidates[1]
+    return candidates[0]
+
+
 def _collect(root, build, problems):
     compile_commands = os.path.join(build, "compile_commands.json")
     if not os.path.isfile(compile_commands):
@@ -137,20 +179,7 @@ def _collect(root, build, problems):
             skipped += 1
             continue
         rel = declared if _checked_source(declared) else real
-        # CMake's Ninja generator (3.22) omits "output", while newer CMake emits
-        # a path relative to "directory". Resolve both forms against directory/build.
-        obj = entry.get("output")
-        if not obj:
-            parts = shlex.split(entry.get("command", ""))
-            for i, part in enumerate(parts):
-                if part == "-o" and i + 1 < len(parts):
-                    obj = parts[i + 1]
-                    break
-                if part.startswith("-o") and len(part) > 2:
-                    obj = part[2:]
-                    break
-        if obj and not os.path.isabs(obj):
-            obj = os.path.join(entry.get("directory") or build, obj)
+        obj = _resolve_object_path(entry, build)
         if not obj or not os.path.isfile(obj):
             problems.append(f"missing object for `{rel}`: {obj}")
             continue
@@ -255,6 +284,47 @@ def _selftest():
     check("vacuity: no objects or no symbols fails, a full scan passes",
           _vacuity(0, 0) and _vacuity(10, 100)
           and not _vacuity(MIN_OBJECTS, 100))
+
+    ninja_dir = "/tmp/guard-build-ninja"
+    ninja_obj = ninja_dir + "/sub/CMakeFiles/sub.dir/sub.c.o"
+    ninja_entry = {
+        "directory": ninja_dir,
+        "command": "cc -o sub/CMakeFiles/sub.dir/sub.c.o -c /src/sub/sub.c",
+        "file": "/src/sub/sub.c",
+        "output": ninja_obj,
+    }
+    check("Ninja compile_commands output resolves against the build root",
+          _resolve_object_path(ninja_entry, ninja_dir, lambda path: path == ninja_obj)
+          == ninja_obj)
+    make_dir = "/tmp/guard-build-make"
+    make_sub = make_dir + "/sub"
+    make_obj = make_sub + "/CMakeFiles/sub.dir/sub.c.o"
+    makefiles_output_entry = {
+        "directory": make_sub,
+        "command": "cc -o CMakeFiles/sub.dir/sub.c.o -c /src/sub/sub.c",
+        "file": "/src/sub/sub.c",
+        "output": "sub/CMakeFiles/sub.dir/sub.c.o",
+    }
+    makefiles_dash_o_entry = {
+        "directory": make_sub,
+        "command": "cc -o CMakeFiles/sub.dir/sub.c.o -c /src/sub/sub.c",
+        "file": "/src/sub/sub.c",
+    }
+    makefiles_dash_o_build_rel = dict(
+        makefiles_dash_o_entry,
+        command="cc -o sub/CMakeFiles/sub.dir/sub.c.o -c /src/sub/sub.c")
+    check("Unix Makefiles output resolves relative to build root, not <subdir>/<subdir>",
+          _resolve_object_path(makefiles_output_entry, make_dir,
+                               lambda path: path == make_obj) == make_obj)
+    check("Unix Makefiles -o resolves relative to directory or build root",
+          _resolve_object_path(makefiles_dash_o_entry, make_dir,
+                               lambda path: path == make_obj) == make_obj
+          and _resolve_object_path(makefiles_dash_o_build_rel, make_dir,
+                                   lambda path: path == make_obj) == make_obj)
+    check("missing Makefiles object path is reported without <subdir>/<subdir>",
+          _resolve_object_path(makefiles_output_entry, make_dir, lambda path: False) == make_obj
+          and _resolve_object_path(makefiles_dash_o_entry, make_dir,
+                                   lambda path: False) == make_obj)
     return 1 if failures else 0
 
 

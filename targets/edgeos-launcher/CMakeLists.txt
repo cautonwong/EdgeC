@@ -2,6 +2,7 @@ add_executable(edgeos-launcher
     main.c
     config_load.c
     sandbox.c
+    egress_broker.c
     wire.c
     eapp_verify.c
     ../../infra/platform/src/edge_sd_notify.c
@@ -13,7 +14,7 @@ target_include_directories(edgeos-launcher PRIVATE
 
 find_package(OpenSSL REQUIRED)
 target_link_libraries(edgeos-launcher PRIVATE
-    edge_foundation edge_linux_platform edge_common_interface OpenSSL::Crypto)
+    edge_foundation edge_linux_platform edge_common_interface cjson OpenSSL::Crypto)
 
 install(TARGETS edgeos-launcher
         DESTINATION libexec/edgeos

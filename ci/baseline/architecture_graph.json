@@ -3616,6 +3616,20 @@
       "sources": [
         "plane_isolation"
       ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "components",
+      "from_component": "edge_app_host",
+      "to_component": "edge_mcp",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "EAP-5 AC-8: app host MCP bridge registers contributes.mcp.tools and dispatches gated action_invoke through edge_mcp_bus.",
+      "sources": [
+        "plane_isolation"
+      ]
     }
   ],
   "forbidden_edges": [
@@ -4103,6 +4117,12 @@
     {
       "kind": "include-ambiguous",
       "file": "targets/iems/app/iems_app_manager_adapter.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "targets/iems/app/iems_control_port.c",
       "detail": "stream_engine.h: stream_ring/ROOT",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
     },

@@ -4,126 +4,32 @@
  */
 
 #include "edge_app_host.h"
+#include "app_host_server_internal.h"
 
 #include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <cjson/cJSON.h>
 #include <uv.h>
 
-#define APP_HOST_MAX_SUBSCRIPTIONS 32
-#define APP_HOST_EVENT_QUEUE_CAP 256
-#define APP_HOST_EVENT_KIND_SIZE 32
-#define APP_HOST_EVENT_PAYLOAD_SIZE 128
-#define APP_HOST_ACK_TIMEOUT_MS 5000
-/* End-to-end cap on one serialized event frame. A builder returns -1 for a
- * frame that would exceed it, so the frame never reaches the write queue and
- * callers never mark it pending. */
-#define APP_HOST_EVENT_FRAME_CAP 4096
-/* shortcut: 2KB setting values; raise with the per-field size cap if apps need more. */
-#define APP_HOST_SETTING_SIZE 2048
-
 typedef struct {
     uv_write_t req;
     char *data;
-} write_req_t;
-
-/* One active wire subscription. Owner: app_host_server_t, loop thread only. */
-typedef struct {
-    int32_t hub_sub_id; /**< 0 = free slot; > 0 = opaque product token */
-    uint32_t handle;    /**< app-facing point handle; never 0 while active */
-    uint8_t has_last;
-    app_host_sample_t last;
-    double deadband;
-    uint32_t min_interval_ms;
-    uint32_t max_interval_ms;
-    uint64_t last_send_ms;
-} app_host_subscription_t;
-
-/* One queued event. Mutex-protected. Point events merge by handle; platform
- * events never merge and belong to no subscription. */
-typedef struct {
-    uint8_t platform;
-    uint8_t keepalive;
-    uint32_t handle;
-    union {
-        app_host_sample_t sample;
-        struct {
-            char kind[APP_HOST_EVENT_KIND_SIZE];
-            char payload[APP_HOST_EVENT_PAYLOAD_SIZE];
-        } platform_event;
-    } data;
-} app_host_queued_event_t;
-
-enum {
-    APP_HOST_HANDLE_PIPE = 1u << 0,
-    APP_HOST_HANDLE_WAKE = 1u << 1,
-    APP_HOST_HANDLE_TIMER = 1u << 2,
-    APP_HOST_HANDLE_TICK = 1u << 3,
-};
-
-struct app_host_server_s {
-    uv_pipe_t pipe;
-    uv_async_t wake;
-    uv_timer_t keepalive;
-    uv_timer_t tick;
-    const app_host_ports_t *ports;
-    uint8_t *buffer;
     size_t len;
-    size_t cap;
-    int closing; /* written under queue_lock by the loop thread */
-    uint8_t closed;            /* every uv close callback has run */
-    uint8_t returned;          /* create returned this server to its owner */
-    uint8_t destroy_requested; /* owner called destroy before close finished */
-    uint8_t settings_watched; /* written under queue_lock by the loop thread */
-    app_host_closed_cb_t on_closed;
-    void *closed_ctx;
-    uint64_t rate_window_ms;
-    uint32_t calls_in_window;
-    uint32_t publishes_in_window;
-
-    /* Loop-owned event state. */
-    uv_loop_t *loop;
-    app_host_subscription_t subs[APP_HOST_MAX_SUBSCRIPTIONS];
-    uint64_t next_event_id;
-    uint64_t pending_event_id; /* 0 = nothing in flight */
-    uint64_t pending_since_ms; /* uv_now when pending_event_id was sent */
-    uint64_t ack_timeouts;     /* events dropped for a missing ack */
-    uint64_t oversize_frames;  /* event frames dropped for exceeding the cap */
-    uint8_t pending_tick;      /* the in-flight event is a tick */
-    char pending_kind[APP_HOST_EVENT_KIND_SIZE]; /* platform kind in flight, "" for point */
-    app_host_event_ack_cb_t event_ack_cb;
-    void *event_ack_ctx;
-    app_host_hello_ack_cb_t hello_ack_cb;
-    void *hello_ack_ctx;
-    uint8_t hello_expected; /* sidecar must ack the token-bearing hello before RUNNING */
-    uint8_t hello_acked;
-    uint32_t tick_ms;
-    uint64_t ticks_enqueued;
-    uint64_t ticks_skipped;
-    uint8_t handles_open;
-    int closes_outstanding;
-    /* Reused buffers for setting_get: no per-call allocation on the loop. */
-    char setting_value[APP_HOST_SETTING_SIZE];
-    char setting_frame[APP_HOST_SETTING_SIZE + 128];
-
-    /* Written by the publisher's thread under queue_lock. */
-    uv_mutex_t queue_lock;
-    app_host_queued_event_t queue[APP_HOST_EVENT_QUEUE_CAP];
-    size_t queue_head;
-    size_t queue_count;
-    uint64_t dropped_events;
-};
+    uint8_t sensitive;
+} write_req_t;
 
 _Static_assert(APP_HOST_EVENT_QUEUE_CAP >= APP_HOST_MAX_SUBSCRIPTIONS,
                "merge-by-handle bounds the queue to the active subscription count");
 
 static void server_drain(app_host_server_t *srv);
 static void keepalive_rearm(app_host_server_t *srv);
+bool app_host_rate_debit(app_host_server_t *srv, uint32_t calls, uint32_t publishes);
 
 static uint32_t read_be32(const uint8_t *p) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
@@ -140,7 +46,7 @@ static const char *access_name(uint8_t access) {
     return access == APP_HOST_ACCESS_PUBLISH ? "publish" : "read";
 }
 
-static const char *quality_name(uint8_t quality) {
+const char *ah_quality_name(uint8_t quality) {
     switch (quality) {
     case APP_HOST_QUALITY_BAD: return "bad";
     case APP_HOST_QUALITY_UNCERTAIN: return "uncertain";
@@ -178,7 +84,7 @@ static int valid_error_code(const char *code) {
     return 0;
 }
 
-static int json_escape(const char *text, char *out, size_t cap) {
+int ah_json_escape(const char *text, char *out, size_t cap) {
     size_t used = 0;
     for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
         const char *rep = NULL;
@@ -210,14 +116,26 @@ static int json_escape(const char *text, char *out, size_t cap) {
     return 0;
 }
 
-static void on_write(uv_write_t *req, int status) {
-    (void)status;
-    write_req_t *write = (write_req_t *)req;
+void ah_secure_zero(void *ptr, size_t len) {
+    volatile unsigned char *bytes = (volatile unsigned char *)ptr;
+    while (len--) *bytes++ = 0;
+}
+
+static void free_write_req(write_req_t *write) {
+    if (!write) return;
+    if (write->sensitive && write->data) ah_secure_zero(write->data, write->len);
     free(write->data);
     free(write);
 }
 
-static int send_json(app_host_server_t *srv, const char *json) {
+static void on_write(uv_write_t *req, int status) {
+    (void)status;
+    write_req_t *write = (write_req_t *)req;
+    free_write_req(write);
+}
+
+static int send_json_impl(app_host_server_t *srv, const char *json, int sensitive) {
+    if (!srv || !json) return -1;
     size_t len = strlen(json);
     write_req_t *write = calloc(1, sizeof(*write));
     if (!write) return -1;
@@ -226,26 +144,35 @@ static int send_json(app_host_server_t *srv, const char *json) {
         free(write);
         return -1;
     }
+    write->len = len + 4;
+    write->sensitive = (uint8_t)(sensitive ? 1 : 0);
     write_be32((uint8_t *)write->data, (uint32_t)len);
     memcpy(write->data + 4, json, len);
     uv_buf_t buf = uv_buf_init(write->data, (unsigned)(len + 4));
     if (uv_write(&write->req, (uv_stream_t *)&srv->pipe, &buf, 1, on_write) != 0) {
-        free(write->data);
-        free(write);
+        free_write_req(write);
         return -1;
     }
     return 0;
 }
 
-static void send_error(app_host_server_t *srv, uint64_t id, const char *code) {
+int ah_send_json(app_host_server_t *srv, const char *json) {
+    return send_json_impl(srv, json, 0);
+}
+
+int ah_send_json_sensitive(app_host_server_t *srv, const char *json) {
+    return send_json_impl(srv, json, 1);
+}
+
+void ah_send_error(app_host_server_t *srv, uint64_t id, const char *code) {
     if (!code || !valid_error_code(code)) code = "internal";
     char buffer[256];
     snprintf(buffer, sizeof(buffer), "{\"id\":%llu,\"ok\":false,\"code\":\"%s\"}",
              (unsigned long long)id, code);
-    (void)send_json(srv, buffer);
+    (void)ah_send_json(srv, buffer);
 }
 
-static int sample_value_json(const app_host_sample_t *sample, char *out, size_t cap) {
+int ah_sample_value_json(const app_host_sample_t *sample, char *out, size_t cap) {
     switch (sample->kind) {
         case APP_HOST_VALUE_FLOAT:
             return snprintf(out, cap, "{\"float\":%.17g}", sample->number);
@@ -255,7 +182,7 @@ static int sample_value_json(const app_host_sample_t *sample, char *out, size_t 
             return snprintf(out, cap, "{\"boolean\":%s}", sample->boolean ? "true" : "false");
         case APP_HOST_VALUE_TEXT: {
             char escaped[APP_HOST_TEXT_SIZE * 2];
-            if (json_escape(sample->text, escaped, sizeof(escaped)) != 0) return -1;
+            if (ah_json_escape(sample->text, escaped, sizeof(escaped)) != 0) return -1;
             return snprintf(out, cap, "{\"text\":\"%s\"}", escaped);
         }
         default:
@@ -263,7 +190,7 @@ static int sample_value_json(const app_host_sample_t *sample, char *out, size_t 
     }
 }
 
-static int parse_sample(cJSON *sample_json, app_host_sample_t *out) {
+int ah_parse_sample(cJSON *sample_json, app_host_sample_t *out) {
     if (!cJSON_IsObject(sample_json)) return -1;
     memset(out, 0, sizeof(*out));
     out->quality = APP_HOST_QUALITY_GOOD;
@@ -272,11 +199,14 @@ static int parse_sample(cJSON *sample_json, app_host_sample_t *out) {
     if (!cJSON_IsObject(value)) return -1;
     cJSON *item = cJSON_GetObjectItemCaseSensitive(value, "float");
     if (cJSON_IsNumber(item)) {
+        if (!isfinite(item->valuedouble)) return -1;
         out->kind = APP_HOST_VALUE_FLOAT;
         out->number = item->valuedouble;
     } else if ((item = cJSON_GetObjectItemCaseSensitive(value, "integer")) && cJSON_IsNumber(item)) {
+        int64_t parsed = 0;
+        if (ah_json_i64(item, &parsed) != 0) return -1;
         out->kind = APP_HOST_VALUE_INTEGER;
-        out->integer = (int64_t)item->valuedouble;
+        out->integer = parsed;
         out->number = (double)out->integer;
     } else if ((item = cJSON_GetObjectItemCaseSensitive(value, "boolean")) && cJSON_IsBool(item)) {
         out->kind = APP_HOST_VALUE_BOOLEAN;
@@ -293,11 +223,15 @@ static int parse_sample(cJSON *sample_json, app_host_sample_t *out) {
         return -1;
     }
     cJSON *source_ts = cJSON_GetObjectItemCaseSensitive(sample_json, "source_ts");
-    if (cJSON_IsNumber(source_ts)) out->source_ts = (uint64_t)source_ts->valuedouble;
+    if (source_ts && !cJSON_IsNull(source_ts)) {
+        uint64_t ts = 0;
+        if (ah_json_u64(source_ts, &ts) != 0) return -1;
+        out->source_ts = ts;
+    }
     return 0;
 }
 
-static int json_u32(cJSON *item, uint32_t *out) {
+int ah_json_u32(cJSON *item, uint32_t *out) {
     if (item == NULL || !cJSON_IsNumber(item)) return -1;
     double value = item->valuedouble;
     if (!(value >= 0.0) || value > 4294967295.0) return -1;
@@ -305,6 +239,124 @@ static int json_u32(cJSON *item, uint32_t *out) {
     if ((double)parsed != value) return -1;
     *out = parsed;
     return 0;
+}
+
+int ah_json_u64(cJSON *item, uint64_t *out) {
+    if (item == NULL || !cJSON_IsNumber(item)) return -1;
+    double value = item->valuedouble;
+    if (!(value >= 0.0) || value > 9007199254740992.0) return -1;
+    uint64_t parsed = (uint64_t)value;
+    if ((double)parsed != value) return -1;
+    *out = parsed;
+    return 0;
+}
+
+int ah_json_i64(cJSON *item, int64_t *out) {
+    if (item == NULL || !cJSON_IsNumber(item)) return -1;
+    double value = item->valuedouble;
+    const double limit = 9223372036854775808.0; /* 2^63; max int64 rounds up to this */
+    if (!isfinite(value) || value < -limit || value >= limit) return -1;
+    int64_t parsed = (int64_t)value;
+    if ((double)parsed != value) return -1;
+    *out = parsed;
+    return 0;
+}
+
+int ah_parse_sample_value(cJSON *value, app_host_sample_t *out) {
+    if (!cJSON_IsObject(value)) return -1;
+    memset(out, 0, sizeof(*out));
+    out->quality = APP_HOST_QUALITY_GOOD;
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(value, "float");
+    if (cJSON_IsNumber(item)) {
+        if (!isfinite(item->valuedouble)) return -1;
+        out->kind = APP_HOST_VALUE_FLOAT;
+        out->number = item->valuedouble;
+        return 0;
+    }
+    item = cJSON_GetObjectItemCaseSensitive(value, "integer");
+    if (cJSON_IsNumber(item)) {
+        int64_t parsed = 0;
+        if (ah_json_i64(item, &parsed) != 0) return -1;
+        out->kind = APP_HOST_VALUE_INTEGER;
+        out->integer = parsed;
+        out->number = (double)out->integer;
+        return 0;
+    }
+    item = cJSON_GetObjectItemCaseSensitive(value, "boolean");
+    if (cJSON_IsBool(item)) {
+        out->kind = APP_HOST_VALUE_BOOLEAN;
+        out->boolean = cJSON_IsTrue(item);
+        return 0;
+    }
+    item = cJSON_GetObjectItemCaseSensitive(value, "text");
+    if (cJSON_IsString(item)) {
+        out->kind = APP_HOST_VALUE_TEXT;
+        snprintf(out->text, sizeof(out->text), "%s", item->valuestring);
+        return 0;
+    }
+    return -1;
+}
+
+app_host_pending_command_t *ah_find_command(app_host_server_t *srv, const char *req_id,
+                                            uint8_t kind) {
+    if (!srv || !req_id || kind == 0) return NULL;
+    for (size_t i = 0; i < APP_HOST_MAX_PENDING_COMMANDS; i++) {
+        if (srv->commands[i].active && srv->commands[i].kind == kind &&
+            strcmp(srv->commands[i].req_id, req_id) == 0) {
+            return &srv->commands[i];
+        }
+    }
+    return NULL;
+}
+
+static app_host_pending_command_t *find_any_pending(app_host_server_t *srv, const char *req_id) {
+    if (!srv || !req_id) return NULL;
+    for (size_t i = 0; i < APP_HOST_MAX_PENDING_COMMANDS; i++) {
+        if (srv->commands[i].active && strcmp(srv->commands[i].req_id, req_id) == 0) {
+            return &srv->commands[i];
+        }
+    }
+    return NULL;
+}
+
+void ah_settle_command(app_host_server_t *srv, app_host_pending_command_t *slot, int ok,
+                           const char *code, const char *detail) {
+    if (!slot || !slot->active) return;
+    app_host_command_done_cb_t cb = slot->cb;
+    void *ctx = slot->ctx;
+    char req_id[APP_HOST_REQ_ID_SIZE];
+    snprintf(req_id, sizeof(req_id), "%s", slot->req_id);
+    memset(slot, 0, sizeof(*slot));
+    (void)srv;
+    if (cb) cb(ctx, req_id, ok, code ? code : "", detail ? detail : "");
+}
+
+static void expire_commands(app_host_server_t *srv) {
+    if (!srv) return;
+    int any = 0;
+    for (size_t i = 0; i < APP_HOST_MAX_PENDING_COMMANDS; i++) {
+        if (srv->commands[i].active) {
+            any = 1;
+            break;
+        }
+    }
+    if (!any) return;
+    uint64_t now = srv->ports->now_ms ? srv->ports->now_ms(srv->ports->ctx) : 0;
+    for (size_t i = 0; i < APP_HOST_MAX_PENDING_COMMANDS; i++) {
+        app_host_pending_command_t *slot = &srv->commands[i];
+        if (!slot->active) continue;
+        if (slot->deadline_ms != 0 && now >= slot->deadline_ms) {
+            ah_settle_command(srv, slot, 0, "stale", "deadline exceeded");
+            if (srv->closing) return;
+        }
+    }
+}
+
+static void fail_all_commands(app_host_server_t *srv, const char *code, const char *detail) {
+    if (!srv) return;
+    for (size_t i = 0; i < APP_HOST_MAX_PENDING_COMMANDS; i++) {
+        if (srv->commands[i].active) ah_settle_command(srv, &srv->commands[i], 0, code, detail);
+    }
 }
 
 static app_host_subscription_t *find_subscription(app_host_server_t *srv, uint32_t handle) {
@@ -363,7 +415,7 @@ static int valid_platform_kind(const char *kind) {
 
 /* drop_oldest=0 is the tick path: a full queue skips the event instead of
  * displacing a point event. */
-static int queue_platform_event(app_host_server_t *srv, const char *kind,
+int ah_queue_platform_event(app_host_server_t *srv, const char *kind,
                                 const char *payload_json, int drop_oldest) {
     if (!srv || !kind || !payload_json || !valid_platform_kind(kind)) return -1;
     size_t payload_len = strlen(payload_json);
@@ -398,7 +450,7 @@ static int queue_platform_event(app_host_server_t *srv, const char *kind,
 
 int app_host_server_post_platform_event(app_host_server_t *srv, const char *kind,
                                         const char *payload_json) {
-    return queue_platform_event(srv, kind, payload_json, 1);
+    return ah_queue_platform_event(srv, kind, payload_json, 1);
 }
 
 int app_host_server_post_settings_changed(app_host_server_t *srv, const char *key) {
@@ -408,12 +460,12 @@ int app_host_server_post_settings_changed(app_host_server_t *srv, const char *ke
     uv_mutex_unlock(&srv->queue_lock);
     if (!watched) return -1;
 
-    char escaped[APP_HOST_EVENT_PAYLOAD_SIZE];
-    char payload[APP_HOST_EVENT_PAYLOAD_SIZE];
-    if (json_escape(key, escaped, sizeof(escaped)) != 0) return -1;
+    char escaped[496];
+    char payload[512];
+    if (ah_json_escape(key, escaped, sizeof(escaped)) != 0) return -1;
     int n = snprintf(payload, sizeof(payload), "{\"key\":\"%s\"}", escaped);
     if (n < 0 || (size_t)n >= sizeof(payload)) return -1;
-    return queue_platform_event(srv, "settings_changed", payload, 1);
+    return ah_queue_platform_event(srv, "settings_changed", payload, 1);
 }
 
 void app_host_server_set_event_ack_cb(app_host_server_t *srv, app_host_event_ack_cb_t cb,
@@ -459,7 +511,7 @@ static void on_tick(uv_timer_t *handle) {
     char payload[32];
     int n = snprintf(payload, sizeof(payload), "{\"tick_ms\":%u}", srv->tick_ms);
     if (n < 0 || (size_t)n >= sizeof(payload) ||
-        queue_platform_event(srv, "tick", payload, 0) != 0) {
+        ah_queue_platform_event(srv, "tick", payload, 0) != 0) {
         srv->ticks_skipped++;
         return;
     }
@@ -496,12 +548,12 @@ static int sample_matches(const app_host_sample_t *a, const app_host_sample_t *b
 static int send_event_frame(app_host_server_t *srv, const app_host_subscription_t *sub,
                             const app_host_queued_event_t *event, uint64_t event_id) {
     char value[256];
-    int n = sample_value_json(&event->data.sample, value, sizeof(value));
+    int n = ah_sample_value_json(&event->data.sample, value, sizeof(value));
     if (n < 0 || (size_t)n >= sizeof(value)) return -1;
     char payload[512];
     n = snprintf(payload, sizeof(payload),
                  "{\"value\":%s,\"quality\":\"%s\",\"source_ts\":%llu,\"reason\":\"%s\"}", value,
-                 quality_name(event->data.sample.quality),
+                 ah_quality_name(event->data.sample.quality),
                  (unsigned long long)event->data.sample.source_ts,
                  event->keepalive ? "keepalive" : "change");
     if (n < 0 || (size_t)n >= sizeof(payload)) return -1;
@@ -525,81 +577,86 @@ static int send_event_frame(app_host_server_t *srv, const app_host_subscription_
     char *frame = malloc(frame_len_max + 1);
     if (!frame) return -1;
     memcpy(frame, prefix, prefix_len);
-    if (json_escape(payload, frame + prefix_len, escaped_cap) != 0) {
+    if (ah_json_escape(payload, frame + prefix_len, escaped_cap) != 0) {
         free(frame);
         return -1;
     }
     size_t used = prefix_len + strlen(frame + prefix_len);
     memcpy(frame + used, "\"}}", 4);
-    int ok = send_json(srv, frame) == 0;
+    int ok = ah_send_json(srv, frame) == 0;
     free(frame);
     return ok ? 0 : -1;
 }
 
-/* The event caps bound the escaped payload to 6 * 128 bytes and the rest of the
- * frame to a few hundred, so the fixed frame fits with room to spare. */
 static int send_platform_event_frame(app_host_server_t *srv,
                                      const app_host_queued_event_t *event, uint64_t event_id) {
-    char frame[2048]; // stack-ok: bounded by APP_HOST_EVENT_*_SIZE, loop thread only
-    int n = snprintf(frame, sizeof(frame),
-                     "{\"id\":%llu,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"%s\","
-                     "\"point\":null,\"payload\":\"",
-                     (unsigned long long)event_id, event->data.platform_event.kind);
-    if (n < 0 || (size_t)n >= sizeof(frame)) return -1;
-    size_t used = (size_t)n;
-    if (json_escape(event->data.platform_event.payload, frame + used, sizeof(frame) - used) != 0) {
+    cJSON *root = cJSON_CreateObject();
+    if (!root) return -1;
+    cJSON_AddNumberToObject(root, "id", (double)event_id);
+    cJSON_AddStringToObject(root, "fn", "app_on_event");
+    cJSON *args = cJSON_AddObjectToObject(root, "args");
+    if (!args) {
+        cJSON_Delete(root);
         return -1;
     }
-    used += strlen(frame + used);
-    if (used + 4 > sizeof(frame) || used + 3 > APP_HOST_EVENT_FRAME_CAP) {
+    cJSON_AddStringToObject(args, "kind", event->data.platform_event.kind);
+    cJSON_AddNullToObject(args, "point");
+    cJSON_AddStringToObject(args, "payload", event->data.platform_event.payload);
+    char *frame = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!frame) return -1;
+    if (strlen(frame) > APP_HOST_EVENT_FRAME_CAP) {
+        free(frame);
         srv->oversize_frames++;
         return -1;
     }
-    memcpy(frame + used, "\"}}", 4);
-    return send_json(srv, frame) == 0 ? 0 : -1;
+    int rc = ah_send_json(srv, frame) == 0 ? 0 : -1;
+    free(frame);
+    return rc;
 }
 
 /* Sends at most one event and stops until its ack clears pending_event_id or
  * its deadline expires. */
 static void server_drain(app_host_server_t *srv) {
     if (srv->closing || srv->pending_event_id != 0) return;
+    app_host_queued_event_t *event = &srv->drain_event;
     for (;;) {
         uv_mutex_lock(&srv->queue_lock);
         if (srv->queue_count == 0) {
             uv_mutex_unlock(&srv->queue_lock);
             return;
         }
-        app_host_queued_event_t event = srv->queue[srv->queue_head];
+        *event = srv->queue[srv->queue_head];
         srv->queue_head = (srv->queue_head + 1) % APP_HOST_EVENT_QUEUE_CAP;
         srv->queue_count--;
         uv_mutex_unlock(&srv->queue_lock);
 
-        if (event.platform) {
+        if (event->platform) {
             uint64_t event_id = srv->next_event_id;
             if (++srv->next_event_id == 0) srv->next_event_id = 1;
-            if (send_platform_event_frame(srv, &event, event_id) != 0) continue;
+            if (send_platform_event_frame(srv, event, event_id) != 0) continue;
             srv->pending_event_id = event_id;
             srv->pending_tick =
-                strcmp(event.data.platform_event.kind, "tick") == 0 ? 1 : 0;
+                strcmp(event->data.platform_event.kind, "tick") == 0 ? 1 : 0;
             snprintf(srv->pending_kind, sizeof(srv->pending_kind), "%s",
-                     event.data.platform_event.kind);
+                     event->data.platform_event.kind);
             srv->pending_since_ms = uv_now(srv->loop);
             keepalive_rearm(srv);
             return;
         }
 
-        app_host_subscription_t *sub = find_subscription(srv, event.handle);
+        app_host_subscription_t *sub = find_subscription(srv, event->handle);
         if (!sub) continue;
         if (srv->ports->allow) {
             char reason[APP_HOST_REASON_SIZE] = "";
-            if (srv->ports->allow(srv->ports->ctx, event.handle, reason, sizeof(reason)) != 0) {
+            if (srv->ports->allow(srv->ports->ctx, event->handle, reason, sizeof(reason)) != 0) {
                 /* The grant was revoked after subscribe. Tell the app why its
                  * stream stopped before releasing the data-source fan-out. */
-                char payload[APP_HOST_EVENT_PAYLOAD_SIZE];
+                char payload[512];
                 char escaped[APP_HOST_REASON_SIZE * 6];
-                if (json_escape(reason, escaped, sizeof(escaped)) == 0) {
+                if (ah_json_escape(reason, escaped, sizeof(escaped)) == 0) {
                     int n = snprintf(payload, sizeof(payload),
-                                     "{\"handle\":%u,\"reason\":\"%s\"}", event.handle, escaped);
+                                     "{\"handle\":%u,\"reason\":\"%s\"}", event->handle, escaped);
                     if (n > 0 && (size_t)n < sizeof(payload)) {
                         (void)app_host_server_post_platform_event(srv, "grant_changed", payload);
                     }
@@ -615,22 +672,22 @@ static void server_drain(app_host_server_t *srv) {
             }
         }
         uint64_t now = uv_now(srv->loop);
-        if (!event.keepalive) {
+        if (!event->keepalive) {
             if (sub->min_interval_ms > 0 && now - sub->last_send_ms < sub->min_interval_ms) {
                 continue;
             }
-            if (sub->has_last && sub->last.quality == event.data.sample.quality &&
-                sample_matches(&sub->last, &event.data.sample, sub->deadband)) {
+            if (sub->has_last && sub->last.quality == event->data.sample.quality &&
+                sample_matches(&sub->last, &event->data.sample, sub->deadband)) {
                 continue;
             }
         }
         uint64_t event_id = srv->next_event_id;
         if (++srv->next_event_id == 0) srv->next_event_id = 1;
-        if (send_event_frame(srv, sub, &event, event_id) != 0) continue;
+        if (send_event_frame(srv, sub, event, event_id) != 0) continue;
         srv->pending_event_id = event_id;
         srv->pending_kind[0] = '\0';
         srv->pending_since_ms = now;
-        sub->last = event.data.sample;
+        sub->last = event->data.sample;
         sub->has_last = 1;
         sub->last_send_ms = now;
         keepalive_rearm(srv);
@@ -640,13 +697,30 @@ static void server_drain(app_host_server_t *srv) {
 
 static void on_wake(uv_async_t *handle) {
     app_host_server_t *srv = (app_host_server_t *)handle->data;
-    if (!srv || srv->closing) return;
+    if (!srv) return;
+    ah_drain_action_submits(srv);
+    if (srv->closing) return;
     server_drain(srv);
+}
+
+static uint64_t saturating_add_u64(uint64_t a, uint64_t b) {
+    return b > UINT64_MAX - a ? UINT64_MAX : a + b;
+}
+
+static void keep_earliest(uint64_t *earliest, bool *has, uint64_t due) {
+    if (!*has || due < *earliest) {
+        *earliest = due;
+        *has = true;
+    }
 }
 
 static void on_keepalive(uv_timer_t *handle) {
     app_host_server_t *srv = (app_host_server_t *)handle->data;
     if (!srv || srv->closing) return;
+    if (srv->ports->health_tick) srv->ports->health_tick(srv->ports->ctx);
+    if (srv->closing) return;
+    expire_commands(srv);
+    if (srv->closing) return;
     uint64_t now = uv_now(srv->loop);
     /* A withheld ack must not stall the stream: drop the in-flight event once
      * its deadline passes and let the drain below send the next one. */
@@ -675,29 +749,59 @@ static void on_keepalive(uv_timer_t *handle) {
 }
 
 static void keepalive_rearm(app_host_server_t *srv) {
+    if (!srv || srv->closing) return;
     uint64_t now = uv_now(srv->loop);
     uint64_t earliest = 0;
+    bool has_earliest = false;
     if (srv->pending_event_id != 0) {
-        earliest = srv->pending_since_ms + APP_HOST_ACK_TIMEOUT_MS;
+        keep_earliest(&earliest, &has_earliest,
+                      saturating_add_u64(srv->pending_since_ms, APP_HOST_ACK_TIMEOUT_MS));
     }
     for (size_t i = 0; i < APP_HOST_MAX_SUBSCRIPTIONS; i++) {
         app_host_subscription_t *sub = &srv->subs[i];
         if (sub->hub_sub_id == 0 || sub->max_interval_ms == 0) continue;
-        uint64_t due = sub->last_send_ms + sub->max_interval_ms;
-        if (earliest == 0 || due < earliest) earliest = due;
+        keep_earliest(&earliest, &has_earliest,
+                      saturating_add_u64(sub->last_send_ms, sub->max_interval_ms));
     }
-    if (earliest == 0) {
+    uint64_t deadlines[2 + APP_HOST_MAX_PENDING_COMMANDS];
+    size_t deadline_count = 0;
+    if (srv->ports->health_deadline_ms) {
+        uint64_t due = srv->ports->health_deadline_ms(srv->ports->ctx);
+        if (due != 0) deadlines[deadline_count++] = due;
+    }
+    for (size_t i = 0; i < APP_HOST_MAX_PENDING_COMMANDS; i++) {
+        if (srv->commands[i].active && srv->commands[i].deadline_ms != 0) {
+            deadlines[deadline_count++] = srv->commands[i].deadline_ms;
+        }
+    }
+    uint64_t product_now = 0;
+    if (deadline_count > 0) {
+        product_now = srv->ports->now_ms ? srv->ports->now_ms(srv->ports->ctx) : 0;
+    }
+    for (size_t i = 0; i < deadline_count; i++) {
+        uint64_t delay = deadlines[i] > product_now ? deadlines[i] - product_now : 0;
+        keep_earliest(&earliest, &has_earliest, saturating_add_u64(now, delay));
+    }
+    if (!has_earliest) {
         uv_timer_stop(&srv->keepalive);
         return;
     }
     uv_timer_start(&srv->keepalive, on_keepalive, earliest > now ? earliest - now : 0, 0);
 }
 
+void ah_keepalive_rearm(app_host_server_t *srv) {
+    keepalive_rearm(srv);
+}
+
+void ah_server_drain(app_host_server_t *srv) {
+    server_drain(srv);
+}
+
 static void handle_resolve(app_host_server_t *srv, uint64_t id, cJSON *args) {
     cJSON *name = args ? cJSON_GetObjectItemCaseSensitive(args, "name") : NULL;
     if (name == NULL || !cJSON_IsString(name) || !name->valuestring[0] ||
         !srv->ports->resolve) {
-        send_error(srv, id, "invalid");
+        ah_send_error(srv, id, "invalid");
         return;
     }
     uint32_t handle = 0;
@@ -705,65 +809,67 @@ static void handle_resolve(app_host_server_t *srv, uint64_t id, cJSON *args) {
     char reason[APP_HOST_REASON_SIZE] = "";
     if (srv->ports->resolve(srv->ports->ctx, name->valuestring, &handle, &access, reason,
                             sizeof(reason)) != 0) {
-        send_error(srv, id, reason);
+        ah_send_error(srv, id, reason);
         return;
     }
     char buffer[256];
     snprintf(buffer, sizeof(buffer),
              "{\"id\":%llu,\"ok\":true,\"result\":{\"handle\":%u,\"access\":\"%s\"}}",
              (unsigned long long)id, handle, access_name(access));
-    (void)send_json(srv, buffer);
+    (void)ah_send_json(srv, buffer);
 }
 
 static void handle_read(app_host_server_t *srv, uint64_t id, cJSON *args) {
     cJSON *handle = args ? cJSON_GetObjectItemCaseSensitive(args, "handle") : NULL;
-    if (handle == NULL || !cJSON_IsNumber(handle) || !srv->ports->read) {
-        send_error(srv, id, "invalid");
+    uint32_t parsed = 0;
+    if (ah_json_u32(handle, &parsed) != 0 || !srv->ports->read) {
+        ah_send_error(srv, id, "invalid");
         return;
     }
     app_host_sample_t sample;
     char reason[APP_HOST_REASON_SIZE] = "";
-    if (srv->ports->read(srv->ports->ctx, (uint32_t)handle->valuedouble, &sample, reason,
+    if (srv->ports->read(srv->ports->ctx, parsed, &sample, reason,
                          sizeof(reason)) != 0) {
-        send_error(srv, id, reason);
+        ah_send_error(srv, id, reason);
         return;
     }
     char value[256];
-    if (sample_value_json(&sample, value, sizeof(value)) < 0) {
-        send_error(srv, id, "internal");
+    if (ah_sample_value_json(&sample, value, sizeof(value)) < 0) {
+        ah_send_error(srv, id, "internal");
         return;
     }
     char buffer[512];
     snprintf(buffer, sizeof(buffer),
              "{\"id\":%llu,\"ok\":true,\"result\":{\"value\":%s,\"quality\":\"%s\","
              "\"source_ts\":%llu}}",
-             (unsigned long long)id, value, quality_name(sample.quality),
+             (unsigned long long)id, value, ah_quality_name(sample.quality),
              (unsigned long long)sample.source_ts);
-    (void)send_json(srv, buffer);
+    (void)ah_send_json(srv, buffer);
 }
 
 static void handle_publish(app_host_server_t *srv, uint64_t id, cJSON *args) {
     cJSON *handle = args ? cJSON_GetObjectItemCaseSensitive(args, "handle") : NULL;
     cJSON *sample_json = args ? cJSON_GetObjectItemCaseSensitive(args, "sample") : NULL;
-    if (handle == NULL || !cJSON_IsNumber(handle) || !srv->ports->publish) {
-        send_error(srv, id, "invalid");
+    uint32_t parsed = 0;
+    if (ah_json_u32(handle, &parsed) != 0 || !srv->ports->publish) {
+        ah_send_error(srv, id, "invalid");
         return;
     }
     app_host_sample_t sample;
-    if (parse_sample(sample_json, &sample) != 0) {
-        send_error(srv, id, "invalid");
+    if (ah_parse_sample(sample_json, &sample) != 0) {
+        ah_send_error(srv, id, "invalid");
         return;
     }
     char reason[APP_HOST_REASON_SIZE] = "";
-    if (srv->ports->publish(srv->ports->ctx, (uint32_t)handle->valuedouble, &sample, reason,
+    if (srv->ports->publish(srv->ports->ctx, parsed, &sample, reason,
                             sizeof(reason)) != 0) {
-        send_error(srv, id, reason);
+        ah_send_error(srv, id, reason);
         return;
     }
     char buffer[128];
     snprintf(buffer, sizeof(buffer), "{\"id\":%llu,\"ok\":true,\"result\":{}}",
              (unsigned long long)id);
-    (void)send_json(srv, buffer);
+    (void)ah_send_json(srv, buffer);
 }
 
 static void handle_log(app_host_server_t *srv, uint64_t id, cJSON *args) {
@@ -771,7 +877,7 @@ static void handle_log(app_host_server_t *srv, uint64_t id, cJSON *args) {
     cJSON *message = args ? cJSON_GetObjectItemCaseSensitive(args, "message") : NULL;
     if (level == NULL || message == NULL || !cJSON_IsString(level) ||
         !cJSON_IsString(message) || !srv->ports->log) {
-        send_error(srv, id, "invalid");
+        ah_send_error(srv, id, "invalid");
         return;
     }
     static const char *levels[] = {"debug", "info", "warn", "error"};
@@ -780,51 +886,51 @@ static void handle_log(app_host_server_t *srv, uint64_t id, cJSON *args) {
         if (strcmp(level->valuestring, levels[i]) == 0) value = i;
     }
     if (value < 0) {
-        send_error(srv, id, "invalid");
+        ah_send_error(srv, id, "invalid");
         return;
     }
     srv->ports->log(srv->ports->ctx, value, message->valuestring);
     char buffer[128];
     snprintf(buffer, sizeof(buffer), "{\"id\":%llu,\"ok\":true,\"result\":{}}",
              (unsigned long long)id);
-    (void)send_json(srv, buffer);
+    (void)ah_send_json(srv, buffer);
 }
 
 static void handle_setting_get(app_host_server_t *srv, uint64_t id, cJSON *args) {
     cJSON *key = args ? cJSON_GetObjectItemCaseSensitive(args, "key") : NULL;
     if (!key || !cJSON_IsString(key) || !key->valuestring || !key->valuestring[0] ||
         !srv->ports->setting_get) {
-        send_error(srv, id, "invalid");
+        ah_send_error(srv, id, "invalid");
         return;
     }
     char reason[APP_HOST_REASON_SIZE] = "";
     if (srv->ports->setting_get(srv->ports->ctx, key->valuestring, srv->setting_value,
                                 sizeof(srv->setting_value), reason, sizeof(reason)) != 0) {
-        send_error(srv, id, reason);
+        ah_send_error(srv, id, reason);
         return;
     }
     snprintf(srv->setting_frame, sizeof(srv->setting_frame),
              "{\"id\":%llu,\"ok\":true,\"result\":{\"value\":%s}}", (unsigned long long)id,
              srv->setting_value);
-    (void)send_json(srv, srv->setting_frame);
+    (void)ah_send_json(srv, srv->setting_frame);
 }
 
 static void handle_kv_get(app_host_server_t *srv, uint64_t id, cJSON *args) {
     cJSON *key = args ? cJSON_GetObjectItemCaseSensitive(args, "key") : NULL;
     if (!key || !cJSON_IsString(key) || !key->valuestring || !key->valuestring[0] ||
         !srv->ports->kv_get) {
-        send_error(srv, id, srv->ports->kv_get ? "invalid" : "not_supported");
+        ah_send_error(srv, id, srv->ports->kv_get ? "invalid" : "not_supported");
         return;
     }
     char reason[APP_HOST_REASON_SIZE] = "";
     if (srv->ports->kv_get(srv->ports->ctx, key->valuestring, srv->setting_value,
                            sizeof(srv->setting_value), reason, sizeof(reason)) != 0) {
-        send_error(srv, id, reason);
+        ah_send_error(srv, id, reason);
         return;
     }
     char escaped[APP_HOST_SETTING_SIZE * 2];
-    if (json_escape(srv->setting_value, escaped, sizeof(escaped)) != 0) {
-        send_error(srv, id, "too_large");
+    if (ah_json_escape(srv->setting_value, escaped, sizeof(escaped)) != 0) {
+        ah_send_error(srv, id, "too_large");
         return;
     }
     char prefix[64];
@@ -835,13 +941,13 @@ static void handle_kv_get(app_host_server_t *srv, uint64_t id, cJSON *args) {
     size_t escaped_len = strlen(escaped);
     size_t total = (prefix_len < 0 ? 0 : (size_t)prefix_len) + escaped_len + sizeof(suffix);
     if (prefix_len < 0 || total > sizeof(srv->setting_frame)) {
-        send_error(srv, id, "too_large");
+        ah_send_error(srv, id, "too_large");
         return;
     }
     memcpy(srv->setting_frame, prefix, (size_t)prefix_len);
     memcpy(srv->setting_frame + prefix_len, escaped, escaped_len);
     memcpy(srv->setting_frame + prefix_len + escaped_len, suffix, sizeof(suffix));
-    (void)send_json(srv, srv->setting_frame);
+    (void)ah_send_json(srv, srv->setting_frame);
 }
 
 static void handle_kv_set(app_host_server_t *srv, uint64_t id, cJSON *args) {
@@ -849,25 +955,25 @@ static void handle_kv_set(app_host_server_t *srv, uint64_t id, cJSON *args) {
     cJSON *value = args ? cJSON_GetObjectItemCaseSensitive(args, "value") : NULL;
     if (!cJSON_IsString(key) || !key->valuestring[0] || !cJSON_IsString(value) ||
         !srv->ports->kv_set) {
-        send_error(srv, id, srv->ports->kv_set ? "invalid" : "not_supported");
+        ah_send_error(srv, id, srv->ports->kv_set ? "invalid" : "not_supported");
         return;
     }
     char reason[APP_HOST_REASON_SIZE] = "";
     if (srv->ports->kv_set(srv->ports->ctx, key->valuestring, value->valuestring, reason,
                            sizeof(reason)) != 0) {
-        send_error(srv, id, reason);
+        ah_send_error(srv, id, reason);
         return;
     }
     char buffer[128];
     snprintf(buffer, sizeof(buffer), "{\"id\":%llu,\"ok\":true,\"result\":{}}",
              (unsigned long long)id);
-    (void)send_json(srv, buffer);
+    (void)ah_send_json(srv, buffer);
 }
 
 static void handle_setting_watch(app_host_server_t *srv, uint64_t id) {
     /* No settings port means this product has no per-app settings store. */
     if (!srv->ports->setting_get) {
-        send_error(srv, id, "not_supported");
+        ah_send_error(srv, id, "not_supported");
         return;
     }
     uv_mutex_lock(&srv->queue_lock);
@@ -876,7 +982,7 @@ static void handle_setting_watch(app_host_server_t *srv, uint64_t id) {
     char buffer[128];
     snprintf(buffer, sizeof(buffer), "{\"id\":%llu,\"ok\":true,\"result\":{}}",
              (unsigned long long)id);
-    (void)send_json(srv, buffer);
+    (void)ah_send_json(srv, buffer);
 }
 
 static void handle_now(app_host_server_t *srv, uint64_t id) {
@@ -884,7 +990,56 @@ static void handle_now(app_host_server_t *srv, uint64_t id) {
     char buffer[128];
     snprintf(buffer, sizeof(buffer), "{\"id\":%llu,\"ok\":true,\"result\":{\"now_ms\":%llu}}",
              (unsigned long long)id, (unsigned long long)now);
-    (void)send_json(srv, buffer);
+    (void)ah_send_json(srv, buffer);
+}
+
+int app_host_server_send_command_write(app_host_server_t *srv, const char *req_id, uint32_t handle,
+                                       const app_host_sample_t *value, uint64_t deadline_ms,
+                                       app_host_command_done_cb_t cb, void *ctx) {
+    if (!srv || !req_id || !req_id[0] || strlen(req_id) >= APP_HOST_REQ_ID_SIZE || !value ||
+        srv->closing) {
+        return -1;
+    }
+    app_host_pending_command_t *slot = NULL;
+    for (size_t i = 0; i < APP_HOST_MAX_PENDING_COMMANDS; i++) {
+        if (!srv->commands[i].active) {
+            slot = &srv->commands[i];
+            break;
+        }
+    }
+    if (!slot) return -2;
+    if (find_any_pending(srv, req_id)) return -1;
+    char value_json[256];
+    if (ah_sample_value_json(value, value_json, sizeof(value_json)) < 0) return -1;
+    cJSON *payload = cJSON_CreateObject();
+    if (!payload) return -1;
+    cJSON_AddStringToObject(payload, "req_id", req_id);
+    cJSON_AddNumberToObject(payload, "handle", (double)handle);
+    cJSON *parsed = cJSON_Parse(value_json);
+    if (!parsed) {
+        cJSON_Delete(payload);
+        return -1;
+    }
+    cJSON_AddItemToObject(payload, "value", parsed);
+    cJSON_AddNumberToObject(payload, "deadline_ms", (double)deadline_ms);
+    char *payload_json = cJSON_PrintUnformatted(payload);
+    cJSON_Delete(payload);
+    if (!payload_json) return -1;
+    if (strlen(payload_json) >= APP_HOST_EVENT_PAYLOAD_SIZE ||
+        ah_queue_platform_event(srv, "command_write", payload_json, 1) != 0) {
+        free(payload_json);
+        return -1;
+    }
+    free(payload_json);
+    slot->active = 1;
+    slot->kind = APP_INFLIGHT_COMMAND;
+    snprintf(slot->req_id, sizeof(slot->req_id), "%s", req_id);
+    slot->deadline_ms = deadline_ms;
+    slot->cb = cb;
+    slot->ctx = ctx;
+    server_drain(srv);
+    keepalive_rearm(srv);
+    return 0;
 }
 
 static void handle_subscribe(app_host_server_t *srv, uint64_t id, cJSON *args) {
@@ -896,18 +1051,18 @@ static void handle_subscribe(app_host_server_t *srv, uint64_t id, cJSON *args) {
     uint32_t min_interval = 0;
     uint32_t max_interval = 0;
     if (!srv->ports->subscribe) {
-        send_error(srv, id, "internal");
+        ah_send_error(srv, id, "internal");
         return;
     }
-    if (json_u32(handle_item, &handle) != 0 || handle == 0 || !cJSON_IsNumber(deadband_item) ||
+    if (ah_json_u32(handle_item, &handle) != 0 || handle == 0 || !cJSON_IsNumber(deadband_item) ||
         !isfinite(deadband_item->valuedouble) || deadband_item->valuedouble < 0.0 ||
-        json_u32(min_item, &min_interval) != 0 || json_u32(max_item, &max_interval) != 0 ||
+        ah_json_u32(min_item, &min_interval) != 0 || ah_json_u32(max_item, &max_interval) != 0 ||
         (max_interval != 0 && max_interval < min_interval)) {
-        send_error(srv, id, "invalid");
+        ah_send_error(srv, id, "invalid");
         return;
     }
     if (find_subscription(srv, handle)) {
-        send_error(srv, id, "busy");
+        ah_send_error(srv, id, "busy");
         return;
     }
     size_t slot = APP_HOST_MAX_SUBSCRIPTIONS;
@@ -918,18 +1073,18 @@ static void handle_subscribe(app_host_server_t *srv, uint64_t id, cJSON *args) {
         }
     }
     if (slot == APP_HOST_MAX_SUBSCRIPTIONS) {
-        send_error(srv, id, "denied_quota");
+        ah_send_error(srv, id, "denied_quota");
         return;
     }
     int32_t token = 0;
     char reason[APP_HOST_REASON_SIZE] = "";
     if (srv->ports->subscribe(srv->ports->ctx, handle, server_post_event, srv, &token, reason,
                               sizeof(reason)) != 0) {
-        send_error(srv, id, reason);
+        ah_send_error(srv, id, reason);
         return;
     }
     if (token <= 0) {
-        send_error(srv, id, "internal");
+        ah_send_error(srv, id, "internal");
         return;
     }
     app_host_subscription_t *sub = &srv->subs[slot];
@@ -944,11 +1099,11 @@ static void handle_subscribe(app_host_server_t *srv, uint64_t id, cJSON *args) {
     snprintf(buffer, sizeof(buffer),
              "{\"id\":%llu,\"ok\":true,\"result\":{\"subscription\":%zu}}",
              (unsigned long long)id, slot + 1);
-    (void)send_json(srv, buffer);
+    (void)ah_send_json(srv, buffer);
     keepalive_rearm(srv);
 }
 
-static bool rate_allow(app_host_server_t *srv, const char *fn) {
+bool app_host_rate_debit(app_host_server_t *srv, uint32_t calls, uint32_t publishes) {
     uint32_t call_limit = srv->ports->calls_per_sec;
     uint32_t publish_limit = srv->ports->publish_per_sec;
     if (call_limit == 0 && publish_limit == 0) return true;
@@ -959,15 +1114,27 @@ static bool rate_allow(app_host_server_t *srv, const char *fn) {
         srv->calls_in_window = 0;
         srv->publishes_in_window = 0;
     }
-    bool publish = strcmp(fn, "point_publish") == 0;
-    if (call_limit > 0 && srv->calls_in_window >= call_limit) return false;
-    if (publish && publish_limit > 0 && srv->publishes_in_window >= publish_limit) return false;
-    srv->calls_in_window++;
-    if (publish) srv->publishes_in_window++;
+    if (call_limit > 0 && srv->calls_in_window + calls > call_limit) return false;
+    if (publish_limit > 0 && publishes > 0 &&
+        srv->publishes_in_window + publishes > publish_limit) {
+        return false;
+    }
+    srv->calls_in_window += calls;
+    srv->publishes_in_window += publishes;
     return true;
 }
 
+static bool rate_allow(app_host_server_t *srv, const char *fn) {
+    bool publish = strcmp(fn, "point_publish") == 0;
+    return app_host_rate_debit(srv, 1, publish ? 1 : 0);
+}
+
 static void handle_frame(app_host_server_t *srv, const char *json, size_t len) {
+    if (srv->closing) return;
+    if (srv->ports->health_tick) srv->ports->health_tick(srv->ports->ctx);
+    if (srv->closing) return;
+    expire_commands(srv);
+    if (srv->closing) return;
     char *copy = malloc(len + 1);
     if (!copy) return;
     memcpy(copy, json, len);
@@ -975,7 +1142,7 @@ static void handle_frame(app_host_server_t *srv, const char *json, size_t len) {
     cJSON *root = cJSON_Parse(copy);
     free(copy);
     if (!root) {
-        send_error(srv, 0, "invalid");
+        ah_send_error(srv, 0, "invalid");
         return;
     }
 
@@ -1009,15 +1176,18 @@ static void handle_frame(app_host_server_t *srv, const char *json, size_t len) {
             if (acked_kind[0] && srv->event_ack_cb) {
                 srv->event_ack_cb(srv->event_ack_ctx, acked_kind);
             }
-            server_drain(srv);
+            if (!srv->closing) server_drain(srv);
         }
+        if (!srv->closing) keepalive_rearm(srv);
         cJSON_Delete(root);
         return;
     }
     if (!fn->valuestring[0]) {
-        send_error(srv, id, "invalid");
+        ah_send_error(srv, id, "invalid");
+    } else if (app_host_v2_dispatch(srv, id, fn->valuestring, args)) {
+        /* handled by the host-v2 translation unit */
     } else if (!rate_allow(srv, fn->valuestring)) {
-        send_error(srv, id, "rate_limited");
+        ah_send_error(srv, id, "rate_limited");
     } else if (strcmp(fn->valuestring, "point_resolve") == 0) {
         handle_resolve(srv, id, args);
     } else if (strcmp(fn->valuestring, "point_read") == 0) {
@@ -1039,9 +1209,10 @@ static void handle_frame(app_host_server_t *srv, const char *json, size_t len) {
     } else if (strcmp(fn->valuestring, "kv_set") == 0) {
         handle_kv_set(srv, id, args);
     } else {
-        send_error(srv, id, "invalid");
+        ah_send_error(srv, id, "invalid");
     }
     cJSON_Delete(root);
+    if (!srv->closing) keepalive_rearm(srv);
 }
 
 static void on_alloc(uv_handle_t *handle, size_t suggested, uv_buf_t *buf) {
@@ -1056,7 +1227,6 @@ static void on_close(uv_handle_t *handle) {
     if (!srv) return;
     if (--srv->closes_outstanding > 0) return;
     srv->closed = 1;
-    uv_mutex_destroy(&srv->queue_lock);
     app_host_closed_cb_t on_closed = srv->on_closed;
     void *closed_ctx = srv->closed_ctx;
     if (on_closed) {
@@ -1066,6 +1236,7 @@ static void on_close(uv_handle_t *handle) {
         return;
     }
     if (!srv->returned || srv->destroy_requested) {
+        uv_mutex_destroy(&srv->queue_lock);
         free(srv->buffer);
         free(srv);
     }
@@ -1090,6 +1261,10 @@ static void close_initialized_handles(app_host_server_t *srv) {
         srv->handles_open &= (uint8_t)~APP_HOST_HANDLE_TICK;
         uv_close((uv_handle_t *)&srv->tick, on_close);
     }
+    if (srv->handles_open & APP_HOST_HANDLE_SCHEDULE) {
+        srv->handles_open &= (uint8_t)~APP_HOST_HANDLE_SCHEDULE;
+        uv_close((uv_handle_t *)&srv->schedule, on_close);
+    }
 }
 
 static void server_shutdown(app_host_server_t *srv) {
@@ -1097,6 +1272,13 @@ static void server_shutdown(app_host_server_t *srv) {
     uv_mutex_lock(&srv->queue_lock);
     srv->closing = 1;
     uv_mutex_unlock(&srv->queue_lock);
+    if (srv->ports->health_report) {
+        char why[APP_HOST_REASON_SIZE] = "";
+        (void)srv->ports->health_report(srv->ports->ctx, APP_HOST_HEALTH_OFFLINE, 0,
+                                        "disconnected", why, sizeof(why));
+    }
+    fail_all_commands(srv, "stale", "disconnected");
+    ah_fail_action_submits(srv);
 
     /* Unsubscribe outside queue_lock: datahub_unsubscribe blocks on sub_lock,
      * which publisher callbacks hold while they queue. */
@@ -1109,6 +1291,7 @@ static void server_shutdown(app_host_server_t *srv) {
         memset(sub, 0, sizeof(*sub));
     }
     uv_timer_stop(&srv->keepalive);
+    uv_timer_stop(&srv->schedule);
     if (srv->handles_open & APP_HOST_HANDLE_TICK) uv_timer_stop(&srv->tick);
     uv_read_stop((uv_stream_t *)&srv->pipe);
     close_initialized_handles(srv);
@@ -1155,6 +1338,7 @@ static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
         }
         if (srv->len - offset < 4 + (size_t)frame_len) break;
         handle_frame(srv, (const char *)srv->buffer + offset + 4, frame_len);
+        if (srv->closing) return;
         offset += 4 + (size_t)frame_len;
     }
     if (offset > 0) {
@@ -1178,6 +1362,7 @@ app_host_server_t *app_host_server_create_ex(uv_loop_t *loop, int fd,
     srv->on_closed = on_closed;
     srv->closed_ctx = closed_ctx;
     srv->loop = loop;
+    srv->loop_thread = uv_thread_self();
     srv->next_event_id = 1;
     if (uv_mutex_init(&srv->queue_lock) != 0) {
         close(fd);
@@ -1202,6 +1387,16 @@ app_host_server_t *app_host_server_create_ex(uv_loop_t *loop, int fd,
     }
     srv->keepalive.data = srv;
     srv->handles_open |= APP_HOST_HANDLE_TIMER;
+    srv->closes_outstanding++;
+    if (uv_timer_init(loop, &srv->schedule) != 0) {
+        srv->on_closed = NULL;
+        srv->closed_ctx = NULL;
+        close_initialized_handles(srv);
+        close(fd);
+        return NULL;
+    }
+    srv->schedule.data = srv;
+    srv->handles_open |= APP_HOST_HANDLE_SCHEDULE;
     srv->closes_outstanding++;
     srv->tick_ms = ports->tick_ms;
     if (srv->tick_ms > 0) {
@@ -1251,6 +1446,7 @@ app_host_server_t *app_host_server_create(uv_loop_t *loop, int fd, const app_hos
 void app_host_server_destroy(app_host_server_t *srv) {
     if (!srv) return;
     if (srv->closed) {
+        uv_mutex_destroy(&srv->queue_lock);
         free(srv->buffer);
         free(srv);
         return;

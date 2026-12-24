@@ -9,6 +9,7 @@
 #include <uv.h>
 
 #include "dcu_inventory.h"
+#include "edge_clock_port.h"
 #include "edge_periodic_clock.h"
 #include "queue.h"
 
@@ -310,6 +311,9 @@ typedef struct {
     dcu_scheme_t schemes[MAX_SCHEMES];
     uint16_t scheme_count;
 
+    /* 可选单调时钟注入（虚拟时钟测试/确定性回放）；mono_ns=NULL 回退 uv_hrtime。 */
+    edge_clock_port_t clock;
+
     uv_timer_t timer;
 
     /* 6012/6014 解码暂存：op 都超过 512 字节，放聚合里而不是调用栈上。
@@ -436,6 +440,9 @@ uint64_t dcu_poller_last_store_epoch(const dcu_poller_t* poller);
 /* 任务级收发计数：数据源在每次真实提交/收到响应时调用；只统计执行中的任务。 */
 void dcu_poller_note_tx(dcu_poller_t* poller, uint32_t task_mask);
 void dcu_poller_note_rx(dcu_poller_t* poller, uint32_t task_mask);
+
+/** @brief 注入任务调度单调时钟；mono_ns==NULL 恢复 uv_hrtime。 */
+void dcu_poller_set_clock(dcu_poller_t* poller, edge_clock_port_t clock);
 
 /* 6034/6035 读取：按 task_id 升序；0 = 成功，-1 = 不存在。 */
 int dcu_poller_task_monitor_count(const dcu_poller_t* poller);

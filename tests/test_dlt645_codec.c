@@ -65,6 +65,7 @@ static void test_slave_rsp_roundtrip(void** state) {
 
     dlt645_req_t dec;
     memset(&dec, 0, sizeof(dec));
+    memcpy(dec.addr_bcd, addr, 6);
     size_t consumed = 0;
     assert_int_equal(dlt645_decode_read_rsp(&dec, out.b.data, out.b.len, &consumed), 0);
     assert_int_equal(consumed, out.b.len);
@@ -308,6 +309,7 @@ static void test_slave_read_uses_port(void** state) {
     /* 应答必须是 0x91，且值来自端口 */
     dlt645_req_t dec;
     memset(&dec, 0, sizeof(dec));
+    memcpy(dec.addr_bcd, addr, 6);
     size_t c2 = 0;
     assert_int_equal(dlt645_decode_read_rsp(&dec, out.b.data, out.b.len, &c2), 0);
     assert_int_equal(dec.di, 0x02010100);

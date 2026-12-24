@@ -63,6 +63,15 @@ target_include_directories(test_app_upgrade_grants PRIVATE
 
 add_edge_test(test_app_manifest test_app_manifest.c)
 
+add_edge_test(test_app_manifest_schema
+    test_app_manifest_schema.c
+    ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher/eapp_verify.c)
+target_include_directories(test_app_manifest_schema PRIVATE
+    ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher
+    ${CMAKE_SOURCE_DIR}/components/edge_app_host/include
+    ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include)
+target_link_libraries(test_app_manifest_schema PRIVATE cjson OpenSSL::Crypto)
+
 add_edge_test(test_app_settings test_app_settings.c)
 
 add_edge_test(test_app_pressure test_app_pressure.c)
@@ -90,6 +99,9 @@ add_edge_test(test_app_export test_app_export.c)
 add_edge_test(test_app_grant_cache_zero_sql test_app_grant_cache_zero_sql.c)
 target_link_libraries(test_app_grant_cache_zero_sql PRIVATE edge_sqlite_adapters
                       edge_app_host_runtime)
+add_edge_test(test_extension_app_host_v2 test_extension_app_host_v2.c)
+target_link_libraries(test_extension_app_host_v2 PRIVATE edge_app_host_runtime
+                      SQLite::SQLite3 cjson)
 add_edge_test(test_app_quota test_app_quota.c)
 target_link_libraries(test_app_quota PRIVATE edge_sqlite_adapters edge_domain_app_governance)
 add_edge_test(test_app_tx_crash test_app_tx_crash.c)
@@ -178,6 +190,46 @@ if(TARGET edge_app_host_runtime AND TARGET edge_mgmt AND TARGET app-host AND
         list(APPEND _sidecar_env "EDGEC_LAUNCHER_PATH=$<TARGET_FILE:edgeos-launcher>")
     endif()
     set_property(TEST test_sidecar_guardrail APPEND PROPERTY ENVIRONMENT "${_sidecar_env}")
+endif()
+
+# EAP-6: signed native reference apps launched through the real launcher.
+if(TARGET edge_app_host_runtime AND TARGET edge_mgmt AND TARGET app-host AND
+   TARGET edge_sqlite_adapters AND TARGET edgeos-launcher)
+    add_executable(ext_ref_driver
+        ${CMAKE_SOURCE_DIR}/examples/extension_apps/driver/driver_app.c
+        ${CMAKE_SOURCE_DIR}/examples/extension_apps/common/ref_app_common.c
+        ${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c)
+    target_include_directories(ext_ref_driver PRIVATE
+        ${CMAKE_SOURCE_DIR}/examples/extension_apps/common
+        ${CMAKE_SOURCE_DIR}/sdk/c)
+    target_link_libraries(ext_ref_driver PRIVATE cjson)
+
+    add_executable(ext_ref_connector
+        ${CMAKE_SOURCE_DIR}/examples/extension_apps/connector/connector_app.c
+        ${CMAKE_SOURCE_DIR}/examples/extension_apps/common/ref_app_common.c
+        ${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c)
+    target_include_directories(ext_ref_connector PRIVATE
+        ${CMAKE_SOURCE_DIR}/examples/extension_apps/common
+        ${CMAKE_SOURCE_DIR}/sdk/c)
+    target_link_libraries(ext_ref_connector PRIVATE cjson SQLite::SQLite3)
+
+    add_edge_test(test_extension_app_e2e test_extension_app_e2e.c)
+    target_link_libraries(test_extension_app_e2e PRIVATE edge_app_host_runtime
+                          edge_sqlite_adapters SQLite::SQLite3 cjson OpenSSL::Crypto)
+    target_include_directories(test_extension_app_e2e PRIVATE
+        ${CMAKE_SOURCE_DIR}/targets/iems/app)
+    target_compile_definitions(test_extension_app_e2e PRIVATE
+        EDGEC_REF_DRIVER_MANIFEST_PATH="${CMAKE_SOURCE_DIR}/examples/extension_apps/driver/app.yaml"
+        EDGEC_REF_CONNECTOR_MANIFEST_PATH="${CMAKE_SOURCE_DIR}/examples/extension_apps/connector/app.yaml")
+    add_dependencies(test_extension_app_e2e app-host edgeos-launcher ext_ref_driver
+                     ext_ref_connector)
+    set(_eap6_env
+        "EDGEC_REF_DRIVER=$<TARGET_FILE:ext_ref_driver>"
+        "EDGEC_REF_CONNECTOR=$<TARGET_FILE:ext_ref_connector>"
+        "EDGEC_APP_HOST_PATH=$<TARGET_FILE:app-host>"
+        "EDGEC_LAUNCHER_PATH=$<TARGET_FILE:edgeos-launcher>")
+    set_property(TEST test_extension_app_e2e APPEND PROPERTY ENVIRONMENT "${_eap6_env}")
+    unset(_eap6_env)
 endif()
 
 # C-tier guardrail: one shared host process hosting two apps, plus the measured
@@ -395,7 +447,6 @@ set(TEST_DEPS edge_runtime)
 add_edge_test(test_shm_waitset test_shm_waitset.c)
 
 
-add_edge_test(test_driver_hotplug test_driver_hotplug.c)
 
 add_edge_test(test_simd_cdd_codec test_simd_cdd_codec.c)
 
@@ -564,6 +615,7 @@ add_test(NAME test_soak_memory_convergence COMMAND test_soak_memory_convergence)
 
 add_executable(test_sdk_conformance test_sdk_conformance.c "${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c")
 target_include_directories(test_sdk_conformance PRIVATE "${CMAKE_SOURCE_DIR}/sdk/c")
+target_compile_definitions(test_sdk_conformance PRIVATE EDGEC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(test_sdk_conformance PRIVATE cjson pthread edge_common_interface)
 add_test(NAME test_sdk_conformance COMMAND test_sdk_conformance
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
