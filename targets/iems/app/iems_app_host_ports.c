@@ -195,6 +195,15 @@ static int iems_kv_set(void *ctx, const char *app_id, const char *key, const cha
     return app_kv_put(self->db, app_id, key, value, strlen(value), reason, reason_size);
 }
 
+static int iems_kv_delete(void *ctx, const char *app_id, const char *key, char *reason,
+                              size_t reason_size) {
+    iems_app_host_ctx_t *self = (iems_app_host_ctx_t *)ctx;
+    if (!self || !self->db || !app_id || !key || !key[0]) {
+        return fail(reason, reason_size, "internal");
+    }
+    return app_kv_delete(self->db, app_id, key, reason, reason_size);
+}
+
 static void iems_log(void *ctx, const char *app_id, int level, const char *message) {
     (void)ctx;
     int log_level = level < 0 ? 0 : (level > 3 ? 3 : level);
@@ -533,6 +542,7 @@ void iems_app_host_product_init(iems_app_host_ctx_t *ctx) {
         .setting_get = iems_setting_get,
         .kv_get = iems_kv_get,
         .kv_set = iems_kv_set,
+        .kv_delete = iems_kv_delete,
         .log = iems_log,
         .now_ms = iems_now_ms,
         .command_submit = iems_command_submit,

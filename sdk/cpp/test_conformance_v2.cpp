@@ -243,10 +243,94 @@ bool check_oversize_outbound_frame() {
     return true;
 }
 
+bool check_interleaved_event_queue() {
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) return false;
+    struct timeval timeout = {2, 0};
+    setsockopt(sockets[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    setsockopt(sockets[1], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    bool host_ok = false;
+    std::thread host([&]() {
+        std::string request;
+        if (!recv_frame(sockets[1], request)) return;
+        cJSON* parsed = cJSON_Parse(request.c_str());
+        const cJSON* fn = parsed ? cJSON_GetObjectItem(parsed, "fn") : nullptr;
+        if (!cJSON_IsString(fn) || std::strcmp(fn->valuestring, "point_read") != 0) {
+            cJSON_Delete(parsed);
+            return;
+        }
+        std::string id_raw = "1";
+        const cJSON* id_item = cJSON_GetObjectItem(parsed, "id");
+        if (id_item) id_raw = std::to_string((long long)id_item->valuedouble);
+        cJSON_Delete(parsed);
+        send_frame(sockets[1],
+                   "{\"id\":201,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"point_change\","
+                   "\"payload\":\"a\"}}");
+        send_frame(sockets[1],
+                   "{\"id\":202,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"tick\","
+                   "\"payload\":\"b\"}}");
+        send_frame(sockets[1], "{\"id\":" + id_raw +
+                                   ",\"ok\":true,\"result\":{\"value\":{\"float\":2.5},"
+                                   "\"quality\":\"good\",\"source_ts\":9}}");
+        for (const char* want : {"201", "202"}) {
+            std::string ack;
+            if (!recv_frame(sockets[1], ack)) return;
+            cJSON* acked = cJSON_Parse(ack.c_str());
+            const cJSON* ack_id = acked ? cJSON_GetObjectItem(acked, "id") : nullptr;
+            if (!cJSON_IsNumber(ack_id) || (long long)ack_id->valuedouble != std::atoll(want)) {
+                cJSON_Delete(acked);
+                return;
+            }
+            cJSON_Delete(acked);
+        }
+        std::string second;
+        if (!recv_frame(sockets[1], second)) return;
+        cJSON* second_json = cJSON_Parse(second.c_str());
+        const cJSON* second_fn = second_json ? cJSON_GetObjectItem(second_json, "fn") : nullptr;
+        const cJSON* second_id = second_json ? cJSON_GetObjectItem(second_json, "id") : nullptr;
+        if (!cJSON_IsString(second_fn) || std::strcmp(second_fn->valuestring, "now") != 0 ||
+            !second_id) {
+            cJSON_Delete(second_json);
+            return;
+        }
+        send_frame(sockets[1],
+                   "{\"id\":" + std::to_string((long long)second_id->valuedouble) +
+                       ",\"ok\":true,\"result\":{\"now_ms\":123}}");
+        cJSON_Delete(second_json);
+        host_ok = true;
+    });
+    edgeappsdk::Client client(sockets[0]);
+    std::vector<std::string> events;
+    client.set_event_handler([&](const std::string& args) { events.push_back(args); });
+    std::string result;
+    std::string err = client.call("point_read", "{\"handle\":7}", result);
+    std::string now_result;
+    std::string now_err = client.call("now", "{}", now_result);
+    ::close(sockets[0]);
+    host.join();
+    ::close(sockets[1]);
+    cJSON* got = cJSON_Parse(result.c_str());
+    bool ok = err.empty() && now_err.empty() && got != nullptr &&
+              cJSON_GetObjectItem(got, "quality") != nullptr &&
+              std::string(cJSON_GetObjectItem(got, "quality")->valuestring) == "good" &&
+              now_result.find("\"now_ms\":123") != std::string::npos && host_ok &&
+              events.size() == 2 && events[0].find("point_change") != std::string::npos &&
+              events[1].find("tick") != std::string::npos;
+    cJSON_Delete(got);
+    if (!ok) {
+        std::cerr << "FAIL cpp interleaved events err=" << err << " now_err=" << now_err
+                  << " host_ok=" << host_ok << " events=" << events.size() << "\n";
+    }
+    return ok;
+}
+
 }  // namespace
 
 int main() {
-    if (!check_spaced_json_and_escapes() || !check_oversize_outbound_frame()) return 1;
+    if (!check_spaced_json_and_escapes() || !check_oversize_outbound_frame() ||
+        !check_interleaved_event_queue()) {
+        return 1;
+    }
     std::cout << "PASS cpp parser and framing regressions\n";
     std::string text = load_file("sdk/conformance/vectors_v2.json");
     if (text.empty()) {

@@ -30,6 +30,7 @@ from edge_app_abi_v2 import (
 )
 
 ABI_VERSION = "1.0.0"
+MAX_FRAME_BYTES = 1 << 20
 
 
 class SdkError(Exception):
@@ -72,6 +73,8 @@ def _read_exact(sock, size):
 
 def read_frame(sock):
     (size,) = struct.unpack(">I", _read_exact(sock, 4))
+    if size == 0 or size > MAX_FRAME_BYTES:
+        raise SdkError("protocol")
     return json.loads(_read_exact(sock, size).decode("utf-8"))
 
 

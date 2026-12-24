@@ -48,13 +48,26 @@ interface types-v2 {
     result-json: option<string>,
     code: option<error-code>,
   }
+
+  enum access {
+    read,
+    publish,
+  }
+
+  record point-info {
+    handle: point-handle,
+    name: string,
+    access: access,
+  }
 }
 
 interface host-v2 {
   use edgeos:app@1.0.0/types.{error-code, point-handle, point-value};
-  use types-v2.{action-ack, alarm-severity, batch-item, command-ack, health-status, history-row, stream-record};
+  use types-v2.{access, action-ack, alarm-severity, batch-item, command-ack, health-status, history-row, point-info, stream-record};
 
   point-publish-batch: func(items: list<batch-item>) -> result<u32, error-code>;
+  point-read-batch: func(handles: list<point-handle>) -> result<list<batch-item>, error-code>;
+  point-list: func(offset: u32, limit: u32) -> result<list<point-info>, error-code>;
   health-report: func(status: health-status, error-count: u32, detail: option<string>) -> result<_, error-code>;
 
   command-ack: func(ack: command-ack) -> result<_, error-code>;
@@ -68,6 +81,10 @@ interface host-v2 {
   alarm-clear: func(code: string) -> result<_, error-code>;
   point-history-query: func(handle: point-handle, start-ms: u64, end-ms: u64, max-rows: u32) -> result<list<history-row>, error-code>;
   action-ack: func(ack: action-ack) -> result<_, error-code>;
+
+  kv-get: func(key: string) -> result<string, error-code>;
+  kv-set: func(key: string, value: string) -> result<_, error-code>;
+  kv-delete: func(key: string) -> result<_, error-code>;
 }
 
 world app-v2 {

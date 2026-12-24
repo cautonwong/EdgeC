@@ -537,7 +537,7 @@ static void measure_authz_check(sqlite_svc_t *db, const char *app_id, timing_sam
     }
 }
 
-static void test_host_quota_denies_the_33rd(void **state) {
+static void test_host_quota_denies_beyond_hub_capacity(void **state) {
     (void)state;
     uv_loop_t loop;
     assert_int_equal(uv_loop_init(&loop), 0);
@@ -578,9 +578,9 @@ static void test_host_quota_denies_the_33rd(void **state) {
     app_host_ports_t ports;
     iems_app_host_ports_init(&ports, &ctx);
 
-    int32_t ids[32];
+    int32_t ids[DATAHUB_MAX_SUBSCRIBERS];
     char reason[160];
-    for (int i = 0; i < 32; i++) {
+    for (int i = 0; i < DATAHUB_MAX_SUBSCRIBERS; i++) {
         assert_int_equal(ports.subscribe(ports.ctx, 1001, port_event, &ctx, &ids[i], reason,
                                          sizeof(reason)),
                          0);
@@ -592,11 +592,14 @@ static void test_host_quota_denies_the_33rd(void **state) {
     assert_string_equal(reason, "denied_quota");
     assert_int_equal(denied, 0);
 
+    /* Releasing one app slot frees a hub slot for a direct subscriber. */
+    assert_int_equal(ports.unsubscribe(ports.ctx, ids[DATAHUB_MAX_SUBSCRIBERS - 1]), 0);
     int extra = datahub_subscribe_tag(&hub, 1001, hub_event, &ctx);
     assert_true(extra > 0);
     assert_int_equal(datahub_unsubscribe(&hub, extra), 0);
 
-    for (int i = 0; i < 32; i++) assert_int_equal(ports.unsubscribe(ports.ctx, ids[i]), 0);
+    for (int i = 0; i < DATAHUB_MAX_SUBSCRIBERS - 1; i++)
+        assert_int_equal(ports.unsubscribe(ports.ctx, ids[i]), 0);
     for (int i = 0; i < DATAHUB_MAX_SUBSCRIBERS; i++) assert_false(hub.subscribers[i].active);
 
     datahub_destroy(&hub);
@@ -605,9 +608,10 @@ static void test_host_quota_denies_the_33rd(void **state) {
     assert_int_equal(uv_loop_close(&loop), 0);
 }
 
-/* P1-06b A1-A3：两个应用各 32 个订阅正好填满 DataHub 的 64 槽；第三个应用
- * 第一次订阅就被拒，原因必须是 hub 满（denied_quota），且它自己的记录槽仍空；
- * 前两个应用全部退订后槽可回收，第三个应用能再订阅成功。 */
+/* P1-06b A1-A3：两个应用各 DATAHUB_MAX_SUBSCRIBERS/2 个订阅正好填满
+ * DataHub 的 64 槽；第三个应用第一次订阅就被拒，原因必须是 hub 满
+ * （denied_quota），且它自己的记录槽仍空；前两个应用全部退订后槽可回收，
+ * 第三个应用能再订阅成功。 */
 static void test_two_apps_fill_hub_then_third_denied(void **state) {
     (void)state;
     uv_loop_t loop;
@@ -649,13 +653,14 @@ static void test_two_apps_fill_hub_then_third_denied(void **state) {
     char reason[160];
     int32_t ids_a[IEMS_MAX_POINT_SUBSCRIPTIONS];
     int32_t ids_b[IEMS_MAX_POINT_SUBSCRIPTIONS];
-    for (int i = 0; i < IEMS_MAX_POINT_SUBSCRIPTIONS; i++) {
+    const int half = DATAHUB_MAX_SUBSCRIBERS / 2;
+    for (int i = 0; i < half; i++) {
         assert_int_equal(ports_a.subscribe(ports_a.ctx, 1001, port_event, &ctx_a, &ids_a[i], reason,
                                            sizeof(reason)),
                          0);
         assert_true(ids_a[i] > 0);
     }
-    for (int i = 0; i < IEMS_MAX_POINT_SUBSCRIPTIONS; i++) {
+    for (int i = 0; i < half; i++) {
         assert_int_equal(ports_b.subscribe(ports_b.ctx, 1001, port_event, &ctx_b, &ids_b[i], reason,
                                            sizeof(reason)),
                          0);
@@ -677,7 +682,7 @@ static void test_two_apps_fill_hub_then_third_denied(void **state) {
         assert_int_equal(ctx_c.shared.subscriptions[i].sub_id, 0);
     }
 
-    for (int i = 0; i < IEMS_MAX_POINT_SUBSCRIPTIONS; i++) {
+    for (int i = 0; i < half; i++) {
         assert_int_equal(ports_a.unsubscribe(ports_a.ctx, ids_a[i]), 0);
         assert_int_equal(ports_b.unsubscribe(ports_b.ctx, ids_b[i]), 0);
     }
@@ -911,6 +916,7 @@ static void test_host_ports_end_to_end(void **state) {
     for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
 
     datahub_destroy(hub);
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
     free(hub);
     sqlite_svc_destroy(db);
     unlink(db_path);
@@ -1364,6 +1370,7 @@ static void test_host_ports_publish_writes_history(void **state) {
     app_point_history_sqlite_close(history);
     free(ctx.grants);
     datahub_destroy(hub);
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
     free(hub);
     latest_value_fixture_destroy(&s_lv);
     sqlite_svc_destroy(db);
@@ -1375,7 +1382,7 @@ static void test_host_ports_publish_writes_history(void **state) {
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_host_now_ms_is_monotonic_not_wall_clock),
-        cmocka_unit_test(test_host_quota_denies_the_33rd),
+        cmocka_unit_test(test_host_quota_denies_beyond_hub_capacity),
         cmocka_unit_test(test_two_apps_fill_hub_then_third_denied),
         cmocka_unit_test(test_host_ports_old_name_resolution),
         cmocka_unit_test(test_host_ports_end_to_end),

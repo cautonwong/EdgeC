@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -234,9 +235,14 @@ inline void top_level_fields(const std::string& json, std::vector<std::pair<std:
 
 class Client {
 public:
+    using EventHandler = std::function<void(const std::string& args_json)>;
+
     explicit Client(int fd) : fd_(fd) {}
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;
+
+    /** Install the app_on_event consumer; events are dispatched and ACKed during call(). */
+    void set_event_handler(EventHandler handler) { event_handler_ = std::move(handler); }
 
     // Returns "" on success with result_json populated; otherwise returns the
     // host error code ("denied_scope", "protocol", "transport", ...).
@@ -274,7 +280,17 @@ public:
                     break;
                 }
             }
-            if (is_event) continue;
+            if (is_event) {
+                std::string event_id = "0";
+                std::string event_args = "{}";
+                for (const auto& field : fields) {
+                    if (field.first == "id") event_id = field.second;
+                    else if (field.first == "args") event_args = field.second;
+                }
+                if (event_queue_.size() == 16) event_queue_.erase(event_queue_.begin());
+                event_queue_.push_back({event_id, event_args});
+                continue;
+            }
             std::string ok_raw, result_raw, code_raw, id_raw;
             for (const auto& field : fields) {
                 if (field.first == "ok") ok_raw = field.second;
@@ -283,6 +299,20 @@ public:
                 else if (field.first == "id") id_raw = field.second;
             }
             if (id_raw != std::to_string(id) || ok_raw.empty()) return "protocol";
+            for (const auto& event : event_queue_) {
+                if (event_handler_) event_handler_(event.args);
+                std::string ack = "{\"id\":" + event.id + "}";
+                uint32_t ack_len = static_cast<uint32_t>(ack.size());
+                unsigned char ack_header[4] = {static_cast<unsigned char>(ack_len >> 24),
+                                               static_cast<unsigned char>(ack_len >> 16),
+                                               static_cast<unsigned char>(ack_len >> 8),
+                                               static_cast<unsigned char>(ack_len)};
+                if (!detail::send_all(fd_, ack_header, 4) ||
+                    !detail::send_all(fd_, ack.data(), ack.size())) {
+                    return "transport";
+                }
+            }
+            event_queue_.clear();
             if (ok_raw == "true") {
                 result_json = result_raw.empty() ? "{}" : result_raw;
                 return "";
@@ -294,8 +324,15 @@ public:
     }
 
 private:
+    struct QueuedEvent {
+        std::string id;
+        std::string args;
+    };
+
     int fd_;
     uint64_t next_id_ = 1;
+    EventHandler event_handler_;
+    std::vector<QueuedEvent> event_queue_;
 };
 
 }  // namespace edgeappsdk

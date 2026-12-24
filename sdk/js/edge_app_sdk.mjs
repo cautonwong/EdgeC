@@ -81,6 +81,12 @@ export class AppSdk {
     this.buffer = Buffer.concat([this.buffer, chunk]);
     while (this.buffer.length >= 4) {
       const size = this.buffer.readUInt32BE(0);
+      if (size === 0 || size > (1 << 20)) {
+        this.buffer = Buffer.alloc(0);
+        this._fail(new SdkError("protocol"));
+        this.socket.destroy();
+        return;
+      }
       if (this.buffer.length < 4 + size) break;
       const payload = this.buffer.subarray(4, 4 + size);
       this.buffer = this.buffer.subarray(4 + size);

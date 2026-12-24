@@ -3,12 +3,13 @@
 
 import os
 import socket
+import struct
 import sys
 import threading
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from edge_app_sdk import AppSdk, read_frame, write_frame  # noqa: E402
+from edge_app_sdk import AppSdk, SdkError, read_frame, write_frame  # noqa: E402
 
 
 class InterleavedEventsTest(unittest.TestCase):
@@ -85,6 +86,18 @@ class InterleavedEventsTest(unittest.TestCase):
 
         sdk.close()
         host_sock.close()
+
+    def test_zero_and_oversize_frame_lengths_are_protocol_errors(self):
+        for size in (0, (1 << 20) + 1):
+            app_sock, host_sock = socket.socketpair()
+            try:
+                host_sock.sendall(struct.pack(">I", size))
+                with self.assertRaises(SdkError) as ctx:
+                    read_frame(app_sock)
+                self.assertEqual(ctx.exception.code, "protocol")
+            finally:
+                app_sock.close()
+                host_sock.close()
 
 
 if __name__ == "__main__":

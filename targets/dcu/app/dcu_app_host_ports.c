@@ -201,6 +201,15 @@ static int dcu_kv_set(void *ctx, const char *app_id, const char *key, const char
     return app_kv_put(self->db, app_id, key, value, strlen(value), reason, reason_size);
 }
 
+static int dcu_kv_delete(void *ctx, const char *app_id, const char *key, char *reason,
+                              size_t reason_size) {
+    dcu_app_host_ctx_t *self = (dcu_app_host_ctx_t *)ctx;
+    if (!self || !self->db || !app_id || !key || !key[0]) {
+        return fail(reason, reason_size, "internal");
+    }
+    return app_kv_delete(self->db, app_id, key, reason, reason_size);
+}
+
 static void dcu_log(void *ctx, const char *app_id, int level, const char *message) {
     (void)ctx;
     int log_level = level < 0 ? 0 : (level > 3 ? 3 : level);
@@ -473,6 +482,7 @@ void dcu_app_host_product_init(dcu_app_host_ctx_t *ctx) {
         .setting_get = dcu_setting_get,
         .kv_get = dcu_kv_get,
         .kv_set = dcu_kv_set,
+        .kv_delete = dcu_kv_delete,
         .log = dcu_log,
         .now_ms = dcu_now_ms,
         .command_submit = dcu_command_submit,

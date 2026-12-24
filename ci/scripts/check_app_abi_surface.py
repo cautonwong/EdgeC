@@ -97,6 +97,19 @@ def parse_v2_spec(root):
     return spec
 
 
+def parse_v2_wasm_symbols(root):
+    path = os.path.join(root, SPEC_V2)
+    if not os.path.isfile(path):
+        return set()
+    document = json.loads(read(root, SPEC_V2))
+    symbols = set()
+    for entry in document.get("functions", []):
+        symbol = entry.get("wasm_symbol")
+        if isinstance(symbol, str) and symbol:
+            symbols.add(symbol)
+    return symbols
+
+
 def parse_v2_host(root):
     """Return (handler functions, dispatched names) from app_host_v2.c."""
     path = os.path.join(root, HOST_V2)
@@ -109,6 +122,21 @@ def parse_v2_host(root):
     except ValueError:
         return handlers, set()
     names = set(re.findall(r'strcmp\(\s*fn\s*,\s*"([^"]+)"\s*\)', dispatch))
+    if names:
+        return handlers, names
+    # Table-driven dispatch: accept routes from a table the dispatch body
+    # references, so new functions register entries instead of editing a chain.
+    for table in re.findall(r"\b(\w+)\s*\[\s*\]\s*=\s*\{", text):
+        if not re.search(r"\b" + re.escape(table) + r"\b", dispatch):
+            continue
+        try:
+            body = braced_block(text, table + "[] =")
+        except ValueError:
+            continue
+        names |= {
+            match.group(1)
+            for match in re.finditer(r'\{\s*"([^"]+)"\s*,\s*handle_[a-z0-9_]+', body)
+        }
     return handlers, names
 
 
@@ -243,6 +271,17 @@ def check(root):
     # An implemented extra_host_json name is a hand-written wasm import too, so
     # it claims the native symbol and whitelist entry like a WIT function does.
     claimed_symbols |= {name for name, status in extra.items() if status == "implemented"}
+    v2_symbols = parse_v2_wasm_symbols(root)
+    claimed_symbols |= v2_symbols
+    for symbol in sorted(v2_symbols):
+        if symbol not in wasm_symbols:
+            errors.append(
+                f"{SPEC_V2} wasm_symbol '{symbol}' is not registered in targets/app-host/main.c"
+            )
+        if symbol not in whitelist:
+            errors.append(
+                f"{SPEC_V2} wasm_symbol '{symbol}' is not whitelisted in components/edge_mgmt/src/edge_wasm_imports.c"
+            )
 
     for symbol in sorted(wasm_symbols - claimed_symbols):
         errors.append(f"targets/app-host/main.c registers '{symbol}', which no ledger function claims")

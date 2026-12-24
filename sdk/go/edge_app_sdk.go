@@ -34,6 +34,7 @@ type Exports struct {
 }
 
 const eventQueueCap = 16
+const maxFrameBytes = 1 << 20
 
 type Client struct {
 	r       *bufio.Reader
@@ -97,6 +98,9 @@ func (c *Client) readFrame() ([]byte, error) {
 		return nil, err
 	}
 	size := binary.BigEndian.Uint32(prefix[:])
+	if size == 0 || size > maxFrameBytes {
+		return nil, &Error{Code: "protocol"}
+	}
 	payload := make([]byte, size)
 	if _, err := io.ReadFull(c.r, payload); err != nil {
 		return nil, err

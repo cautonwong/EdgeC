@@ -25,6 +25,10 @@ int app_kv_put(sqlite_svc_t *db, const char *app_id, const char *key, const void
 int app_kv_get(sqlite_svc_t *db, const char *app_id, const char *key, void *out, size_t cap,
                size_t *len);
 
+/** Delete one KV row (idempotent); returns 0, -1 on bad args/DB failure. */
+int app_kv_delete(sqlite_svc_t *db, const char *app_id, const char *key, char *reason,
+                  size_t reason_size);
+
 /** Current app_kv bytes for one app (0 when empty), or -1 on error. */
 int64_t app_kv_usage(sqlite_svc_t *db, const char *app_id);
 

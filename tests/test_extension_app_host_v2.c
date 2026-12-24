@@ -97,6 +97,9 @@ typedef struct {
     char action_ack_result[128];
     char action_ack_code[64];
     uint64_t wall_ms;
+    char kv_key[64];
+    char kv_value[512];
+    int kv_present;
 } fixture_t;
 
 typedef struct {
@@ -462,6 +465,47 @@ static int test_action_ack(void *ctx, const char *app_id, const char *req_id, in
     return 0;
 }
 
+static int test_kv_get(void *ctx, const char *app_id, const char *key, char *out, size_t cap,
+                       char *reason, size_t reason_size) {
+    fixture_t *f = ctx;
+    (void)app_id;
+    if (!f->kv_present || strcmp(f->kv_key, key) != 0) {
+        snprintf(reason, reason_size, "not_found");
+        return -1;
+    }
+    size_t len = strlen(f->kv_value);
+    if (len + 1 > cap) {
+        snprintf(reason, reason_size, "too_large");
+        return -1;
+    }
+    memcpy(out, f->kv_value, len + 1);
+    return 0;
+}
+
+static int test_kv_set(void *ctx, const char *app_id, const char *key, const char *value,
+                       char *reason, size_t reason_size) {
+    fixture_t *f = ctx;
+    (void)app_id;
+    if (strlen(key) >= sizeof(f->kv_key) || strlen(value) >= sizeof(f->kv_value)) {
+        snprintf(reason, reason_size, "too_large");
+        return -1;
+    }
+    snprintf(f->kv_key, sizeof(f->kv_key), "%s", key);
+    snprintf(f->kv_value, sizeof(f->kv_value), "%s", value);
+    f->kv_present = 1;
+    return 0;
+}
+
+static int test_kv_delete(void *ctx, const char *app_id, const char *key, char *reason,
+                          size_t reason_size) {
+    fixture_t *f = ctx;
+    (void)app_id;
+    (void)reason;
+    (void)reason_size;
+    if (f->kv_present && strcmp(f->kv_key, key) == 0) f->kv_present = 0;
+    return 0;
+}
+
 static void test_log(void *ctx, const char *app_id, int level, const char *message) {
     fixture_t *f = ctx;
     (void)app_id;
@@ -519,6 +563,9 @@ static void fixture_init(fixture_t *f, const char *db_path) {
         .command_submit = test_command_submit,
         .stream_pull = test_stream_pull,
         .stream_ack = test_stream_ack,
+        .kv_get = test_kv_get,
+        .kv_set = test_kv_set,
+        .kv_delete = test_kv_delete,
         .secret_get = test_secret_get,
         .wall_ms = fixture_wall_ms,
         .alarm_raise = test_alarm_raise,
@@ -684,6 +731,235 @@ static void assert_error(cJSON *root, const char *code) {
     cJSON *item = cJSON_GetObjectItem(root, "code");
     assert_true(cJSON_IsString(item));
     assert_string_equal(item->valuestring, code);
+}
+
+
+static void put_slot(fixture_t *f, uint32_t dense, double value, uint64_t ts_ms) {
+    point_slot_t slot;
+    memset(&slot, 0, sizeof(slot));
+    slot.handle = dense;
+    slot.value_type = (uint8_t)EDGE_VAL_F64;
+    slot.quality = (uint8_t)EDGE_QUAL_GOOD;
+    slot.flags = EDGE_POINT_FLAG_VALID;
+    slot.val.f64 = value;
+    slot.source_ts_ns = ts_ms * 1000000ULL;
+    assert_int_equal(point_store_write(&f->store, dense, &slot), 0);
+}
+
+static void test_v21_batch_list_kv(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f, NULL);
+    put_slot(&f, 0, 42.5, 1720000000123ULL);
+    put_slot(&f, APP_BASE, 3.5, 1720000000456ULL);
+    put_slot(&f, APP_BASE + 1, 7.25, 1720000000789ULL);
+    int sockets[2];
+    app_host_server_t *srv = start_server(&f, sockets);
+    int app_fd = sockets[1];
+    int next_id = 1;
+    char resp[4096];
+
+    /* point_read_batch: one authorized product point. */
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_read_batch",
+                              "{\"handles\":[7]}", resp, sizeof(resp)),
+                     0);
+    cJSON *root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON *items = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "items");
+    assert_int_equal(cJSON_GetArraySize(items), 1);
+    cJSON *entry = cJSON_GetArrayItem(items, 0);
+    assert_int_equal(cJSON_GetObjectItem(entry, "handle")->valueint, 7);
+    cJSON *sample = cJSON_GetObjectItem(entry, "sample");
+    assert_string_equal(cJSON_GetObjectItem(sample, "quality")->valuestring, "good");
+    assert_int_equal((uint64_t)cJSON_GetObjectItem(sample, "source_ts")->valuedouble,
+                     1720000000123ULL);
+    assert_true(cJSON_IsObject(cJSON_GetObjectItem(sample, "value")));
+    cJSON_Delete(root);
+
+    /* Duplicate handles return one item each; bad bounds/args are invalid. */
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_read_batch",
+                              "{\"handles\":[7,7]}", resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    assert_int_equal(cJSON_GetArraySize(
+                         cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "items")),
+                     2);
+    cJSON_Delete(root);
+    const char *bad_batches[] = {"{}", "{\"handles\":[]}", "{\"handles\":[\"x\"]}"};
+    for (size_t i = 0; i < sizeof(bad_batches) / sizeof(bad_batches[0]); i++) {
+        assert_int_equal(app_call(&f, app_fd, &next_id, "point_read_batch", bad_batches[i], resp,
+                                  sizeof(resp)),
+                         0);
+        root = cJSON_Parse(resp);
+        assert_error(root, "invalid");
+        cJSON_Delete(root);
+    }
+    cJSON *big = cJSON_CreateObject();
+    cJSON *big_handles = cJSON_AddArrayToObject(big, "handles");
+    for (int i = 0; i < 65; i++) cJSON_AddItemToArray(big_handles, cJSON_CreateNumber(7));
+    char *big_text = cJSON_PrintUnformatted(big);
+    cJSON_Delete(big);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_read_batch", big_text, resp,
+                              sizeof(resp)),
+                     0);
+    free(big_text);
+    root = cJSON_Parse(resp);
+    assert_error(root, "invalid");
+    cJSON_Delete(root);
+
+    /* Unauthorized scope and own write-only app slot fail closed. */
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_read_batch",
+                              "{\"handles\":[8]}", resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_error(root, "denied_scope");
+    cJSON_Delete(root);
+    char own_batch[64];
+    snprintf(own_batch, sizeof(own_batch), "{\"handles\":[%u]}", APP_BASE);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_read_batch", own_batch, resp,
+                              sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_error(root, "denied_scope");
+    cJSON_Delete(root);
+
+    /* point_list: only granted tags.read scopes plus the app's own slot. */
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_list",
+                              "{\"offset\":0,\"limit\":10}", resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON *points = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "points");
+    assert_int_equal(cJSON_GetArraySize(points), 2);
+    cJSON *first = cJSON_GetArrayItem(points, 0);
+    assert_int_equal(cJSON_GetObjectItem(first, "handle")->valueint, 7);
+    assert_string_equal(cJSON_GetObjectItem(first, "name")->valuestring, "U_A");
+    assert_string_equal(cJSON_GetObjectItem(first, "access")->valuestring, "read");
+    cJSON *second = cJSON_GetArrayItem(points, 1);
+    assert_int_equal(cJSON_GetObjectItem(second, "handle")->valueint, (int)APP_BASE);
+    assert_string_equal(cJSON_GetObjectItem(second, "name")->valuestring, "app.demo.value");
+    assert_string_equal(cJSON_GetObjectItem(second, "access")->valuestring, "publish");
+    cJSON_Delete(root);
+
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_list",
+                              "{\"offset\":1,\"limit\":1}", resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    points = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "points");
+    assert_int_equal(cJSON_GetArraySize(points), 1);
+    assert_int_equal(cJSON_GetObjectItem(cJSON_GetArrayItem(points, 0), "handle")->valueint,
+                     (int)APP_BASE);
+    cJSON_Delete(root);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_list",
+                              "{\"offset\":2,\"limit\":1}", resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    points = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "points");
+    assert_int_equal(cJSON_GetArraySize(points), 0);
+    cJSON_Delete(root);
+    const char *bad_lists[] = {"{}", "{\"offset\":0,\"limit\":0}", "{\"offset\":0,\"limit\":65}",
+                               "{\"offset\":-1,\"limit\":1}"};
+    for (size_t i = 0; i < sizeof(bad_lists) / sizeof(bad_lists[0]); i++) {
+        assert_int_equal(app_call(&f, app_fd, &next_id, "point_list", bad_lists[i], resp,
+                                  sizeof(resp)),
+                         0);
+        root = cJSON_Parse(resp);
+        assert_error(root, "invalid");
+        cJSON_Delete(root);
+    }
+
+    /* Granting tags.read for another app's point exposes it read-only. */
+    const app_grant_cache_grant_t grants[] = {
+        {"demo", "tags.read", "U_A", 1},
+        {"demo", "tags.read", "app.other.secret", 1},
+        {"demo", "points.publish", "app.demo.value", 1},
+    };
+    const app_grant_cache_point_t points_rows[] = {
+        {"demo", "value", 0, 1, 0},
+        {"other", "secret", 1, 1, 0},
+    };
+    assert_int_equal(app_grant_cache_set(f.grants, grants, 3, points_rows, 2, 2), 0);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_list",
+                              "{\"offset\":0,\"limit\":10}", resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    points = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "points");
+    assert_int_equal(cJSON_GetArraySize(points), 3);
+    cJSON *third = cJSON_GetArrayItem(points, 2);
+    assert_int_equal(cJSON_GetObjectItem(third, "handle")->valueint, (int)(APP_BASE + 1));
+    assert_string_equal(cJSON_GetObjectItem(third, "name")->valuestring, "app.other.secret");
+    assert_string_equal(cJSON_GetObjectItem(third, "access")->valuestring, "read");
+    cJSON_Delete(root);
+
+    char batch[80];
+    snprintf(batch, sizeof(batch), "{\"handles\":[7,%u]}", APP_BASE + 1);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_read_batch", batch, resp,
+                              sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    items = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "items");
+    assert_int_equal(cJSON_GetArraySize(items), 2);
+    sample = cJSON_GetObjectItem(cJSON_GetArrayItem(items, 1), "sample");
+    assert_int_equal((uint64_t)cJSON_GetObjectItem(sample, "source_ts")->valuedouble,
+                     1720000000789ULL);
+    cJSON_Delete(root);
+
+    /* KV: get missing, set/get roundtrip with escaping, delete idempotent. */
+    assert_int_equal(app_call(&f, app_fd, &next_id, "kv_get", "{\"key\":\"k1\"}", resp,
+                              sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_error(root, "not_found");
+    cJSON_Delete(root);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "kv_set",
+                              "{\"key\":\"k1\",\"value\":\"hello \\\"world\\\"\\n\"}", resp,
+                              sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "kv_get", "{\"key\":\"k1\"}", resp,
+                              sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    assert_string_equal(
+        cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "value")->valuestring,
+        "hello \"world\"\n");
+    cJSON_Delete(root);
+    const char *bad_kv[] = {"{}", "{\"key\":\"\"}", "{\"key\":\"k1\"}"};
+    for (size_t i = 0; i < sizeof(bad_kv) / sizeof(bad_kv[0]); i++) {
+        assert_int_equal(app_call(&f, app_fd, &next_id, "kv_set", bad_kv[i], resp, sizeof(resp)), 0);
+        root = cJSON_Parse(resp);
+        assert_error(root, "invalid");
+        cJSON_Delete(root);
+    }
+    assert_int_equal(app_call(&f, app_fd, &next_id, "kv_delete", "{\"key\":\"k1\"}", resp,
+                              sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "kv_get", "{\"key\":\"k1\"}", resp,
+                              sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_error(root, "not_found");
+    cJSON_Delete(root);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "kv_delete", "{\"key\":\"missing\"}", resp,
+                              sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+
+    stop_server(srv, &f, app_fd, sockets[0]);
+    fixture_close(&f);
 }
 
 static void test_publish_batch_ac4(void **state) {
@@ -2714,6 +2990,7 @@ static void test_mcp_off_loop_close_during_invoke_ac8(void **state) {
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_publish_batch_ac4),
+        cmocka_unit_test(test_v21_batch_list_kv),
         cmocka_unit_test(test_command_gating_ac5),
         cmocka_unit_test(test_disconnect_marks_owned_points_bad),
         cmocka_unit_test(test_stream_and_secret_ac7),

@@ -915,61 +915,6 @@ static void handle_setting_get(app_host_server_t *srv, uint64_t id, cJSON *args)
     (void)ah_send_json(srv, srv->setting_frame);
 }
 
-static void handle_kv_get(app_host_server_t *srv, uint64_t id, cJSON *args) {
-    cJSON *key = args ? cJSON_GetObjectItemCaseSensitive(args, "key") : NULL;
-    if (!key || !cJSON_IsString(key) || !key->valuestring || !key->valuestring[0] ||
-        !srv->ports->kv_get) {
-        ah_send_error(srv, id, srv->ports->kv_get ? "invalid" : "not_supported");
-        return;
-    }
-    char reason[APP_HOST_REASON_SIZE] = "";
-    if (srv->ports->kv_get(srv->ports->ctx, key->valuestring, srv->setting_value,
-                           sizeof(srv->setting_value), reason, sizeof(reason)) != 0) {
-        ah_send_error(srv, id, reason);
-        return;
-    }
-    char escaped[APP_HOST_SETTING_SIZE * 2];
-    if (ah_json_escape(srv->setting_value, escaped, sizeof(escaped)) != 0) {
-        ah_send_error(srv, id, "too_large");
-        return;
-    }
-    char prefix[64];
-    int prefix_len = snprintf(prefix, sizeof(prefix),
-                              "{\"id\":%llu,\"ok\":true,\"result\":{\"value\":\"",
-                              (unsigned long long)id);
-    const char suffix[] = "\"}}";
-    size_t escaped_len = strlen(escaped);
-    size_t total = (prefix_len < 0 ? 0 : (size_t)prefix_len) + escaped_len + sizeof(suffix);
-    if (prefix_len < 0 || total > sizeof(srv->setting_frame)) {
-        ah_send_error(srv, id, "too_large");
-        return;
-    }
-    memcpy(srv->setting_frame, prefix, (size_t)prefix_len);
-    memcpy(srv->setting_frame + prefix_len, escaped, escaped_len);
-    memcpy(srv->setting_frame + prefix_len + escaped_len, suffix, sizeof(suffix));
-    (void)ah_send_json(srv, srv->setting_frame);
-}
-
-static void handle_kv_set(app_host_server_t *srv, uint64_t id, cJSON *args) {
-    cJSON *key = args ? cJSON_GetObjectItemCaseSensitive(args, "key") : NULL;
-    cJSON *value = args ? cJSON_GetObjectItemCaseSensitive(args, "value") : NULL;
-    if (!cJSON_IsString(key) || !key->valuestring[0] || !cJSON_IsString(value) ||
-        !srv->ports->kv_set) {
-        ah_send_error(srv, id, srv->ports->kv_set ? "invalid" : "not_supported");
-        return;
-    }
-    char reason[APP_HOST_REASON_SIZE] = "";
-    if (srv->ports->kv_set(srv->ports->ctx, key->valuestring, value->valuestring, reason,
-                           sizeof(reason)) != 0) {
-        ah_send_error(srv, id, reason);
-        return;
-    }
-    char buffer[128];
-    snprintf(buffer, sizeof(buffer), "{\"id\":%llu,\"ok\":true,\"result\":{}}",
-             (unsigned long long)id);
-    (void)ah_send_json(srv, buffer);
-}
-
 static void handle_setting_watch(app_host_server_t *srv, uint64_t id) {
     /* No settings port means this product has no per-app settings store. */
     if (!srv->ports->setting_get) {
@@ -1204,10 +1149,6 @@ static void handle_frame(app_host_server_t *srv, const char *json, size_t len) {
         handle_setting_get(srv, id, args);
     } else if (strcmp(fn->valuestring, "setting_watch") == 0) {
         handle_setting_watch(srv, id);
-    } else if (strcmp(fn->valuestring, "kv_get") == 0) {
-        handle_kv_get(srv, id, args);
-    } else if (strcmp(fn->valuestring, "kv_set") == 0) {
-        handle_kv_set(srv, id, args);
     } else {
         ah_send_error(srv, id, "invalid");
     }

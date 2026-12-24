@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
-#include "edge_app_sdk.h"
+#include "edge_app_sdk_v2.h"
 #include "generated/edge_app_abi_functions.h"
 
 #include <arpa/inet.h>
@@ -632,4 +632,81 @@ const char *edge_app_setting_get(edge_app_sdk_t *sdk, const char *key,
 const char *edge_app_setting_watch(edge_app_sdk_t *sdk) {
     if (sdk == NULL) return "protocol";
     return edge_app_sdk_call(sdk, "setting_watch", "{}", sdk->result, sizeof(sdk->result));
+}
+
+const char *edge_app_kv_get(edge_app_sdk_t *sdk, const char *key, char *value,
+                            size_t cap) {
+    if (sdk == NULL || key == NULL || value == NULL || cap == 0) {
+        return sdk != NULL ? set_error(sdk, "protocol") : "protocol";
+    }
+    char escaped[512];
+    if (append_escaped(escaped, sizeof escaped, key) != 0) {
+        return set_error(sdk, "protocol");
+    }
+    int n = snprintf(sdk->args, sizeof sdk->args, "{\"key\":\"%s\"}", escaped);
+    if (n < 0 || (size_t)n >= sizeof sdk->args) return set_error(sdk, "protocol");
+
+    const char *err = edge_app_sdk_call(sdk, EDGE_APP_V2_FN_KV_GET, sdk->args,
+                                        sdk->result, sizeof sdk->result);
+    if (err != NULL) return err;
+    if (json_string_field(sdk->result, "value", value, cap) != 0) {
+        return set_error(sdk, "protocol");
+    }
+    return NULL;
+}
+
+const char *edge_app_kv_set(edge_app_sdk_t *sdk, const char *key,
+                            const char *value) {
+    if (sdk == NULL || key == NULL || value == NULL) {
+        return sdk != NULL ? set_error(sdk, "protocol") : "protocol";
+    }
+    size_t key_cap = strlen(key) * 6 + 1;
+    size_t val_cap = strlen(value) * 6 + 1;
+    char *key_escaped = malloc(key_cap);
+    char *val_escaped = malloc(val_cap);
+    if (key_escaped == NULL || val_escaped == NULL) {
+        free(key_escaped);
+        free(val_escaped);
+        return set_error(sdk, "protocol");
+    }
+    if (append_escaped(key_escaped, key_cap, key) != 0 ||
+        append_escaped(val_escaped, val_cap, value) != 0) {
+        free(key_escaped);
+        free(val_escaped);
+        return set_error(sdk, "protocol");
+    }
+    size_t need = strlen(key_escaped) + strlen(val_escaped) + 32;
+    char *args = malloc(need);
+    if (args == NULL) {
+        free(key_escaped);
+        free(val_escaped);
+        return set_error(sdk, "protocol");
+    }
+    int n = snprintf(args, need, "{\"key\":\"%s\",\"value\":\"%s\"}", key_escaped,
+                     val_escaped);
+    const char *err;
+    if (n < 0 || (size_t)n >= need) {
+        err = set_error(sdk, "protocol");
+    } else {
+        err = edge_app_sdk_call(sdk, EDGE_APP_V2_FN_KV_SET, args, sdk->result,
+                                sizeof sdk->result);
+    }
+    free(args);
+    free(key_escaped);
+    free(val_escaped);
+    return err;
+}
+
+const char *edge_app_kv_delete(edge_app_sdk_t *sdk, const char *key) {
+    if (sdk == NULL || key == NULL) {
+        return sdk != NULL ? set_error(sdk, "protocol") : "protocol";
+    }
+    char escaped[512];
+    if (append_escaped(escaped, sizeof escaped, key) != 0) {
+        return set_error(sdk, "protocol");
+    }
+    int n = snprintf(sdk->args, sizeof sdk->args, "{\"key\":\"%s\"}", escaped);
+    if (n < 0 || (size_t)n >= sizeof sdk->args) return set_error(sdk, "protocol");
+    return edge_app_sdk_call(sdk, EDGE_APP_V2_FN_KV_DELETE, sdk->args, sdk->result,
+                             sizeof sdk->result);
 }

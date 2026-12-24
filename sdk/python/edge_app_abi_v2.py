@@ -24,6 +24,16 @@ FN_POINT_HISTORY_QUERY = "point_history_query"
 WASM_POINT_HISTORY_QUERY = None
 FN_ACTION_ACK = "action_ack"
 WASM_ACTION_ACK = None
+FN_POINT_READ_BATCH = "point_read_batch"
+WASM_POINT_READ_BATCH = None
+FN_POINT_LIST = "point_list"
+WASM_POINT_LIST = None
+FN_KV_GET = "kv_get"
+WASM_KV_GET = 'kv_get'
+FN_KV_SET = "kv_set"
+WASM_KV_SET = 'kv_set'
+FN_KV_DELETE = "kv_delete"
+WASM_KV_DELETE = 'kv_delete'
 
 ABI_FUNCTIONS = [
     {"name": 'point_publish_batch', "wit": 'point-publish-batch', "wasm_symbol": None, "implemented": True},
@@ -37,4 +47,9 @@ ABI_FUNCTIONS = [
     {"name": 'alarm_clear', "wit": 'alarm-clear', "wasm_symbol": None, "implemented": True},
     {"name": 'point_history_query', "wit": 'point-history-query', "wasm_symbol": None, "implemented": True},
     {"name": 'action_ack', "wit": 'action-ack', "wasm_symbol": None, "implemented": True},
+    {"name": 'point_read_batch', "wit": 'point-read-batch', "wasm_symbol": None, "implemented": True},
+    {"name": 'point_list', "wit": 'point-list', "wasm_symbol": None, "implemented": True},
+    {"name": 'kv_get', "wit": 'kv-get', "wasm_symbol": 'kv_get', "implemented": True},
+    {"name": 'kv_set', "wit": 'kv-set', "wasm_symbol": 'kv_set', "implemented": True},
+    {"name": 'kv_delete', "wit": 'kv-delete', "wasm_symbol": 'kv_delete', "implemented": True},
 ]

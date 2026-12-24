@@ -116,3 +116,21 @@ int app_kv_get(sqlite_svc_t *db, const char *app_id, const char *key, void *out,
     sqlite3_finalize(stmt);
     return result;
 }
+
+int app_kv_delete(sqlite_svc_t *db, const char *app_id, const char *key, char *reason,
+                  size_t reason_size) {
+    sqlite3 *handle = _db(db);
+    if (!handle || !app_id || !key || !key[0]) {
+        return _fail(reason, reason_size, "bad_args");
+    }
+    sqlite3_stmt *stmt;
+    if (sqlite3_prepare_v2(handle, "DELETE FROM app_kv WHERE app_id = ?1 AND key = ?2;", -1, &stmt,
+                           NULL) != SQLITE_OK) {
+        return _fail(reason, reason_size, "database_error");
+    }
+    sqlite3_bind_text(stmt, 1, app_id, -1, SQLITE_STATIC);
+    sqlite3_bind_text(stmt, 2, key, -1, SQLITE_STATIC);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : _fail(reason, reason_size, "database_error");
+}

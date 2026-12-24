@@ -15,7 +15,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "edge_app_sdk.h"
+#include "edge_app_sdk_v2.h"
 #include "no_exec_filter.h"
 #include "wasm_export.h"
 
@@ -155,6 +155,53 @@ static int abi_setting_watch(wasm_exec_env_t env) {
     return err ? error_index(err) : 0;
 }
 
+
+/* WAMR host-v2 KV imports: raw values in guest memory. */
+#define APP_HOST_KV_KEY_MAX 64
+#define APP_HOST_KV_VALUE_MAX (64u * 1024u)
+
+static int abi_kv_get(wasm_exec_env_t env, const char *key, uint32_t key_len, char *out,
+                      uint32_t cap) {
+    (void)env;
+    if (!g_sdk || !key || !out || key_len == 0 || cap == 0) return 13;
+    if (key_len >= APP_HOST_KV_KEY_MAX) return 10;
+    char name[APP_HOST_KV_KEY_MAX];
+    memcpy(name, key, key_len);
+    name[key_len] = '\0';
+    const char *err = edge_app_kv_get(g_sdk, name, out, cap);
+    return err ? error_index(err) : 0;
+}
+
+static int abi_kv_set(wasm_exec_env_t env, const char *key, uint32_t key_len,
+                      const char *value, uint32_t value_len) {
+    (void)env;
+    if (!g_sdk || !key || key_len == 0) return 13;
+    if (key_len >= APP_HOST_KV_KEY_MAX) return 10;
+    if (value_len > APP_HOST_KV_VALUE_MAX) return 10;
+    if (value_len > 0 && !value) return 13;
+    char *payload = malloc((size_t)value_len + 1);
+    if (!payload) return 14;
+    if (value_len > 0) memcpy(payload, value, value_len);
+    payload[value_len] = '\0';
+    char name[APP_HOST_KV_KEY_MAX];
+    memcpy(name, key, key_len);
+    name[key_len] = '\0';
+    const char *err = edge_app_kv_set(g_sdk, name, payload);
+    free(payload);
+    return err ? error_index(err) : 0;
+}
+
+static int abi_kv_delete(wasm_exec_env_t env, const char *key, uint32_t key_len) {
+    (void)env;
+    if (!g_sdk || !key || key_len == 0) return 13;
+    if (key_len >= APP_HOST_KV_KEY_MAX) return 10;
+    char name[APP_HOST_KV_KEY_MAX];
+    memcpy(name, key, key_len);
+    name[key_len] = '\0';
+    const char *err = edge_app_kv_delete(g_sdk, name);
+    return err ? error_index(err) : 0;
+}
+
 static NativeSymbol kSymbols[] = {
     {"point_resolve", abi_point_resolve, "($**)i", NULL},
     {"point_read", abi_point_read, "(i***)i", NULL},
@@ -164,6 +211,9 @@ static NativeSymbol kSymbols[] = {
     {"app_now", abi_now, "()I", NULL},
     {"setting_get", abi_setting_get, "(*~*~)i", NULL},
     {"setting_watch", abi_setting_watch, "()i", NULL},
+    {"kv_get", abi_kv_get, "(*~*~)i", NULL},
+    {"kv_set", abi_kv_set, "(*~*~)i", NULL},
+    {"kv_delete", abi_kv_delete, "(*~)i", NULL},
 };
 
 static uint8_t *read_file(const char *path, uint32_t *size_out) {

@@ -66,6 +66,15 @@ static void test_storage_quota(void **state) {
     assert_int_equal(len, 600);
     assert_int_equal(app_kv_usage(svc, "demo"), 600);
 
+    /* Delete is idempotent and frees quota for a later write. */
+    assert_int_equal(app_kv_delete(svc, "demo", "a", reason, sizeof(reason)), 0);
+    assert_int_equal(app_kv_get(svc, "demo", "a", out, sizeof(out), &len), 0);
+    assert_int_equal(app_kv_usage(svc, "demo"), 0);
+    assert_int_equal(app_kv_delete(svc, "demo", "missing", reason, sizeof(reason)), 0);
+    assert_int_equal(app_kv_put(svc, "demo", "b", value, 600, reason, sizeof(reason)), 0);
+    assert_int_equal(app_kv_delete(NULL, "demo", "b", reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "bad_args");
+
     assert_int_equal(app_kv_put(svc, "nolimit", "a", value, 10, reason, sizeof(reason)), -1);
     assert_string_equal(reason, "storage_kb_not_configured");
 

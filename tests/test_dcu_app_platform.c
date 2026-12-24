@@ -1345,6 +1345,7 @@ static void test_dcu_host_ports_authorized(void **state) {
     assert_non_null(ports->setting_get);
     assert_non_null(ports->kv_get);
     assert_non_null(ports->kv_set);
+    assert_non_null(ports->kv_delete);
     assert_non_null(ports->log);
     assert_non_null(ports->now_ms);
     uint64_t t0 = ports->now_ms(ports->ctx);
@@ -1535,9 +1536,9 @@ static void test_dcu_host_ports_authorized(void **state) {
                      -1);
     assert_string_equal(reason, "internal");
 
-    /* Product bridge slots: 32 concurrent then quota denial. */
-    int32_t subs[DCU_APP_HOST_SUBS];
-    for (size_t i = 0; i < DCU_APP_HOST_SUBS; i++) {
+    /* DataHub capacity: 64 concurrent subscriptions then quota denial. */
+    int32_t subs[DATAHUB_MAX_SUBSCRIBERS];
+    for (size_t i = 0; i < DATAHUB_MAX_SUBSCRIBERS; i++) {
         subs[i] = 0;
         assert_int_equal(f.host.product.subscribe(&f.host, DCU_TAG_VMIN, host_event_cb, &capture,
                                                   &subs[i], reason, sizeof(reason)),
@@ -1547,7 +1548,7 @@ static void test_dcu_host_ports_authorized(void **state) {
                                               &sub_id, reason, sizeof(reason)),
                      -1);
     assert_string_equal(reason, "denied_quota");
-    for (size_t i = 0; i < DCU_APP_HOST_SUBS; i++) {
+    for (size_t i = 0; i < DATAHUB_MAX_SUBSCRIBERS; i++) {
         assert_int_equal(f.host.product.unsubscribe(&f.host, subs[i]), 0);
     }
     assert_int_equal(f.host.product.unsubscribe(&f.host, 0), -1);
@@ -1602,6 +1603,14 @@ static void test_dcu_host_ports_authorized(void **state) {
     assert_int_equal(ports->kv_get(ports->ctx, "k1", out_text, 0, reason, sizeof(reason)), -1);
     assert_string_equal(reason, "internal");
     assert_int_equal(ports->kv_set(ports->ctx, "k1", NULL, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "internal");
+    assert_int_equal(ports->kv_delete(ports->ctx, "k1", reason, sizeof(reason)), 0);
+    assert_int_equal(ports->kv_get(ports->ctx, "k1", out_text, sizeof(out_text), reason,
+                                   sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "not_found");
+    assert_int_equal(ports->kv_delete(ports->ctx, "k1", reason, sizeof(reason)), 0);
+    assert_int_equal(ports->kv_delete(ports->ctx, "", reason, sizeof(reason)), -1);
     assert_string_equal(reason, "internal");
     char *oversize = malloc(9 * 1024 + 1);
     assert_non_null(oversize);
