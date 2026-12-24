@@ -7,7 +7,6 @@ add_library(edge_io_drivers STATIC
     src/adc_driver.c
     src/north_driver_adapter.c
     src/driver_can.c
-    src/driver_cia402.c
     src/driver_dlms.c
     src/driver_dlt645.c
     src/driver_dlt698.c
@@ -15,10 +14,9 @@ add_library(edge_io_drivers STATIC
     src/driver_iec101.c
     src/driver_iec104.c
     src/driver_mqtt_json.c
-    src/driver_radar_fmcw.c
-    src/fmcw_dsp_neon.c
     src/driver_sparkplug_b.c
     src/driver_ydt1363.c
+    src/modbus_pdu.c
     src/modbus_rtu_driver.c
     src/modbus_tcp_driver.c
     src/relay_do_port.c

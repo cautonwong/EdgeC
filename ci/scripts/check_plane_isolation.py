@@ -43,7 +43,7 @@ PATH_RULES = [
     ),
     (
         r"^(?:(?:modules|components)/edge_(?:ai|runtime)/|domain/iems_ess/)",
-        r'#include\s+["<](?:drivers/|cmd/|driver_radar_fmcw\.h|dcu_.*\.h)',
+        r'#include\s+["<](?:drivers/|cmd/|dcu_.*\.h)',
         "ALGO_SOUTHBOUND",
         "Compute algorithm components cannot include Southbound concrete driver headers",
     ),

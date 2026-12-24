@@ -411,6 +411,45 @@ static void test_modbus_rtu_read_rejects_write_echo(void** state) {
     net_buf_pool_destroy(&pool);
 }
 
+/* RTU read responses share the TCP byte-count validation: zero, odd or
+ * quantity-mismatched byte counts must never settle as a fabricated 0. */
+static void test_modbus_rtu_read_rejects_bad_byte_count(void** state) {
+    (void)state;
+    alignas(max_align_t) uint8_t priv[256];
+    memset(priv, 0, sizeof(priv));
+    assert_int_equal(modbus_rtu_driver.req_prepare(priv, 1, MODBUS_NATIVE(5, 1), NULL, 0, NULL, 0,
+                                                   false, 0.0),
+                     0);
+
+    uint8_t resp0[5] = {1, MODBUS_FC_READ_HOLDING_REGS, 0, 0, 0};
+    uint16_t crc = modbus_calculate_crc(resp0, 3);
+    resp0[3] = (uint8_t)(crc & 0xFF);
+    resp0[4] = (uint8_t)(crc >> 8);
+    size_t consumed = 0;
+    double value = -1.0;
+    assert_int_equal(modbus_rtu_driver.req_decode(priv, NULL, resp0, sizeof(resp0), &consumed,
+                                                  &value),
+                     -1);
+    assert_true(value == -1.0);
+
+    uint8_t resp1[6] = {1, MODBUS_FC_READ_HOLDING_REGS, 1, 0x12, 0, 0};
+    crc = modbus_calculate_crc(resp1, 4);
+    resp1[4] = (uint8_t)(crc & 0xFF);
+    resp1[5] = (uint8_t)(crc >> 8);
+    assert_int_equal(modbus_rtu_driver.req_decode(priv, NULL, resp1, sizeof(resp1), &consumed,
+                                                  &value),
+                     -1);
+    assert_true(value == -1.0);
+
+    uint8_t resp2[9] = {1, MODBUS_FC_READ_HOLDING_REGS, 4, 0, 1, 0, 2, 0, 0};
+    crc = modbus_calculate_crc(resp2, 7);
+    resp2[7] = (uint8_t)(crc & 0xFF);
+    resp2[8] = (uint8_t)(crc >> 8);
+    assert_int_equal(modbus_rtu_driver.req_decode(priv, NULL, resp2, sizeof(resp2), &consumed,
+                                                  &value),
+                     -1);
+}
+
 /* iems_v3 默认 modbus_rtu 的 CRC 是高字节先发；标准 Modbus 是低字节先发。
  * 同一份负载两种顺序都必须能出帧，且低序解码器不能接受高序帧。 */
 static void test_modbus_rtu_hicrc_wire_order(void** state) {
@@ -580,6 +619,7 @@ int main(void) {
         cmocka_unit_test(test_modbus_tcp_read_split_and_coalesced),
         cmocka_unit_test(test_modbus_tcp_tid_wrap),
         cmocka_unit_test(test_modbus_rtu_read_rejects_write_echo),
+        cmocka_unit_test(test_modbus_rtu_read_rejects_bad_byte_count),
         cmocka_unit_test(test_modbus_rtu_hicrc_wire_order),
         cmocka_unit_test(test_modbus_rtu_hicrc_driver_encodes),
         cmocka_unit_test(test_modbus_slave_id_width),
