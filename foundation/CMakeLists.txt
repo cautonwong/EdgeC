@@ -5,6 +5,7 @@ add_library(edge_foundation STATIC
     src/edge_tlv.c
     src/edge_app_root.c
     src/edge_thread_port.c
+    src/edge_secure_zero.c
 )
 target_include_directories(edge_foundation PUBLIC include)
 

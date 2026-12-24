@@ -8,6 +8,7 @@
  */
 
 #include <errno.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -556,6 +557,34 @@ static int cmd_upgrade(int argc, char **argv) {
     return report(status, response);
 }
 
+static int valid_app_id_arg(const char *id) {
+    if (!id || !id[0]) return 0;
+    size_t len = strlen(id);
+    if (len > 63 || strcmp(id, ".") == 0 || strstr(id, "..") != NULL) return 0;
+    for (size_t i = 0; i < len; i++) {
+        char c = id[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '.' || c == '_' || c == '-') {
+            continue;
+        }
+        return 0;
+    }
+    return 1;
+}
+
+static int parse_uint_arg(const char *text, unsigned long long max, unsigned long long *out) {
+    if (!text || !text[0] || !out) return 0;
+    unsigned long long value = 0;
+    for (const char *p = text; *p; p++) {
+        if (*p < '0' || *p > '9') return 0;
+        unsigned digit = (unsigned)(*p - '0');
+        if (value > (max - digit) / 10ULL) return 0;
+        value = value * 10ULL + digit;
+    }
+    *out = value;
+    return 1;
+}
+
 static int cmd_grant(int argc, char **argv) {
     const char *names[] = {"--scope", "--purpose", "--expires", "--max-sensitivity", "--actor",
                            "--sock"};
@@ -566,6 +595,10 @@ static int cmd_grant(int argc, char **argv) {
         !values[0]) {
         return usage();
     }
+    unsigned long long expires_at = 0;
+    unsigned long long sensitivity_max = 0;
+    if (values[2] && !parse_uint_arg(values[2], ULLONG_MAX, &expires_at)) return usage();
+    if (values[3] && !parse_uint_arg(values[3], 255ULL, &sensitivity_max)) return usage();
 
     sb_t body = {0};
     sb_adds(&body, "{\"app_id\":");
@@ -579,12 +612,16 @@ static int cmd_grant(int argc, char **argv) {
         sb_add_json_string(&body, values[1]);
     }
     if (values[2]) {
+        char number[32];
+        snprintf(number, sizeof(number), "%llu", expires_at);
         sb_adds(&body, ",\"expires_at\":");
-        sb_adds(&body, values[2]);
+        sb_adds(&body, number);
     }
     if (values[3]) {
+        char number[32];
+        snprintf(number, sizeof(number), "%llu", sensitivity_max);
         sb_adds(&body, ",\"sensitivity_max\":");
-        sb_adds(&body, values[3]);
+        sb_adds(&body, number);
     }
     if (values[4]) {
         sb_adds(&body, ",\"actor\":");
@@ -640,10 +677,16 @@ static int cmd_status(int argc, char **argv) {
     }
 
     char route[256];
+    int n;
     if (pos_count == 1) {
-        snprintf(route, sizeof(route), "/api/v1/apps/status/%s", pos[0]);
+        if (!valid_app_id_arg(pos[0])) return usage();
+        n = snprintf(route, sizeof(route), "/api/v1/apps/status/%s", pos[0]);
     } else {
-        snprintf(route, sizeof(route), "/api/v1/apps/status");
+        n = snprintf(route, sizeof(route), "/api/v1/apps/status");
+    }
+    if (n < 0 || (size_t)n >= sizeof(route)) {
+        fprintf(stderr, "appctl: status route too long\n");
+        return 1;
     }
     int status = 0;
     char *response = NULL;

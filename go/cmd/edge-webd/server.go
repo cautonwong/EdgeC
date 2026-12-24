@@ -47,6 +47,7 @@ const (
 	loginConcurrency        = 2
 	loginWindow             = time.Minute
 	loginAttempts           = 5
+	loginMaxEntries         = 4096
 	loginBodyLimit          = 64 << 10
 	defaultLoginReadTimeout = 5 * time.Second
 	maxWSConnections        = 64
@@ -376,12 +377,45 @@ func (w *webd) loginRateLimited(ip string) bool {
 	return len(kept) >= loginAttempts
 }
 
+func (w *webd) pruneLoginFailuresLocked(now time.Time) {
+	for ip, attempts := range w.loginFails {
+		kept := attempts[:0]
+		for _, at := range attempts {
+			if now.Sub(at) < loginWindow {
+				kept = append(kept, at)
+			}
+		}
+		if len(kept) == 0 {
+			delete(w.loginFails, ip)
+		} else {
+			w.loginFails[ip] = kept
+		}
+	}
+}
+
 func (w *webd) recordLoginFailure(ip string) {
 	now := time.Now()
 	w.loginMu.Lock()
 	defer w.loginMu.Unlock()
-	if len(w.loginFails) > 4096 {
-		w.loginFails = make(map[string][]time.Time)
+	w.pruneLoginFailuresLocked(now)
+	if _, exists := w.loginFails[ip]; !exists {
+		for len(w.loginFails) >= loginMaxEntries {
+			evictIP := ""
+			var oldest time.Time
+			for candidate, attempts := range w.loginFails {
+				if len(attempts) >= loginAttempts {
+					continue
+				}
+				if evictIP == "" || attempts[0].Before(oldest) {
+					evictIP = candidate
+					oldest = attempts[0]
+				}
+			}
+			if evictIP == "" {
+				break
+			}
+			delete(w.loginFails, evictIP)
+		}
 	}
 	w.loginFails[ip] = append(w.loginFails[ip], now)
 }

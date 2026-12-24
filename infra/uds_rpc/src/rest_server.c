@@ -18,6 +18,7 @@
 #include "contract_data_types.h"
 #include "datahub.h"
 #include "edge_log.h"
+#include "edge_common.h"
 #include "edge_api.h"
 #include "edge_params.h"
 #include "edge_service.h"
@@ -867,6 +868,9 @@ static char *handle_apps_secret_set(service_t *svc, const char *body) {
     cJSON *name_item = cJSON_GetObjectItem(root, "name");
     cJSON *value_item = cJSON_GetObjectItem(root, "value");
     if (!cJSON_IsString(id_item) || !cJSON_IsString(name_item) || !cJSON_IsString(value_item)) {
+        if (cJSON_IsString(value_item)) {
+            edge_secure_zero(value_item->valuestring, strlen(value_item->valuestring));
+        }
         cJSON_Delete(root);
         return strdup("{\"status\":\"error\",\"reason\":\"missing_fields\"}");
     }
@@ -874,12 +878,14 @@ static char *handle_apps_secret_set(service_t *svc, const char *body) {
     const char *hex = value_item->valuestring;
     size_t hex_len = strlen(hex);
     if (hex_len == 0 || (hex_len % 2) != 0) {
+        edge_secure_zero(value_item->valuestring, hex_len);
         cJSON_Delete(root);
         return strdup("{\"status\":\"error\",\"reason\":\"invalid_payload\"}");
     }
     size_t value_len = hex_len / 2;
     uint8_t *value = malloc(value_len);
     if (!value) {
+        edge_secure_zero(value_item->valuestring, hex_len);
         cJSON_Delete(root);
         return strdup("{\"status\":\"error\",\"reason\":\"out_of_memory\"}");
     }
@@ -887,7 +893,9 @@ static char *handle_apps_secret_set(service_t *svc, const char *body) {
         int high = _hex_nibble(hex[i * 2]);
         int low = _hex_nibble(hex[i * 2 + 1]);
         if (high < 0 || low < 0) {
+            edge_secure_zero(value, value_len);
             free(value);
+            edge_secure_zero(value_item->valuestring, hex_len);
             cJSON_Delete(root);
             return strdup("{\"status\":\"error\",\"reason\":\"invalid_payload\"}");
         }
@@ -902,7 +910,9 @@ static char *handle_apps_secret_set(service_t *svc, const char *body) {
                                        value, value_len, reason, sizeof(reason))
                  : -1;
 
+    edge_secure_zero(value, value_len);
     free(value);
+    edge_secure_zero(value_item->valuestring, hex_len);
     cJSON_Delete(root);
     if (rc == 0) return strdup("{\"status\":\"ok\"}");
     return _secret_error(reason);

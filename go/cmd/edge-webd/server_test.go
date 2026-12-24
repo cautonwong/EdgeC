@@ -975,6 +975,57 @@ func TestStaticDirectoryListingDisabled(t *testing.T) {
 	}
 }
 
+func TestLoginFailuresPruneEvictAndClear(t *testing.T) {
+	w := &webd{loginFails: make(map[string][]time.Time)}
+
+	// Expired entries are pruned before the cap is considered.
+	old := time.Now().Add(-2 * loginWindow)
+	w.loginFails["198.51.100.9"] = []time.Time{old, old, old, old, old}
+	w.recordLoginFailure("203.0.113.1")
+	if _, ok := w.loginFails["198.51.100.9"]; ok {
+		t.Fatal("expired IP entry survived prune")
+	}
+
+	// A valid login clears accumulated failures for that address.
+	ip := "203.0.113.2"
+	for i := 0; i < loginAttempts-1; i++ {
+		w.recordLoginFailure(ip)
+	}
+	if w.loginRateLimited(ip) {
+		t.Fatal("below-threshold failures reported rate limited")
+	}
+	w.clearLoginFailures(ip)
+	for i := 0; i < loginAttempts-1; i++ {
+		w.recordLoginFailure(ip)
+	}
+	if w.loginRateLimited(ip) {
+		t.Fatal("clearLoginFailures did not reset the failure counter")
+	}
+
+	// A locked IP must survive a flood of distinct addresses at the cap.
+	victim := "203.0.113.10"
+	for i := 0; i < loginAttempts; i++ {
+		w.recordLoginFailure(victim)
+	}
+	if !w.loginRateLimited(victim) {
+		t.Fatal("victim was not locked before the flood")
+	}
+	for i := 0; i < 4097; i++ {
+		other := fmt.Sprintf("198.18.%d.%d", (i/254)%254+1, i%254+1)
+		w.recordLoginFailure(other)
+	}
+	if !w.loginRateLimited(victim) {
+		t.Fatal("locked IP was evicted by the 4097-IP flood")
+	}
+	if len(w.loginFails) > loginMaxEntries {
+		t.Fatalf("loginFails grew to %d entries, cap is %d", len(w.loginFails), loginMaxEntries)
+	}
+	w.clearLoginFailures(victim)
+	if w.loginRateLimited(victim) {
+		t.Fatal("clearLoginFailures did not unlock victim")
+	}
+}
+
 func TestLoginRateLimitAndSemaphore(t *testing.T) {
 	product := &fakeProduct{}
 	_, server := newTestWebd(t, product)

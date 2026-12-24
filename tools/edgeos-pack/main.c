@@ -21,6 +21,7 @@
 #include "edgeos/app_manifest.h"
 #include "edgeos/edge_eapp.h"
 #include "edge_crypto_openssl.h"
+#include "edge_common.h"
 
 #define PACK_MAX_INPUT (64u * 1024u * 1024u)
 
@@ -119,9 +120,11 @@ static int load_key(const char *path, uint8_t out[32]) {
     uint8_t *data = NULL;
     size_t len = 0;
     if (read_file(path, &data, &len) != 0) return -1;
+    size_t alloc_len = len + 1;
 
     if (len == 32) {
         memcpy(out, data, 32);
+        edge_secure_zero(data, alloc_len);
         free(data);
         return 0;
     }
@@ -130,6 +133,7 @@ static int load_key(const char *path, uint8_t out[32]) {
     }
     if (len != 64) {
         fprintf(stderr, "edgeos-pack: %s is not a 32-byte or 64-hex-char key\n", path);
+        edge_secure_zero(data, alloc_len);
         free(data);
         return -1;
     }
@@ -138,11 +142,13 @@ static int load_key(const char *path, uint8_t out[32]) {
         int lo = hex_value((char)data[i * 2 + 1]);
         if (hi < 0 || lo < 0) {
             fprintf(stderr, "edgeos-pack: %s has a non-hex character\n", path);
+            edge_secure_zero(data, alloc_len);
             free(data);
             return -1;
         }
         out[i] = (uint8_t)((hi << 4) | lo);
     }
+    edge_secure_zero(data, alloc_len);
     free(data);
     return 0;
 }
@@ -217,11 +223,16 @@ static int cmd_keygen(int argc, char **argv) {
     hex_line(pub, pub_line);
     OPENSSL_cleanse(seed, sizeof(seed));
 
-    if (write_atomic(seed_path, seed_line, sizeof(seed_line), 0600) != 0) return 1;
-    if (write_atomic(pub_path, pub_line, sizeof(pub_line), 0644) != 0) {
-        unlink(seed_path);
+    if (write_atomic(seed_path, seed_line, sizeof(seed_line), 0600) != 0) {
+        edge_secure_zero(seed_line, sizeof(seed_line));
         return 1;
     }
+    if (write_atomic(pub_path, pub_line, sizeof(pub_line), 0644) != 0) {
+        unlink(seed_path);
+        edge_secure_zero(seed_line, sizeof(seed_line));
+        return 1;
+    }
+    edge_secure_zero(seed_line, sizeof(seed_line));
     printf("seed %s\npublic %s\n", seed_path, pub_path);
     return 0;
 }
