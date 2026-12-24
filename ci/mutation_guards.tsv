@@ -5,7 +5,7 @@
 # find/replace accept \n and \t escapes; test_cmd accepts a {build} placeholder.
 
 P6-04b-nul-escape	targets/iems/app/iems_config_loader.c	    if (_has_nul_escape(data, len)) {	    if (0 && _has_nul_escape(data, len)) {	test_iems_config_loader	ctest --test-dir {build} -R '^test_iems_config_loader$' --output-on-failure	300
-P6-04b-rollback	targets/iems/app/iems_config_loader.c	    if (rc != 0) sqlite3_exec(db, "ROLLBACK;", NULL, NULL, NULL);	    if (0) sqlite3_exec(db, "ROLLBACK;", NULL, NULL, NULL);	test_iems_config_loader	ctest --test-dir {build} -R '^test_iems_config_loader$' --output-on-failure	300
+P6-04b-rollback	targets/iems/app/iems_config_document.c	    if (rc != 0) sqlite3_exec(db, "ROLLBACK;", NULL, NULL, NULL);	    if (0) sqlite3_exec(db, "ROLLBACK;", NULL, NULL, NULL);	test_iems_config_loader	ctest --test-dir {build} -R '^test_iems_config_loader$' --output-on-failure	300
 P4-03b-snf-confirm-failures	components/edge_north/src/snf_manager.c	    if (failed > 0) {	    if (failed > 0 && 0) {	test_snf_delivery_confirm	ctest --test-dir {build} -R '^test_snf_delivery_confirm$' --output-on-failure	300
 DCU-F4-batch-continuation	targets/dcu/app/dcu_poller.c	            if (_chain_begin_visit(poller, inv, c)) continue;	            if (0 && _chain_begin_visit(poller, inv, c)) continue;	test_dcu_poller	CMOCKA_TEST_FILTER=test_pending_capacity_starves_second_task ctest --test-dir {build} -R '^test_dcu_poller$' --output-on-failure	300
 DCU-F4-served-ident	targets/dcu/app/dcu_poller.c	        if (!_exec_ident_same(c->served_ident[t], id)) {	        if (0 && !_exec_ident_same(c->served_ident[t], id)) {	test_dcu_poller	CMOCKA_TEST_FILTER=test_scheme_change_mid_batch_reopens_execution ctest --test-dir {build} -R '^test_dcu_poller$' --output-on-failure	300
