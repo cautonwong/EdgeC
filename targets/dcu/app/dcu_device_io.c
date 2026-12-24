@@ -1,0 +1,122 @@
+/**
+ * @file dcu_device_io.c
+ * @brief DCU product-side device_io opener for granted Host apps.
+ *
+ * The product owns the static non-core allowlist and opens only those nodes
+ * with O_NOFOLLOW | O_CLOEXEC after checking the manifest device_io capability
+ * and active app_grant. Core-owned Modbus/DLT645/DLT698 RS485 ports are always denied.
+ */
+#include "dcu_device_io.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static const char *const kDefaultAllowlist[] = {"/dev/ttyUSB0", "/dev/ttyUSB1"};
+static const dcu_device_io_policy_t kDefaultPolicy = {
+    .allowlist = kDefaultAllowlist,
+    .allowlist_count = sizeof(kDefaultAllowlist) / sizeof(kDefaultAllowlist[0]),
+};
+
+const dcu_device_io_policy_t *dcu_device_io_default_policy(void) {
+    return &kDefaultPolicy;
+}
+
+static int tty_s_index(const char *path, unsigned *index) {
+    if (!path || strncmp(path, "/dev/ttyS", 9) != 0) return 0;
+    const char *p = path + 9;
+    if (!*p) return 0;
+    unsigned value = 0;
+    for (; *p; p++) {
+        if (*p < '0' || *p > '9') return 0;
+        value = value * 10u + (unsigned)(*p - '0');
+        if (value > 9999u) return 0;
+    }
+    if (index) *index = value;
+    return 1;
+}
+
+int dcu_device_io_is_core_port(const char *path) {
+    if (!path) return 1;
+    unsigned tty = 0;
+    if (strncmp(path, "/tmp/rs485_", 11) == 0) return 1;
+    if (strcmp(path, "can0") == 0 || strcmp(path, "/dev/can0") == 0) return 1;
+    if (tty_s_index(path, &tty) && tty >= 1u && tty <= 32u) return 1;
+    return 0;
+}
+
+static int path_allowed(const dcu_device_io_policy_t *policy, const char *path) {
+    if (!policy || !policy->allowlist || !path) return 0;
+    if (path[0] != '/' || strstr(path, "..") != NULL) return 0;
+    for (size_t i = 0; i < policy->allowlist_count; i++) {
+        if (policy->allowlist[i] && strcmp(policy->allowlist[i], path) == 0) return 1;
+    }
+    return 0;
+}
+
+int dcu_device_io_open_path(const dcu_device_io_policy_t *policy, const char *path,
+                                 int *out_fd, char *reason, size_t reason_size) {
+    if (!policy || !path || !out_fd || policy->allowlist_count > DCU_DEVICE_IO_MAX) {
+        if (reason && reason_size) snprintf(reason, reason_size, "denied_policy");
+        return -1;
+    }
+    *out_fd = -1;
+    if (!path_allowed(policy, path) || dcu_device_io_is_core_port(path)) {
+        if (reason && reason_size) snprintf(reason, reason_size, "denied_policy");
+        return -1;
+    }
+    int fd = open(path, O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NOCTTY);
+    if (fd < 0) {
+        if (reason && reason_size) snprintf(reason, reason_size, "denied_policy");
+        return -1;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !(S_ISCHR(st.st_mode) || S_ISFIFO(st.st_mode))) {
+        close(fd);
+        if (reason && reason_size) snprintf(reason, reason_size, "denied_policy");
+        return -1;
+    }
+    int flags = fcntl(fd, F_GETFD);
+    if (flags < 0 || (flags & FD_CLOEXEC) == 0) {
+        close(fd);
+        if (reason && reason_size) snprintf(reason, reason_size, "internal");
+        return -1;
+    }
+    *out_fd = fd;
+    return 0;
+}
+
+int dcu_device_open_port(void *ctx, const app_host_device_open_request_t *req, int *out_fds,
+                              size_t max_fds, char *reason, size_t reason_size) {
+    if (!req || !req->app_id || !req->manifest || !req->grants || !out_fds ||
+        max_fds == 0 || max_fds > APP_HOST_DEVICE_IO_MAX) {
+        if (reason && reason_size) snprintf(reason, reason_size, "invalid");
+        return -1;
+    }
+    if (!req->manifest->capabilities.device_io) return 0;
+    if (!app_grant_cache_has_capability(req->grants, req->app_id, "device_io")) {
+        if (reason && reason_size) snprintf(reason, reason_size, "denied_not_granted");
+        return -1;
+    }
+    const dcu_device_io_policy_t *policy = ctx ? (const dcu_device_io_policy_t *)ctx
+                                                 : dcu_device_io_default_policy();
+    if (!policy || !policy->allowlist || policy->allowlist_count == 0 ||
+        policy->allowlist_count > max_fds || policy->allowlist_count > DCU_DEVICE_IO_MAX) {
+        if (reason && reason_size) snprintf(reason, reason_size, "denied_policy");
+        return -1;
+    }
+    size_t opened = 0;
+    for (size_t i = 0; i < policy->allowlist_count; i++) {
+        int fd = -1;
+        if (dcu_device_io_open_path(policy, policy->allowlist[i], &fd, reason, reason_size) !=
+            0) {
+            for (size_t j = 0; j < opened; j++) close(out_fds[j]);
+            return -1;
+        }
+        out_fds[opened++] = fd;
+    }
+    return (int)opened;
+}

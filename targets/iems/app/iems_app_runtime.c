@@ -9,6 +9,8 @@
 
 #include "iems_app_runtime.h"
 
+#include "iems_device_io.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -116,6 +118,8 @@ iems_app_runtime_t *iems_app_runtime_create(uv_loop_t *loop,
         .apps_root = config_or("EDGEC_APPS_ROOT", config_or("EDGE_APPS_DIR", "/var/edgeos/apps")),
         .data_dir_root = config_or("EDGEC_APP_DATA_ROOT", "/var/edgeos/data/apps"),
         .prepare_data_dir = iems_prepare_data_dir,
+        .device_open_port = iems_device_open_port,
+        .device_open_port_ctx = NULL,
         .launcher_socket = iems_config_get("EDGEC_LAUNCHER_SOCKET"),
         .launcher_ops = &edge_launcher_client_ops,
         .use_launcher = !(launcher && strcmp(launcher, "0") == 0),

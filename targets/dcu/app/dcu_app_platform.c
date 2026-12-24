@@ -26,6 +26,7 @@
 #include "app_settings_sqlite.h"
 #include "app_tx_sqlite.h"
 #include "dcu_app_host_ports.h"
+#include "dcu_device_io.h"
 #include "dcu_node.h"
 #include "dcu_router.h"
 #include "edge_launcher_client.h"
@@ -1149,6 +1150,8 @@ dcu_app_platform_t *dcu_app_platform_create(uv_loop_t *loop, const char *db_path
         .apps_root = platform->apps_dir,
         .data_dir_root = platform->data_root,
         .prepare_data_dir = dcu_prepare_data_dir,
+        .device_open_port = dcu_device_open_port,
+        .device_open_port_ctx = NULL,
         .launcher_socket = dcu_config_get("EDGEC_LAUNCHER_SOCKET"),
         .launcher_ops = &edge_launcher_client_ops,
         .use_launcher = !(launcher && strcmp(launcher, "0") == 0),

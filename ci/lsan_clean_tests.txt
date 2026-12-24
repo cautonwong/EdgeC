@@ -109,3 +109,4 @@ test_edge_app_data
 test_extension_app_e2e
 test_launcher_egress_policy
 test_launcher_cgroup_delegate
+test_device_io_opener

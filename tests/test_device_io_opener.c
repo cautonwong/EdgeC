@@ -1,0 +1,407 @@
+/**
+ * @file test_device_io_opener.c
+ * @brief Product device_io openers and runtime fd handoff / parent-close checks.
+ */
+#define _GNU_SOURCE
+
+#include <cmocka.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <setjmp.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <uv.h>
+
+#include "app_grant_cache.h"
+#include "app_host_runtime.h"
+#include "dcu_device_io.h"
+#include "edge_launcher_port.h"
+#include "iems_device_io.h"
+
+typedef struct {
+    int spawn_calls;
+    uint32_t fd_count;
+    int inherit[EDGEC_LAUNCH_FD_MAX];
+    int fail;
+} fake_launch_t;
+
+static fake_launch_t *g_fake;
+
+static int fake_spawn(const char *socket_path, const launch_spec_t *spec,
+                      const char *const args[], const char *const env[],
+                      const int inherit_fds[], launch_result_t *result) {
+    (void)socket_path;
+    (void)args;
+    (void)env;
+    fake_launch_t *fake = g_fake;
+    fake->spawn_calls++;
+    fake->fd_count = spec->fd_count;
+    for (uint32_t i = 0; i < spec->fd_count && i < EDGEC_LAUNCH_FD_MAX; i++) {
+        fake->inherit[i] = inherit_fds[i];
+    }
+    memset(result, 0, sizeof(*result));
+    result->control_fd = -1;
+    if (fake->fail) {
+        result->error_code = EDGEC_LAUNCH_ERR_SYSTEM;
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    result->pid = 424242;
+    return EDGEC_LAUNCH_OK;
+}
+
+static int fake_wait(launch_result_t *result, int timeout_ms, launch_exit_t *out) {
+    (void)result;
+    (void)timeout_ms;
+    (void)out;
+    return -1;
+}
+
+static void fake_release(launch_result_t *result) {
+    if (result && result->control_fd >= 0) close(result->control_fd);
+}
+
+static const edge_launcher_client_ops_t kFakeLauncherOps = {
+    .spawn = fake_spawn,
+    .wait = fake_wait,
+    .release = fake_release,
+};
+
+static int open_pty_slave(char *path, size_t cap) {
+    int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+    assert_true(master >= 0);
+    assert_int_equal(grantpt(master), 0);
+    assert_int_equal(unlockpt(master), 0);
+    char *name = ptsname(master);
+    assert_non_null(name);
+    int n = snprintf(path, cap, "%s", name);
+    assert_true(n > 0 && (size_t)n < cap);
+    return master;
+}
+
+static app_grant_cache_t *make_grants(void *storage, int grant_device_io) {
+    memset(storage, 0, app_grant_cache_storage_size());
+    app_grant_cache_t *cache =
+        app_grant_cache_init_in(storage, app_grant_cache_storage_size());
+    assert_non_null(cache);
+    const app_grant_cache_grant_t grants[] = {
+        {.app_id = "demo", .capability = "device_io", .scope = "non_core", .granted_at = 1},
+    };
+    assert_int_equal(app_grant_cache_set(cache, grants, grant_device_io ? 1 : 0, NULL, 0, 1), 0);
+    return cache;
+}
+
+static void test_iems_device_opener_policy(void **state) {
+    (void)state;
+    char slave[128];
+    int master = open_pty_slave(slave, sizeof(slave));
+    const char *allow[] = {slave};
+    iems_device_io_policy_t policy = {.allowlist = allow, .allowlist_count = 1};
+    void *storage_granted = malloc(app_grant_cache_storage_size());
+    void *storage_denied = malloc(app_grant_cache_storage_size());
+    assert_non_null(storage_granted);
+    assert_non_null(storage_denied);
+    app_grant_cache_t *granted = make_grants(storage_granted, 1);
+    app_grant_cache_t *denied = make_grants(storage_denied, 0);
+    app_spec_t manifest;
+    memset(&manifest, 0, sizeof(manifest));
+    manifest.capabilities.device_io = 1;
+    app_host_device_open_request_t req = {
+        .app_id = "demo",
+        .manifest = &manifest,
+        .grants = granted,
+    };
+    int fds[4] = {-1, -1, -1, -1};
+    char reason[64] = "";
+
+    assert_int_equal(iems_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), 1);
+    assert_true(fcntl(fds[0], F_GETFD) >= 0);
+    assert_true((fcntl(fds[0], F_GETFD) & FD_CLOEXEC) != 0);
+    assert_int_equal(write(master, "Q\n", 2), 2);
+    char c = 0;
+    assert_int_equal(read(fds[0], &c, 1), 1);
+    assert_int_equal(c, 'Q');
+    close(fds[0]);
+
+    int fd = -1;
+    reason[0] = '\0';
+    assert_int_equal(iems_device_io_open_path(&policy, "/dev/null", &fd, reason, sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "denied_policy");
+
+    manifest.capabilities.device_io = 0;
+    assert_int_equal(iems_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), 0);
+    manifest.capabilities.device_io = 1;
+
+    req.grants = denied;
+    assert_int_equal(iems_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "denied_not_granted");
+    req.grants = granted;
+
+    const char *core[] = {"/dev/ttyS1"};
+    iems_device_io_policy_t core_policy = {.allowlist = core, .allowlist_count = 1};
+    assert_int_equal(iems_device_open_port(&core_policy, &req, fds, 4, reason, sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "denied_policy");
+    assert_true(iems_device_io_is_core_port("/dev/ttyS1"));
+    assert_true(iems_device_io_is_core_port("/dev/ttyS2"));
+    assert_true(iems_device_io_is_core_port("can0"));
+    assert_true(iems_device_io_is_core_port("/tmp/rs485_1.sock"));
+    assert_false(iems_device_io_is_core_port("/dev/ttyS3"));
+
+    char dir[] = "/tmp/device-io-iems-XXXXXX";
+    assert_non_null(mkdtemp(dir));
+    char link_path[256];
+    int n = snprintf(link_path, sizeof(link_path), "%s/link", dir);
+    assert_true(n > 0 && (size_t)n < sizeof(link_path));
+    assert_int_equal(symlink(slave, link_path), 0);
+    const char *links[] = {link_path};
+    iems_device_io_policy_t link_policy = {.allowlist = links, .allowlist_count = 1};
+    assert_int_equal(iems_device_open_port(&link_policy, &req, fds, 4, reason, sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "denied_policy");
+    assert_int_equal(unlink(link_path), 0);
+    assert_int_equal(rmdir(dir), 0);
+
+    /* Default allowlist is non-empty and excludes the core serial ports. */
+    const iems_device_io_policy_t *def = iems_device_io_default_policy();
+    assert_non_null(def);
+    assert_true(def->allowlist_count > 0);
+    for (size_t i = 0; i < def->allowlist_count; i++) {
+        assert_false(iems_device_io_is_core_port(def->allowlist[i]));
+    }
+
+    close(master);
+    free(storage_granted);
+    free(storage_denied);
+}
+
+static void test_dcu_device_opener_policy(void **state) {
+    (void)state;
+    char slave[128];
+    int master = open_pty_slave(slave, sizeof(slave));
+    const char *allow[] = {slave};
+    dcu_device_io_policy_t policy = {.allowlist = allow, .allowlist_count = 1};
+    void *storage_granted = malloc(app_grant_cache_storage_size());
+    void *storage_denied = malloc(app_grant_cache_storage_size());
+    assert_non_null(storage_granted);
+    assert_non_null(storage_denied);
+    app_grant_cache_t *granted = make_grants(storage_granted, 1);
+    app_grant_cache_t *denied = make_grants(storage_denied, 0);
+    app_spec_t manifest;
+    memset(&manifest, 0, sizeof(manifest));
+    manifest.capabilities.device_io = 1;
+    app_host_device_open_request_t req = {
+        .app_id = "demo",
+        .manifest = &manifest,
+        .grants = granted,
+    };
+    int fds[4] = {-1, -1, -1, -1};
+    char reason[64] = "";
+
+    assert_int_equal(dcu_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), 1);
+    assert_true((fcntl(fds[0], F_GETFD) & FD_CLOEXEC) != 0);
+    assert_int_equal(write(master, "W\n", 2), 2);
+    char c = 0;
+    assert_int_equal(read(fds[0], &c, 1), 1);
+    assert_int_equal(c, 'W');
+    close(fds[0]);
+
+    manifest.capabilities.device_io = 0;
+    assert_int_equal(dcu_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), 0);
+    manifest.capabilities.device_io = 1;
+    req.grants = denied;
+    assert_int_equal(dcu_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "denied_not_granted");
+    req.grants = granted;
+
+    const char *core[] = {"/tmp/rs485_2.sock"};
+    dcu_device_io_policy_t core_policy = {.allowlist = core, .allowlist_count = 1};
+    assert_int_equal(dcu_device_open_port(&core_policy, &req, fds, 4, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "denied_policy");
+    assert_true(dcu_device_io_is_core_port("/dev/ttyS1"));
+    assert_true(dcu_device_io_is_core_port("/dev/ttyS32"));
+    assert_true(dcu_device_io_is_core_port("/tmp/rs485_8.sock"));
+    assert_false(dcu_device_io_is_core_port("/dev/ttyUSB0"));
+    assert_false(dcu_device_io_is_core_port("/dev/ttyS33"));
+
+    char dir[] = "/tmp/device-io-dcu-XXXXXX";
+    assert_non_null(mkdtemp(dir));
+    char link_path[256];
+    int n = snprintf(link_path, sizeof(link_path), "%s/link", dir);
+    assert_true(n > 0 && (size_t)n < sizeof(link_path));
+    assert_int_equal(symlink(slave, link_path), 0);
+    const char *links[] = {link_path};
+    dcu_device_io_policy_t link_policy = {.allowlist = links, .allowlist_count = 1};
+    assert_int_equal(dcu_device_open_port(&link_policy, &req, fds, 4, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "denied_policy");
+    assert_int_equal(unlink(link_path), 0);
+    assert_int_equal(rmdir(dir), 0);
+
+    const dcu_device_io_policy_t *def = dcu_device_io_default_policy();
+    assert_non_null(def);
+    assert_true(def->allowlist_count > 0);
+    for (size_t i = 0; i < def->allowlist_count; i++) {
+        assert_false(dcu_device_io_is_core_port(def->allowlist[i]));
+    }
+
+    close(master);
+    free(storage_granted);
+    free(storage_denied);
+}
+
+static int fake_device_open(void *ctx, const app_host_device_open_request_t *req, int *out_fds,
+                            size_t max_fds, char *reason, size_t reason_size) {
+    (void)ctx;
+    (void)req;
+    (void)reason;
+    (void)reason_size;
+    if (max_fds == 0 || !out_fds) return -1;
+    int pipefd[2];
+    if (pipe(pipefd) != 0) return -1;
+    close(pipefd[0]);
+    out_fds[0] = pipefd[1];
+    return 1;
+}
+
+static void write_devapp_manifest(const char *root, char *manifest_path, size_t manifest_cap) {
+    char app_dir[256];
+    int n = snprintf(app_dir, sizeof(app_dir), "%s/devapp", root);
+    assert_true(n > 0 && (size_t)n < sizeof(app_dir));
+    assert_int_equal(mkdir(app_dir, 0755), 0);
+    n = snprintf(manifest_path, manifest_cap, "%s/manifest.json", app_dir);
+    assert_true(n > 0 && (size_t)n < manifest_cap);
+    const char *manifest =
+        "{\"abi\":2,\"id\":\"devapp\",\"version\":\"1.0.0\",\"language\":\"cpp\","
+        "\"execution_profile\":\"native\",\"entry\":\"bin/app\","
+        "\"entry_sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":64,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1},"
+        "\"capabilities\":{\"device_io\":true}}";
+    FILE *file = fopen(manifest_path, "wb");
+    assert_non_null(file);
+    assert_int_equal(fwrite(manifest, 1, strlen(manifest), file), strlen(manifest));
+    assert_int_equal(fclose(file), 0);
+}
+
+static void test_runtime_closes_device_fds_on_spawn_error(void **state) {
+    (void)state;
+    char root[] = "/tmp/device-io-runtime-XXXXXX";
+    assert_non_null(mkdtemp(root));
+    char manifest_path[320];
+    write_devapp_manifest(root, manifest_path, sizeof(manifest_path));
+    char app_dir[256];
+    int n = snprintf(app_dir, sizeof(app_dir), "%s/devapp", root);
+    assert_true(n > 0 && (size_t)n < sizeof(app_dir));
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    fake_launch_t fake;
+    memset(&fake, 0, sizeof(fake));
+    fake.fail = 1;
+    g_fake = &fake;
+    product_profile_t profile = {.profile = "test@1", .points = NULL, .count = 0};
+    app_host_product_ports_t product;
+    memset(&product, 0, sizeof(product));
+    product.profile = &profile;
+    app_host_runtime_config_t cfg = {
+        .product = &product,
+        .app_host_path = "/bin/true",
+        .apps_root = root,
+        .launcher_ops = &kFakeLauncherOps,
+        .use_launcher = 1,
+        .require_isolation = 0,
+        .device_open_port = fake_device_open,
+        .device_open_port_ctx = NULL,
+    };
+    app_host_runtime_t *rt = app_host_runtime_create(&loop, &cfg);
+    assert_non_null(rt);
+    int rc = app_host_runtime_start_ex(rt, "devapp", "unused", 64, 64, 8, 0, 0, 0, 0,
+                                       APP_EXECUTION_PROFILE_SIDECAR);
+    assert_int_not_equal(rc, 0);
+    assert_int_equal(fake.spawn_calls, 1);
+    assert_int_equal(fake.fd_count, 2);
+    assert_true(fake.inherit[0] >= 0);
+    int device_fd = fake.inherit[1];
+    assert_true(device_fd >= 0);
+    errno = 0;
+    assert_int_equal(fcntl(device_fd, F_GETFD), -1);
+    assert_int_equal(errno, EBADF);
+    app_host_runtime_destroy(rt);
+    g_fake = NULL;
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    assert_int_equal(uv_loop_close(&loop), 0);
+    assert_int_equal(unlink(manifest_path), 0);
+    assert_int_equal(rmdir(app_dir), 0);
+    assert_int_equal(rmdir(root), 0);
+}
+
+static void test_runtime_rejects_denied_opener_before_spawn(void **state) {
+    (void)state;
+    char root[] = "/tmp/device-io-denied-XXXXXX";
+    assert_non_null(mkdtemp(root));
+    char manifest_path[320];
+    write_devapp_manifest(root, manifest_path, sizeof(manifest_path));
+    char app_dir[256];
+    int n = snprintf(app_dir, sizeof(app_dir), "%s/devapp", root);
+    assert_true(n > 0 && (size_t)n < sizeof(app_dir));
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    fake_launch_t fake;
+    memset(&fake, 0, sizeof(fake));
+    g_fake = &fake;
+    void *storage = malloc(app_grant_cache_storage_size());
+    assert_non_null(storage);
+    app_grant_cache_t *grants = make_grants(storage, 1);
+    const app_grant_cache_grant_t dev_grant[] = {
+        {.app_id = "devapp", .capability = "device_io", .scope = "non_core", .granted_at = 1},
+    };
+    assert_int_equal(app_grant_cache_set(grants, dev_grant, 1, NULL, 0, 1), 0);
+    product_profile_t profile = {.profile = "test@1", .points = NULL, .count = 0};
+    app_host_product_ports_t product;
+    memset(&product, 0, sizeof(product));
+    product.profile = &profile;
+    const char *core[] = {"/dev/ttyS1"};
+    iems_device_io_policy_t policy = {.allowlist = core, .allowlist_count = 1};
+    app_host_runtime_config_t cfg = {
+        .product = &product,
+        .grants = grants,
+        .app_host_path = "/bin/true",
+        .apps_root = root,
+        .launcher_ops = &kFakeLauncherOps,
+        .use_launcher = 1,
+        .require_isolation = 0,
+        .device_open_port = iems_device_open_port,
+        .device_open_port_ctx = &policy,
+    };
+    app_host_runtime_t *rt = app_host_runtime_create(&loop, &cfg);
+    assert_non_null(rt);
+    int rc = app_host_runtime_start_ex(rt, "devapp", "unused", 64, 64, 8, 0, 0, 0, 0,
+                                       APP_EXECUTION_PROFILE_SIDECAR);
+    assert_int_not_equal(rc, 0);
+    assert_int_equal(fake.spawn_calls, 0);
+    app_host_runtime_destroy(rt);
+    g_fake = NULL;
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    assert_int_equal(uv_loop_close(&loop), 0);
+    assert_int_equal(unlink(manifest_path), 0);
+    assert_int_equal(rmdir(app_dir), 0);
+    assert_int_equal(rmdir(root), 0);
+    free(storage);
+}
+
+int main(void) {
+    const struct CMUnitTest tests[] = {
+        cmocka_unit_test(test_iems_device_opener_policy),
+        cmocka_unit_test(test_dcu_device_opener_policy),
+        cmocka_unit_test(test_runtime_closes_device_fds_on_spawn_error),
+        cmocka_unit_test(test_runtime_rejects_denied_opener_before_spawn),
+    };
+    return cmocka_run_group_tests(tests, NULL, NULL);
+}

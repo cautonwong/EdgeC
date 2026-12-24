@@ -22,6 +22,21 @@ typedef struct uv_loop_s uv_loop_t;
 typedef struct mcp_bus_hub_s mcp_bus_hub_t;
 
 #define APP_HOST_RUNTIME_MAX 8
+/** Maximum product-injected device fds passed after fd 3 (launcher fd 4..15). */
+#define APP_HOST_DEVICE_IO_MAX 12
+
+/** Request passed to the product device opener before launcher spawn. */
+typedef struct {
+    const char *app_id;
+    const char *apps_root;
+    const app_spec_t *manifest;
+    const app_grant_cache_t *grants;
+    const app_host_product_ports_t *product;
+} app_host_device_open_request_t;
+
+typedef int (*app_host_device_open_fn)(void *ctx, const app_host_device_open_request_t *req,
+                                       int *out_fds, size_t max_fds, char *reason,
+                                       size_t reason_size);
 
 /** Manifest execution profile; the product maps its manifest string here. */
 typedef enum {
@@ -39,6 +54,9 @@ typedef struct {
     int (*prepare_data_dir)(void *ctx, const char *data_root, const char *app_id, uint32_t uid,
                             uint32_t gid);
     void *prepare_data_dir_ctx;
+    /** Product-injected device_io opener; NULL rejects manifest device_io. */
+    app_host_device_open_fn device_open_port;
+    void *device_open_port_ctx;
     const char *launcher_socket; /**< NULL lets the launcher client use its default */
     /** Launcher client implementation; required when use_launcher is set. */
     const edge_launcher_client_ops_t *launcher_ops;
