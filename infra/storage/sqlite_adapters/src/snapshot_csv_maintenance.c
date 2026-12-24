@@ -40,14 +40,18 @@ static void name_list_free(name_list_t *list) {
 static int name_list_push(name_list_t *list, const char *name) {
     if (list->count == list->capacity) {
         size_t capacity = list->capacity ? list->capacity * 2 : 8;
-        char **names = realloc(list->names, capacity * sizeof(*names));
+        char **names = malloc(capacity * sizeof(*names));
         if (!names) return -1;
+        if (list->count > 0) memcpy(names, list->names, list->count * sizeof(*names));
+        free(list->names);
         list->names = names;
         list->capacity = capacity;
     }
     char *copy = strdup(name);
     if (!copy) return -1;
-    list->names[list->count++] = copy;
+    /* memcpy keeps the ownership transfer visible to GCC -fanalyzer. */
+    memcpy(&list->names[list->count], &copy, sizeof(copy));
+    list->count++;
     return 0;
 }
 
@@ -790,6 +794,7 @@ static edge_history_result_t move_expired(const edge_snapshot_retention_policy_t
     name_list_sort(&past);
     keep = (size_t)policy->keep_local_days;
     limit = past.count > keep ? past.count - keep : 0;
+    if (!past.names) goto out;
     for (size_t i = 0; i < limit; i++) {
         rc = move_one(policy->local_root, policy->backup_root, past.names[i],
                       policy->force_copy, result, reason, reason_size);

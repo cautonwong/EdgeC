@@ -141,7 +141,7 @@ int edge_app_mgr_parse_manifest_json(const char *json_str, app_manifest_t *out_m
 
     cJSON *resources = cJSON_GetObjectItem(root, "resources");
     cJSON *priority = resources ? cJSON_GetObjectItem(resources, "priority") : NULL;
-    if (cJSON_IsNumber(priority)) {
+    if (priority && cJSON_IsNumber(priority)) {
         int p = priority->valueint;
         out_manifest->priority = (uint32_t)(p < 0 ? 0 : (p > 10 ? 10 : p));
     }

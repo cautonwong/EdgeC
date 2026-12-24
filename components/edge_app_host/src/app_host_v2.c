@@ -66,7 +66,8 @@ static void handle_health_report(app_host_server_t *srv, uint64_t id, cJSON *arg
     cJSON *error_count = args ? cJSON_GetObjectItemCaseSensitive(args, "error_count") : NULL;
     cJSON *detail = args ? cJSON_GetObjectItemCaseSensitive(args, "detail") : NULL;
     uint32_t errors = 0;
-    if (!cJSON_IsString(status) || ah_json_u32(error_count, &errors) != 0 || !srv->ports->health_report ||
+    if (!status || !cJSON_IsString(status) || ah_json_u32(error_count, &errors) != 0 ||
+        !srv->ports->health_report ||
         (detail && !cJSON_IsNull(detail) && !cJSON_IsString(detail))) {
         ah_send_error(srv, id, "invalid");
         return;
@@ -98,7 +99,7 @@ static void handle_command_submit(app_host_server_t *srv, uint64_t id, cJSON *ar
     cJSON *value = args ? cJSON_GetObjectItemCaseSensitive(args, "value") : NULL;
     cJSON *req_id = args ? cJSON_GetObjectItemCaseSensitive(args, "req_id") : NULL;
     uint32_t submitted_handle = 0;
-    if (ah_json_u32(handle, &submitted_handle) != 0 || !cJSON_IsString(req_id) ||
+    if (ah_json_u32(handle, &submitted_handle) != 0 || !req_id || !cJSON_IsString(req_id) ||
         !req_id->valuestring[0] || !srv->ports->command_submit) {
         ah_send_error(srv, id, "invalid");
         return;
@@ -133,8 +134,8 @@ static void handle_command_ack(app_host_server_t *srv, uint64_t id, cJSON *args)
     cJSON *ok = ack ? cJSON_GetObjectItemCaseSensitive(ack, "ok") : NULL;
     cJSON *code = ack ? cJSON_GetObjectItemCaseSensitive(ack, "code") : NULL;
     cJSON *detail = ack ? cJSON_GetObjectItemCaseSensitive(ack, "detail") : NULL;
-    if (!cJSON_IsObject(ack) || !cJSON_IsString(req_id) || !req_id->valuestring[0] ||
-        !cJSON_IsBool(ok) || (code && !cJSON_IsNull(code) && !cJSON_IsString(code)) ||
+    if (!cJSON_IsObject(ack) || !req_id || !cJSON_IsString(req_id) || !req_id->valuestring[0] ||
+        !ok || !cJSON_IsBool(ok) || (code && !cJSON_IsNull(code) && !cJSON_IsString(code)) ||
         (detail && !cJSON_IsNull(detail) && !cJSON_IsString(detail))) {
         ah_send_error(srv, id, "invalid");
         return;
@@ -248,7 +249,7 @@ static void handle_stream_ack(app_host_server_t *srv, uint64_t id, cJSON *args) 
 
 static void handle_secret_get(app_host_server_t *srv, uint64_t id, cJSON *args) {
     cJSON *key = args ? cJSON_GetObjectItemCaseSensitive(args, "key") : NULL;
-    if (!cJSON_IsString(key) || !key->valuestring[0] || !srv->ports->secret_get) {
+    if (!key || !cJSON_IsString(key) || !key->valuestring[0] || !srv->ports->secret_get) {
         ah_send_error(srv, id, "invalid");
         return;
     }
@@ -292,8 +293,8 @@ static void handle_alarm_raise(app_host_server_t *srv, uint64_t id, cJSON *args)
     cJSON *code = args ? cJSON_GetObjectItemCaseSensitive(args, "code") : NULL;
     cJSON *severity = args ? cJSON_GetObjectItemCaseSensitive(args, "severity") : NULL;
     cJSON *detail = args ? cJSON_GetObjectItemCaseSensitive(args, "detail") : NULL;
-    if (!cJSON_IsString(code) || !code->valuestring[0] || strlen(code->valuestring) >= 64 ||
-        !cJSON_IsString(severity) ||
+    if (!code || !cJSON_IsString(code) || !code->valuestring[0] ||
+        strlen(code->valuestring) >= 64 || !severity || !cJSON_IsString(severity) ||
         (strcmp(severity->valuestring, "info") != 0 &&
          strcmp(severity->valuestring, "warn") != 0 &&
          strcmp(severity->valuestring, "error") != 0 &&
@@ -320,8 +321,8 @@ static void handle_alarm_raise(app_host_server_t *srv, uint64_t id, cJSON *args)
 
 static void handle_alarm_clear(app_host_server_t *srv, uint64_t id, cJSON *args) {
     cJSON *code = args ? cJSON_GetObjectItemCaseSensitive(args, "code") : NULL;
-    if (!cJSON_IsString(code) || !code->valuestring[0] || strlen(code->valuestring) >= 64 ||
-        !srv->ports->alarm_clear) {
+    if (!code || !cJSON_IsString(code) || !code->valuestring[0] ||
+        strlen(code->valuestring) >= 64 || !srv->ports->alarm_clear) {
         ah_send_error(srv, id,
                       srv->ports->alarm_clear ? "invalid" : "not_supported");
         return;
@@ -410,8 +411,8 @@ static void handle_action_ack(app_host_server_t *srv, uint64_t id, cJSON *args) 
     cJSON *ok = ack ? cJSON_GetObjectItemCaseSensitive(ack, "ok") : NULL;
     cJSON *result_json = ack ? cJSON_GetObjectItemCaseSensitive(ack, "result_json") : NULL;
     cJSON *code = ack ? cJSON_GetObjectItemCaseSensitive(ack, "code") : NULL;
-    if (!cJSON_IsObject(ack) || !cJSON_IsString(req_id) || !req_id->valuestring[0] ||
-        !cJSON_IsBool(ok) ||
+    if (!cJSON_IsObject(ack) || !req_id || !cJSON_IsString(req_id) || !req_id->valuestring[0] ||
+        !ok || !cJSON_IsBool(ok) ||
         (result_json && !cJSON_IsNull(result_json) && !cJSON_IsString(result_json)) ||
         (code && !cJSON_IsNull(code) && !cJSON_IsString(code))) {
         ah_send_error(srv, id, "invalid");
