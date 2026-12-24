@@ -243,6 +243,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
+import { renderAnsi } from '../../utils/ansi';
 
 export interface LogEntry {
   id: string;
@@ -307,103 +308,12 @@ const themeClasses = computed(() => {
   }
 });
 
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function highlightText(text: string): string {
-  const query = searchQuery.value.trim();
-  if (!query) return escapeHtml(text);
-  try {
-    const regex = isRegexMode.value ? new RegExp(query, 'gi') : new RegExp(escapeRegExp(query), 'gi');
-    let html = '';
-    let last = 0;
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(text)) !== null) {
-      if (match[0].length === 0) {
-        regex.lastIndex++;
-        continue;
-      }
-      html += escapeHtml(text.slice(last, match.index));
-      html += `<mark class="bg-amber-400 text-slate-950 px-1 rounded font-black">${escapeHtml(match[0])}</mark>`;
-      last = match.index + match[0].length;
-    }
-    return html + escapeHtml(text.slice(last));
-  } catch (_e) {
-    return escapeHtml(text);
-  }
-}
-
-// ANSI SGR decoder to HTML spans. Text is escaped before markup is added.
-function parseAnsi(text: string, highlight = false): string {
-  if (!text) return '';
-
-  // Standard ANSI color mapping
-  const colorMap: Record<string, string> = {
-    '30': 'color: #1e293b;',
-    '31': 'color: #f87171;',
-    '32': 'color: #4ade80;',
-    '33': 'color: #fbbf24;',
-    '34': 'color: #60a5fa;',
-    '35': 'color: #c084fc;',
-    '36': 'color: #22d3ee;',
-    '37': 'color: #f8fafc;',
-    '90': 'color: #64748b;',
-    '91': 'color: #ef4444;',
-    '92': 'color: #22c55e;',
-    '93': 'color: #f59e0b;',
-    '94': 'color: #3b82f6;',
-    '95': 'color: #a855f7;',
-    '96': 'color: #06b6d4;',
-    '97': 'color: #ffffff;',
-  };
-  const renderText = highlight ? highlightText : escapeHtml;
-  const ansi = /\x1b\[([0-9;]+)m/g;
-  let html = '';
-  let openSpan = false;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = ansi.exec(text)) !== null) {
-    html += renderText(text.slice(lastIndex, match.index));
-    const codes = match[1].split(';');
-    if (codes.includes('0')) {
-      if (openSpan) {
-        html += '</span>';
-        openSpan = false;
-      }
-    } else {
-      let style = '';
-      let isBold = false;
-      for (const code of codes) {
-        if (code === '1') isBold = true;
-        if (colorMap[code]) style += colorMap[code];
-      }
-      if (isBold) style += ' font-weight: 700;';
-      if (style) {
-        if (openSpan) html += '</span>';
-        html += `<span style="${style}">`;
-        openSpan = true;
-      }
-    }
-    lastIndex = ansi.lastIndex;
-  }
-  html += renderText(text.slice(lastIndex));
-  if (openSpan) html += '</span>';
-  return html;
-}
-
 // Search and Regex Highlighting
 function renderAnsiWithHighlight(rawMsg: string): string {
-  return parseAnsi(rawMsg, true);
-}
-
-function escapeRegExp(string: string): string {
-  return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return renderAnsi(rawMsg, {
+    highlightQuery: searchQuery.value,
+    highlightRegex: isRegexMode.value
+  });
 }
 
 // Filtered logs computation

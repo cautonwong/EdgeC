@@ -48,7 +48,7 @@ static void test_sensor_fusion_imu_gps(void** state) {
         s_test_batch.count = 1;
         ev.payload.batch.local = &s_test_batch; s_test_batch.values = vec_data; s_test_batch.capacity = 4096;
         vec_data[0] = 1.0;  // 1 m/s^2
-        ev.ts = (uint64_t)(i * 100);
+        ev.ts = (uint64_t)(i * 100000000ULL);
 
         stage->process(stage, &ev);
     }
@@ -59,7 +59,7 @@ static void test_sensor_fusion_imu_gps(void** state) {
     s_test_batch.count = 2;
     ev.payload.batch.local = &s_test_batch; s_test_batch.values = vec_data; s_test_batch.capacity = 4096;
     vec_data[0] = 0.55;
-    ev.ts = 1000;
+    ev.ts = 1000000000ULL;
 
     assert_int_equal(stage->process(stage, &ev), STAGE_OK);
 
@@ -75,7 +75,7 @@ static void test_sensor_fusion_imu_gps(void** state) {
     for (int i = 11; i <= 20; i++) {
         ev.tag_id = 100;
         vec_data[0] = 1.0;
-        ev.ts = (uint64_t)(i * 100);
+        ev.ts = (uint64_t)(i * 100000000ULL);
         stage->process(stage, &ev);
     }
 

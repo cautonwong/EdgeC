@@ -60,7 +60,7 @@ static void test_ahrs_quaternion_gimbal_lock_free(void** state) {
         vec_data[1] = 0.0;
         vec_data[2] = 0.0;
         ev.ts = current_ts;
-        current_ts += 10;  // 10ms
+        current_ts += 10000000ULL;  // 10 ms in ns
 
         stage->process(stage, &ev);
     }
@@ -86,7 +86,7 @@ static void test_ahrs_quaternion_gimbal_lock_free(void** state) {
         vec_data[1] = gy;
         vec_data[2] = 0.0;
         ev.ts = current_ts;
-        current_ts += 10;
+        current_ts += 10000000ULL;
 
         stage->process(stage, &ev);
     }

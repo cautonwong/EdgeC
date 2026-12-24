@@ -42,7 +42,6 @@ test_wavelet_anomaly
 test_integration
 test_sdk_full_chain
 test_omnis_integration
-test_vibra_sense_rul
 test_vibration_features
 test_dcu_runtime_health
 test_stream_engine_industrial

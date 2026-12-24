@@ -9,12 +9,12 @@ EdgeC 是面向工业边缘设备的 C11 运行时。一个产品进程把现场
 ```mermaid
 flowchart TD
     meters[表计 / PLC / BMS / PCS]
-    drivers[协议驱动<br/>adapters/io_drivers]
+    drivers[协议驱动<br/>infra/drivers/io_drivers]
     hub[DataHub<br/>进程内 API + SHM]
-    stream[Stream Engine<br/>modules/edge_stream]
-    north[北向<br/>modules/edge_north]
+    stream[Stream Engine<br/>components/data_plane/stream_ring]
+    north[北向<br/>components/edge_north]
     db[(SQLite)]
-    rest[REST / UDS<br/>adapters/rest_api]
+    rest[REST / UDS<br/>infra/uds_rpc]
     apphost[app-host<br/>独立进程，可选]
     web[Web 静态资源]
     browser[浏览器]
@@ -45,26 +45,28 @@ flowchart TD
 
 | 你要找的东西 | 起点 |
 | --- | --- |
-| 产品入口 | `cmd/iems/main.c`，装配在 `cmd/iems/iems_app.c` |
-| 产品组合根 | `cmd/<product>/`，每个产品各有一份 |
+| 产品入口 | `targets/iems/app/main.c`、`targets/dcu/app/main.c`，装配在 `targets/<product>/app/assembly.c` |
+| 产品组合根 | `targets/<product>/`，每个产品各有一份（`targets/iems/`、`targets/dcu/`） |
 | 端口定义 | `foundation/include/` 下的 `*_port.h` 与类型头 |
-| DataHub | `modules/edge_core/include/datahub.h` |
-| 驱动与总线 | `adapters/io_drivers/`，编排在 `modules/edge_io/` |
-| 北向 | `modules/edge_north/`，传输实现见 `adapters/mqtt_transport/` |
-| REST 与 UDS | `adapters/rest_api/` |
-| WASM 宿主与应用 ABI | `modules/edge_app_host/`、`cmd/app-host/`、`sdk/wit/` |
-| 本地存储 | `adapters/sqlite_adapters/` |
-| SDK | `sdk/c/`、`sdk/python/`、`sdk/go/`、`sdk/js/`，一致性测试在 `sdk/conformance/` |
+| DataHub | `components/edge_core/include/datahub.h` |
+| 驱动与总线 | `infra/drivers/io_drivers/`，编排在 `components/edge_io/` |
+| 北向 | `components/edge_north/`，传输实现见 `infra/drivers/mqtt_transport/`、`infra/iec104_transport/` |
+| REST 与 UDS | `infra/uds_rpc/` |
+| WASM 宿主与应用 ABI | `components/edge_app_host/`、`targets/app-host/`、`sdk/wit/` |
+| 本地存储 | `infra/storage/sqlite_adapters/` |
+| SDK | `sdk/c/`、`sdk/cpp/`、`sdk/python/`、`sdk/go/`、`sdk/js/`、`sdk/rust/`，一致性测试在 `sdk/conformance/` |
 
 ## 主要目录
 
 | 路径 | 用途 |
 | --- | --- |
-| `cmd/` | 产品与程序入口：`iems`、`dcu`、`app-host`、`edgeos-launcher` 等 |
-| `modules/` | 18 个可复用运行时模块，例如 `edge_core`、`edge_io`、`edge_stream`、`edge_north`、`edge_app_host` |
-| `adapters/` | 9 个适配层：平台、驱动、SQLite、REST、MQTT、MCP、流算法等 |
+| `targets/` | 产品与程序入口：`iems`、`dcu`、`dist_terminal`，以及 `app-host`、`edgeos-launcher`、共享装配 `common/` |
+| `components/` | 可复用运行时组件，例如 `edge_core`、`edge_io`、`data_plane/stream_ring`、`edge_north`、`edge_app_host` |
+| `infra/` | 基础设施与适配层：平台、驱动、SQLite、REST/UDS、MQTT、流桥接、传输等 |
+| `domain/` | 领域逻辑：`app_governance`、`dcu_grid`、`iems_ess`、`dist_terminal`、`common` |
 | `foundation/` | 基础类型、算法、协议编解码与缓冲池，不含 IO 与全局状态 |
-| `sdk/` | WASM ABI/WIT 与 C、Python、Go、JavaScript SDK |
+| `products/` | 产品清单与部署目录：`iems`、`dcu`、`dtu`、`ftu` |
+| `sdk/` | WASM ABI/WIT 与 C、C++、Python、Go、JavaScript、Rust SDK（`sdk/rust/`、`sdk/cpp/`） |
 | `web/` | Vue/Vite 前端、共享 Core 与前端测试 |
 | `tests/`、`fuzz/`、`acceptance/` | 单元与集成测试、模糊测试、产品验收台架 |
 | `docs/` | 设计、ADR、开发手册与协议资料 |
@@ -111,15 +113,15 @@ npm run build:all
 
 ## 产品与架构约定
 
-- 产品组合根位于 `cmd/<product>/`，只做装配与生命周期。产品领域逻辑归产品目录自己维护。
-- 模块之间通过消费者定义的端口通信，实现放在 `adapters/`。依赖方向由 `check_plane_isolation.py`、`check_component_boundary.py` 强制。
+- 产品组合根位于 `targets/<product>/`，只做装配与生命周期。产品领域逻辑归产品目录自己维护。
+- 模块之间通过消费者定义的端口通信，实现放在 `infra/` 或产品目录。依赖方向由 `check_plane_isolation.py`、`check_component_boundary.py` 强制。
 - ADR-0010 已决定废除全局中心化契约编译器和全局数字 TagID。`contracts/` 不是新的全局产品点表来源，见 [`docs/adr/0010-eliminate-global-contracts-and-tagid.md`](docs/adr/0010-eliminate-global-contracts-and-tagid.md)。
 - WASM ABI 的当前约定与已知限制见 [`sdk/README.md`](sdk/README.md) 和 [`docs/wasm_micro_app_guide.md`](docs/wasm_micro_app_guide.md)。设计目标不等于已交付能力。
 
 ## 进一步阅读
 
 - [开发手册](docs/EDGEOS_DEV_HANDBOOK.md)
-- [IEMS 上下文](cmd/iems/CONTEXT.md)
+- [IEMS 上下文](targets/iems/CONTEXT.md)
 - [Web 前端说明](web/README.md)
 - [SDK ABI 与一致性测试](sdk/README.md)
 - [设计决策（ADR）](docs/adr/)

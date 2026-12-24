@@ -91,7 +91,7 @@
         <div 
           v-if="entry.output" 
           class="pl-4 text-slate-300 whitespace-pre-wrap leading-relaxed break-all font-mono"
-          v-html="renderAnsiText(entry.output)"
+          v-html="renderAnsi(entry.output)"
         ></div>
       </div>
 
@@ -145,6 +145,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick } from 'vue';
+import { renderAnsi } from '../../utils/ansi';
 import { request } from '../../sdk/http';
 import TwoManRuleModal from './TwoManRuleModal.vue';
 
@@ -618,70 +619,6 @@ Security:           IEC 62443 SL-3 RBAC + Two-Man Rule Engine`;
   } else {
     return `\x1b[31mCommand not found: ${cmd}\x1b[0m. Type \x1b[33mhelp\x1b[0m for list of commands.`;
   }
-}
-
-function renderAnsiText(input: string): string {
-  if (!input) return '';
-
-  const ansiColorMap: Record<string, string> = {
-    '30': 'color: #1e293b;',
-    '31': 'color: #f43f5e;',
-    '32': 'color: #10b981;',
-    '33': 'color: #f59e0b;',
-    '34': 'color: #3b82f6;',
-    '35': 'color: #a855f7;',
-    '36': 'color: #06b6d4;',
-    '37': 'color: #f8fafc;',
-    '90': 'color: #64748b;',
-    '91': 'color: #fb7185;',
-    '92': 'color: #34d399;',
-    '93': 'color: #fbbf24;',
-    '94': 'color: #60a5fa;',
-    '95': 'color: #c084fc;',
-    '96': 'color: #22d3ee;',
-    '97': 'color: #ffffff;',
-    '1': 'font-weight: bold;',
-    '0': 'reset'
-  };
-
-  const regex = /\x1b\[([0-9;]+)m/g;
-  let html = '';
-  let lastIdx = 0;
-  let openSpans = 0;
-
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(input)) !== null) {
-    html += escapeHtml(input.substring(lastIdx, match.index));
-    lastIdx = regex.lastIndex;
-
-    const codes = match[1].split(';');
-    for (const code of codes) {
-      if (code === '0') {
-        while (openSpans > 0) {
-          html += '</span>';
-          openSpans--;
-        }
-      } else if (ansiColorMap[code]) {
-        html += `<span style="${ansiColorMap[code]}">`;
-        openSpans++;
-      }
-    }
-  }
-
-  html += escapeHtml(input.substring(lastIdx));
-  while (openSpans > 0) {
-    html += '</span>';
-    openSpans--;
-  }
-
-  return html;
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
 }
 
 onMounted(() => {

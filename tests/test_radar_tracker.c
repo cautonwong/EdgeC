@@ -34,7 +34,7 @@ static void test_radar_tracker_basic(void** state) {
     detections[1] = 20.0;
     detections[2] = -5.0;
     detections[3] = -10.0;
-    ev.ts = 1000;
+    ev.ts = 1000000000ULL;
 
     // First frame should return STAGE_DROP as we need 2 hits for a stable track
     assert_int_equal(stage->process(stage, &ev), STAGE_DROP);
@@ -44,7 +44,7 @@ static void test_radar_tracker_basic(void** state) {
     detections[1] = 20.5;
     detections[2] = -5.5;
     detections[3] = -10.5;
-    ev.ts = 1100;
+    ev.ts = 1100000000ULL;
     s_test_batch.count = 4;
 
     assert_int_equal(stage->process(stage, &ev), STAGE_OK);
@@ -64,6 +64,7 @@ static void test_radar_tracker_basic(void** state) {
 
     // Cleanup
     if (stage->cleanup_state) stage->cleanup_state(stage->priv_state);
+    free(stage);
 }
 
 static void test_radar_tracker_rejects_oversized_frame(void** state) {
@@ -79,11 +80,12 @@ static void test_radar_tracker_rejects_oversized_frame(void** state) {
     ev.tag_id = 1001;
     ev.payload.batch.local = &s_test_batch; s_test_batch.values = detections; s_test_batch.capacity = 4096;
     s_test_batch.count = 2 * 257;
-    ev.ts = 1000;
+    ev.ts = 1000000000ULL;
 
     assert_int_equal(stage->process(stage, &ev), STAGE_DROP);
 
     if (stage->cleanup_state) stage->cleanup_state(stage->priv_state);
+    free(stage);
 }
 
 static void test_radar_tracker_clamps_output_to_buffer(void** state) {
@@ -100,9 +102,9 @@ static void test_radar_tracker_clamps_output_to_buffer(void** state) {
     ev.payload.batch.local = &s_test_batch; s_test_batch.values = detections; s_test_batch.capacity = 4096;
     s_test_batch.count = 4;
 
-    ev.ts = 1000;
+    ev.ts = 1000000000ULL;
     stage->process(stage, &ev);
-    ev.ts = 1100;
+    ev.ts = 1100000000ULL;
     s_test_batch.count = 4;  // 第一帧输出 0 个目标，重置输入长度
     assert_int_equal(stage->process(stage, &ev), STAGE_OK);
 
@@ -113,7 +115,7 @@ static void test_radar_tracker_clamps_output_to_buffer(void** state) {
     } small = {{12.0, 22.0}, 12345.0};
     ev.payload.batch.local = &s_test_batch; s_test_batch.values = small.data; s_test_batch.capacity = 4096;
     s_test_batch.count = 2;
-    ev.ts = 1200;
+    ev.ts = 1200000000ULL;
 
     assert_int_equal(stage->process(stage, &ev), STAGE_OK);
     assert_int_equal(s_test_batch.count, 2);
@@ -124,6 +126,7 @@ static void test_radar_tracker_clamps_output_to_buffer(void** state) {
     assert_int_equal(stage->process(stage, &ev), STAGE_ERROR);
 
     if (stage->cleanup_state) stage->cleanup_state(stage->priv_state);
+    free(stage);
 }
 
 int main(void) {

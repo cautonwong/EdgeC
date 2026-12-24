@@ -35,7 +35,7 @@ static stage_ret_t _ahrs_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
         if (!ev->payload.batch.local || !ev->payload.batch.local->values ||
             ev->payload.batch.local->count < 4) return STAGE_ERROR;
         uint64_t now = ev->ts;
-        double dt = (ctx->last_ts == 0) ? 0.01 : (double)(now - ctx->last_ts) / 1000.0;
+        double dt = (ctx->last_ts == 0) ? 0.01 : (double)(now - ctx->last_ts) / 1e9;
         if (dt <= 0) dt = 0.001;
         ctx->last_ts = now;
 

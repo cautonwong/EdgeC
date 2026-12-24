@@ -35,7 +35,7 @@ static stage_ret_t _radar_tracker_proc(pipeline_stage_t *stage, pipe_msg_t *ev) 
     double *det_y = det_x + det_count;
 
     uint64_t now = ev->ts;
-    double dt = (ctx->last_ts == 0) ? 0.05 : (double)(now - ctx->last_ts) / 1000.0;
+    double dt = (ctx->last_ts == 0) ? 0.05 : (double)(now - ctx->last_ts) / 1e9;
     if (dt <= 0) dt = 0.05;
     ctx->last_ts = now;
 
