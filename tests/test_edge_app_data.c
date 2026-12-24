@@ -178,8 +178,12 @@ static void test_prepare_and_usage(void **state) {
     assert_int_equal(stat(app, &st), 0);
     assert_true(S_ISDIR(st.st_mode));
     assert_int_equal(st.st_mode & 0777, 0700);
-    assert_int_equal(st.st_uid, 12345);
-    assert_int_equal(st.st_gid, 12345);
+    if (geteuid() == 0) {
+        assert_int_equal(st.st_uid, 12345);
+        assert_int_equal(st.st_gid, 12345);
+    } else {
+        assert_int_equal(st.st_uid, geteuid());
+    }
     uint64_t usage = 99;
     assert_int_equal(edge_app_data_usage(g_tmp, "app", &usage), 0);
     assert_int_equal(usage, entry_bytes(app));
@@ -214,8 +218,12 @@ static void test_prepare_nested_missing_parents_and_symlink(void **state) {
     assert_int_equal(stat(app, &st), 0);
     assert_true(S_ISDIR(st.st_mode));
     assert_int_equal(st.st_mode & 0777, 0700);
-    assert_int_equal(st.st_uid, 4321);
-    assert_int_equal(st.st_gid, 4321);
+    if (geteuid() == 0) {
+        assert_int_equal(st.st_uid, 4321);
+        assert_int_equal(st.st_gid, 4321);
+    } else {
+        assert_int_equal(st.st_uid, geteuid());
+    }
 
     char outside[512];
     char link_root[512];

@@ -1115,6 +1115,10 @@ static void wait_command_done(fixture_t *f, command_obs_t *obs) {
 /* ---- tests --------------------------------------------------------------- */
 
 static void test_driver_ac4_and_crash_ac6(void **state) {
+    if (geteuid() != 0) {
+        skip();
+        return;
+    }
     fixture_t *f = *(fixture_t **)state;
     pid_t core_pid = getpid();
     built_app_t driver;
@@ -1228,6 +1232,10 @@ static void verify_connector_data_dir(fixture_t *f, int expected_runs, const cha
 }
 
 static void test_connector_ac7_ac9_upgrade(void **state) {
+    if (geteuid() != 0) {
+        skip();
+        return;
+    }
     fixture_t *f = *(fixture_t **)state;
     pid_t core_pid = getpid();
     prepare_connector_fixtures(f);
