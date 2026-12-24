@@ -200,10 +200,10 @@ static int dir_usage_depth(const char *path, unsigned depth, uint64_t *out) {
     return dir_usage_fd(fd, depth, out);
 }
 
-/* 0 = within quota, 1 = exceeded, -1 = fail closed (missing limit or accounting error). */
+/* 0 = within quota or unlimited, 1 = exceeded, -1 = fail closed (accounting error). */
 static int data_dir_quota_state(const char *data_dir, uint32_t storage_kb, uint64_t *usage_out) {
     if (!data_dir || data_dir[0] == '\0') return 0;
-    if (storage_kb == 0) return -1;
+    if (storage_kb == 0) return 0;
     uint64_t usage = 0;
     if (dir_usage_depth(data_dir, 0, &usage) != 0) return -1;
     if (usage_out) *usage_out = usage;

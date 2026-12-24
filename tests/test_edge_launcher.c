@@ -538,10 +538,17 @@ static void write_package_full(const char *app_id, const char *profile, const ui
 
     char manifest[1024];
     size_t mlen = 0;
-    int n = snprintf(manifest, sizeof(manifest),
+    int n;
+    if (storage_kb == 0) {
+        n = snprintf(manifest, sizeof(manifest),
+                     "{\"abi\":1,\"id\":\"%s\",\"execution_profile\":\"%s\"", app_id,
+                     profile ? profile : "wasm");
+    } else {
+        n = snprintf(manifest, sizeof(manifest),
                      "{\"abi\":2,\"id\":\"%s\",\"execution_profile\":\"%s\","
                      "\"limits\":{\"storage_kb\":%u}",
                      app_id, profile ? profile : "wasm", storage_kb);
+    }
     assert_true(n > 0);
     mlen += (size_t)n;
     if (need_sha && !omit_sha) {
@@ -615,6 +622,11 @@ static void write_package_full(const char *app_id, const char *profile, const ui
 static void write_package(const char *app_id) {
     const uint8_t wasm[8] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
     write_package_full(app_id, "wasm", wasm, sizeof(wasm), NULL, NULL, 1024, 0);
+}
+
+static void write_package_v1(const char *app_id) {
+    const uint8_t wasm[8] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+    write_package_full(app_id, "wasm", wasm, sizeof(wasm), NULL, NULL, 0, 0);
 }
 
 static void corrupt_package(const char *app_id) {
@@ -849,7 +861,19 @@ static int setup(void **state) {
         snprintf(dst, sizeof(dst), "%s/sympkg/package.eapp", g_apps_root);
         if (symlink("../demo/package.eapp", dst) != 0) return -1;
     }
-    if (make_cgroup_leaf("demo") != 0 || make_cgroup_leaf("probe") != 0) return -1;
+    if (make_cgroup_leaf("demo") != 0 || make_cgroup_leaf("probe") != 0 ||
+        make_cgroup_leaf("probev1") != 0) {
+        return -1;
+    }
+    {
+        char dir[512];
+        char target[1024];
+        snprintf(dir, sizeof(dir), "%s/probev1", g_apps_root);
+        if (mkdir(dir, 0755) != 0 && errno != EEXIST) return -1;
+        snprintf(target, sizeof(target), "%s/app-host", dir);
+        if (copy_file(exe, target) != 0) return -1;
+        write_package_v1("probev1");
+    }
 
     size_t self_len = 0;
     uint8_t *self_bytes = read_file_bytes("/proc/self/exe", &self_len);
@@ -2017,14 +2041,40 @@ static void test_readonly_root(void **state) {
     assert_int_equal(rc, 0);
 }
 
+static void test_data_dir_v1_manifest_without_storage_limit(void **state) {
+    (void)state;
+    if (!g_root) {
+        skip();
+        return;
+    }
+    char data_dir[512];
+    snprintf(data_dir, sizeof(data_dir), "%s/probev1-data", g_tmp);
+    assert_int_equal(mkdir(data_dir, 0755), 0);
+    launch_spec_t spec = base_spec("probev1");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    assert_true(strlen(data_dir) < sizeof(spec.data_dir));
+    memcpy(spec.data_dir, data_dir, strlen(data_dir) + 1);
+    const char *args[] = {"--launcher-probe", "sleep", "0"};
+    spec.argv_count = 3;
+    launch_result_t result;
+    launch_exit_t notice;
+    assert_int_equal(spawn_probe_env(&spec, args, NULL, &result), EDGEC_LAUNCH_OK);
+    assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
+    edge_launcher_release(&result);
+    assert_int_equal(notice.exit_status, 0);
+}
+
 static void test_grandchild_killed_with_process_group(void **state) {
     (void)state;
     if (!g_root) {
         skip();
         return;
     }
-    char pidfile[512];
-    snprintf(pidfile, sizeof(pidfile), "%s/grandchild.pid", g_tmp);
+    char data_dir[512];
+    snprintf(data_dir, sizeof(data_dir), "%s/grandchild-data", g_tmp);
+    assert_int_equal(mkdir(data_dir, 0755), 0);
+    char pidfile[600];
+    snprintf(pidfile, sizeof(pidfile), "%s/grandchild.pid", data_dir);
     int fd = open(pidfile, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     assert_true(fd >= 0);
     close(fd);
@@ -2032,6 +2082,8 @@ static void test_grandchild_killed_with_process_group(void **state) {
 
     launch_spec_t spec = base_spec("probe");
     spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_OFF;
+    assert_true(strlen(data_dir) < sizeof(spec.data_dir));
+    memcpy(spec.data_dir, data_dir, strlen(data_dir) + 1);
     const char *args[] = {"--launcher-probe", "fork-sleep", pidfile};
     spec.argv_count = 3;
     launch_result_t result;
@@ -2161,6 +2213,7 @@ int main(int argc, char **argv) {
         cmocka_unit_test(test_native_exec_race_does_not_block_launcher),
         cmocka_unit_test(test_data_dir_quota_and_upgrade_preservation),
         cmocka_unit_test(test_data_dir_quota_symlinks_dirs_and_nested),
+        cmocka_unit_test(test_data_dir_v1_manifest_without_storage_limit),
         cmocka_unit_test(test_derives_fixed_target),
         cmocka_unit_test_setup_teardown(test_acl_rejects_unauthorized_uid, switch_socket,
                                         restore_socket),
