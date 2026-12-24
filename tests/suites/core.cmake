@@ -91,6 +91,12 @@ add_edge_test(test_edge_wasm_imports test_edge_wasm_imports.c)
 
 add_edge_test(test_edge_eapp test_edge_eapp.c)
 
+add_edge_test(test_launcher_egress_policy test_launcher_egress_policy.c
+              ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher/egress_broker.c)
+target_include_directories(test_launcher_egress_policy PRIVATE
+    ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include
+    ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher)
+
 add_edge_test(test_edge_backup test_edge_backup.c)
 
 add_edge_test(test_app_export test_app_export.c)

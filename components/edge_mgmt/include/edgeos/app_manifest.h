@@ -56,11 +56,10 @@ static inline int app_manifest_sha256_hex_valid(const char *value) {
     return 1;
 }
 
-/* Egress allowlist entries are exact lowercase/ASCII hostnames, no wildcards or ports. */
-static inline int app_manifest_egress_host_valid(const char *value) {
-    if (!value || !value[0]) return 0;
-    size_t len = strlen(value);
-    if (len > 253) return 0;
+/* Egress allowlist entries are exact hostnames with an optional :port (default 443),
+ * no wildcards, IPv6 literals, or commas. */
+static inline int app_manifest_hostname_valid(const char *value, size_t len) {
+    if (!value || len == 0 || len > 253) return 0;
     size_t label = 0;
     int prev_dash = 0;
     for (size_t i = 0; i < len; i++) {
@@ -81,6 +80,61 @@ static inline int app_manifest_egress_host_valid(const char *value) {
         prev_dash = c == '-';
     }
     return label > 0 && !prev_dash;
+}
+
+static inline int app_manifest_egress_host_valid(const char *value) {
+    return value && app_manifest_hostname_valid(value, strlen(value));
+}
+
+static inline int app_manifest_egress_port_parse(const char *value, size_t len,
+                                                 uint16_t *port_out) {
+    if (!value || !port_out || len == 0 || len > 5) return 0;
+    unsigned long port = 0;
+    for (size_t i = 0; i < len; i++) {
+        char c = value[i];
+        if (c < '0' || c > '9') return 0;
+        port = port * 10u + (unsigned long)(c - '0');
+    }
+    if (port == 0 || port > 65535UL) return 0;
+    *port_out = (uint16_t)port;
+    return 1;
+}
+
+static inline int app_manifest_egress_entry_split_n(const char *entry, size_t len,
+                                                    size_t *host_len_out, uint16_t *port_out) {
+    if (!entry || !host_len_out || !port_out || len == 0) return 0;
+    const char *colon = memchr(entry, ':', len);
+    size_t host_len = colon ? (size_t)(colon - entry) : len;
+    if (!app_manifest_hostname_valid(entry, host_len)) return 0;
+    uint16_t port = 443;
+    if (colon && !app_manifest_egress_port_parse(colon + 1, len - host_len - 1, &port)) return 0;
+    *host_len_out = host_len;
+    *port_out = port;
+    return 1;
+}
+
+static inline int app_manifest_egress_entry_valid(const char *value) {
+    if (!value) return 0;
+    size_t len = strlen(value);
+    if (len >= APP_SPEC_EGRESS_HOST_SIZE) return 0;
+    size_t host_len = 0;
+    uint16_t port = 0;
+    return app_manifest_egress_entry_split_n(value, len, &host_len, &port);
+}
+
+static inline int app_manifest_egress_entry_matches_n(const char *entry, size_t len,
+                                                      const char *host, uint16_t port) {
+    if (!entry || !host) return 0;
+    size_t host_len = 0;
+    uint16_t entry_port = 0;
+    if (!app_manifest_egress_entry_split_n(entry, len, &host_len, &entry_port)) return 0;
+    return entry_port == port && strlen(host) == host_len &&
+           memcmp(entry, host, host_len) == 0;
+}
+
+static inline int app_manifest_egress_entry_matches(const char *entry, const char *host,
+                                                    uint16_t port) {
+    return entry && app_manifest_egress_entry_matches_n(entry, strlen(entry), host, port);
 }
 
 /** Host policy for manifest features that ship disabled by default. */

@@ -78,6 +78,7 @@ static const char *g_apps_root = "/var/edgeos/apps";
 static const char *g_cgroup_root = "/sys/fs/cgroup";
 static const char *g_pubkey = EDGEC_LAUNCHER_PUBKEY_DEFAULT;
 static int g_allow_sidecar_experimental;
+static int g_allow_egress_loopback;
 static char g_egress_allow[1024];
 static uint64_t g_last_quota_ms;
 static volatile sig_atomic_t g_terminate;
@@ -92,13 +93,22 @@ static void log_msg(const char *text, const char *detail) {
     fprintf(stderr, "edgeos-launcher: %s%s%s\n", text, detail ? ": " : "", detail ? detail : "");
 }
 
-static int egress_operator_allows(const char *host) {
+static int egress_policy_allows_entry(const char *entry) {
+    if (!entry) return 0;
+    size_t host_len = 0;
+    uint16_t port = 0;
+    if (!app_manifest_egress_entry_split_n(entry, strlen(entry), &host_len, &port)) return 0;
     const char *p = g_egress_allow;
-    size_t host_len = strlen(host);
     while (*p) {
         const char *comma = strchr(p, ',');
         size_t len = comma ? (size_t)(comma - p) : strlen(p);
-        if (len == host_len && memcmp(p, host, host_len) == 0) return 1;
+        size_t policy_host_len = 0;
+        uint16_t policy_port = 0;
+        if (app_manifest_egress_entry_split_n(p, len, &policy_host_len, &policy_port) &&
+            policy_host_len == host_len && policy_port == port &&
+            memcmp(p, entry, host_len) == 0) {
+            return 1;
+        }
         if (!comma) break;
         p = comma + 1;
     }
@@ -107,7 +117,7 @@ static int egress_operator_allows(const char *host) {
 
 static int egress_manifest_permitted(const eapp_manifest_info_t *info) {
     for (size_t i = 0; i < info->egress_host_count; i++) {
-        if (!egress_operator_allows(info->egress_hosts[i])) return 0;
+        if (!egress_policy_allows_entry(info->egress_hosts[i])) return 0;
     }
     return 1;
 }
@@ -657,7 +667,7 @@ static int setup_egress_broker(launch_spec_t *spec, int received[], size_t *tota
         spec->fd_count = (uint32_t)*total_fds;
     }
     pid_t broker = launcher_egress_broker_spawn(info, spec->app_id, g_egress_allow, spec->uid,
-                                                spec->gid, pair[0]);
+                                                spec->gid, pair[0], g_allow_egress_loopback);
     close(pair[0]);
     if (broker < 0) {
         close(pair[1]);
@@ -823,7 +833,6 @@ static void handle_client(int fd) {
                                          minfo->entry_sha256, target, sizeof(target), &target_fd,
                                          reason, sizeof(reason));
     } else if (sidecar) {
-        target_is_script = payload_len >= 2 && payload[0] == '#' && payload[1] == '!';
         rc = launcher_materialize_sidecar(g_apps_root, spec.app_id, payload, payload_len, target,
                                           sizeof(target), &target_fd, reason, sizeof(reason));
     } else {
@@ -996,7 +1005,8 @@ static void usage(const char *argv0) {
     fprintf(stderr,
             "usage: %s [--socket PATH] [--peers-file PATH] [--allowed-uid UID]... "
             "[--pubkey PATH] [--apps-root PATH] [--cgroup-root PATH] "
-            "[--allow-egress HOST[,HOST...]] [--allow-sidecar-experimental]\n",
+            "[--allow-egress HOST[:PORT][,HOST[:PORT]...]] [--allow-egress-loopback] "
+            "[--allow-sidecar-experimental]\n",
             argv0);
 }
 
@@ -1009,7 +1019,7 @@ static int validate_egress_csv(const char *list) {
         char host[APP_SPEC_EGRESS_HOST_SIZE];
         memcpy(host, p, len);
         host[len] = '\0';
-        if (!app_manifest_egress_host_valid(host)) return -1;
+        if (!app_manifest_egress_entry_valid(host)) return -1;
         if (!comma) break;
         p = comma + 1;
     }
@@ -1065,6 +1075,8 @@ int main(int argc, char **argv) {
                 log_msg("--allow-egress list too long", list);
                 return 2;
             }
+        } else if (strcmp(arg, "--allow-egress-loopback") == 0) {
+            g_allow_egress_loopback = 1;
         } else if (strcmp(arg, "--allow-sidecar-experimental") == 0) {
             g_allow_sidecar_experimental = 1;
         } else {
