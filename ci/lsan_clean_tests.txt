@@ -28,6 +28,7 @@ test_edge_params_store
 test_stage_factory_extension
 test_standard_stages_math
 test_adc_dsp_local
+test_adc_driver
 test_stream_yaml_assembly
 test_stream_stage_arena
 test_stream_batch_ownership

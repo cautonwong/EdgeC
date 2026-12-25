@@ -62,6 +62,11 @@ static void _try_connect_internal_buses(uv_timer_t *handle) {
             strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
             if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
                 adc_thread_ctx_t *ctx = malloc(sizeof(adc_thread_ctx_t));
+                if (!ctx) {
+                    LOG_ERROR(LOG_CAT_BUS, "IEMS internal bus: ADC thread context allocation failed");
+                    close(fd);
+                    continue;
+                }
                 ctx->fd = fd;
                 ctx->bus = adc_datahub_port(ibus->hub);
                 ctx->bus.samples = _iems_adc_samples;

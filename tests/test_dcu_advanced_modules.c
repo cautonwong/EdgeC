@@ -1220,6 +1220,136 @@ static void test_event_monitor_tracks_three_phases(void** state) {
     dcu_inventory_destroy(&inv);
 }
 
+/* 同一只表同一相位的正常电压/电流不得清掉另一类事件告警，也不得发假恢复。 */
+static void test_event_monitor_isolates_voltage_and_current_state(void** state) {
+    (void)state;
+    dcu_inventory_t inv;
+    dcu_inventory_init(&inv);
+
+    dcu_event_obj_t evt_3000;
+    memset(&evt_3000, 0, sizeof(evt_3000));
+    evt_3000.oi = OI_VOLTAGE_DROP;
+    evt_3000.threshold = 176.0f;
+    evt_3000.delay_s = 2;
+    evt_3000.is_enabled = true;
+    dcu_event_obj_t evt_3005;
+    memset(&evt_3005, 0, sizeof(evt_3005));
+    evt_3005.oi = OI_OVER_CURRENT;
+    evt_3005.threshold = 5.0f;
+    evt_3005.delay_s = 2;
+    evt_3005.is_enabled = true;
+
+    stream_engine_storage_t* se_store = calloc(1, sizeof(*se_store));
+    assert_non_null(se_store);
+    stream_engine_t* se = stream_engine_create_in(se_store, NULL, NULL, NULL, NULL);
+    assert_non_null(se);
+    pipeline_t* pipe = stream_engine_add_pipeline(se, "MON_TYPE_ISOLATION", 0);
+    assert_non_null(pipe);
+    pipeline_stage_t* mon = stage_event_monitor_create(&inv, &evt_3000, &evt_3005);
+    assert_non_null(mon);
+    pipeline_add_stage(pipe, mon->name, mon->process, mon->priv_state, mon->cleanup_state, NULL,
+                       NULL);
+    free(mon);
+    monitor_event_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    pipeline_add_stage(pipe, "capture", _capture_monitor_event, &cap, NULL, NULL, NULL);
+
+    const uint64_t sec = UINT64_C(1000000000);
+    /* 先触发 A 相过流，再送入正常的 A 相电压：不得清掉过流告警或发出欠压恢复。 */
+    _push_monitor_reading(se, 0, OAD_CURRENT, 6.0f, 1000 * sec);
+    _push_monitor_reading(se, 0, OAD_CURRENT, 6.0f, 1002 * sec);
+    assert_int_equal(cap.count, 1);
+    assert_int_equal(cap.events[0].tag_id, OI_OVER_CURRENT);
+    _push_monitor_reading(se, 0, OAD_VOLTAGE, 220.0f, 1003 * sec);
+    assert_int_equal(cap.count, 1);
+    _push_monitor_reading(se, 0, OAD_CURRENT, 1.0f, 1004 * sec);
+    assert_int_equal(cap.count, 2);
+    assert_int_equal(cap.events[1].tag_id, OI_OVER_CURRENT);
+    assert_true(cap.events[1].payload.val.f < 0.0f);
+
+    /* 反向：先触发 A 相欠压，再送入正常的 A 相电流，不得清掉欠压告警或发假恢复。 */
+    _push_monitor_reading(se, 0, OAD_VOLTAGE, 150.0f, 2000 * sec);
+    _push_monitor_reading(se, 0, OAD_VOLTAGE, 150.0f, 2002 * sec);
+    assert_int_equal(cap.count, 3);
+    assert_int_equal(cap.events[2].tag_id, OI_VOLTAGE_DROP);
+    _push_monitor_reading(se, 0, OAD_CURRENT, 1.0f, 2003 * sec);
+    assert_int_equal(cap.count, 3);
+    _push_monitor_reading(se, 0, OAD_VOLTAGE, 220.0f, 2004 * sec);
+    assert_int_equal(cap.count, 4);
+    assert_int_equal(cap.events[3].tag_id, OI_VOLTAGE_DROP);
+    assert_true(cap.events[3].payload.val.f < 0.0f);
+
+    stream_engine_destroy(se);
+    free(se_store);
+    dcu_inventory_destroy(&inv);
+}
+
+/* 同一 slot 的 3000 与 3005 同时处于告警态时，单类恢复只发该类恢复事件，另一类保持告警。 */
+static void test_event_monitor_simultaneous_events_single_recovery(void** state) {
+    (void)state;
+    dcu_inventory_t inv;
+    dcu_inventory_init(&inv);
+
+    dcu_event_obj_t evt_3000;
+    memset(&evt_3000, 0, sizeof(evt_3000));
+    evt_3000.oi = OI_VOLTAGE_DROP;
+    evt_3000.threshold = 176.0f;
+    evt_3000.delay_s = 2;
+    evt_3000.is_enabled = true;
+    dcu_event_obj_t evt_3005;
+    memset(&evt_3005, 0, sizeof(evt_3005));
+    evt_3005.oi = OI_OVER_CURRENT;
+    evt_3005.threshold = 5.0f;
+    evt_3005.delay_s = 2;
+    evt_3005.is_enabled = true;
+
+    stream_engine_storage_t* se_store = calloc(1, sizeof(*se_store));
+    assert_non_null(se_store);
+    stream_engine_t* se = stream_engine_create_in(se_store, NULL, NULL, NULL, NULL);
+    assert_non_null(se);
+    pipeline_t* pipe = stream_engine_add_pipeline(se, "MON_SIMULTANEOUS_EVENTS", 0);
+    assert_non_null(pipe);
+    pipeline_stage_t* mon = stage_event_monitor_create(&inv, &evt_3000, &evt_3005);
+    assert_non_null(mon);
+    pipeline_add_stage(pipe, mon->name, mon->process, mon->priv_state, mon->cleanup_state, NULL,
+                       NULL);
+    free(mon);
+    monitor_event_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    pipeline_add_stage(pipe, "capture", _capture_monitor_event, &cap, NULL, NULL, NULL);
+
+    const uint64_t sec = UINT64_C(1000000000);
+    /* 3005 与 3000 交错启动：两者先后进入告警态并同时保持。 */
+    _push_monitor_reading(se, 0, OAD_CURRENT, 6.0f, 1000 * sec);
+    _push_monitor_reading(se, 0, OAD_VOLTAGE, 150.0f, 1001 * sec);
+    _push_monitor_reading(se, 0, OAD_CURRENT, 6.0f, 1002 * sec);
+    assert_int_equal(cap.count, 1);
+    assert_int_equal(cap.events[0].tag_id, OI_OVER_CURRENT);
+    _push_monitor_reading(se, 0, OAD_VOLTAGE, 150.0f, 1003 * sec);
+    assert_int_equal(cap.count, 2);
+    assert_int_equal(cap.events[1].tag_id, OI_VOLTAGE_DROP);
+
+    /* 仅电流恢复正常：只发 3005 恢复，3000 必须保持告警。 */
+    _push_monitor_reading(se, 0, OAD_CURRENT, 1.0f, 1004 * sec);
+    assert_int_equal(cap.count, 3);
+    assert_int_equal(cap.events[2].tag_id, OI_OVER_CURRENT);
+    assert_true(cap.events[2].payload.val.f < 0.0f);
+    _push_monitor_reading(se, 0, OAD_CURRENT, 1.0f, 1005 * sec);
+    assert_int_equal(cap.count, 3);
+    _push_monitor_reading(se, 0, OAD_VOLTAGE, 150.0f, 1006 * sec);
+    assert_int_equal(cap.count, 3);
+
+    /* 电压恢复后才发 3000 恢复。 */
+    _push_monitor_reading(se, 0, OAD_VOLTAGE, 220.0f, 1007 * sec);
+    assert_int_equal(cap.count, 4);
+    assert_int_equal(cap.events[3].tag_id, OI_VOLTAGE_DROP);
+    assert_true(cap.events[3].payload.val.f < 0.0f);
+
+    stream_engine_destroy(se);
+    free(se_store);
+    dcu_inventory_destroy(&inv);
+}
+
 int main(void) {
     (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
@@ -1230,6 +1360,8 @@ int main(void) {
         cmocka_unit_test(test_event_recovery_evicted_occurrence_does_not_archive),
         cmocka_unit_test(test_event_record_index_monotonic_after_eviction),
         cmocka_unit_test(test_event_monitor_tracks_three_phases),
+        cmocka_unit_test(test_event_monitor_isolates_voltage_and_current_state),
+        cmocka_unit_test(test_event_monitor_simultaneous_events_single_recovery),
     };
     return cmocka_run_group_tests(tests, setup_timezone, teardown_timezone);
 }
