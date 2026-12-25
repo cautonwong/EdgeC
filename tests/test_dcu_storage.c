@@ -365,6 +365,11 @@ static void test_storage_async_gc_and_destroy_drain(void** state) {
     unlink("test_dcu_storage_drain.db-shm");
 }
 
+static void _idle_fired_cb(uv_idle_t* handle) {
+    int* fired = (int*)handle->data;
+    if (fired) (*fired)++;
+}
+
 static void test_storage_destroy_detaches_inflight_gc(void** state) {
     (void)state;
     uv_loop_t loop;
@@ -385,20 +390,38 @@ static void test_storage_destroy_detaches_inflight_gc(void** state) {
                                   "updated_at) VALUES('meter',1,9.0,1);",
                                   NULL, NULL, NULL),
                      SQLITE_OK);
+    sqlite3* blocker = NULL;
+    assert_int_equal(sqlite3_open_v2(path, &blocker, SQLITE_OPEN_READWRITE, NULL), SQLITE_OK);
+    assert_int_equal(sqlite3_busy_timeout(blocker, 5000), SQLITE_OK);
+    assert_int_equal(sqlite3_exec(blocker, "BEGIN IMMEDIATE;", NULL, NULL, NULL), SQLITE_OK);
     dcu_storage_set_retention(draining, 1, 0);
     assert_int_equal(dcu_storage_gc_async(draining), 1);
     assert_true(draining->gc_in_flight);
-    /* Destroy and free storage while the worker is in flight: the job detaches,
-     * checks cancel per chunk, and the loop callback frees it without touching
-     * the released storage. */
+    /* Let the worker enter SQLite and block on the external writer lock. */
+    usleep(100 * 1000);
+
+    int idle_fired = 0;
+    uv_idle_t* idle = calloc(1, sizeof(*idle));
+    assert_non_null(idle);
+    assert_int_equal(uv_idle_init(&loop, idle), 0);
+    idle->data = &idle_fired;
+    assert_int_equal(uv_idle_start(idle, _idle_fired_cb), 0);
+
     dcu_storage_destroy(draining);
     assert_false(draining->gc_in_flight);
-    /* Timer handles are embedded in storage until close callbacks run, so keep
-     * storage alive through this drain; the detached GC job must still be freed
-     * by the loop callback without touching storage. */
+    assert_int_equal(idle_fired, 0); /* destroy must not pump loop */
+    assert_int_equal(uv_idle_stop(idle), 0);
+    uv_close((uv_handle_t*)idle, NULL);
+    /* Process only timer/idle close callbacks while the worker is still blocked. */
+    for (int i = 0; i < 4; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    free(draining);
+    /* Release the writer lock; the worker wakes, observes cancel, and _gc_after
+     * runs for the detached job after storage was freed. */
+    assert_int_equal(sqlite3_exec(blocker, "ROLLBACK;", NULL, NULL, NULL), SQLITE_OK);
+    sqlite3_close(blocker);
     while (uv_loop_alive(&loop)) uv_run(&loop, UV_RUN_ONCE);
     assert_int_equal(uv_loop_close(&loop), 0);
-    free(draining);
+    free(idle);
     sqlite3* verify = NULL;
     assert_int_equal(sqlite3_open_v2(path, &verify, SQLITE_OPEN_READWRITE, NULL), SQLITE_OK);
     assert_int_equal(count_rows(verify, "SELECT count(*) FROM dcu_telemetry_latest;"), 1);
@@ -407,6 +430,30 @@ static void test_storage_destroy_detaches_inflight_gc(void** state) {
     unlink(path);
     unlink("test_dcu_storage_detach.db-wal");
     unlink("test_dcu_storage_detach.db-shm");
+}
+
+static void test_storage_async_gc_missing_db_does_not_create(void** state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    const char* path = "test_dcu_storage_unlinked.db";
+    unlink(path);
+    unlink("test_dcu_storage_unlinked.db-wal");
+    unlink("test_dcu_storage_unlinked.db-shm");
+    dcu_storage_t storage;
+    assert_int_equal(dcu_storage_init(&storage, &loop, path), 0);
+    assert_int_equal(access(path, F_OK), 0);
+    assert_int_equal(unlink(path), 0);
+    dcu_storage_set_retention(&storage, 1, 0);
+    assert_int_equal(dcu_storage_gc_async(&storage), 1);
+    while (storage.gc_in_flight) uv_run(&loop, UV_RUN_ONCE);
+    assert_int_equal(access(path, F_OK), -1); /* open_v2 must not create a 0-byte DB */
+    dcu_storage_destroy(&storage);
+    while (uv_loop_alive(&loop)) uv_run(&loop, UV_RUN_ONCE);
+    uv_loop_close(&loop);
+    unlink(path);
+    unlink("test_dcu_storage_unlinked.db-wal");
+    unlink("test_dcu_storage_unlinked.db-shm");
 }
 
 static void test_storage_async_gc_skips_memory_db(void** state) {
@@ -441,6 +488,7 @@ int main(void) {
         cmocka_unit_test(test_trim_freeze_reuses_statement),
         cmocka_unit_test(test_storage_async_gc_and_destroy_drain),
         cmocka_unit_test(test_storage_destroy_detaches_inflight_gc),
+        cmocka_unit_test(test_storage_async_gc_missing_db_does_not_create),
         cmocka_unit_test(test_storage_async_gc_skips_memory_db),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

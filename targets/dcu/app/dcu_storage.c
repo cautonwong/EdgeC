@@ -181,6 +181,7 @@ static int _gc_on_connection(sqlite3* db, const char* db_path, uint32_t retentio
             }
             /* Release the WAL file's preallocated pages after reclaiming; this is
              * not a full VACUUM and runs on the GC connection/worker thread. */
+            if (_gc_cancelled(cancel)) return -2;
             (void)sqlite3_exec(db, "PRAGMA wal_checkpoint(TRUNCATE);", NULL, NULL, NULL);
         }
     }
