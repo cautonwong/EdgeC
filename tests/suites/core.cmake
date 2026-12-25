@@ -640,6 +640,12 @@ target_compile_definitions(test_sdk_conformance PRIVATE EDGEC_SOURCE_DIR="${CMAK
 target_link_libraries(test_sdk_conformance PRIVATE cjson pthread edge_common_interface)
 add_test(NAME test_sdk_conformance COMMAND test_sdk_conformance
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+add_executable(test_sdk_reactor test_sdk_reactor.c
+               "${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c"
+               "${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk_uv.c")
+target_include_directories(test_sdk_reactor PRIVATE "${CMAKE_SOURCE_DIR}/sdk/c")
+target_link_libraries(test_sdk_reactor PRIVATE edge_common_interface libuv::uv_a pthread dl rt m)
+add_test(NAME test_sdk_reactor COMMAND test_sdk_reactor)
 add_test(NAME test_sdk_generated
          COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gen_sdk.py
                  --root ${CMAKE_SOURCE_DIR} --check)
@@ -652,6 +658,7 @@ foreach(t
     test_storage_powercut_resilience
     test_soak_memory_convergence
     test_sdk_conformance
+    test_sdk_reactor
 )
     if(NOT TARGET ${t})
         continue()
