@@ -384,7 +384,6 @@ add_edge_test(test_dsp_stage_isolation test_dsp_stage_isolation.c)
 
 add_edge_test(test_vibration_features test_vibration_features.c)
 
-add_edge_test(test_vibra_sense_rul test_vibra_sense_rul.c)
 
 add_edge_test(test_radar_tracker test_radar_tracker.c)
 

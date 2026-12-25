@@ -4008,12 +4008,6 @@
     },
     {
       "kind": "include-ambiguous",
-      "file": "components/data_plane/stream_ring/src/stage_rul_prediction.c",
-      "detail": "stream_engine.h: stream_ring/ROOT",
-      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
-    },
-    {
-      "kind": "include-ambiguous",
       "file": "components/data_plane/stream_ring/src/stage_sensor_fusion.c",
       "detail": "stream_engine.h: stream_ring/ROOT",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
@@ -4345,12 +4339,6 @@
     {
       "kind": "include-ambiguous",
       "file": "tests/test_vibration_features.c",
-      "detail": "stream_engine.h: stream_ring/ROOT",
-      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
-    },
-    {
-      "kind": "include-ambiguous",
-      "file": "tests/test_vibra_sense_rul.c",
       "detail": "stream_engine.h: stream_ring/ROOT",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
     },

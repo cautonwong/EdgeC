@@ -65,6 +65,8 @@ type fakeProduct struct {
 	lastReqID       string
 	lastActor       string
 	lastIdempotency string
+	latestCalls     int
+	latestDelay     time.Duration
 }
 
 func newFakeUDS(t *testing.T, product *fakeProduct) string {
@@ -127,7 +129,12 @@ func newFakeUDS(t *testing.T, product *fakeProduct) string {
 		product.mu.Lock()
 		product.lastPath = r.URL.Path
 		product.lastQuery = r.URL.RawQuery
+		product.latestCalls++
+		delay := product.latestDelay
 		product.mu.Unlock()
+		if delay > 0 {
+			time.Sleep(delay)
+		}
 		_, _ = io.WriteString(w, `{"data":{"items":[]},"request_id":"p8"}`)
 	})
 	mux.HandleFunc("/api/v1/apps", func(w http.ResponseWriter, r *http.Request) {
@@ -1172,12 +1179,17 @@ func TestLoginBodyLimitReturns413(t *testing.T) {
 
 func dialTestWS(t *testing.T, base, cookie string) (net.Conn, *bufio.Reader) {
 	t.Helper()
+	return dialTestWSQuery(t, base, cookie, "")
+}
+
+func dialTestWSQuery(t *testing.T, base, cookie, query string) (net.Conn, *bufio.Reader) {
+	t.Helper()
 	addr := strings.TrimPrefix(base, "http://")
 	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := "GET /api/v1/ws HTTP/1.1\r\nHost: " + addr + "\r\nUpgrade: websocket\r\n" +
+	request := "GET /api/v1/ws" + query + " HTTP/1.1\r\nHost: " + addr + "\r\nUpgrade: websocket\r\n" +
 		"Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n" +
 		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
 		"Cookie: edgeos_session=" + cookie + "\r\n\r\n"
@@ -1267,6 +1279,121 @@ func waitWSActive(t *testing.T, wd *webd, want int) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("wsActive = %d, want %d", got, want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func readTestTelemetryFrame(t *testing.T, conn net.Conn, reader *bufio.Reader) map[string]interface{} {
+	t.Helper()
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	for {
+		opcode, payload, err := readTestWSFrame(reader)
+		if err != nil {
+			t.Fatalf("read telemetry frame: %v", err)
+		}
+		if opcode != wsOpcodeText {
+			continue
+		}
+		var msg map[string]interface{}
+		if err := json.Unmarshal(payload, &msg); err != nil {
+			t.Fatalf("telemetry payload is not JSON: %v", err)
+		}
+		if msg["type"] == "telemetry" {
+			return msg
+		}
+	}
+}
+
+func TestWebSocketSharedTelemetryPollCache(t *testing.T) {
+	product := &fakeProduct{latestDelay: 80 * time.Millisecond}
+	wd, server := newTestWebd(t, product)
+	operator := login(t, server.URL, "operator", "Operator-Pass-2026")
+	query := "?handles=7,8"
+	connA, readerA := dialTestWSQuery(t, server.URL, operator.cookie.Value, query)
+	defer connA.Close()
+	connB, readerB := dialTestWSQuery(t, server.URL, operator.cookie.Value, query)
+	defer connB.Close()
+
+	latestCalls := func() int {
+		product.mu.Lock()
+		defer product.mu.Unlock()
+		return product.latestCalls
+	}
+	for tick := 1; tick <= 2; tick++ {
+		msgA := readTestTelemetryFrame(t, connA, readerA)
+		msgB := readTestTelemetryFrame(t, connB, readerB)
+		payloadA, okA := msgA["payload"].(map[string]interface{})
+		payloadB, okB := msgB["payload"].(map[string]interface{})
+		if !okA || !okB {
+			t.Fatalf("telemetry payload missing: A=%v B=%v", msgA["payload"], msgB["payload"])
+		}
+		if _, ok := payloadA["items"]; !ok {
+			t.Fatalf("telemetry A payload = %v, want cached product data", payloadA)
+		}
+		if _, ok := payloadB["items"]; !ok {
+			t.Fatalf("telemetry B payload = %v, want cached product data", payloadB)
+		}
+		if calls := latestCalls(); calls != tick {
+			t.Fatalf("after tick %d shared poll UDS calls = %d, want %d fresh coalesced refresh(es)",
+				tick, calls, tick)
+		}
+	}
+	product.mu.Lock()
+	lastQuery := product.lastQuery
+	product.mu.Unlock()
+	if lastQuery != "handles=7,8" {
+		t.Fatalf("latest query = %q, want handles=7,8", lastQuery)
+	}
+
+	_ = connA.Close()
+	_ = connB.Close()
+	waitWSActive(t, wd, 0)
+	wd.telemetry.mu.Lock()
+	entries := len(wd.telemetry.entries)
+	wd.telemetry.mu.Unlock()
+	if entries != 0 {
+		t.Fatalf("telemetry cache entries after disconnect = %d, want 0", entries)
+	}
+}
+
+func TestWebSocketSharedTelemetryWaitDoesNotPinSlot(t *testing.T) {
+	product := &fakeProduct{latestDelay: time.Second}
+	wd, server := newTestWebd(t, product)
+	operator := login(t, server.URL, "operator", "Operator-Pass-2026")
+	query := "?handles=7,8"
+	connA, _ := dialTestWSQuery(t, server.URL, operator.cookie.Value, query)
+	defer connA.Close()
+	connB, _ := dialTestWSQuery(t, server.URL, operator.cookie.Value, query)
+	defer connB.Close()
+	waitWSActive(t, wd, 2)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		product.mu.Lock()
+		calls := product.latestCalls
+		product.mu.Unlock()
+		if calls >= 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("shared telemetry poll never started")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	_ = connA.Close()
+	_ = connB.Close()
+	releaseDeadline := time.Now().Add(300 * time.Millisecond)
+	for {
+		wd.wsMu.Lock()
+		active := wd.wsActive
+		wd.wsMu.Unlock()
+		if active == 0 {
+			break
+		}
+		if time.Now().After(releaseDeadline) {
+			t.Fatalf("wsActive = %d after disconnect during stalled poll, want 0", active)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

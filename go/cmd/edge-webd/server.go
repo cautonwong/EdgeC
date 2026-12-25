@@ -38,6 +38,9 @@ type webd struct {
 	wsReadTimeout  time.Duration
 	wsPingInterval time.Duration
 	wsWriteTimeout time.Duration
+	wsPollInterval time.Duration
+	wsPollTTL      time.Duration
+	telemetry      *telemetryCache
 
 	dummyHashOnce sync.Once
 	dummyHash     string
@@ -55,6 +58,8 @@ const (
 	defaultWSReadTimeout    = 45 * time.Second
 	defaultWSPingInterval   = 15 * time.Second
 	defaultWSWriteTimeout   = 5 * time.Second
+	defaultWSPollInterval   = 500 * time.Millisecond
+	defaultWSPollTTL        = 250 * time.Millisecond
 )
 
 var (
@@ -74,7 +79,9 @@ func newWebd(cfg config, store *authStore) (*webd, error) {
 	w := &webd{cfg: cfg, store: store, sessions: sessions, uds: newUDSClient(cfg.uds),
 		loginGate: make(chan struct{}, loginConcurrency), loginFails: make(map[string][]time.Time),
 		loginReadTimeout: defaultLoginReadTimeout, wsReadTimeout: defaultWSReadTimeout,
-		wsPingInterval: defaultWSPingInterval, wsWriteTimeout: defaultWSWriteTimeout}
+		wsPingInterval: defaultWSPingInterval, wsWriteTimeout: defaultWSWriteTimeout,
+		wsPollInterval: defaultWSPollInterval, wsPollTTL: defaultWSPollTTL,
+		telemetry: newTelemetryCache()}
 	if cfg.www != "" {
 		files := http.FileServer(http.Dir(cfg.www))
 		w.static = http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -632,6 +639,117 @@ func canonicalAlarmAction(path string) bool {
 	return false
 }
 
+// telemetryCache shares a short-TTL product poll across WebSocket clients
+// watching the same ?handles=... set. Entries are reference-counted so idle
+// handle sets do not accumulate; one entry uses a singleflight wait channel so
+// concurrent clients perform a single UDS request per TTL without holding the
+// entry mutex across I/O.
+type telemetryEntry struct {
+	mu        sync.Mutex
+	refs      int
+	fetchedAt time.Time
+	waitCh    chan struct{}
+	payload   interface{}
+	ok        bool
+}
+
+type telemetryCache struct {
+	mu      sync.Mutex
+	entries map[string]*telemetryEntry
+}
+
+func newTelemetryCache() *telemetryCache {
+	return &telemetryCache{entries: make(map[string]*telemetryEntry)}
+}
+
+func (c *telemetryCache) acquire(key string) *telemetryEntry {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry := c.entries[key]
+	if entry == nil {
+		entry = &telemetryEntry{}
+		c.entries[key] = entry
+	}
+	entry.refs++
+	return entry
+}
+
+func (c *telemetryCache) release(key string, entry *telemetryEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if current := c.entries[key]; current != entry {
+		return
+	}
+	entry.refs--
+	if entry.refs <= 0 {
+		delete(c.entries, key)
+	}
+}
+
+func unavailablePayload() interface{} {
+	return map[string]interface{}{"error": "product_unavailable"}
+}
+
+func (e *telemetryEntry) result() interface{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.ok {
+		return e.payload
+	}
+	return unavailablePayload()
+}
+
+func (w *webd) fetchTelemetry(entry *telemetryEntry, waitCh chan struct{}, handles, reqID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	status, env, err := w.uds.do(ctx, http.MethodGet,
+		"/api/v1/points/latest?handles="+handles, nil, reqID, "")
+	var payload interface{}
+	ok := false
+	if err == nil && env != nil && status < 400 {
+		if json.Unmarshal(env.Data, &payload) == nil {
+			ok = true
+		}
+	}
+	entry.mu.Lock()
+	entry.ok = ok
+	if ok {
+		entry.payload = payload
+	}
+	entry.waitCh = nil
+	entry.mu.Unlock()
+	close(waitCh)
+}
+
+// sharedTelemetryPayload returns a cached payload, or a wait channel when a
+// refresh is in flight so callers can wait alongside done/context cancellation
+// instead of holding entry.mu across UDS I/O.
+func (w *webd) sharedTelemetryPayload(entry *telemetryEntry, handles, reqID string) (interface{}, <-chan struct{}) {
+	entry.mu.Lock()
+	if waitCh := entry.waitCh; waitCh != nil {
+		entry.mu.Unlock()
+		return nil, waitCh
+	}
+	ttl := w.wsPollTTL
+	if ttl <= 0 {
+		ttl = defaultWSPollTTL
+	}
+	if !entry.fetchedAt.IsZero() && time.Since(entry.fetchedAt) < ttl {
+		payload := unavailablePayload()
+		if entry.ok {
+			payload = entry.payload
+		}
+		entry.mu.Unlock()
+		return payload, nil
+	}
+	waitCh := make(chan struct{})
+	entry.waitCh = waitCh
+	entry.fetchedAt = time.Now()
+	entry.mu.Unlock()
+	go w.fetchTelemetry(entry, waitCh, handles, reqID)
+	return nil, waitCh
+}
+
 // handleWebSocket implements the server side of RFC 6455 for one read-only
 // telemetry stream. It polls the product's batch query on a fixed interval.
 func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *session) {
@@ -658,6 +776,7 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *sessi
 		writeError(rw, r, http.StatusBadRequest, "INVALID_HANDLES", "handles must be comma-separated ids")
 		return
 	}
+	var telemetry *telemetryEntry
 	w.wsMu.Lock()
 	if w.wsActive >= maxWSConnections {
 		w.wsMu.Unlock()
@@ -671,6 +790,10 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *sessi
 		w.wsActive--
 		w.wsMu.Unlock()
 	}()
+	if handles != "" {
+		telemetry = w.telemetry.acquire(handles)
+		defer w.telemetry.release(handles, telemetry)
+	}
 	hijacker, ok := rw.(http.Hijacker)
 	if !ok {
 		writeError(rw, r, http.StatusInternalServerError, "WEBSOCKET_UNSUPPORTED", "hijack unsupported")
@@ -693,8 +816,6 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *sessi
 		return
 	}
 
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
 	var writeMu sync.Mutex
 	writeFrame := func(opcode byte, payload []byte) error {
 		writeMu.Lock()
@@ -705,7 +826,6 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *sessi
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		defer cancel()
 		defer func() { _ = conn.Close() }()
 		reader := buf.Reader
 		for {
@@ -732,7 +852,10 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *sessi
 		}
 	}()
 
-	interval := 500 * time.Millisecond
+	interval := w.wsPollInterval
+	if interval <= 0 {
+		interval = defaultWSPollInterval
+	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	pingTicker := time.NewTicker(w.wsPingInterval)
@@ -763,15 +886,20 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *sessi
 				"ts":   time.Now().UTC().Format(time.RFC3339Nano),
 			}
 			if handles != "" {
-				status, env, err := w.uds.do(ctx, http.MethodGet,
-					"/api/v1/points/latest?handles="+handles, nil, requestID(r), "")
-				if err == nil && env != nil && status < 400 {
-					var data interface{}
-					_ = json.Unmarshal(env.Data, &data)
-					payload["payload"] = data
-				} else {
-					payload["payload"] = map[string]interface{}{"error": "product_unavailable"}
+				payloadValue, waitCh := w.sharedTelemetryPayload(telemetry, handles, requestID(r))
+				if waitCh != nil {
+					select {
+					case <-waitCh:
+						payloadValue = telemetry.result()
+					case <-done:
+						_ = conn.Close()
+						return
+					case <-r.Context().Done():
+						_ = conn.Close()
+						return
+					}
 				}
+				payload["payload"] = payloadValue
 			} else {
 				payload["payload"] = map[string]interface{}{}
 			}

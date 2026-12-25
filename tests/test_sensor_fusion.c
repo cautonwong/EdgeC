@@ -48,7 +48,7 @@ static void test_sensor_fusion_imu_gps(void** state) {
         s_test_batch.count = 1;
         ev.payload.batch.local = &s_test_batch; s_test_batch.values = vec_data; s_test_batch.capacity = 4096;
         vec_data[0] = 1.0;  // 1 m/s^2
-        ev.ts = (uint64_t)(i * 100);
+        ev.ts = (uint64_t)i * (uint64_t)100000000;
 
         stage->process(stage, &ev);
     }
@@ -59,7 +59,7 @@ static void test_sensor_fusion_imu_gps(void** state) {
     s_test_batch.count = 2;
     ev.payload.batch.local = &s_test_batch; s_test_batch.values = vec_data; s_test_batch.capacity = 4096;
     vec_data[0] = 0.55;
-    ev.ts = 1000;
+    ev.ts = 1000000000ULL;
 
     assert_int_equal(stage->process(stage, &ev), STAGE_OK);
 
@@ -75,7 +75,7 @@ static void test_sensor_fusion_imu_gps(void** state) {
     for (int i = 11; i <= 20; i++) {
         ev.tag_id = 100;
         vec_data[0] = 1.0;
-        ev.ts = (uint64_t)(i * 100);
+        ev.ts = (uint64_t)i * (uint64_t)100000000;
         stage->process(stage, &ev);
     }
 
@@ -112,10 +112,40 @@ static void test_sensor_fusion_rejects_bad_batch(void** state) {
     assert_int_equal(stage->process(stage, &ev), STAGE_ERROR);
 }
 
+static void test_sensor_fusion_out_of_order_timestamp(void** state) {
+    test_ctx_t* ctx = *state;
+    pipeline_stage_t* stage = ctx->stage;
+    pipe_msg_t ev = {0};
+    double vec_data[2] = {0};
+    ev.type = PIPEMSG_TYPE_BATCH;
+    ev.payload.batch.local = &s_test_batch;
+    s_test_batch.values = vec_data;
+    s_test_batch.capacity = 4096;
+    s_test_batch.count = 1;
+
+    ev.tag_id = 100;
+    vec_data[0] = 1.0;
+    ev.ts = 1000;
+    assert_int_equal(stage->process(stage, &ev), STAGE_DROP);
+    vec_data[0] = 1.0;
+    ev.ts = 500;
+    assert_int_equal(stage->process(stage, &ev), STAGE_DROP);
+
+    ev.tag_id = 200;
+    s_test_batch.count = 2;
+    vec_data[0] = 0.0;
+    ev.ts = 500;
+    assert_int_equal(stage->process(stage, &ev), STAGE_OK);
+    assert_true(isfinite(vec_data[0]) && fabs(vec_data[0]) < 1.0);
+    assert_true(isfinite(vec_data[1]) && fabs(vec_data[1]) < 1.0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_sensor_fusion_imu_gps, setup, teardown),
         cmocka_unit_test_setup_teardown(test_sensor_fusion_rejects_bad_batch, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_sensor_fusion_out_of_order_timestamp, setup,
+                                        teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
