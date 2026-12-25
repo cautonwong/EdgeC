@@ -514,12 +514,33 @@ bool check_fd_poll_step_and_call() {
     return true;
 }
 
+bool check_blocking_socket_rcvtimeo() {
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) return false;
+    struct timeval timeout = {0, 100000};
+    if (setsockopt(sockets[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) != 0) {
+        ::close(sockets[0]);
+        ::close(sockets[1]);
+        return false;
+    }
+    edgeappsdk::Client client(sockets[0]);
+    std::string result;
+    std::string err = client.call("now", "{}", result);
+    ::close(sockets[0]);
+    ::close(sockets[1]);
+    if (err != "transport") {
+        std::cerr << "FAIL cpp blocking SO_RCVTIMEO err=" << err << "\n";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
     if (!check_spaced_json_and_escapes() || !check_oversize_outbound_frame() ||
         !check_interleaved_event_queue() || !check_reentrant_event_handler() ||
-        !check_fd_poll_step_and_call()) {
+        !check_fd_poll_step_and_call() || !check_blocking_socket_rcvtimeo()) {
         return 1;
     }
     std::cout << "PASS cpp parser and framing regressions\n";

@@ -64,7 +64,7 @@ static void test_delegation_sequence_top_down(void **state) {
     _make_root(tmp, sizeof(tmp), root, sizeof(root));
     char daemon[512];
     char edgeos[512];
-    char path[512];
+    char path[1024];
     snprintf(daemon, sizeof(daemon), "%s/daemon", root);
     snprintf(edgeos, sizeof(edgeos), "%s/edgeos", root);
     assert_int_equal(mkdir(daemon, 0755), 0);
@@ -138,7 +138,7 @@ static void test_delegation_fails_closed_without_kernel_files(void **state) {
 
     assert_int_equal(launcher_cgroup_delegate(root), -1);
 
-    char path[512];
+    char path[1024];
     struct stat st;
     snprintf(path, sizeof(path), "%s/cgroup.procs", daemon);
     assert_int_equal(stat(path, &st), -1);

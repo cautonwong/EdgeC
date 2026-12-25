@@ -6,6 +6,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,6 +58,11 @@ static int errno_would_block(int err) {
     return 0;
 }
 
+static int fd_is_nonblocking(int fd) {
+    int flags = fcntl(fd, F_GETFL, 0);
+    return flags >= 0 && (flags & O_NONBLOCK) != 0;
+}
+
 static int wait_fd_events(int fd, short events) {
     struct pollfd pfd = {.fd = fd, .events = events, .revents = 0};
     for (;;) {
@@ -82,6 +88,7 @@ static int write_all(int fd, const void *buf, size_t len) {
         if (n < 0) {
             if (errno == EINTR) continue;
             if (errno_would_block(errno)) {
+                if (!fd_is_nonblocking(fd)) return -1;
                 if (wait_fd_events(fd, POLLOUT) != 0) return -1;
                 continue;
             }
@@ -201,6 +208,7 @@ static int rx_next_frame_blocking(edge_app_sdk_t *sdk, char **frame_out) {
             if (n >= 0) break;
             if (errno == EINTR) continue;
             if (errno_would_block(errno)) {
+                if (!fd_is_nonblocking(sdk->fd)) return -1;
                 if (wait_fd_events(sdk->fd, POLLIN) != 0) return -1;
                 continue;
             }
