@@ -89,8 +89,23 @@ static void test_schema_rejects_shared_invalid_manifests(void **state) {
         {"{\"abi\":2,\"id\":\"ref-driver\",\"version\":\"2.0.0\",\"language\":\"c\","
          "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
          "\"limits\":{\"heapKb\":1,\"storage_kb\":1},\"capabilities\":{\"egress\":"
-         "{\"reason\":\"vendor cloud\",\"hosts\":[\"api.example.com:443\"]}}}",
-         "ref-driver", "egress host with port"},
+         "{\"reason\":\"vendor cloud\",\"hosts\":[\"api.example.com:0\"]}}}",
+         "ref-driver", "egress host with zero port"},
+        {"{\"abi\":2,\"id\":\"ref-driver\",\"version\":\"2.0.0\",\"language\":\"c\","
+         "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+         "\"limits\":{\"heapKb\":1,\"storage_kb\":1},\"capabilities\":{\"egress\":"
+         "{\"reason\":\"vendor cloud\",\"hosts\":[\"api.example.com:65536\"]}}}",
+         "ref-driver", "egress host with oversized port"},
+        {"{\"abi\":2,\"id\":\"ref-driver\",\"version\":\"2.0.0\",\"language\":\"c\","
+         "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+         "\"limits\":{\"heapKb\":1,\"storage_kb\":1},\"capabilities\":{\"egress\":"
+         "{\"reason\":\"vendor cloud\",\"hosts\":[\"api.example.com:443:1\"]}}}",
+         "ref-driver", "egress host with two ports"},
+        {"{\"abi\":2,\"id\":\"ref-driver\",\"version\":\"2.0.0\",\"language\":\"c\","
+         "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+         "\"limits\":{\"heapKb\":1,\"storage_kb\":1},\"capabilities\":{\"egress\":"
+         "{\"reason\":\"vendor cloud\",\"hosts\":[\"api.example.com:0443\"]}}}",
+         "ref-driver", "egress host with leading-zero port"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         assert_int_equal(edge_app_manifest_validate_json(cases[i].json, reason, sizeof(reason)),
@@ -106,6 +121,31 @@ static void test_schema_rejects_shared_invalid_manifests(void **state) {
                                                   sizeof(reason)),
                      -1);
     assert_string_equal(reason, "manifest id does not match app_id");
+    free(info);
+}
+
+static void test_schema_accepts_egress_host_port(void **state) {
+    (void)state;
+    const char *json =
+        "{\"abi\":2,\"id\":\"ref-driver\",\"version\":\"2.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"native\",\"entry\":\"bin/app\",\"entry_sha256\":\"" SCHEMA_SHA256
+        "\",\"limits\":{\"heapKb\":64,\"storage_kb\":16,\"cpuMsPerSec\":50,\"callsPerSec\":10,"
+        "\"publishPerSec\":5},\"capabilities\":{\"egress\":{\"reason\":\"vendor cloud\","
+        "\"hosts\":[\"api.example.com:8443\",\"backup.example.com\"]}}}";
+    char reason[200];
+    app_spec_t spec;
+    assert_int_equal(edge_app_manifest_parse(json, &spec, reason, sizeof(reason)), 0);
+    assert_int_equal(spec.capabilities.egress_host_count, 2);
+    assert_string_equal(spec.capabilities.egress_hosts[0], "api.example.com:8443");
+    assert_string_equal(spec.capabilities.egress_hosts[1], "backup.example.com");
+    eapp_manifest_info_t *info = calloc(1, sizeof(*info));
+    assert_non_null(info);
+    assert_int_equal(launcher_parse_eapp_manifest((const uint8_t *)json, strlen(json),
+                                                  "ref-driver", info, reason, sizeof(reason)),
+                     0);
+    assert_int_equal(info->egress_host_count, 2);
+    assert_string_equal(info->egress_hosts[0], "api.example.com:8443");
+    assert_string_equal(info->egress_hosts[1], "backup.example.com");
     free(info);
 }
 
@@ -141,6 +181,7 @@ static void test_json_parser_ignores_description_spoofing(void **state) {
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_schema_agrees_on_canonical_v2),
+        cmocka_unit_test(test_schema_accepts_egress_host_port),
         cmocka_unit_test(test_schema_rejects_shared_invalid_manifests),
         cmocka_unit_test(test_json_parser_ignores_description_spoofing),
     };

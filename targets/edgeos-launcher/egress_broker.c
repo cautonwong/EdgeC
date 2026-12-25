@@ -6,6 +6,8 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <netdb.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdint.h>
@@ -28,6 +30,7 @@ typedef struct {
     const char *app_id;
     const char *operator_allow;
     int control_fd;
+    int allow_loopback;
     char line[EGRESS_BROKER_BUF];
     size_t line_len;
 } broker_state_t;
@@ -38,23 +41,98 @@ static uint64_t broker_mono_ms(void) {
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
-static int broker_operator_allows(const char *allow, const char *host) {
-    if (!allow) return 0;
+static int broker_zero_bytes(const uint8_t *data, size_t len) {
+    for (size_t i = 0; i < len; i++) {
+        if (data[i] != 0) return 0;
+    }
+    return 1;
+}
+
+static int broker_ipv4_allowed(uint32_t ip, int allow_loopback) {
+    if ((ip >> 24) == 0) return 0;                          /* 0.0.0.0/8 unspecified */
+    if ((ip >> 24) == 127) return allow_loopback;           /* 127.0.0.0/8 loopback */
+    if ((ip & 0xffff0000u) == 0xa9fe0000u) return 0;        /* 169.254.0.0/16 link-local */
+    if ((ip >> 24) == 10) return 0;                         /* 10.0.0.0/8 private */
+    if ((ip & 0xfff00000u) == 0xac100000u) return 0;        /* 172.16.0.0/12 private */
+    if ((ip & 0xffff0000u) == 0xc0a80000u) return 0;        /* 192.168.0.0/16 private */
+    if ((ip & 0xffc00000u) == 0x64400000u) return 0;        /* 100.64.0.0/10 CGNAT */
+    if ((ip & 0xffffff00u) == 0xc0000000u) return 0;        /* 192.0.0.0/24 IETF protocol */
+    if ((ip & 0xffffff00u) == 0xc0000200u) return 0;        /* 192.0.2.0/24 TEST-NET-1 */
+    if ((ip & 0xfffe0000u) == 0xc6120000u) return 0;        /* 198.18.0.0/15 benchmarking */
+    if ((ip & 0xffffff00u) == 0xc6336400u) return 0;        /* 198.51.100.0/24 TEST-NET-2 */
+    if ((ip & 0xffffff00u) == 0xcb007100u) return 0;        /* 203.0.113.0/24 TEST-NET-3 */
+    if ((ip >> 28) >= 14) return 0; /* 224.0.0.0/4 multicast, 240.0.0.0/4 reserved/broadcast */
+    return 1;
+}
+
+int launcher_egress_addr_allowed(const struct sockaddr *addr, socklen_t len, int allow_loopback) {
+    if (!addr) return 0;
+    if (addr->sa_family == AF_INET) {
+        if (len < (socklen_t)sizeof(struct sockaddr_in)) return 0;
+        const struct sockaddr_in *in = (const struct sockaddr_in *)addr;
+        return broker_ipv4_allowed(ntohl(in->sin_addr.s_addr), allow_loopback);
+    }
+    if (addr->sa_family == AF_INET6) {
+        if (len < (socklen_t)sizeof(struct sockaddr_in6)) return 0;
+        const struct sockaddr_in6 *in6 = (const struct sockaddr_in6 *)addr;
+        const struct in6_addr *a = &in6->sin6_addr;
+        if (IN6_IS_ADDR_UNSPECIFIED(a)) return 0;
+        if (IN6_IS_ADDR_LOOPBACK(a)) return allow_loopback;
+        if (IN6_IS_ADDR_LINKLOCAL(a)) return 0;
+        if ((a->s6_addr[0] & 0xfe) == 0xfc) return 0; /* fc00::/7 unique local */
+        if (a->s6_addr[0] == 0xff) return 0;          /* ff00::/8 multicast */
+        if (a->s6_addr[0] == 0xfe && (a->s6_addr[1] & 0xc0) == 0xc0) return 0; /* fec0::/10 */
+        if (IN6_IS_ADDR_V4MAPPED(a)) {
+            uint32_t ip = ((uint32_t)a->s6_addr[12] << 24) | ((uint32_t)a->s6_addr[13] << 16) |
+                          ((uint32_t)a->s6_addr[14] << 8) | (uint32_t)a->s6_addr[15];
+            return broker_ipv4_allowed(ip, allow_loopback);
+        }
+        /* 64:ff9b::/96 and 64:ff9b:1::/48 NAT64 prefixes. */
+        if (a->s6_addr[0] == 0x00 && a->s6_addr[1] == 0x64 && a->s6_addr[2] == 0xff &&
+            a->s6_addr[3] == 0x9b &&
+            (broker_zero_bytes(a->s6_addr + 4, 8) ||
+             (a->s6_addr[4] == 0x00 && a->s6_addr[5] == 0x01))) {
+            return 0;
+        }
+        if (broker_zero_bytes(a->s6_addr, 12)) return 0; /* ::a.b.c.d IPv4-compatible */
+        if (broker_zero_bytes(a->s6_addr, 8) && a->s6_addr[8] == 0xff &&
+            a->s6_addr[9] == 0xff && broker_zero_bytes(a->s6_addr + 10, 2)) {
+            return 0; /* ::ffff:0:0:0/96 SIIT IPv4-translated */
+        }
+        /* RFC 6890 discard/documentation and transition prefixes. */
+        if (a->s6_addr[0] == 0x01 && broker_zero_bytes(a->s6_addr + 1, 7)) {
+            return 0; /* 100::/64 discard-only */
+        }
+        if (a->s6_addr[0] == 0x20 && a->s6_addr[1] == 0x01 && a->s6_addr[2] == 0x00 &&
+            a->s6_addr[3] == 0x00) {
+            return 0; /* 2001::/32 Teredo */
+        }
+        if (a->s6_addr[0] == 0x20 && a->s6_addr[1] == 0x01 && a->s6_addr[2] == 0x0d &&
+            a->s6_addr[3] == 0xb8) {
+            return 0; /* 2001:db8::/32 documentation */
+        }
+        if (a->s6_addr[0] == 0x20 && a->s6_addr[1] == 0x02) return 0; /* 2002::/16 6to4 */
+        return 1;
+    }
+    return 0;
+}
+
+int launcher_egress_policy_allows(const char *allow, const char *host, uint16_t port) {
+    if (!allow || !host) return 0;
     const char *p = allow;
-    size_t host_len = strlen(host);
     while (*p) {
         const char *comma = strchr(p, ',');
         size_t len = comma ? (size_t)(comma - p) : strlen(p);
-        if (len == host_len && memcmp(p, host, host_len) == 0) return 1;
+        if (app_manifest_egress_entry_matches_n(p, len, host, port)) return 1;
         if (!comma) break;
         p = comma + 1;
     }
     return 0;
 }
 
-static int broker_manifest_allows(const broker_state_t *st, const char *host) {
+static int broker_manifest_allows(const broker_state_t *st, const char *host, uint16_t port) {
     for (size_t i = 0; i < st->manifest->egress_host_count; i++) {
-        if (strcmp(st->manifest->egress_hosts[i], host) == 0) return 1;
+        if (app_manifest_egress_entry_matches(st->manifest->egress_hosts[i], host, port)) return 1;
     }
     return 0;
 }
@@ -81,20 +159,11 @@ static int broker_parse_line(const char *line, size_t len, char *host, size_t ho
     if (!app_manifest_egress_host_valid(host)) return -1;
     pos += host_len + 1;
     if (pos >= end) return -1;
-    size_t port_len = end - pos;
-    if (port_len == 0 || port_len > 5) return -1;
-    unsigned long value = 0;
-    for (size_t i = 0; i < port_len; i++) {
-        char c = line[pos + i];
-        if (c < '0' || c > '9') return -1;
-        value = value * 10u + (unsigned long)(c - '0');
-    }
-    if (value == 0 || value > 65535UL) return -1;
-    *port = (uint16_t)value;
+    if (!app_manifest_egress_port_parse(line + pos, end - pos, port)) return -1;
     return 0;
 }
 
-static int broker_connect_tcp(const char *host, uint16_t port, int *out_fd) {
+static int broker_connect_tcp(const char *host, uint16_t port, int *out_fd, int allow_loopback) {
     char service[8];
     snprintf(service, sizeof(service), "%u", (unsigned)port);
     struct addrinfo hints;
@@ -105,6 +174,7 @@ static int broker_connect_tcp(const char *host, uint16_t port, int *out_fd) {
     if (getaddrinfo(host, service, &hints, &res) != 0) return -1;
     int connected = -1;
     for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+        if (!launcher_egress_addr_allowed(ai->ai_addr, ai->ai_addrlen, allow_loopback)) continue;
         int fd = socket(ai->ai_family, ai->ai_socktype | SOCK_CLOEXEC | SOCK_NONBLOCK,
                         ai->ai_protocol);
         if (fd < 0) continue;
@@ -189,12 +259,13 @@ static int broker_handle_line(broker_state_t *st) {
     if (broker_parse_line(st->line, st->line_len, host, sizeof(host), &port) != 0) {
         return broker_send_err(st->control_fd, "ERR invalid\n");
     }
-    if (!broker_manifest_allows(st, host) || !broker_operator_allows(st->operator_allow, host)) {
+    if (!broker_manifest_allows(st, host, port) ||
+        !launcher_egress_policy_allows(st->operator_allow, host, port)) {
         fprintf(stderr, "edgeos-launcher: audit %s: egress denied %s\n", st->app_id, host);
         return broker_send_err(st->control_fd, "ERR denied\n");
     }
     int tcp_fd = -1;
-    if (broker_connect_tcp(host, port, &tcp_fd) != 0) {
+    if (broker_connect_tcp(host, port, &tcp_fd, st->allow_loopback) != 0) {
         fprintf(stderr, "edgeos-launcher: audit %s: egress connect failed %s:%u\n", st->app_id,
                 host, (unsigned)port);
         return broker_send_err(st->control_fd, "ERR connect_failed\n");
@@ -237,13 +308,14 @@ static int broker_feed(broker_state_t *st, const char *buf, size_t len) {
 }
 
 static int broker_run(const eapp_manifest_info_t *manifest, const char *app_id,
-                      const char *operator_allow, int control_fd) {
+                      const char *operator_allow, int control_fd, int allow_loopback) {
     broker_state_t st;
     memset(&st, 0, sizeof(st));
     st.manifest = manifest;
     st.app_id = app_id;
     st.operator_allow = operator_allow;
     st.control_fd = control_fd;
+    st.allow_loopback = allow_loopback;
     char buf[EGRESS_BROKER_BUF];
     for (;;) {
         struct msghdr msg;
@@ -291,7 +363,7 @@ static void broker_close_other_fds(int control_fd, int ready_fd) {
 
 pid_t launcher_egress_broker_spawn(const eapp_manifest_info_t *manifest, const char *app_id,
                                    const char *operator_allow, uint32_t uid, uint32_t gid,
-                                   int control_fd) {
+                                   int control_fd, int allow_loopback) {
     int ready[2];
     if (pipe2(ready, O_CLOEXEC) != 0) return -1;
     pid_t pid = fork();
@@ -314,7 +386,7 @@ pid_t launcher_egress_broker_spawn(const eapp_manifest_info_t *manifest, const c
         ssize_t wrote = write(ready[1], "1", 1);
         (void)wrote;
         close(ready[1]);
-        broker_run(manifest, app_id, operator_allow, control_fd);
+        broker_run(manifest, app_id, operator_allow, control_fd, allow_loopback);
         _exit(0);
     }
     close(ready[1]);

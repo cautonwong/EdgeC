@@ -1,9 +1,24 @@
 #ifndef EDGEOS_LAUNCHER_EGRESS_BROKER_H
 #define EDGEOS_LAUNCHER_EGRESS_BROKER_H
 
+#include <stdint.h>
+#include <sys/socket.h>
 #include <sys/types.h>
 
 #include "eapp_verify.h"
+
+/**
+ * Return non-zero when a resolved address may be dialed. Loopback is rejected
+ * unless allow_loopback is set; link-local, RFC1918, IPv6 ULA, unspecified and
+ * IPv4-mapped IPv6 addresses are always classified by their unwrapped IP.
+ */
+int launcher_egress_addr_allowed(const struct sockaddr *addr, socklen_t len, int allow_loopback);
+
+/**
+ * Match a comma-separated host[:port] policy list against an exact host and
+ * port. Entries without a port default to 443.
+ */
+int launcher_egress_policy_allows(const char *allow, const char *host, uint16_t port);
 
 /**
  * Fork a per-app unprivileged egress broker child bound to control_fd, a
@@ -17,6 +32,6 @@
  */
 pid_t launcher_egress_broker_spawn(const eapp_manifest_info_t *manifest, const char *app_id,
                                    const char *operator_allow, uint32_t uid, uint32_t gid,
-                                   int control_fd);
+                                   int control_fd, int allow_loopback);
 
 #endif

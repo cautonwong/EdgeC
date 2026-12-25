@@ -43,6 +43,7 @@ static int valid_relative_path(const char *path, size_t cap) {
     if (!memchr(path, '\0', cap)) return 0;
     size_t len = strlen(path);
     if (len == 0 || len >= cap || path[0] == '/') return 0;
+    if (path[len - 1] == '/') return 0;
     if (!no_dotdot_components(path)) return 0;
     for (size_t i = 0; i < len; i++) {
         char c = path[i];
@@ -72,7 +73,9 @@ int edge_launcher_validate_spec(const launch_spec_t *spec) {
         return EDGEC_LAUNCH_ERR_ARG;
     }
     if (spec->cgroup_path[0] != '\0' &&
-        !valid_relative_path(spec->cgroup_path, sizeof(spec->cgroup_path))) {
+        (!valid_relative_path(spec->cgroup_path, sizeof(spec->cgroup_path)) ||
+         strcmp(spec->cgroup_path, "daemon") == 0 ||
+         strncmp(spec->cgroup_path, "daemon/", 7) == 0)) {
         return EDGEC_LAUNCH_ERR_PATH;
     }
     if (spec->data_dir[0] != '\0' &&

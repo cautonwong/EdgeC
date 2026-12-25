@@ -70,15 +70,40 @@ def check_unit(path):
         if not user or user == "root":
             failures.append(f"User={user or '<missing>'} (products must run non-root)")
     for key in ("MemoryMax", "CPUQuota"):
-        if not values.get(key):
+        if name in PRODUCT_UNITS and not values.get(key):
             failures.append(f"{key} is missing")
     if name == "edgeos-launcher.service":
         exec_start = values.get("ExecStart", "")
+        tokens = exec_start.split()
         for needle in ("/run/edgeos/launcher.sock", "--peers-file", "--pubkey"):
             if needle not in exec_start:
                 failures.append(f"ExecStart is missing {needle}")
         if values.get("Group") != "edge-launcher":
             failures.append("Group=edge-launcher is missing")
+        if values.get("Delegate") != "yes":
+            failures.append("Delegate=yes is missing for the delegated cgroup subtree")
+        if any(token == "--allow-egress-loopback" or token.startswith("--allow-egress-loopback=")
+               for token in tokens):
+            failures.append("ExecStart enables loopback egress")
+        cgroup_root = None
+        for index, token in enumerate(tokens):
+            if token == "--cgroup-root" and index + 1 < len(tokens):
+                cgroup_root = tokens[index + 1]
+            elif token.startswith("--cgroup-root="):
+                cgroup_root = token.split("=", 1)[1]
+        if not cgroup_root:
+            failures.append("ExecStart is missing --cgroup-root inside the delegated subtree")
+        elif not (cgroup_root.startswith("/sys/fs/cgroup/") and
+                  cgroup_root != "/sys/fs/cgroup" and
+                  "%N" not in cgroup_root and
+                  ("%n" in cgroup_root or "edgeos-launcher.service" in cgroup_root)):
+            failures.append(
+                "--cgroup-root must point inside the unit's delegated cgroup subtree "
+                "using %n or edgeos-launcher.service (not %N)"
+            )
+        for key in ("MemoryMax", "CPUQuota"):
+            if values.get(key):
+                failures.append(f"{key} must not cap delegated child apps")
     if name == "edge-iems.service" and "edge-launcher" not in values.get(
         "SupplementaryGroups", ""
     ):
@@ -196,8 +221,40 @@ def selftest():
         if check_root(sidecar_root) == 0:
             print(f"{PREFIX} FAIL selftest: sidecar experimental unit accepted")
             return 1
+
+        launcher_mutations = (
+            ("Delegate=yes", "Delegate=no", "launcher without Delegate=yes"),
+            ("--cgroup-root /sys/fs/cgroup/system.slice/%n",
+             "--cgroup-root /sys/fs/cgroup", "launcher cgroup root outside delegated subtree"),
+            ("--cgroup-root /sys/fs/cgroup/system.slice/%n",
+             "--cgroup-root /sys/fs/cgroup/system.slice/%N",
+             "launcher cgroup root %N outside unit subtree"),
+            ("ExecStart=", "ExecStart=--allow-egress-loopback ", "launcher loopback egress"),
+            ("Delegate=yes", "Delegate=yes\nMemoryMax=128M", "launcher unit memory cap"),
+            ("Delegate=yes", "Delegate=yes\nCPUQuota=50%", "launcher unit CPU quota"),
+        )
+        for old, new, label in launcher_mutations:
+            mutation_root = os.path.join(tmp, "launcher-" + label.replace(" ", "-"))
+            os.makedirs(os.path.join(mutation_root, "deploy"))
+            shutil.copytree(source, os.path.join(mutation_root, "deploy", "systemd"))
+            shutil.copytree(os.path.join(good_root, "targets"),
+                            os.path.join(mutation_root, "targets"))
+            launcher_unit = os.path.join(mutation_root, "deploy", "systemd",
+                                         "edgeos-launcher.service")
+            with open(launcher_unit, encoding="utf-8") as handle:
+                text = handle.read()
+            if old not in text:
+                print(f"{PREFIX} FAIL selftest: fixture missing {old!r}")
+                return 1
+            text = text.replace(old, new, 1)
+            with open(launcher_unit, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            if check_root(mutation_root) == 0:
+                print(f"{PREFIX} FAIL selftest: {label} accepted")
+                return 1
         print(f"{PREFIX} selftest PASS: hardened units accepted; weakened unit rejected; "
-              "experimental sidecar unit rejected")
+              "experimental sidecar unit rejected; launcher delegation/cgroup/egress/CPUQuota "
+              "mutations rejected")
     return 0
 
 
