@@ -85,15 +85,27 @@ static int open_pty_slave(char *path, size_t cap) {
     return master;
 }
 
-static app_grant_cache_t *make_grants(void *storage, int grant_device_io) {
+static void set_device_grant(app_grant_cache_t *cache, const char *scope, uint64_t version) {
+    app_grant_cache_grant_t grant;
+    memset(&grant, 0, sizeof(grant));
+    snprintf(grant.app_id, sizeof(grant.app_id), "demo");
+    snprintf(grant.capability, sizeof(grant.capability), "device_io");
+    snprintf(grant.scope, sizeof(grant.scope), "%.*s",
+             (int)sizeof(grant.scope) - 1, scope);
+    grant.granted_at = version;
+    assert_int_equal(app_grant_cache_set(cache, &grant, 1, NULL, 0, version), 0);
+}
+
+static app_grant_cache_t *make_grants(void *storage, const char *scope, int grant_device_io) {
     memset(storage, 0, app_grant_cache_storage_size());
     app_grant_cache_t *cache =
         app_grant_cache_init_in(storage, app_grant_cache_storage_size());
     assert_non_null(cache);
-    const app_grant_cache_grant_t grants[] = {
-        {.app_id = "demo", .capability = "device_io", .scope = "non_core", .granted_at = 1},
-    };
-    assert_int_equal(app_grant_cache_set(cache, grants, grant_device_io ? 1 : 0, NULL, 0, 1), 0);
+    if (grant_device_io) {
+        set_device_grant(cache, scope, 1);
+    } else {
+        assert_int_equal(app_grant_cache_set(cache, NULL, 0, NULL, 0, 1), 0);
+    }
     return cache;
 }
 
@@ -107,8 +119,8 @@ static void test_iems_device_opener_policy(void **state) {
     void *storage_denied = malloc(app_grant_cache_storage_size());
     assert_non_null(storage_granted);
     assert_non_null(storage_denied);
-    app_grant_cache_t *granted = make_grants(storage_granted, 1);
-    app_grant_cache_t *denied = make_grants(storage_denied, 0);
+    app_grant_cache_t *granted = make_grants(storage_granted, slave, 1);
+    app_grant_cache_t *denied = make_grants(storage_denied, slave, 0);
     app_spec_t manifest;
     memset(&manifest, 0, sizeof(manifest));
     manifest.capabilities.device_io = 1;
@@ -119,10 +131,12 @@ static void test_iems_device_opener_policy(void **state) {
     };
     int fds[4] = {-1, -1, -1, -1};
     char reason[64] = "";
+    int n = 0;
 
     assert_int_equal(iems_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), 1);
     assert_true(fcntl(fds[0], F_GETFD) >= 0);
     assert_true((fcntl(fds[0], F_GETFD) & FD_CLOEXEC) != 0);
+    assert_true((fcntl(fds[0], F_GETFL) & O_NONBLOCK) != 0);
     assert_int_equal(write(master, "Q\n", 2), 2);
     char c = 0;
     assert_int_equal(read(fds[0], &c, 1), 1);
@@ -144,6 +158,7 @@ static void test_iems_device_opener_policy(void **state) {
     assert_string_equal(reason, "denied_not_granted");
     req.grants = granted;
 
+    set_device_grant(granted, "/dev/ttyS1", 2);
     const char *core[] = {"/dev/ttyS1"};
     iems_device_io_policy_t core_policy = {.allowlist = core, .allowlist_count = 1};
     assert_int_equal(iems_device_open_port(&core_policy, &req, fds, 4, reason, sizeof(reason)),
@@ -155,12 +170,49 @@ static void test_iems_device_opener_policy(void **state) {
     assert_true(iems_device_io_is_core_port("/tmp/rs485_1.sock"));
     assert_false(iems_device_io_is_core_port("/dev/ttyS3"));
 
+    /* Only the granted allowlist entry is opened; an unrelated ungranted
+     * entry does not need to exist. */
+    char missing[256];
+    n = snprintf(missing, sizeof(missing), "/tmp/device-io-iems-missing-%d", (int)getpid());
+    assert_true(n > 0 && (size_t)n < sizeof(missing));
+    const char *multi[] = {missing, slave};
+    iems_device_io_policy_t multi_policy = {.allowlist = multi, .allowlist_count = 2};
+    set_device_grant(granted, slave, 3);
+    assert_int_equal(iems_device_open_port(&multi_policy, &req, fds, 4, reason, sizeof(reason)),
+                     1);
+    assert_true((fcntl(fds[0], F_GETFL) & O_NONBLOCK) != 0);
+    close(fds[0]);
+
+    /* A granted allowlisted entry that cannot be opened fails closed. */
+    set_device_grant(granted, missing, 4);
+    assert_int_equal(iems_device_open_port(&multi_policy, &req, fds, 4, reason, sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "denied_policy");
+
+    /* A granted path outside the product allowlist fails closed. */
+    set_device_grant(granted, "/dev/null", 5);
+    assert_int_equal(iems_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "denied_policy");
+
     char dir[] = "/tmp/device-io-iems-XXXXXX";
     assert_non_null(mkdtemp(dir));
+    char fifo_path[256];
+    n = snprintf(fifo_path, sizeof(fifo_path), "%s/fifo", dir);
+    assert_true(n > 0 && (size_t)n < sizeof(fifo_path));
+    assert_int_equal(mkfifo(fifo_path, 0600), 0);
+    set_device_grant(granted, fifo_path, 6);
+    const char *fifos[] = {fifo_path};
+    iems_device_io_policy_t fifo_policy = {.allowlist = fifos, .allowlist_count = 1};
+    assert_int_equal(iems_device_open_port(&fifo_policy, &req, fds, 4, reason, sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "denied_policy");
+    assert_int_equal(unlink(fifo_path), 0);
+
     char link_path[256];
-    int n = snprintf(link_path, sizeof(link_path), "%s/link", dir);
+    n = snprintf(link_path, sizeof(link_path), "%s/link", dir);
     assert_true(n > 0 && (size_t)n < sizeof(link_path));
     assert_int_equal(symlink(slave, link_path), 0);
+    set_device_grant(granted, link_path, 7);
     const char *links[] = {link_path};
     iems_device_io_policy_t link_policy = {.allowlist = links, .allowlist_count = 1};
     assert_int_equal(iems_device_open_port(&link_policy, &req, fds, 4, reason, sizeof(reason)),
@@ -192,8 +244,8 @@ static void test_dcu_device_opener_policy(void **state) {
     void *storage_denied = malloc(app_grant_cache_storage_size());
     assert_non_null(storage_granted);
     assert_non_null(storage_denied);
-    app_grant_cache_t *granted = make_grants(storage_granted, 1);
-    app_grant_cache_t *denied = make_grants(storage_denied, 0);
+    app_grant_cache_t *granted = make_grants(storage_granted, slave, 1);
+    app_grant_cache_t *denied = make_grants(storage_denied, slave, 0);
     app_spec_t manifest;
     memset(&manifest, 0, sizeof(manifest));
     manifest.capabilities.device_io = 1;
@@ -204,9 +256,11 @@ static void test_dcu_device_opener_policy(void **state) {
     };
     int fds[4] = {-1, -1, -1, -1};
     char reason[64] = "";
+    int n = 0;
 
     assert_int_equal(dcu_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), 1);
     assert_true((fcntl(fds[0], F_GETFD) & FD_CLOEXEC) != 0);
+    assert_true((fcntl(fds[0], F_GETFL) & O_NONBLOCK) != 0);
     assert_int_equal(write(master, "W\n", 2), 2);
     char c = 0;
     assert_int_equal(read(fds[0], &c, 1), 1);
@@ -221,6 +275,7 @@ static void test_dcu_device_opener_policy(void **state) {
     assert_string_equal(reason, "denied_not_granted");
     req.grants = granted;
 
+    set_device_grant(granted, "/tmp/rs485_2.sock", 2);
     const char *core[] = {"/tmp/rs485_2.sock"};
     dcu_device_io_policy_t core_policy = {.allowlist = core, .allowlist_count = 1};
     assert_int_equal(dcu_device_open_port(&core_policy, &req, fds, 4, reason, sizeof(reason)), -1);
@@ -231,12 +286,46 @@ static void test_dcu_device_opener_policy(void **state) {
     assert_false(dcu_device_io_is_core_port("/dev/ttyUSB0"));
     assert_false(dcu_device_io_is_core_port("/dev/ttyS33"));
 
+    /* Only the granted allowlist entry is opened; an unrelated ungranted
+     * entry does not need to exist. */
+    char missing[256];
+    n = snprintf(missing, sizeof(missing), "/tmp/device-io-dcu-missing-%d", (int)getpid());
+    assert_true(n > 0 && (size_t)n < sizeof(missing));
+    const char *multi[] = {missing, slave};
+    dcu_device_io_policy_t multi_policy = {.allowlist = multi, .allowlist_count = 2};
+    set_device_grant(granted, slave, 3);
+    assert_int_equal(dcu_device_open_port(&multi_policy, &req, fds, 4, reason, sizeof(reason)), 1);
+    assert_true((fcntl(fds[0], F_GETFL) & O_NONBLOCK) != 0);
+    close(fds[0]);
+
+    /* A granted allowlisted entry that cannot be opened fails closed. */
+    set_device_grant(granted, missing, 4);
+    assert_int_equal(dcu_device_open_port(&multi_policy, &req, fds, 4, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "denied_policy");
+
+    /* A granted path outside the product allowlist fails closed. */
+    set_device_grant(granted, "/dev/null", 5);
+    assert_int_equal(dcu_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "denied_policy");
+
     char dir[] = "/tmp/device-io-dcu-XXXXXX";
     assert_non_null(mkdtemp(dir));
+    char fifo_path[256];
+    n = snprintf(fifo_path, sizeof(fifo_path), "%s/fifo", dir);
+    assert_true(n > 0 && (size_t)n < sizeof(fifo_path));
+    assert_int_equal(mkfifo(fifo_path, 0600), 0);
+    set_device_grant(granted, fifo_path, 6);
+    const char *fifos[] = {fifo_path};
+    dcu_device_io_policy_t fifo_policy = {.allowlist = fifos, .allowlist_count = 1};
+    assert_int_equal(dcu_device_open_port(&fifo_policy, &req, fds, 4, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "denied_policy");
+    assert_int_equal(unlink(fifo_path), 0);
+
     char link_path[256];
-    int n = snprintf(link_path, sizeof(link_path), "%s/link", dir);
+    n = snprintf(link_path, sizeof(link_path), "%s/link", dir);
     assert_true(n > 0 && (size_t)n < sizeof(link_path));
     assert_int_equal(symlink(slave, link_path), 0);
+    set_device_grant(granted, link_path, 7);
     const char *links[] = {link_path};
     dcu_device_io_policy_t link_policy = {.allowlist = links, .allowlist_count = 1};
     assert_int_equal(dcu_device_open_port(&link_policy, &req, fds, 4, reason, sizeof(reason)), -1);
@@ -358,9 +447,9 @@ static void test_runtime_rejects_denied_opener_before_spawn(void **state) {
     g_fake = &fake;
     void *storage = malloc(app_grant_cache_storage_size());
     assert_non_null(storage);
-    app_grant_cache_t *grants = make_grants(storage, 1);
+    app_grant_cache_t *grants = make_grants(storage, "/dev/ttyS1", 1);
     const app_grant_cache_grant_t dev_grant[] = {
-        {.app_id = "devapp", .capability = "device_io", .scope = "non_core", .granted_at = 1},
+        {.app_id = "devapp", .capability = "device_io", .scope = "/dev/ttyS1", .granted_at = 1},
     };
     assert_int_equal(app_grant_cache_set(grants, dev_grant, 1, NULL, 0, 1), 0);
     product_profile_t profile = {.profile = "test@1", .points = NULL, .count = 0};

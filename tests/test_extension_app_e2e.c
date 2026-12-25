@@ -586,19 +586,30 @@ static void test_on_restarted(void *ctx, const char *app_id) {
 /* ---- fixture setup / teardown -------------------------------------------- */
 
 static void fixture_set_grants(fixture_t *f, int allow_command, int allow_device) {
-    const app_grant_cache_grant_t all[] = {
-        {.app_id = DRIVER_ID, .capability = "points.publish", .scope = "app.ref-driver.value",
-         .granted_at = 1},
-        {.app_id = DRIVER_ID, .capability = "tags.read", .scope = "U_A", .granted_at = 1},
-        {.app_id = DRIVER_ID, .capability = "device_io", .scope = "non_core", .granted_at = 1},
-        {.app_id = CONNECTOR_ID, .capability = "stream.read", .scope = "U_A", .granted_at = 1},
-        {.app_id = CONNECTOR_ID, .capability = "tags.read", .scope = "U_A", .granted_at = 1},
-        {.app_id = CONNECTOR_ID, .capability = "secrets.read", .scope = "cloud.token",
-         .granted_at = 1},
-        {.app_id = CONNECTOR_ID, .capability = "secrets.read", .scope = "driver.secret",
-         .granted_at = 1},
-        {.app_id = CONNECTOR_ID, .capability = "command.submit", .scope = "U_A", .granted_at = 2},
+    static const struct {
+        const char *app_id;
+        const char *capability;
+        const char *scope;
+        uint64_t granted_at;
+    } spec[] = {
+        {DRIVER_ID, "points.publish", "app.ref-driver.value", 1},
+        {DRIVER_ID, "tags.read", "U_A", 1},
+        {DRIVER_ID, "device_io", NULL, 1},
+        {CONNECTOR_ID, "stream.read", "U_A", 1},
+        {CONNECTOR_ID, "tags.read", "U_A", 1},
+        {CONNECTOR_ID, "secrets.read", "cloud.token", 1},
+        {CONNECTOR_ID, "secrets.read", "driver.secret", 1},
+        {CONNECTOR_ID, "command.submit", "U_A", 2},
     };
+    app_grant_cache_grant_t all[sizeof(spec) / sizeof(spec[0])];
+    memset(all, 0, sizeof(all));
+    for (size_t i = 0; i < sizeof(spec) / sizeof(spec[0]); i++) {
+        snprintf(all[i].app_id, sizeof(all[i].app_id), "%s", spec[i].app_id);
+        snprintf(all[i].capability, sizeof(all[i].capability), "%s", spec[i].capability);
+        const char *scope = spec[i].scope ? spec[i].scope : f->fake_device;
+        snprintf(all[i].scope, sizeof(all[i].scope), "%s", scope);
+        all[i].granted_at = spec[i].granted_at;
+    }
     app_grant_cache_grant_t selected[8];
     size_t count = 0;
     for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
@@ -694,7 +705,6 @@ static void fixture_setup(fixture_t *f) {
     assert_non_null(f->grants_mem);
     f->grants = app_grant_cache_init_in(f->grants_mem, app_grant_cache_storage_size());
     assert_non_null(f->grants);
-    fixture_set_grants(f, 0, 1);
 
     f->ptmx_fd = -1;
     int ptmx = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
@@ -709,6 +719,7 @@ static void fixture_setup(fixture_t *f) {
     f->device_allowlist[0] = f->fake_device;
     f->device_policy.allowlist = f->device_allowlist;
     f->device_policy.allowlist_count = 1;
+    fixture_set_grants(f, 0, 1);
     assert_int_equal(write(f->ptmx_fd, "D\n", 2), 2);
 
     f->tags[0] = (app_host_tag_t){7, "U_A"};
@@ -1435,6 +1446,42 @@ static void test_device_io_denied_fails_closed(void **state) {
     assert_int_equal(f->driver_device_logs, 0);
 }
 
+static void test_device_io_revoked_on_restart_fails_closed(void **state) {
+    if (geteuid() != 0) {
+        skip();
+        return;
+    }
+    fixture_t *f = *(fixture_t **)state;
+    built_app_t driver;
+    build_native_app(f->driver_manifest, "1.0.0", f->driver_bin, &driver);
+    char package_path[300];
+    install_native_app(f, DRIVER_ID, &driver, package_path, sizeof(package_path));
+    built_app_free(&driver);
+    assert_int_equal(edge_app_mgr_start(f->mgr, DRIVER_ID), 0);
+    assert_int_equal(start_ref_app(f, DRIVER_ID, package_path), 0);
+    wait_driver_ready(f, 1);
+    assert_int_equal(f->device_open_attempts, 1);
+    assert_int_equal(f->device_fd_count, 1);
+    assert_int_equal(f->driver_device_logs, 1);
+    stop_and_assert_grace(f, DRIVER_ID);
+    assert_int_equal(edge_app_mgr_stop(f->mgr, DRIVER_ID), 0);
+
+    fixture_set_grants(f, 0, 0);
+    f->device_fd_count = 0;
+    int attempts_before = f->device_open_attempts;
+    int logs_before = f->driver_logs;
+    int device_logs_before = f->driver_device_logs;
+    assert_int_equal(edge_app_mgr_start(f->mgr, DRIVER_ID), 0);
+    assert_int_not_equal(start_ref_app(f, DRIVER_ID, package_path), 0);
+    for (int i = 0; i < 20; i++) uv_run(&f->loop, UV_RUN_NOWAIT);
+    assert_int_equal(app_host_runtime_is_running(f->runtime, DRIVER_ID), 0);
+    assert_int_equal(app_host_runtime_pid(f->runtime, DRIVER_ID), -1);
+    assert_int_equal(f->device_open_attempts, attempts_before + 1);
+    assert_int_equal(f->device_fd_count, 0);
+    assert_int_equal(f->driver_logs, logs_before);
+    assert_int_equal(f->driver_device_logs, device_logs_before);
+}
+
 int main(void) {
     assert_int_equal(edge_crypto_openssl_register(), 0);
     const struct CMUnitTest tests[] = {
@@ -1444,6 +1491,8 @@ int main(void) {
                                         fixture_cmocka_teardown),
         cmocka_unit_test_setup_teardown(test_device_io_denied_fails_closed, fixture_cmocka_setup,
                                         fixture_cmocka_teardown),
+        cmocka_unit_test_setup_teardown(test_device_io_revoked_on_restart_fails_closed,
+                                        fixture_cmocka_setup, fixture_cmocka_teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

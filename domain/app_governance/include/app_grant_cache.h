@@ -85,6 +85,17 @@ app_grant_cache_result_t app_grant_cache_check(const app_grant_cache_t *cache,
 int app_grant_cache_has_capability(const app_grant_cache_t *cache, const char *app_id,
                                    const char *capability);
 
+/**
+ * Visit every granted scope for app_id+capability from one pinned snapshot.
+ * The callback must not mutate the cache; return non-zero to stop early.
+ * Returns the callback's non-zero result, 0 when iteration completes, or
+ * -EINVAL for bad arguments.
+ */
+typedef int (*app_grant_cache_scope_fn)(void *ctx, const char *scope);
+int app_grant_cache_for_each_scope(const app_grant_cache_t *cache, const char *app_id,
+                                   const char *capability, app_grant_cache_scope_fn visit,
+                                   void *ctx);
+
 /** Returns 1 and fills owner/name when the slot belongs to a registered app point. */
 int app_grant_cache_point_slot(const app_grant_cache_t *cache, uint32_t slot, char *app_id,
                                size_t app_id_size, char *name, size_t name_size);
