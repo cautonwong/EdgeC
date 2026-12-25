@@ -29,6 +29,16 @@ inline constexpr const char* FN_POINT_HISTORY_QUERY = "point_history_query";
 inline constexpr const char* WASM_POINT_HISTORY_QUERY = nullptr;
 inline constexpr const char* FN_ACTION_ACK = "action_ack";
 inline constexpr const char* WASM_ACTION_ACK = nullptr;
+inline constexpr const char* FN_POINT_READ_BATCH = "point_read_batch";
+inline constexpr const char* WASM_POINT_READ_BATCH = nullptr;
+inline constexpr const char* FN_POINT_LIST = "point_list";
+inline constexpr const char* WASM_POINT_LIST = nullptr;
+inline constexpr const char* FN_KV_GET = "kv_get";
+inline constexpr const char* WASM_KV_GET = "kv_get";
+inline constexpr const char* FN_KV_SET = "kv_set";
+inline constexpr const char* WASM_KV_SET = "kv_set";
+inline constexpr const char* FN_KV_DELETE = "kv_delete";
+inline constexpr const char* WASM_KV_DELETE = "kv_delete";
 
 struct ABIFunction {
     const char* name;
@@ -49,8 +59,13 @@ inline constexpr ABIFunction ABIFunctions[] = {
     {"alarm_clear", "alarm-clear", nullptr, true},
     {"point_history_query", "point-history-query", nullptr, true},
     {"action_ack", "action-ack", nullptr, true},
+    {"point_read_batch", "point-read-batch", nullptr, true},
+    {"point_list", "point-list", nullptr, true},
+    {"kv_get", "kv-get", "kv_get", true},
+    {"kv_set", "kv-set", "kv_set", true},
+    {"kv_delete", "kv-delete", "kv_delete", true},
 };
 
-inline constexpr std::size_t ABIFunctionCount = 11;
+inline constexpr std::size_t ABIFunctionCount = 16;
 
 }  // namespace edgeappsdk

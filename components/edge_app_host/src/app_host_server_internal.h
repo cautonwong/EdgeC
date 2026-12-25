@@ -11,7 +11,7 @@
 #include "app_host_schedule.h"
 #include "edge_app_host.h"
 
-#define APP_HOST_MAX_SUBSCRIPTIONS 32
+#define APP_HOST_MAX_SUBSCRIPTIONS 256
 #define APP_HOST_EVENT_QUEUE_CAP 256
 #define APP_HOST_EVENT_KIND_SIZE 32
 #define APP_HOST_EVENT_PAYLOAD_SIZE 4096
@@ -141,6 +141,7 @@ struct app_host_server_s {
     app_host_batch_item_t v2_batch[64];
     app_host_stream_record_t v2_records[64];
     app_host_history_row_t v2_history[500];
+    app_host_point_info_t v2_points[64];
     app_host_schedule_job_t schedule_jobs[APP_HOST_MAX_SCHEDULE_JOBS];
     app_host_queued_event_t drain_event; /* loop-thread scratch for server_drain */
     uint8_t handles_open;

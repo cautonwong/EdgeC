@@ -67,6 +67,36 @@
       "wit": "action-ack",
       "wasm_symbol": null,
       "status": "implemented"
+    },
+    {
+      "name": "point_read_batch",
+      "wit": "point-read-batch",
+      "wasm_symbol": null,
+      "status": "implemented"
+    },
+    {
+      "name": "point_list",
+      "wit": "point-list",
+      "wasm_symbol": null,
+      "status": "implemented"
+    },
+    {
+      "name": "kv_get",
+      "wit": "kv-get",
+      "wasm_symbol": "kv_get",
+      "status": "implemented"
+    },
+    {
+      "name": "kv_set",
+      "wit": "kv-set",
+      "wasm_symbol": "kv_set",
+      "status": "implemented"
+    },
+    {
+      "name": "kv_delete",
+      "wit": "kv-delete",
+      "wasm_symbol": "kv_delete",
+      "status": "implemented"
     }
   ]
 }

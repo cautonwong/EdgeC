@@ -100,10 +100,11 @@ non-integral float when the wire must say `float`.
 
 ## v2 additive contract
 `sdk/wit/app.v2.wit` (`edgeos:app@2.0.0`) is an additive superset over the frozen
-`app.v1.wit`; `sdk/abi/functions.v2.json` lists the eleven `host-v2` functions
-(`point_publish_batch`, `health_report`, `command_ack`, `command_submit`,
-`stream_pull`, `stream_ack`, `secret_get`, `alarm_raise`, `alarm_clear`,
-`point_history_query`, `action_ack`). `tools/gen_sdk.py` validates the v2 WIT
+`app.v1.wit`; `sdk/abi/functions.v2.json` lists the sixteen `host-v2` functions
+(`point_publish_batch`, `point_read_batch`, `point_list`, `health_report`,
+`command_ack`, `command_submit`, `stream_pull`, `stream_ack`, `secret_get`,
+`alarm_raise`, `alarm_clear`, `point_history_query`, `action_ack`, `kv_get`,
+`kv_set`, `kv_delete`). `tools/gen_sdk.py` validates the v2 WIT
 and generates v2 tables for C, Python, Go, JS, C++ and Rust alongside the frozen
 v1 tables (`--check` fails on drift). SDKs expose a generic `call(fn, args)` /
 `Call` / `call()` path for v2 functions plus typed v2 wrappers; C++ is the thin

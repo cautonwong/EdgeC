@@ -2,6 +2,7 @@ package edgeappsdk_test
 
 import (
 	"bufio"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -9,6 +10,23 @@ import (
 
 	sdk "edgeos/sdk/go"
 )
+
+func TestRejectsZeroAndOversizeFrameLengths(t *testing.T) {
+	for _, size := range []uint32{0, (1 << 20) + 1} {
+		appFile, hostFile := socketpair(t)
+		var header [4]byte
+		binary.BigEndian.PutUint32(header[:], size)
+		if _, err := hostFile.Write(header[:]); err != nil {
+			t.Fatalf("write header %d: %v", size, err)
+		}
+		client := sdk.New(appFile, appFile)
+		if _, err := client.Now(); err == nil || err.Error() != "protocol" {
+			t.Fatalf("frame size %d: got err %v want protocol", size, err)
+		}
+		appFile.Close()
+		hostFile.Close()
+	}
+}
 
 func TestInterleavedEventsDuringCall(t *testing.T) {
 	appFile, hostFile := socketpair(t)

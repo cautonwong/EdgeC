@@ -1,6 +1,7 @@
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use edgeos_app_sdk::json::{parse, write, Json};
@@ -117,6 +118,79 @@ fn run_vector(vector: &Json) -> Result<(), String> {
     drop(client);
     host.join().map_err(|_| "host thread panicked".to_string())??;
     Ok(())
+}
+
+#[test]
+fn interleaved_events_are_queued_dispatched_and_acked() {
+    let (app, mut host) = UnixStream::pair().unwrap();
+    let host_thread = thread::spawn(move || -> Result<(), String> {
+        let req1 = parse(&read_frame(&mut host)?)?;
+        if req1.get("fn").and_then(Json::as_str) != Some("point_read") {
+            return Err("first request was not point_read".to_string());
+        }
+        write_frame(
+            &mut host,
+            "{\"id\":201,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"point_change\",\"payload\":\"a\"}}",
+        );
+        write_frame(
+            &mut host,
+            "{\"id\":202,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"tick\",\"payload\":\"b\"}}",
+        );
+        let response = Json::obj(vec![
+            ("id", req1.get("id").cloned().unwrap_or(Json::Null)),
+            ("ok", Json::Bool(true)),
+            (
+                "result",
+                Json::obj(vec![
+                    (
+                        "value",
+                        Json::obj(vec![("float", Json::Num(2.5))]),
+                    ),
+                    ("quality", Json::Str("good".to_string())),
+                    ("source_ts", Json::Num(9.0)),
+                ]),
+            ),
+        ]);
+        write_frame(&mut host, &write(&response));
+        for want in [201.0, 202.0] {
+            let ack = parse(&read_frame(&mut host)?)?;
+            if ack.get("id") != Some(&Json::Num(want)) {
+                return Err(format!("ack id got {} want {want}", write(&ack)));
+            }
+        }
+        let req2 = parse(&read_frame(&mut host)?)?;
+        if req2.get("fn").and_then(Json::as_str) != Some("now") {
+            return Err("second request was not now".to_string());
+        }
+        let response2 = Json::obj(vec![
+            ("id", req2.get("id").cloned().unwrap_or(Json::Null)),
+            ("ok", Json::Bool(true)),
+            ("result", Json::obj(vec![("now_ms", Json::Num(123.0))])),
+        ]);
+        write_frame(&mut host, &write(&response2));
+        Ok(())
+    });
+
+    let mut client = Client::new(app);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    client.set_event_handler(move |args| {
+        sink.lock().unwrap().push(write(args));
+    });
+    let sample = client
+        .call(
+            "point_read",
+            &Json::obj(vec![("handle", Json::Num(7.0))]),
+        )
+        .expect("point_read");
+    assert_eq!(sample.get("quality").and_then(Json::as_str), Some("good"));
+    let now = client.call("now", &Json::obj(Vec::new())).expect("now");
+    assert_eq!(now.get("now_ms"), Some(&Json::Num(123.0)));
+    host_thread.join().unwrap().expect("host");
+    let events = seen.lock().unwrap();
+    assert_eq!(events.len(), 2);
+    assert!(events[0].contains("point_change"));
+    assert!(events[1].contains("tick"));
 }
 
 #[test]

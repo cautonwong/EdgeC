@@ -22,14 +22,20 @@ from edge_app_abi_v2 import (
     FN_COMMAND_ACK,
     FN_COMMAND_SUBMIT,
     FN_HEALTH_REPORT,
+    FN_KV_DELETE,
+    FN_KV_GET,
+    FN_KV_SET,
     FN_POINT_HISTORY_QUERY,
+    FN_POINT_LIST,
     FN_POINT_PUBLISH_BATCH,
+    FN_POINT_READ_BATCH,
     FN_SECRET_GET,
     FN_STREAM_ACK,
     FN_STREAM_PULL,
 )
 
 ABI_VERSION = "1.0.0"
+MAX_FRAME_BYTES = 1 << 20
 
 
 class SdkError(Exception):
@@ -72,6 +78,8 @@ def _read_exact(sock, size):
 
 def read_frame(sock):
     (size,) = struct.unpack(">I", _read_exact(sock, 4))
+    if size == 0 or size > MAX_FRAME_BYTES:
+        raise SdkError("protocol")
     return json.loads(_read_exact(sock, size).decode("utf-8"))
 
 
@@ -228,3 +236,32 @@ class AppSdk:
 
     def action_ack(self, ack):
         self._call(FN_ACTION_ACK, {"ack": ack})
+
+    # v2.1 typed wrappers (point_read_batch / point_list / KV).
+    def point_read_batch(self, handles):
+        result = self._call(FN_POINT_READ_BATCH, {"handles": list(handles)})
+        items = []
+        for item in result.get("items", []):
+            sample = item.get("sample", {})
+            items.append(
+                {
+                    "handle": item.get("handle", 0),
+                    "value": decode_value(sample.get("value", {})),
+                    "quality": sample.get("quality", ""),
+                    "source_ts": sample.get("source_ts", 0),
+                }
+            )
+        return items
+
+    def point_list(self, offset, limit):
+        result = self._call(FN_POINT_LIST, {"offset": offset, "limit": limit})
+        return result.get("points", [])
+
+    def kv_get(self, key):
+        return self._call(FN_KV_GET, {"key": key})["value"]
+
+    def kv_set(self, key, value):
+        self._call(FN_KV_SET, {"key": key, "value": value})
+
+    def kv_delete(self, key):
+        self._call(FN_KV_DELETE, {"key": key})

@@ -25,6 +25,7 @@
 
 #include "edge_app_host.h"
 #include "edge_app_sdk.h"
+#include "edge_app_sdk_v2.h"
 
 #define LOG_LINES 8
 #define LOG_CHARS 256
@@ -43,6 +44,9 @@ typedef struct {
     int log_count;
     char logs[LOG_LINES][LOG_CHARS];
     app_host_sample_t last_sample;
+    char kv_key[64];
+    char kv_value[EDGE_APP_KV_VALUE_MAX + 1];
+    int kv_present;
 } fake_ports_t;
 
 static int fake_resolve(void *ctx, const char *name, uint32_t *handle, uint8_t *access,
@@ -126,6 +130,55 @@ static void fake_log(void *ctx, int level, const char *message) {
 static uint64_t fake_now(void *ctx) {
     (void)ctx;
     return 1720000000123ULL;
+}
+
+static int fake_kv_get(void *ctx, const char *key, char *out, size_t cap, char *reason,
+                       size_t reason_size) {
+    fake_ports_t *fake = ctx;
+    if (!fake || !key || !out) {
+        snprintf(reason, reason_size, "internal");
+        return -1;
+    }
+    if (!fake->kv_present || strcmp(fake->kv_key, key) != 0) {
+        snprintf(reason, reason_size, "not_found");
+        return -1;
+    }
+    size_t len = strlen(fake->kv_value);
+    if (len + 1 > cap) {
+        snprintf(reason, reason_size, "too_large");
+        return -1;
+    }
+    memcpy(out, fake->kv_value, len + 1);
+    return 0;
+}
+
+static int fake_kv_set(void *ctx, const char *key, const char *value, char *reason,
+                       size_t reason_size) {
+    fake_ports_t *fake = ctx;
+    if (!fake || !key || !value) {
+        snprintf(reason, reason_size, "internal");
+        return -1;
+    }
+    size_t klen = strlen(key);
+    size_t vlen = strlen(value);
+    if (klen >= sizeof(fake->kv_key) || vlen > EDGE_APP_KV_VALUE_MAX) {
+        snprintf(reason, reason_size, "too_large");
+        return -1;
+    }
+    memcpy(fake->kv_key, key, klen + 1);
+    memcpy(fake->kv_value, value, vlen + 1);
+    fake->kv_present = 1;
+    return 0;
+}
+
+static int fake_kv_delete(void *ctx, const char *key, char *reason, size_t reason_size) {
+    fake_ports_t *fake = ctx;
+    (void)reason;
+    (void)reason_size;
+    if (fake && key && fake->kv_present && strcmp(fake->kv_key, key) == 0) {
+        fake->kv_present = 0;
+    }
+    return 0;
 }
 
 static cJSON *read_json(const char *path) {
@@ -343,6 +396,70 @@ static int run_extra_host_calls(edge_app_sdk_t *sdk) {
     return ok;
 }
 
+static int run_kv_regression(edge_app_sdk_t *sdk) {
+    char quoted[EDGE_APP_KV_VALUE_MAX + 1];
+    memset(quoted, '"', EDGE_APP_KV_VALUE_MAX);
+    quoted[EDGE_APP_KV_VALUE_MAX] = '\0';
+    const char *err = edge_app_kv_set(sdk, "quoted", quoted);
+    if (err != NULL) {
+        fprintf(stderr, "FAIL kv_set quoted: %s\n", err);
+        return 0;
+    }
+    char got[EDGE_APP_KV_VALUE_MAX + 1];
+    memset(got, 0, sizeof(got));
+    err = edge_app_kv_get(sdk, "quoted", got, sizeof(got));
+    if (err != NULL || strcmp(got, quoted) != 0) {
+        fprintf(stderr, "FAIL kv_get quoted err=%s\n", err != NULL ? err : "none");
+        return 0;
+    }
+    char small[16];
+    memset(small, 'x', sizeof(small));
+    err = edge_app_kv_get(sdk, "quoted", small, sizeof(small));
+    if (err == NULL || strcmp(err, "too_large") != 0 || small[0] != '\0') {
+        fprintf(stderr, "FAIL kv_get small cap err=%s first=%02x\n",
+                err != NULL ? err : "none", (unsigned char)small[0]);
+        return 0;
+    }
+    /* Follow-up RPC proves the oversize response left the stream aligned. */
+    uint64_t now = 0;
+    err = edge_app_now(sdk, &now);
+    if (err != NULL || now != 1720000000123ULL) {
+        fprintf(stderr, "FAIL kv follow-up now err=%s now=%llu\n", err != NULL ? err : "none",
+                (unsigned long long)now);
+        return 0;
+    }
+    err = edge_app_kv_get(sdk, "quoted", got, sizeof(got));
+    if (err != NULL || strcmp(got, quoted) != 0) {
+        fprintf(stderr, "FAIL kv_get after follow-up err=%s\n", err != NULL ? err : "none");
+        return 0;
+    }
+
+    /* Worst-case 6x \u00xx escaping must fit tx/rx/result without desync. */
+    char ctrl[EDGE_APP_KV_VALUE_MAX + 1];
+    memset(ctrl, 0x01, EDGE_APP_KV_VALUE_MAX);
+    ctrl[EDGE_APP_KV_VALUE_MAX] = '\0';
+    err = edge_app_kv_set(sdk, "ctrl", ctrl);
+    if (err != NULL) {
+        fprintf(stderr, "FAIL kv_set ctrl: %s\n", err);
+        return 0;
+    }
+    memset(got, 0, sizeof(got));
+    err = edge_app_kv_get(sdk, "ctrl", got, sizeof(got));
+    if (err != NULL || strlen(got) != EDGE_APP_KV_VALUE_MAX || got[0] != '?' ||
+        got[EDGE_APP_KV_VALUE_MAX - 1] != '?') {
+        fprintf(stderr, "FAIL kv_get ctrl err=%s len=%zu\n", err != NULL ? err : "none",
+                strlen(got));
+        return 0;
+    }
+    now = 0;
+    err = edge_app_now(sdk, &now);
+    if (err != NULL || now != 1720000000123ULL) {
+        fprintf(stderr, "FAIL kv ctrl follow-up now err=%s\n", err != NULL ? err : "none");
+        return 0;
+    }
+    return 1;
+}
+
 static void child_client(int fd) {
     edge_app_sdk_t *sdk = edge_app_sdk_create(fd);
     if (sdk == NULL) _exit(10);
@@ -359,6 +476,7 @@ static void child_client(int fd) {
     const cJSON *subscribe = find_vector(vector_list(), "subscribe_with_keepalive");
     if (subscribe == NULL || !run_subscribe(sdk, subscribe)) _exit(13);
     if (!run_extra_host_calls(sdk)) _exit(14);
+    if (!run_kv_regression(sdk)) _exit(15);
 
     edge_app_sdk_destroy(sdk);
     fflush(NULL);
@@ -426,6 +544,9 @@ static void test_vectors_through_real_host(void **state) {
         .unsubscribe = fake_unsubscribe,
         .log = fake_log,
         .now_ms = fake_now,
+        .kv_get = fake_kv_get,
+        .kv_set = fake_kv_set,
+        .kv_delete = fake_kv_delete,
     };
     app_host_server_t *server = app_host_server_create(&loop, fds[0], &ports);
     assert_non_null(server);

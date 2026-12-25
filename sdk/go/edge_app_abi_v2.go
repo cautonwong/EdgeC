@@ -26,6 +26,16 @@ const FnPointHistoryQuery = "point_history_query"
 const WasmPointHistoryQuery = ""
 const FnActionAck = "action_ack"
 const WasmActionAck = ""
+const FnPointReadBatch = "point_read_batch"
+const WasmPointReadBatch = ""
+const FnPointList = "point_list"
+const WasmPointList = ""
+const FnKvGet = "kv_get"
+const WasmKvGet = "kv_get"
+const FnKvSet = "kv_set"
+const WasmKvSet = "kv_set"
+const FnKvDelete = "kv_delete"
+const WasmKvDelete = "kv_delete"
 
 type ABIFunctionV2 struct {
 	Name        string
@@ -46,4 +56,9 @@ var ABIFunctionsV2 = []ABIFunctionV2{
 	{"alarm_clear", "alarm-clear", "", true},
 	{"point_history_query", "point-history-query", "", true},
 	{"action_ack", "action-ack", "", true},
+	{"point_read_batch", "point-read-batch", "", true},
+	{"point_list", "point-list", "", true},
+	{"kv_get", "kv-get", "kv_get", true},
+	{"kv_set", "kv-set", "kv_set", true},
+	{"kv_delete", "kv-delete", "kv_delete", true},
 }

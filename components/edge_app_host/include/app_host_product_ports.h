@@ -22,7 +22,7 @@
 
 #define APP_HOST_MAX_TAGS 512
 #define APP_HOST_MAX_RESOLVED 256
-#define APP_HOST_MAX_SUBSCRIPTIONS 32
+#define APP_HOST_MAX_SUBSCRIPTIONS 256
 #define APP_HOST_APP_SLOT_TOTAL 4096u
 
 typedef struct {
@@ -75,6 +75,8 @@ typedef struct app_host_product_ports {
                   char *reason, size_t reason_size);
     int (*kv_set)(void *ctx, const char *app_id, const char *key, const char *value, char *reason,
                   size_t reason_size);
+    int (*kv_delete)(void *ctx, const char *app_id, const char *key, char *reason,
+                     size_t reason_size);
     void (*log)(void *ctx, const char *app_id, int level, const char *message);
     uint64_t (*now_ms)(void *ctx);
     /** Wall-clock epoch ms for UTC cron evaluation; NULL uses CLOCK_REALTIME. */

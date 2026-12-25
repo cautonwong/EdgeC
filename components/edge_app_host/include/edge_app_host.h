@@ -17,6 +17,8 @@ typedef struct uv_loop_s uv_loop_t;
 
 #define APP_HOST_REASON_SIZE 64
 #define APP_HOST_TEXT_SIZE 64
+#define APP_HOST_POINT_NAME_SIZE 128
+#define APP_HOST_KV_VALUE_MAX 2047u /* fits APP_HOST_SETTING_SIZE with NUL */
 #define APP_HOST_MAX_FRAME (1024u * 1024u)
 
 typedef enum {
@@ -78,6 +80,13 @@ typedef struct {
     uint64_t ts_ms;
     app_host_sample_t sample;
 } app_host_history_row_t;
+
+/** One authorized point returned by point_list. */
+typedef struct {
+    uint32_t handle;
+    char name[APP_HOST_POINT_NAME_SIZE];
+    uint8_t access; /**< app_host_access_t */
+} app_host_point_info_t;
 
 /**
  * Change-stream sink. Invoked from the publisher's thread while the data source
@@ -142,6 +151,7 @@ typedef struct {
                   size_t reason_size);
     int (*kv_set)(void *ctx, const char *key, const char *value_json, char *reason,
                   size_t reason_size);
+    int (*kv_delete)(void *ctx, const char *key, char *reason, size_t reason_size);
 
     void (*log)(void *ctx, int level, const char *message);
     uint64_t (*now_ms)(void *ctx);
@@ -175,6 +185,9 @@ typedef struct {
                                size_t *count, char *reason, size_t reason_size);
     int (*action_ack)(void *ctx, const char *req_id, int ok, const char *result_json,
                       const char *code, char *reason, size_t reason_size);
+    /** Paginated authorized point inventory; writes up to limit entries. */
+    int (*point_list)(void *ctx, uint32_t offset, uint32_t limit, app_host_point_info_t *out,
+                      size_t cap, size_t *count, char *reason, size_t reason_size);
     /** Gate schedule.cron job registration; NULL rejects every job. */
     int (*schedule_cron)(void *ctx, const char *task_id, const char *cron_expr, char *reason,
                          size_t reason_size);

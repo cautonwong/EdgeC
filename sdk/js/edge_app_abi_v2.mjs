@@ -24,6 +24,16 @@ export const FN_POINT_HISTORY_QUERY = "point_history_query";
 export const WASM_POINT_HISTORY_QUERY = null;
 export const FN_ACTION_ACK = "action_ack";
 export const WASM_ACTION_ACK = null;
+export const FN_POINT_READ_BATCH = "point_read_batch";
+export const WASM_POINT_READ_BATCH = null;
+export const FN_POINT_LIST = "point_list";
+export const WASM_POINT_LIST = null;
+export const FN_KV_GET = "kv_get";
+export const WASM_KV_GET = "kv_get";
+export const FN_KV_SET = "kv_set";
+export const WASM_KV_SET = "kv_set";
+export const FN_KV_DELETE = "kv_delete";
+export const WASM_KV_DELETE = "kv_delete";
 
 export const ABI_FUNCTIONS = [
   { name: "point_publish_batch", wit: "point-publish-batch", wasmSymbol: null, implemented: true },
@@ -37,4 +47,9 @@ export const ABI_FUNCTIONS = [
   { name: "alarm_clear", wit: "alarm-clear", wasmSymbol: null, implemented: true },
   { name: "point_history_query", wit: "point-history-query", wasmSymbol: null, implemented: true },
   { name: "action_ack", wit: "action-ack", wasmSymbol: null, implemented: true },
+  { name: "point_read_batch", wit: "point-read-batch", wasmSymbol: null, implemented: true },
+  { name: "point_list", wit: "point-list", wasmSymbol: null, implemented: true },
+  { name: "kv_get", wit: "kv-get", wasmSymbol: "kv_get", implemented: true },
+  { name: "kv_set", wit: "kv-set", wasmSymbol: "kv_set", implemented: true },
+  { name: "kv_delete", wit: "kv-delete", wasmSymbol: "kv_delete", implemented: true },
 ];
