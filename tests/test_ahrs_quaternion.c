@@ -127,10 +127,38 @@ static void test_ahrs_quaternion_rejects_bad_batch(void** state) {
     assert_int_equal(stage->process(stage, &ev), STAGE_ERROR);
 }
 
+static void test_ahrs_quaternion_out_of_order_timestamp(void** state) {
+    test_ctx_t* ctx = *state;
+    pipeline_stage_t* stage = ctx->stage;
+    pipe_msg_t ev = {0};
+    double vec_data[4] = {0};
+    ev.type = PIPEMSG_TYPE_BATCH;
+    ev.tag_id = 100;
+    ev.payload.batch.local = &s_test_batch;
+    s_test_batch.values = vec_data;
+    s_test_batch.capacity = 4096;
+    s_test_batch.count = 4;
+
+    vec_data[0] = 1e-10;
+    ev.ts = 1000;
+    assert_int_equal(stage->process(stage, &ev), STAGE_OK);
+    vec_data[0] = 1e-10;
+    vec_data[1] = 0.0;
+    vec_data[2] = 0.0;
+    vec_data[3] = 0.0;
+    ev.tag_id = 100;
+    ev.ts = 500;
+    assert_int_equal(stage->process(stage, &ev), STAGE_OK);
+    assert_true(vec_data[0] > 0.999);
+    assert_true(fabs(vec_data[1]) < 0.01);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_ahrs_quaternion_gimbal_lock_free, setup, teardown),
         cmocka_unit_test_setup_teardown(test_ahrs_quaternion_rejects_bad_batch, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_ahrs_quaternion_out_of_order_timestamp, setup,
+                                        teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

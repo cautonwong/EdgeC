@@ -1307,7 +1307,7 @@ func readTestTelemetryFrame(t *testing.T, conn net.Conn, reader *bufio.Reader) m
 
 func TestWebSocketSharedTelemetryPollCache(t *testing.T) {
 	product := &fakeProduct{latestDelay: 80 * time.Millisecond}
-	_, server := newTestWebd(t, product)
+	wd, server := newTestWebd(t, product)
 	operator := login(t, server.URL, "operator", "Operator-Pass-2026")
 	query := "?handles=7,8"
 	connA, readerA := dialTestWSQuery(t, server.URL, operator.cookie.Value, query)
@@ -1315,7 +1315,12 @@ func TestWebSocketSharedTelemetryPollCache(t *testing.T) {
 	connB, readerB := dialTestWSQuery(t, server.URL, operator.cookie.Value, query)
 	defer connB.Close()
 
-	for i := 0; i < 2; i++ {
+	latestCalls := func() int {
+		product.mu.Lock()
+		defer product.mu.Unlock()
+		return product.latestCalls
+	}
+	for tick := 1; tick <= 2; tick++ {
 		msgA := readTestTelemetryFrame(t, connA, readerA)
 		msgB := readTestTelemetryFrame(t, connB, readerB)
 		payloadA, okA := msgA["payload"].(map[string]interface{})
@@ -1329,16 +1334,68 @@ func TestWebSocketSharedTelemetryPollCache(t *testing.T) {
 		if _, ok := payloadB["items"]; !ok {
 			t.Fatalf("telemetry B payload = %v, want cached product data", payloadB)
 		}
+		if calls := latestCalls(); calls != tick {
+			t.Fatalf("after tick %d shared poll UDS calls = %d, want %d fresh coalesced refresh(es)",
+				tick, calls, tick)
+		}
 	}
 	product.mu.Lock()
-	calls := product.latestCalls
 	lastQuery := product.lastQuery
 	product.mu.Unlock()
-	if calls < 1 || calls > 2 {
-		t.Fatalf("shared poll UDS calls = %d, want 1..2 for two clients over two 500ms ticks", calls)
-	}
 	if lastQuery != "handles=7,8" {
 		t.Fatalf("latest query = %q, want handles=7,8", lastQuery)
+	}
+
+	_ = connA.Close()
+	_ = connB.Close()
+	waitWSActive(t, wd, 0)
+	wd.telemetry.mu.Lock()
+	entries := len(wd.telemetry.entries)
+	wd.telemetry.mu.Unlock()
+	if entries != 0 {
+		t.Fatalf("telemetry cache entries after disconnect = %d, want 0", entries)
+	}
+}
+
+func TestWebSocketSharedTelemetryWaitDoesNotPinSlot(t *testing.T) {
+	product := &fakeProduct{latestDelay: time.Second}
+	wd, server := newTestWebd(t, product)
+	operator := login(t, server.URL, "operator", "Operator-Pass-2026")
+	query := "?handles=7,8"
+	connA, _ := dialTestWSQuery(t, server.URL, operator.cookie.Value, query)
+	defer connA.Close()
+	connB, _ := dialTestWSQuery(t, server.URL, operator.cookie.Value, query)
+	defer connB.Close()
+	waitWSActive(t, wd, 2)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		product.mu.Lock()
+		calls := product.latestCalls
+		product.mu.Unlock()
+		if calls >= 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("shared telemetry poll never started")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	_ = connA.Close()
+	_ = connB.Close()
+	releaseDeadline := time.Now().Add(300 * time.Millisecond)
+	for {
+		wd.wsMu.Lock()
+		active := wd.wsActive
+		wd.wsMu.Unlock()
+		if active == 0 {
+			break
+		}
+		if time.Now().After(releaseDeadline) {
+			t.Fatalf("wsActive = %d after disconnect during stalled poll, want 0", active)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

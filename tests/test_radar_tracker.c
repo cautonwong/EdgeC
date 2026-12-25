@@ -129,11 +129,47 @@ static void test_radar_tracker_clamps_output_to_buffer(void** state) {
     free(stage);
 }
 
+static void test_radar_tracker_out_of_order_timestamp(void** state) {
+    (void)state;
+    pipeline_stage_t* stage = stage_radar_tracker_create(5001);
+    assert_non_null(stage);
+
+    double detections[2] = {10.0, -5.0};
+    pipe_msg_t ev = {0};
+    ev.type = PIPEMSG_TYPE_BATCH;
+    ev.tag_id = 1001;
+    ev.payload.batch.local = &s_test_batch;
+    s_test_batch.values = detections;
+    s_test_batch.capacity = 4096;
+    s_test_batch.count = 2;
+    ev.ts = 1000000000ULL;
+    assert_int_equal(stage->process(stage, &ev), STAGE_DROP);
+
+    detections[0] = 10.5;
+    detections[1] = -5.5;
+    s_test_batch.count = 2;
+    ev.ts = 1100000000ULL;
+    assert_int_equal(stage->process(stage, &ev), STAGE_OK);
+
+    detections[0] = 10.5;
+    detections[1] = -5.5;
+    s_test_batch.count = 2;
+    ev.ts = 1050000000ULL;
+    assert_int_equal(stage->process(stage, &ev), STAGE_OK);
+    double* out = (double*)s_test_batch.values;
+    assert_true(out[0] > 9.0 && out[0] < 12.0);
+    assert_true(out[1] > -8.0 && out[1] < -4.0);
+
+    if (stage->cleanup_state) stage->cleanup_state(stage->priv_state);
+    free(stage);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_radar_tracker_basic),
         cmocka_unit_test(test_radar_tracker_rejects_oversized_frame),
         cmocka_unit_test(test_radar_tracker_clamps_output_to_buffer),
+        cmocka_unit_test(test_radar_tracker_out_of_order_timestamp),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
