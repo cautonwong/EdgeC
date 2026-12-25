@@ -402,14 +402,23 @@ func (w *webd) recordLoginFailure(ip string) {
 		for len(w.loginFails) >= loginMaxEntries {
 			evictIP := ""
 			var oldest time.Time
+			lockedIP := ""
+			var oldestLocked time.Time
 			for candidate, attempts := range w.loginFails {
 				if len(attempts) >= loginAttempts {
+					if lockedIP == "" || attempts[0].Before(oldestLocked) {
+						lockedIP = candidate
+						oldestLocked = attempts[0]
+					}
 					continue
 				}
 				if evictIP == "" || attempts[0].Before(oldest) {
 					evictIP = candidate
 					oldest = attempts[0]
 				}
+			}
+			if evictIP == "" {
+				evictIP = lockedIP
 			}
 			if evictIP == "" {
 				break

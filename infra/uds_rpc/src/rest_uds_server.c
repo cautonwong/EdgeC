@@ -19,6 +19,7 @@
 #include <cjson/cJSON.h>
 #include <uv.h>
 
+#include "edge_common.h"
 #include "edge_log.h"
 #include "rest_internal.h"
 
@@ -67,6 +68,12 @@ static const char *http_reason(int status) {
     }
 }
 
+static void wipe_free_buffer(char *buffer, size_t len) {
+    if (!buffer) return;
+    if (len > 0) edge_secure_zero(buffer, len);
+    free(buffer);
+}
+
 static void on_client_close(uv_handle_t *handle) {
     uds_client_t *client = (uds_client_t *)handle->data;
     rest_uds_server_t *srv = client->server;
@@ -76,7 +83,7 @@ static void on_client_close(uv_handle_t *handle) {
         if (*slot == client) *slot = client->next;
         if (srv->client_count > 0) srv->client_count--;
     }
-    free(client->in);
+    wipe_free_buffer(client->in, client->in_cap);
     free(client->out);
     free(client);
     if (!srv) return;
@@ -459,22 +466,22 @@ static void process_input(uds_client_t *client) {
     }
     handle_request(client, method, path, body, request_id, actor, idempotency_key);
     free(path);
-    free(body);
+    wipe_free_buffer(body, content_length + 1);
 }
 
 static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
     uds_client_t *client = (uds_client_t *)stream->data;
     if (nread < 0) {
-        free(buf->base);
+        wipe_free_buffer(buf->base, 0);
         client_close(client);
         return;
     }
     if (nread == 0 || client->responded) {
-        free(buf->base);
+        wipe_free_buffer(buf->base, nread > 0 ? (size_t)nread : 0);
         return;
     }
     if (input_reserve(client, (size_t)nread) != 0) {
-        free(buf->base);
+        wipe_free_buffer(buf->base, (size_t)nread);
         send_response(client, 413,
                       "{\"code\":\"REQUEST_TOO_LARGE\",\"message\":\"request too large\","
                       "\"details\":null,\"request_id\":\"\"}");
@@ -483,7 +490,7 @@ static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
     memcpy(client->in + client->in_len, buf->base, (size_t)nread);
     client->in_len += (size_t)nread;
     client->in[client->in_len] = '\0';
-    free(buf->base);
+    wipe_free_buffer(buf->base, (size_t)nread);
     client->last_active_ms = uv_now(stream->loop);
     process_input(client);
 }

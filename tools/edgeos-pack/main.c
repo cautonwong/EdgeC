@@ -133,6 +133,7 @@ static int load_key(const char *path, uint8_t out[32]) {
     }
     if (len != 64) {
         fprintf(stderr, "edgeos-pack: %s is not a 32-byte or 64-hex-char key\n", path);
+        edge_secure_zero(out, 32);
         edge_secure_zero(data, alloc_len);
         free(data);
         return -1;
@@ -142,6 +143,7 @@ static int load_key(const char *path, uint8_t out[32]) {
         int lo = hex_value((char)data[i * 2 + 1]);
         if (hi < 0 || lo < 0) {
             fprintf(stderr, "edgeos-pack: %s has a non-hex character\n", path);
+            edge_secure_zero(out, 32);
             edge_secure_zero(data, alloc_len);
             free(data);
             return -1;

@@ -35,4 +35,11 @@ if "$pack" keygen --out-dir "$work/keys" 2>/dev/null; then
     exit 1
 fi
 
+{ printf '%062s' '' | tr ' ' '0'; printf 'zz'; } > "$work/bad.seed"
+if "$pack" build --manifest "$work/app.json" --wasm "$work/app.wasm" \
+    --seed "$work/bad.seed" --out "$work/bad.eapp" 2>/dev/null; then
+    echo "non-hex seed accepted" >&2
+    exit 1
+fi
+
 echo "cli ok"

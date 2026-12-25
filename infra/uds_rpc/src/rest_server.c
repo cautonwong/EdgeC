@@ -307,6 +307,15 @@ static char *rest_install_app(service_t *svc, const char *body) {
                    : strdup("{\"status\":\"error\",\"reason\":\"install_failed\"}");
 }
 
+/* Wipe a string "value" field before deleting a parsed request object. */
+static void wipe_json_secret_value(cJSON *root) {
+    if (!root) return;
+    cJSON *value_item = cJSON_GetObjectItemCaseSensitive(root, "value");
+    if (value_item && cJSON_IsString(value_item) && value_item->valuestring) {
+        edge_secure_zero(value_item->valuestring, strlen(value_item->valuestring));
+    }
+}
+
 /* Resolve /api/v1/apps/<id>/<action> into the legacy body-shaped handler. */
 static char *handle_app_path(service_t *svc, const char *method, const char *path,
                              const char *body) {
@@ -325,12 +334,14 @@ static char *handle_app_path(service_t *svc, const char *method, const char *pat
 
     cJSON *root = body && body[0] ? cJSON_Parse(body) : cJSON_CreateObject();
     if (!root || !cJSON_IsObject(root)) {
+        wipe_json_secret_value(root);
         cJSON_Delete(root);
         return strdup("{\"status\":\"error\",\"reason\":\"invalid_json\"}");
     }
     cJSON_DeleteItemFromObjectCaseSensitive(root, "app_id");
     cJSON_AddStringToObject(root, "app_id", app_id);
     char *merged = cJSON_PrintUnformatted(root);
+    wipe_json_secret_value(root);
     cJSON_Delete(root);
     if (!merged) return strdup("{\"status\":\"error\",\"reason\":\"out_of_memory\"}");
 
@@ -355,16 +366,25 @@ static char *handle_app_path(service_t *svc, const char *method, const char *pat
             cJSON_DeleteItemFromObjectCaseSensitive(secret, "name");
             cJSON_AddStringToObject(secret, "name", action + 8);
             char *with_name = cJSON_PrintUnformatted(secret);
+            wipe_json_secret_value(secret);
             cJSON_Delete(secret);
+            edge_secure_zero(merged, strlen(merged));
             free(merged);
             if (!with_name) return strdup("{\"status\":\"error\",\"reason\":\"out_of_memory\"}");
-            merged = with_name;
+            result = handle_apps_secret_set(svc, with_name);
+            edge_secure_zero(with_name, strlen(with_name));
+            free(with_name);
+            return result;
         }
         result = handle_apps_secret_set(svc, merged);
+        edge_secure_zero(merged, strlen(merged));
+        free(merged);
+        return result;
     } else {
         free(merged);
         return NULL;
     }
+    edge_secure_zero(merged, strlen(merged));
     free(merged);
     return result;
 }

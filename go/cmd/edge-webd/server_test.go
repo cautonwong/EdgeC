@@ -1026,6 +1026,51 @@ func TestLoginFailuresPruneEvictAndClear(t *testing.T) {
 	}
 }
 
+func TestLoginFailuresBoundedWhenAllLocked(t *testing.T) {
+	w := &webd{loginFails: make(map[string][]time.Time)}
+	now := time.Now()
+	expiring := "198.51.100.254"
+	for i := 0; i < loginMaxEntries-1; i++ {
+		entry := make([]time.Time, loginAttempts)
+		for j := range entry {
+			entry[j] = now
+		}
+		w.loginFails[fmt.Sprintf("10.%d.%d.%d", (i>>16)&0xff, (i>>8)&0xff, i&0xff)] = entry
+	}
+	expiringEntry := make([]time.Time, loginAttempts)
+	expiringEntry[0] = now.Add(-loginWindow / 2)
+	for j := 1; j < loginAttempts; j++ {
+		expiringEntry[j] = now
+	}
+	w.loginFails[expiring] = expiringEntry
+
+	// All 4096 entries are locked. Lock 10 more distinct addresses (4106
+	// locked addresses over the test) and keep len(loginFails) <= 4096 on
+	// every record; the locked entry closest to expiry is evicted first.
+	for i := 0; i < 10; i++ {
+		ip := fmt.Sprintf("172.16.0.%d", i+1)
+		for j := 0; j < loginAttempts; j++ {
+			w.recordLoginFailure(ip)
+			if len(w.loginFails) > loginMaxEntries {
+				t.Fatalf("loginFails grew to %d entries under locked flood, cap is %d",
+					len(w.loginFails), loginMaxEntries)
+			}
+		}
+		if !w.loginRateLimited(ip) {
+			t.Fatalf("%s was not locked after %d failures", ip, loginAttempts)
+		}
+		if i == 0 {
+			if _, ok := w.loginFails[expiring]; ok {
+				t.Fatal("locked entry closest to window expiry was not evicted first")
+			}
+		}
+	}
+	if len(w.loginFails) != loginMaxEntries {
+		t.Fatalf("loginFails = %d entries after locked flood, want %d",
+			len(w.loginFails), loginMaxEntries)
+	}
+}
+
 func TestLoginRateLimitAndSemaphore(t *testing.T) {
 	product := &fakeProduct{}
 	_, server := newTestWebd(t, product)

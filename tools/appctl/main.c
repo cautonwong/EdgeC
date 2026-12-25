@@ -23,6 +23,7 @@
 #define CTL_MAX_BODY (8u * 1024u * 1024u)
 #define CTL_DEFAULT_SOCK "/run/edgec/iems.sock"
 #define CTL_MAX_INPUT (64u * 1024u * 1024u)
+#define APPCTL_EXPIRES_SAFE_MAX 9007199254740991ULL /* 2^53 - 1, exact in JSON/double */
 
 typedef struct {
     char *data;
@@ -598,6 +599,7 @@ static int cmd_grant(int argc, char **argv) {
     unsigned long long expires_at = 0;
     unsigned long long sensitivity_max = 0;
     if (values[2] && !parse_uint_arg(values[2], ULLONG_MAX, &expires_at)) return usage();
+    if (values[2] && expires_at > APPCTL_EXPIRES_SAFE_MAX) expires_at = APPCTL_EXPIRES_SAFE_MAX;
     if (values[3] && !parse_uint_arg(values[3], 255ULL, &sensitivity_max)) return usage();
 
     sb_t body = {0};
@@ -744,6 +746,155 @@ static int cmd_grants(int argc, char **argv) {
     return report(status, response);
 }
 
+/* Validate that text is exactly one JSON value (optional surrounding whitespace). */
+typedef struct {
+    const char *p;
+    int depth;
+} json_cursor_t;
+
+static void json_skip_ws(json_cursor_t *c) {
+    while (*c->p == ' ' || *c->p == '\t' || *c->p == '\r' || *c->p == '\n') c->p++;
+}
+
+static int json_is_hex(char ch) {
+    return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+}
+
+static int json_parse_string(json_cursor_t *c) {
+    if (*c->p != '"') return 0;
+    c->p++;
+    while (*c->p) {
+        unsigned char ch = (unsigned char)*c->p++;
+        if (ch == '"') return 1;
+        if (ch < 0x20) return 0;
+        if (ch != '\\') continue;
+        char esc = *c->p++;
+        if (!esc) return 0;
+        if (esc == 'u') {
+            for (int i = 0; i < 4; i++) {
+                if (!json_is_hex(*c->p)) return 0;
+                c->p++;
+            }
+        } else if (esc != '"' && esc != '\\' && esc != '/' && esc != 'b' && esc != 'f' &&
+                   esc != 'n' && esc != 'r' && esc != 't') {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+static int json_parse_number(json_cursor_t *c) {
+    if (*c->p == '-') c->p++;
+    if (*c->p == '0') {
+        c->p++;
+        if (*c->p >= '0' && *c->p <= '9') return 0;
+    } else if (*c->p >= '1' && *c->p <= '9') {
+        while (*c->p >= '0' && *c->p <= '9') c->p++;
+    } else {
+        return 0;
+    }
+    if (*c->p == '.') {
+        c->p++;
+        if (!(*c->p >= '0' && *c->p <= '9')) return 0;
+        while (*c->p >= '0' && *c->p <= '9') c->p++;
+    }
+    if (*c->p == 'e' || *c->p == 'E') {
+        c->p++;
+        if (*c->p == '+' || *c->p == '-') c->p++;
+        if (!(*c->p >= '0' && *c->p <= '9')) return 0;
+        while (*c->p >= '0' && *c->p <= '9') c->p++;
+    }
+    return 1;
+}
+
+static int json_parse_value(json_cursor_t *c);
+
+static int json_parse_array(json_cursor_t *c) {
+    c->p++;
+    json_skip_ws(c);
+    if (*c->p == ']') {
+        c->p++;
+        return 1;
+    }
+    for (;;) {
+        json_skip_ws(c);
+        if (!json_parse_value(c)) return 0;
+        json_skip_ws(c);
+        if (*c->p == ',') {
+            c->p++;
+            continue;
+        }
+        if (*c->p == ']') {
+            c->p++;
+            return 1;
+        }
+        return 0;
+    }
+}
+
+static int json_parse_object(json_cursor_t *c) {
+    c->p++;
+    json_skip_ws(c);
+    if (*c->p == '}') {
+        c->p++;
+        return 1;
+    }
+    for (;;) {
+        json_skip_ws(c);
+        if (!json_parse_string(c)) return 0;
+        json_skip_ws(c);
+        if (*c->p != ':') return 0;
+        c->p++;
+        json_skip_ws(c);
+        if (!json_parse_value(c)) return 0;
+        json_skip_ws(c);
+        if (*c->p == ',') {
+            c->p++;
+            continue;
+        }
+        if (*c->p == '}') {
+            c->p++;
+            return 1;
+        }
+        return 0;
+    }
+}
+
+static int json_parse_value(json_cursor_t *c) {
+    if (c->depth >= 32) return 0;
+    json_skip_ws(c);
+    char ch = *c->p;
+    if (ch == '"') return json_parse_string(c);
+    if (ch == '{' || ch == '[') {
+        c->depth++;
+        int ok = ch == '{' ? json_parse_object(c) : json_parse_array(c);
+        c->depth--;
+        return ok;
+    }
+    if (ch == '-' || (ch >= '0' && ch <= '9')) return json_parse_number(c);
+    if (strncmp(c->p, "true", 4) == 0) {
+        c->p += 4;
+        return 1;
+    }
+    if (strncmp(c->p, "false", 5) == 0) {
+        c->p += 5;
+        return 1;
+    }
+    if (strncmp(c->p, "null", 4) == 0) {
+        c->p += 4;
+        return 1;
+    }
+    return 0;
+}
+
+static int json_single_value(const char *text) {
+    if (!text) return 0;
+    json_cursor_t c = {.p = text, .depth = 0};
+    if (!json_parse_value(&c)) return 0;
+    json_skip_ws(&c);
+    return *c.p == '\0';
+}
+
 /* The value is raw JSON text; the product validates it against the schema. */
 static int cmd_settings(int argc, char **argv) {
     if (argc < 3 || strcmp(argv[2], "set") != 0) return usage();
@@ -760,6 +911,7 @@ static int cmd_settings(int argc, char **argv) {
         }
     }
     if (count != 3) return usage();
+    if (!json_single_value(pos[2])) return usage();
 
     sb_t body = {0};
     sb_adds(&body, "{\"app_id\":");
