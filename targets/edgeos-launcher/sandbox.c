@@ -42,7 +42,7 @@ static int write_text(const char *dir, const char *file, const char *text) {
     char path[PATH_MAX];
     int n = snprintf(path, sizeof(path), "%s/%s", dir, file);
     if (n < 0 || (size_t)n >= sizeof(path)) return -1;
-    int fd = open(path, O_WRONLY | O_CLOEXEC | O_CREAT, 0644);
+    int fd = open(path, O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return -1;
     size_t len = strlen(text);
     ssize_t wrote = write(fd, text, len);
@@ -61,14 +61,12 @@ int launcher_mkdir_p(const char *path) {
  * into <root>/daemon, then enable controllers top-down. */
 int launcher_cgroup_delegate(const char *cgroup_root) {
     if (!cgroup_root || cgroup_root[0] == '\0') return 0;
-    char procs[PATH_MAX];
-    char subtree[PATH_MAX];
-    int n = snprintf(procs, sizeof(procs), "%s/cgroup.procs", cgroup_root);
-    if (n < 0 || (size_t)n >= sizeof(procs)) return 0;
-    n = snprintf(subtree, sizeof(subtree), "%s/cgroup.subtree_control", cgroup_root);
-    if (n < 0 || (size_t)n >= sizeof(subtree)) return 0;
+    char path[PATH_MAX];
     struct stat st;
-    if (stat(procs, &st) != 0 || stat(subtree, &st) != 0) return 0;
+    int n = snprintf(path, sizeof(path), "%s/cgroup.procs", cgroup_root);
+    if (n < 0 || (size_t)n >= sizeof(path) || stat(path, &st) != 0) return 0;
+    n = snprintf(path, sizeof(path), "%s/cgroup.subtree_control", cgroup_root);
+    if (n < 0 || (size_t)n >= sizeof(path) || stat(path, &st) != 0) return 0;
 
     char daemon[PATH_MAX];
     n = snprintf(daemon, sizeof(daemon), "%s/daemon", cgroup_root);
@@ -91,18 +89,17 @@ int launcher_cgroup_delegate(const char *cgroup_root) {
         degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "root cgroup.subtree_control");
         return -1;
     }
-    char edgeos[PATH_MAX];
-    n = snprintf(edgeos, sizeof(edgeos), "%s/edgeos", cgroup_root);
-    if (n < 0 || (size_t)n >= sizeof(edgeos)) {
+    n = snprintf(path, sizeof(path), "%s/edgeos", cgroup_root);
+    if (n < 0 || (size_t)n >= sizeof(path)) {
         errno = ENAMETOOLONG;
         degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "edgeos cgroup path");
         return -1;
     }
-    if (launcher_mkdir_p(edgeos) != 0) {
+    if (mkdir(path, 0755) != 0 && errno != EEXIST) {
         degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "edgeos cgroup mkdir");
         return -1;
     }
-    if (write_text(edgeos, "cgroup.subtree_control", "+memory +pids +cpu\n") != 0) {
+    if (write_text(path, "cgroup.subtree_control", "+memory +pids +cpu\n") != 0) {
         degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "edgeos cgroup.subtree_control");
         return -1;
     }
@@ -150,7 +147,16 @@ int launcher_resolve_target(const char *apps_root, const launch_spec_t *spec, ch
 static int setup_cgroup(const launch_spec_t *spec, const char *cgroup_root) {
     char leaf[EDGEC_LAUNCH_PATH_MAX];
     if (spec->cgroup_path[0] != '\0') {
-        memcpy(leaf, spec->cgroup_path, sizeof(leaf));
+        const char *end = memchr(spec->cgroup_path, '\0', sizeof(leaf));
+        size_t len = end ? (size_t)(end - spec->cgroup_path) : sizeof(leaf);
+        if (!end || len == 0 || spec->cgroup_path[len - 1] == '/' ||
+            strcmp(spec->cgroup_path, "daemon") == 0 ||
+            strncmp(spec->cgroup_path, "daemon/", 7) == 0) {
+            errno = EINVAL;
+            degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "cgroup path");
+            return -1;
+        }
+        memcpy(leaf, spec->cgroup_path, len + 1);
     } else {
         int n = snprintf(leaf, sizeof(leaf), "edgeos/%s", spec->app_id);
         if (n < 0 || (size_t)n >= sizeof(leaf)) {

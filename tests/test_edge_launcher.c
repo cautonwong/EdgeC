@@ -1013,6 +1013,20 @@ static void test_rejects_bad_app_id(void **state) {
     }
 }
 
+static void test_rejects_unsafe_cgroup_path(void **state) {
+    (void)state;
+    static const char *bad[] = {"daemon", "daemon/app", "edgeos/", "edgeos/app/"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        launch_spec_t spec = base_spec("probe");
+        snprintf(spec.cgroup_path, sizeof(spec.cgroup_path), "%s", bad[i]);
+        assert_int_equal(edge_launcher_validate_spec(&spec), EDGEC_LAUNCH_ERR_PATH);
+    }
+    launch_spec_t ok = base_spec("probe");
+    assert_int_equal(edge_launcher_validate_spec(&ok), EDGEC_LAUNCH_OK);
+    ok.cgroup_path[0] = '\0';
+    assert_int_equal(edge_launcher_validate_spec(&ok), EDGEC_LAUNCH_OK);
+}
+
 static void test_rejects_uid_outside_pool(void **state) {
     (void)state;
     launch_spec_t spec = base_spec("demo");
@@ -2304,6 +2318,48 @@ static void test_require_isolation_fails_closed(void **state) {
     stop_launcher(pid, socket);
 }
 
+static void test_require_isolation_rejects_writable_non_cgroup_dir(void **state) {
+    (void)state;
+    if (!g_root) {
+        skip();
+        return;
+    }
+    char noncgroup[512];
+    char socket[512];
+    snprintf(noncgroup, sizeof(noncgroup), "%s/non-cgroupfs", g_tmp);
+    assert_int_equal(mkdir(noncgroup, 0755), 0);
+    snprintf(socket, sizeof(socket), "%s/strict-noncgroup.sock", g_tmp);
+    pid_t pid = start_launcher(socket, g_peers, noncgroup);
+    assert_true(pid > 0);
+    assert_int_equal(setenv("EDGEC_LAUNCHER_SOCKET", socket, 1), 0);
+    (void)dcu_config_load(0, NULL, NULL, 0);
+
+    launch_spec_t spec = base_spec("probe");
+    spec.flags = EDGEC_LAUNCH_FLAG_REQUIRE_ISOLATION;
+    launch_result_t result;
+    int rc = edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result);
+    assert_int_not_equal(rc, EDGEC_LAUNCH_OK);
+    assert_int_equal(result.pid, 0);
+
+    static const char *fake_files[] = {
+        "edgeos/cgroup.subtree_control",
+        "edgeos/probe/memory.max",
+        "edgeos/probe/pids.max",
+        "edgeos/probe/cgroup.procs",
+    };
+    struct stat st;
+    for (size_t i = 0; i < sizeof(fake_files) / sizeof(fake_files[0]); i++) {
+        char path[600];
+        snprintf(path, sizeof(path), "%s/%s", noncgroup, fake_files[i]);
+        assert_int_equal(stat(path, &st), -1);
+        assert_int_equal(errno, ENOENT);
+    }
+
+    assert_int_equal(setenv("EDGEC_LAUNCHER_SOCKET", g_socket, 1), 0);
+    (void)dcu_config_load(0, NULL, NULL, 0);
+    stop_launcher(pid, socket);
+}
+
 int main(int argc, char **argv) {
     (void)dcu_config_load(0, NULL, NULL, 0);
     if (argc >= 3 && strcmp(argv[1], "--launcher-probe") == 0) {
@@ -2311,6 +2367,7 @@ int main(int argc, char **argv) {
     }
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_rejects_bad_app_id),
+        cmocka_unit_test(test_rejects_unsafe_cgroup_path),
         cmocka_unit_test(test_rejects_uid_outside_pool),
         cmocka_unit_test(test_rejects_dangerous_env),
         cmocka_unit_test(test_rejects_missing_package_and_escaped_target),
@@ -2335,6 +2392,7 @@ int main(int argc, char **argv) {
         cmocka_unit_test(test_socket_mode_is_group_writable),
         cmocka_unit_test(test_sandbox_runtime_flags),
         cmocka_unit_test(test_require_isolation_fails_closed),
+        cmocka_unit_test(test_require_isolation_rejects_writable_non_cgroup_dir),
         cmocka_unit_test(test_seccomp_allows_pthread),
         cmocka_unit_test(test_data_dir_mount_hardening),
         cmocka_unit_test(test_seccomp_denies_socket),

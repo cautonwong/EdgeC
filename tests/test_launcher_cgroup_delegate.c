@@ -127,27 +127,29 @@ static void test_delegation_sequence_top_down(void **state) {
     _remove_tree(tmp);
 }
 
-static void test_delegation_creates_daemon_and_edgeos(void **state) {
+static void test_delegation_fails_closed_without_kernel_files(void **state) {
     (void)state;
     char tmp[128];
     char root[256];
     _make_root(tmp, sizeof(tmp), root, sizeof(root));
+    char daemon[512];
+    snprintf(daemon, sizeof(daemon), "%s/daemon", root);
+    assert_int_equal(mkdir(daemon, 0755), 0);
 
-    assert_int_equal(launcher_cgroup_delegate(root), 0);
+    assert_int_equal(launcher_cgroup_delegate(root), -1);
 
     char path[512];
-    char content[64];
-    char expected_pid[32];
-    snprintf(expected_pid, sizeof(expected_pid), "%d\n", (int)getpid());
-    snprintf(path, sizeof(path), "%s/daemon/cgroup.procs", root);
-    _read_text(path, content, sizeof(content));
-    assert_string_equal(content, expected_pid);
+    struct stat st;
+    snprintf(path, sizeof(path), "%s/cgroup.procs", daemon);
+    assert_int_equal(stat(path, &st), -1);
+    assert_int_equal(errno, ENOENT);
     snprintf(path, sizeof(path), "%s/cgroup.subtree_control", root);
+    char content[64];
     _read_text(path, content, sizeof(content));
-    assert_string_equal(content, EXPECTED_SUBTREE);
-    snprintf(path, sizeof(path), "%s/edgeos/cgroup.subtree_control", root);
-    _read_text(path, content, sizeof(content));
-    assert_string_equal(content, EXPECTED_SUBTREE);
+    assert_string_equal(content, "");
+    snprintf(path, sizeof(path), "%s/edgeos", root);
+    assert_int_equal(stat(path, &st), -1);
+    assert_int_equal(errno, ENOENT);
     _remove_tree(tmp);
 }
 
@@ -173,7 +175,7 @@ static void test_delegation_skips_non_cgroup_root(void **state) {
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_delegation_sequence_top_down),
-        cmocka_unit_test(test_delegation_creates_daemon_and_edgeos),
+        cmocka_unit_test(test_delegation_fails_closed_without_kernel_files),
         cmocka_unit_test(test_delegation_skips_non_cgroup_root),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

@@ -56,6 +56,11 @@ static int broker_ipv4_allowed(uint32_t ip, int allow_loopback) {
     if ((ip & 0xfff00000u) == 0xac100000u) return 0;        /* 172.16.0.0/12 private */
     if ((ip & 0xffff0000u) == 0xc0a80000u) return 0;        /* 192.168.0.0/16 private */
     if ((ip & 0xffc00000u) == 0x64400000u) return 0;        /* 100.64.0.0/10 CGNAT */
+    if ((ip & 0xffffff00u) == 0xc0000000u) return 0;        /* 192.0.0.0/24 IETF protocol */
+    if ((ip & 0xffffff00u) == 0xc0000200u) return 0;        /* 192.0.2.0/24 TEST-NET-1 */
+    if ((ip & 0xfffe0000u) == 0xc6120000u) return 0;        /* 198.18.0.0/15 benchmarking */
+    if ((ip & 0xffffff00u) == 0xc6336400u) return 0;        /* 198.51.100.0/24 TEST-NET-2 */
+    if ((ip & 0xffffff00u) == 0xcb007100u) return 0;        /* 203.0.113.0/24 TEST-NET-3 */
     if ((ip >> 28) >= 14) return 0; /* 224.0.0.0/4 multicast, 240.0.0.0/4 reserved/broadcast */
     return 1;
 }
@@ -94,6 +99,19 @@ int launcher_egress_addr_allowed(const struct sockaddr *addr, socklen_t len, int
             a->s6_addr[9] == 0xff && broker_zero_bytes(a->s6_addr + 10, 2)) {
             return 0; /* ::ffff:0:0:0/96 SIIT IPv4-translated */
         }
+        /* RFC 6890 discard/documentation and transition prefixes. */
+        if (a->s6_addr[0] == 0x01 && broker_zero_bytes(a->s6_addr + 1, 7)) {
+            return 0; /* 100::/64 discard-only */
+        }
+        if (a->s6_addr[0] == 0x20 && a->s6_addr[1] == 0x01 && a->s6_addr[2] == 0x00 &&
+            a->s6_addr[3] == 0x00) {
+            return 0; /* 2001::/32 Teredo */
+        }
+        if (a->s6_addr[0] == 0x20 && a->s6_addr[1] == 0x01 && a->s6_addr[2] == 0x0d &&
+            a->s6_addr[3] == 0xb8) {
+            return 0; /* 2001:db8::/32 documentation */
+        }
+        if (a->s6_addr[0] == 0x20 && a->s6_addr[1] == 0x02) return 0; /* 2002::/16 6to4 */
         return 1;
     }
     return 0;
@@ -141,16 +159,7 @@ static int broker_parse_line(const char *line, size_t len, char *host, size_t ho
     if (!app_manifest_egress_host_valid(host)) return -1;
     pos += host_len + 1;
     if (pos >= end) return -1;
-    size_t port_len = end - pos;
-    if (port_len == 0 || port_len > 5) return -1;
-    unsigned long value = 0;
-    for (size_t i = 0; i < port_len; i++) {
-        char c = line[pos + i];
-        if (c < '0' || c > '9') return -1;
-        value = value * 10u + (unsigned long)(c - '0');
-    }
-    if (value == 0 || value > 65535UL) return -1;
-    *port = (uint16_t)value;
+    if (!app_manifest_egress_port_parse(line + pos, end - pos, port)) return -1;
     return 0;
 }
 
