@@ -1,4 +1,5 @@
 #include <cjson/cJSON.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -401,11 +402,118 @@ bool check_reentrant_event_handler() {
     return ok;
 }
 
+bool check_fd_poll_step_and_call() {
+    auto wire = [](const std::string& body) {
+        uint32_t len = static_cast<uint32_t>(body.size());
+        std::string out(4, '\0');
+        out[0] = static_cast<char>(len >> 24);
+        out[1] = static_cast<char>(len >> 16);
+        out[2] = static_cast<char>(len >> 8);
+        out[3] = static_cast<char>(len);
+        out += body;
+        return out;
+    };
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) return false;
+    struct timeval timeout = {2, 0};
+    setsockopt(sockets[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    setsockopt(sockets[1], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    edgeappsdk::Client client(sockets[0]);
+    if (client.fd() != sockets[0]) {
+        std::cerr << "FAIL cpp fd() mismatch\n";
+        return false;
+    }
+    std::vector<std::string> events;
+    client.set_event_handler([&](const std::string& args) { events.push_back(args); });
+    if (client.poll_step(0) != 0) {
+        std::cerr << "FAIL cpp empty poll_step\n";
+        return false;
+    }
+    if (!send_frame(sockets[1], "{\"id\":0,\"fn\":\"hello\",\"args\":{}}") ||
+        client.poll_step(0) <= 0) {
+        std::cerr << "FAIL cpp hello poll_step\n";
+        return false;
+    }
+    std::string hello_reply;
+    if (!recv_frame(sockets[1], hello_reply) ||
+        hello_reply.find("\"abi\":\"1.0.0\"") == std::string::npos) {
+        std::cerr << "FAIL cpp hello reply " << hello_reply << "\n";
+        return false;
+    }
+
+    const std::string event_a =
+        "{\"id\":301,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"point_change\","
+        "\"payload\":\"partial\"}}";
+    const std::string wire_a = wire(event_a);
+    if (!write_all(sockets[1], wire_a.data(), 1) || client.poll_step(0) != 0) {
+        std::cerr << "FAIL cpp partial header poll_step\n";
+        return false;
+    }
+    if (!write_all(sockets[1], wire_a.data() + 1, wire_a.size() - 1)) return false;
+    if (client.poll_step(0) <= 0) {
+        std::cerr << "FAIL cpp partial frame dispatch\n";
+        return false;
+    }
+    std::string ack;
+    if (!recv_frame(sockets[1], ack) || ack.find("\"id\":301") == std::string::npos ||
+        events.size() != 1 || events[0].find("partial") == std::string::npos) {
+        std::cerr << "FAIL cpp event ack=" << ack << " events=" << events.size() << "\n";
+        return false;
+    }
+
+    int pfd[2];
+    if (pipe(pfd) != 0) return false;
+    if (!send_frame(sockets[1],
+                    "{\"id\":302,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"pipe\"}}") ||
+        write_all(pfd[1], "x", 1) != true) {
+        return false;
+    }
+    struct pollfd fds[2] = {{.fd = client.fd(), .events = POLLIN, .revents = 0},
+                            {.fd = pfd[0], .events = POLLIN, .revents = 0}};
+    if (::poll(fds, 2, 1000) != 2 || !(fds[0].revents & POLLIN) ||
+        !(fds[1].revents & POLLIN)) {
+        std::cerr << "FAIL cpp multifd poll\n";
+        return false;
+    }
+    char pipe_byte = 0;
+    if (!read_all(pfd[0], &pipe_byte, 1) || pipe_byte != 'x' ||
+        client.poll_step(0) <= 0 || !recv_frame(sockets[1], ack) ||
+        ack.find("\"id\":302") == std::string::npos || events.size() != 2) {
+        std::cerr << "FAIL cpp multifd dispatch ack=" << ack << "\n";
+        return false;
+    }
+    ::close(pfd[0]);
+    ::close(pfd[1]);
+
+    bool host_ok = false;
+    std::thread host([&]() {
+        std::string request;
+        if (!recv_frame(sockets[1], request)) return;
+        if (request.find("\"fn\":\"now\"") == std::string::npos ||
+            request.find("\"id\":1") == std::string::npos) {
+            return;
+        }
+        host_ok = send_frame(sockets[1],
+                             "{\"id\":1,\"ok\":true,\"result\":{\"now_ms\":321}}");
+    });
+    std::string result;
+    std::string err = client.call("now", "{}", result);
+    host.join();
+    ::close(sockets[0]);
+    ::close(sockets[1]);
+    if (!err.empty() || !host_ok || result.find("\"now_ms\":321") == std::string::npos) {
+        std::cerr << "FAIL cpp call after poll_step err=" << err << " result=" << result << "\n";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
     if (!check_spaced_json_and_escapes() || !check_oversize_outbound_frame() ||
-        !check_interleaved_event_queue() || !check_reentrant_event_handler()) {
+        !check_interleaved_event_queue() || !check_reentrant_event_handler() ||
+        !check_fd_poll_step_and_call()) {
         return 1;
     }
     std::cout << "PASS cpp parser and framing regressions\n";

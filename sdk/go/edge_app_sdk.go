@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sync"
+	"syscall"
 )
 
 // Error keeps the original host error code, including DENIED_* values.
@@ -36,15 +38,205 @@ type Exports struct {
 const eventQueueCap = 16
 const maxFrameBytes = 1 << 20
 
+// Event is one host-to-app app_on_event request delivered in async mode.
+type Event struct {
+	ID   uint64
+	Args json.RawMessage
+}
+
+type asyncResponse struct {
+	payload []byte
+	err     error
+}
+
 type Client struct {
-	r       *bufio.Reader
-	w       io.Writer
-	nextID  uint64
-	exports Exports
+	r          *bufio.Reader
+	w          io.Writer
+	rawRCloser io.Closer
+	rawWCloser io.Closer
+	writeMu    sync.Mutex
+	mu         sync.Mutex
+	nextID     uint64
+	exports    Exports
+
+	started    bool
+	closed     bool
+	done       chan struct{}
+	doneOnce   sync.Once
+	events     chan Event
+	eventsOnce sync.Once
+	readerDone chan struct{}
+	pending    map[uint64]chan asyncResponse
+	asyncErr   error
 }
 
 func New(r io.Reader, w io.Writer) *Client {
-	return &Client{r: bufio.NewReader(r), w: w, nextID: 1}
+	var readerCloser, writerCloser io.Closer
+	if closer, ok := r.(io.Closer); ok {
+		readerCloser = closer
+	}
+	if closer, ok := w.(io.Closer); ok {
+		writerCloser = closer
+	}
+	return &Client{
+		r:          bufio.NewReader(r),
+		w:          w,
+		rawRCloser: readerCloser,
+		rawWCloser: writerCloser,
+		nextID:     1,
+		done:       make(chan struct{}),
+		events:     make(chan Event, eventQueueCap),
+		pending:    make(map[uint64]chan asyncResponse),
+	}
+}
+
+func (c *Client) Events() <-chan Event {
+	return c.events
+}
+
+func (c *Client) closeDone() {
+	c.doneOnce.Do(func() { close(c.done) })
+}
+
+func (c *Client) closeEvents() {
+	c.eventsOnce.Do(func() { close(c.events) })
+}
+
+// StartAsync starts the full-duplex reader goroutine. It is safe to call more
+// than once; after Close it returns a transport error.
+func (c *Client) StartAsync() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return &Error{Code: "transport"}
+	}
+	if c.started {
+		return nil
+	}
+	c.started = true
+	c.readerDone = make(chan struct{})
+	go c.readerLoop()
+	return nil
+}
+
+// Close stops async mode, wakes pending callers and closes Events(). It is
+// idempotent.
+func (c *Client) Close() error {
+	c.mu.Lock()
+	if c.closed {
+		rd := c.readerDone
+		started := c.started
+		c.mu.Unlock()
+		if started && rd != nil {
+			<-rd
+		}
+		return nil
+	}
+	c.closed = true
+	started := c.started
+	rd := c.readerDone
+	c.mu.Unlock()
+	c.closeDone()
+
+	var closeErr error
+	if c.rawRCloser != nil {
+		if fdProvider, ok := c.rawRCloser.(interface{ Fd() uintptr }); ok {
+			// Shutdown wakes a reader blocked in a syscall on an os.NewFile socket.
+			_ = syscall.Shutdown(int(fdProvider.Fd()), syscall.SHUT_RDWR)
+		}
+		closeErr = c.rawRCloser.Close()
+	}
+	if c.rawWCloser != nil {
+		_ = c.rawWCloser.Close()
+	}
+	if started && rd != nil {
+		<-rd
+	} else {
+		c.failPending(&Error{Code: "transport"})
+		c.closeEvents()
+	}
+	return closeErr
+}
+
+func (c *Client) failPending(err error) {
+	c.mu.Lock()
+	pending := c.pending
+	c.pending = make(map[uint64]chan asyncResponse)
+	c.mu.Unlock()
+	for _, ch := range pending {
+		ch <- asyncResponse{err: err}
+	}
+}
+
+func (c *Client) readerLoop() {
+	defer close(c.readerDone)
+	var loopErr error = &Error{Code: "transport"}
+	for {
+		payload, err := c.readFrame()
+		if err != nil {
+			loopErr = err
+			break
+		}
+		var probe struct {
+			ID   uint64          `json:"id"`
+			Fn   string          `json:"fn"`
+			Args json.RawMessage `json:"args"`
+		}
+		if err := json.Unmarshal(payload, &probe); err != nil {
+			loopErr = &Error{Code: "protocol"}
+			break
+		}
+		if probe.Fn != "" {
+			if probe.Fn == "app_on_event" {
+				args := probe.Args
+				if len(args) == 0 {
+					args = json.RawMessage("{}")
+				}
+				select {
+				case c.events <- Event{ID: probe.ID, Args: args}:
+				case <-c.done:
+					loopErr = &Error{Code: "transport"}
+					goto cleanup
+				}
+				if err := c.writeMessage(map[string]any{"id": probe.ID}); err != nil {
+					loopErr = err
+					break
+				}
+				continue
+			}
+			var request map[string]any
+			if err := json.Unmarshal(payload, &request); err != nil {
+				loopErr = &Error{Code: "protocol"}
+				break
+			}
+			if err := c.writeMessage(c.Dispatch(request)); err != nil {
+				loopErr = err
+				break
+			}
+			continue
+		}
+		c.mu.Lock()
+		ch := c.pending[probe.ID]
+		if ch != nil {
+			delete(c.pending, probe.ID)
+		}
+		c.mu.Unlock()
+		if ch != nil {
+			select {
+			case ch <- asyncResponse{payload: payload}:
+			case <-c.done:
+				loopErr = &Error{Code: "transport"}
+				goto cleanup
+			}
+		}
+	}
+cleanup:
+	c.mu.Lock()
+	c.asyncErr = loopErr
+	c.mu.Unlock()
+	c.closeDone()
+	c.failPending(loopErr)
+	c.closeEvents()
 }
 
 func (c *Client) SetExports(exports Exports) {
@@ -86,10 +278,27 @@ func (c *Client) writeMessage(message any) error {
 	if err != nil {
 		return err
 	}
+	if len(body) > maxFrameBytes {
+		return &Error{Code: "protocol"}
+	}
 	var prefix [4]byte
 	binary.BigEndian.PutUint32(prefix[:], uint32(len(body)))
-	_, err = c.w.Write(append(prefix[:], body...))
-	return err
+	frame := make([]byte, 0, 4+len(body))
+	frame = append(frame, prefix[:]...)
+	frame = append(frame, body...)
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	for len(frame) > 0 {
+		n, err := c.w.Write(frame)
+		if err != nil {
+			return err
+		}
+		if n <= 0 {
+			return io.ErrShortWrite
+		}
+		frame = frame[n:]
+	}
+	return nil
 }
 
 func (c *Client) readFrame() ([]byte, error) {
@@ -108,9 +317,82 @@ func (c *Client) readFrame() ([]byte, error) {
 	return payload, nil
 }
 
-func (c *Client) call(fn string, args any) (json.RawMessage, error) {
+func (c *Client) parseResponse(id uint64, payload []byte) (json.RawMessage, error) {
+	var response struct {
+		ID     uint64          `json:"id"`
+		OK     bool            `json:"ok"`
+		Result json.RawMessage `json:"result"`
+		Code   string          `json:"code"`
+	}
+	if err := json.Unmarshal(payload, &response); err != nil {
+		return nil, err
+	}
+	if response.ID != id {
+		return nil, &Error{Code: "protocol"}
+	}
+	if !response.OK {
+		return nil, &Error{Code: response.Code}
+	}
+	return response.Result, nil
+}
+
+func (c *Client) callAsync(fn string, args any) (json.RawMessage, error) {
+	c.mu.Lock()
+	if c.closed || !c.started {
+		c.mu.Unlock()
+		return nil, &Error{Code: "transport"}
+	}
 	id := c.nextID
 	c.nextID++
+	ch := make(chan asyncResponse, 1)
+	c.pending[id] = ch
+	c.mu.Unlock()
+	if err := c.writeMessage(map[string]any{"id": id, "fn": fn, "args": args}); err != nil {
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
+		return nil, err
+	}
+	select {
+	case res := <-ch:
+		if res.err != nil {
+			return nil, res.err
+		}
+		return c.parseResponse(id, res.payload)
+	case <-c.done:
+		select {
+		case res := <-ch:
+			if res.err != nil {
+				return nil, res.err
+			}
+			return c.parseResponse(id, res.payload)
+		default:
+		}
+		c.mu.Lock()
+		delete(c.pending, id)
+		err := c.asyncErr
+		c.mu.Unlock()
+		if err == nil {
+			err = &Error{Code: "transport"}
+		}
+		return nil, err
+	}
+}
+
+func (c *Client) call(fn string, args any) (json.RawMessage, error) {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil, &Error{Code: "transport"}
+	}
+	async := c.started
+	if async {
+		c.mu.Unlock()
+		return c.callAsync(fn, args)
+	}
+	id := c.nextID
+	c.nextID++
+	c.mu.Unlock()
 	if err := c.writeMessage(map[string]any{"id": id, "fn": fn, "args": args}); err != nil {
 		return nil, err
 	}

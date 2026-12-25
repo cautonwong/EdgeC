@@ -128,6 +128,40 @@ Canonical manifest v2 schema (enforced by both `edge_mgmt` and `edgeos-launcher`
   lands; the generator allows a v2 function to be marked `implemented` without a
   `wasm_symbol` once the native JSON handler exists.
 
+## Non-blocking reactor APIs
+
+Native apps that multiplex the inherited ABI fd (`fd 3`), `EDGEC_DEVICE_FDS`
+(`fd 4..15`), or timers use the per-language reactor helpers instead of
+blocking inside a host call:
+
+- **C**: `edge_app_sdk_fd(sdk)` and `edge_app_sdk_poll_step(sdk, timeout_ms)`
+  use an incremental non-blocking receive buffer shared with
+  `edge_app_sdk_call()` / `edge_app_sdk_next_frame()`. `poll_step` dispatches
+  `hello` / `app_init` / `app_on_event` / `app_stop`, sends replies/ACKs, and
+  returns dispatched frames (`>0`), timeout/incomplete (`0`), or EOF/protocol
+  error (`-1`). `sdk/c/edge_app_sdk_uv.c` provides optional libuv integration:
+  `edge_app_uv_attach()` starts a `uv_poll_t` on the SDK fd, and
+  `edge_app_uv_detach()` is idempotent and safe from event/error callbacks.
+  Public headers forward-declare `uv_loop_t`; only `edge_app_sdk_uv.c` includes
+  `<uv.h>`.
+- **C++**: `Client::fd()` and `Client::poll_step(timeout_ms = 0)` share the
+  incremental receive buffer with `call()`, dispatch events through a local
+  handler copy plus ACK, and reply to `hello` / `app_init` / `app_stop`.
+- **Go**: `Client.StartAsync()` starts a full-duplex reader goroutine;
+  `Events() <-chan Event` (bounded) yields `app_on_event` frames as
+  `{ID, Args}` (ACKed automatically), concurrent `Call()` calls are routed by
+  id, and `Close()` wakes pending callers, closes `Events()`, and terminates
+  the reader without goroutine leaks. Sync `New(r, w)` remains unchanged.
+- **Python**: `AppSdk.fileno()` exposes the socket for `selectors`, and
+  `AppSdk.poll_step(timeout=0.0)` uses `select.select` with a non-blocking
+  incremental receive buffer shared with `call()`. It returns dispatched frames
+  (`>0`), timeout/incomplete (`0`), or EOF/protocol error (`-1`).
+- **Rust**: `Client` implements `AsRawFd`; `Client::poll_step()` performs
+  non-blocking reads over a shared `rx_buf` and restores blocking mode for
+  `call()`, returning `Ok(n)` dispatched+ACKed events, `Ok(0)` on
+  `WouldBlock`/partial frame, or `"eof"` / `"protocol"` / `"transport"`.
+- **JS**: already asynchronous on Node's libuv loop; unchanged.
+
 ## Layout
 
 - `sdk/wit/app.v1.wit` is the frozen contract; `sdk/wit/app.v2.wit` is the additive v2 contract.

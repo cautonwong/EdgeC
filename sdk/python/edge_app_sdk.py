@@ -5,7 +5,9 @@ prefix followed by UTF-8 JSON. See sdk/README.md for the contract.
 """
 
 import json
+import select
 import struct
+import time
 
 from edge_app_abi import (
     FN_LOG,
@@ -85,6 +87,8 @@ def read_frame(sock):
 
 def write_frame(sock, message):
     payload = json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    if len(payload) > MAX_FRAME_BYTES:
+        raise SdkError("protocol")
     sock.sendall(struct.pack(">I", len(payload)) + payload)
 
 
@@ -93,9 +97,112 @@ class AppSdk:
         self._sock = sock
         self._next_id = 1
         self._exports = {}
+        self._rx_buf = b""
 
     def close(self):
         self._sock.close()
+
+    def fileno(self):
+        return self._sock.fileno()
+
+    def _take_buffered_frame(self):
+        if len(self._rx_buf) < 4:
+            return False, None
+        (size,) = struct.unpack(">I", self._rx_buf[:4])
+        if size == 0 or size > MAX_FRAME_BYTES:
+            self._rx_buf = b""
+            raise SdkError("protocol")
+        total = 4 + size
+        if len(self._rx_buf) < total:
+            return False, None
+        payload = self._rx_buf[4:total]
+        self._rx_buf = self._rx_buf[total:]
+        return True, json.loads(payload.decode("utf-8"))
+
+    def _next_need(self):
+        if len(self._rx_buf) < 4:
+            return 4 - len(self._rx_buf)
+        (size,) = struct.unpack(">I", self._rx_buf[:4])
+        if size == 0 or size > MAX_FRAME_BYTES:
+            self._rx_buf = b""
+            raise SdkError("protocol")
+        total = 4 + size
+        if len(self._rx_buf) >= total:
+            return 0
+        return total - len(self._rx_buf)
+
+    def _read_frame_blocking(self):
+        while True:
+            ready, frame = self._take_buffered_frame()
+            if ready:
+                return frame
+            need = self._next_need()
+            if need == 0:
+                continue
+            chunk = self._sock.recv(need)
+            if not chunk:
+                raise ConnectionError("host closed the connection")
+            self._rx_buf += chunk
+
+    def _dispatch_poll_frame(self, frame):
+        if not isinstance(frame, dict):
+            return -1
+        fn = frame.get("fn")
+        if not isinstance(fn, str) or not fn:
+            return -1
+        try:
+            if fn == "app_on_event":
+                self.dispatch(frame)
+                write_frame(self._sock, {"id": frame.get("id", 0)})
+            else:
+                write_frame(self._sock, self.dispatch(frame))
+        except (OSError, SdkError, TypeError, ValueError):
+            return -1
+        return 0
+
+    def poll_step(self, timeout=0.0):
+        dispatched = 0
+        start = time.monotonic()
+        while True:
+            while True:
+                try:
+                    ready, frame = self._take_buffered_frame()
+                except (SdkError, ValueError, UnicodeDecodeError):
+                    return -1
+                if not ready:
+                    break
+                if self._dispatch_poll_frame(frame) != 0:
+                    return -1
+                dispatched += 1
+            if dispatched > 0:
+                wait = 0.0
+            elif timeout is None or timeout < 0:
+                wait = None
+            else:
+                wait = max(0.0, float(timeout) - (time.monotonic() - start))
+            try:
+                readable, _, _ = select.select([self._sock], [], [], wait)
+            except (OSError, ValueError):
+                return -1
+            if not readable:
+                return dispatched if dispatched > 0 else 0
+            try:
+                need = self._next_need()
+            except SdkError:
+                return -1
+            if need == 0:
+                continue
+            try:
+                chunk = self._sock.recv(need)
+            except (BlockingIOError, InterruptedError):
+                if dispatched > 0:
+                    return dispatched
+                continue
+            except OSError:
+                return -1
+            if not chunk:
+                return dispatched if dispatched > 0 else -1
+            self._rx_buf += chunk
 
     def set_exports(self, init=None, on_event=None, stop=None):
         self._exports = {"app_init": init, "app_on_event": on_event, "app_stop": stop}
@@ -121,7 +228,7 @@ class AppSdk:
         write_frame(self._sock, {"id": request_id, "fn": fn, "args": args})
         events = []
         while True:
-            response = read_frame(self._sock)
+            response = self._read_frame_blocking()
             # Host event ids and call ids are independent sequences; match by fn.
             if response.get("fn") == "app_on_event":
                 if len(events) == 16:

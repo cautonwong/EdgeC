@@ -41,6 +41,7 @@ test_aggregate_roots_governance
 test_wavelet_anomaly
 test_integration
 test_sdk_full_chain
+test_sdk_reactor
 test_omnis_integration
 test_vibration_features
 test_dcu_runtime_health
