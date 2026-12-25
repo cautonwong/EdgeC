@@ -558,10 +558,6 @@ int iems_ctrl_upgrade_package(void *ctx, const char *app_id, const uint8_t *data
     return rc;
 }
 
-static void _iems_runtime_stop(void *ctx, const char *app_id) {
-    iems_app_runtime_stop((iems_app_runtime_t *)ctx, app_id);
-}
-
 static void _iems_runtime_stop_now(void *ctx, const char *app_id) {
     iems_app_runtime_stop_now((iems_app_runtime_t *)ctx, app_id);
 }
@@ -571,20 +567,8 @@ static int _iems_runtime_register_json(void *ctx, const char *app_id, const char
                                                       manifest_json);
 }
 
-static int _iems_runtime_restore(void *ctx, const char *app_id) {
-    return iems_app_runtime_restore_contributes((iems_app_runtime_t *)ctx, app_id);
-}
-
-static void _iems_runtime_unregister(void *ctx, const char *app_id) {
-    iems_app_runtime_unregister_contributes((iems_app_runtime_t *)ctx, app_id);
-}
-
 static int _iems_runtime_notify(void *ctx, const char *app_id, const char *key) {
     return iems_app_runtime_notify_settings_changed((iems_app_runtime_t *)ctx, app_id, key);
-}
-
-static const char *_iems_runtime_health(const void *ctx, const char *app_id) {
-    return iems_app_runtime_health((const iems_app_runtime_t *)ctx, app_id);
 }
 
 static edge_app_platform_task_begin_t _iems_lifecycle_task_begin(void *ctx,
@@ -683,13 +667,9 @@ void iems_ctrl_lifecycle_init(iems_control_ctx_t *ctx) {
     if (!ctx) return;
     ctx->runtime_ops = (edge_app_platform_runtime_ops_t){
         .ctx = ctx->app_runtime,
-        .stop = _iems_runtime_stop,
         .stop_now = _iems_runtime_stop_now,
         .register_contributes_json = _iems_runtime_register_json,
-        .restore_contributes = _iems_runtime_restore,
-        .unregister_contributes = _iems_runtime_unregister,
         .notify_settings_changed = _iems_runtime_notify,
-        .health = _iems_runtime_health,
     };
     ctx->lifecycle = (edge_app_platform_lifecycle_t){
         .ctx = ctx,

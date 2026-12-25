@@ -106,7 +106,9 @@ static void keyring_add(edge_eapp_key_t *keys, size_t *count, const char *publis
 void edge_app_platform_keyring_load(const edge_app_platform_config_t *config,
                                     const edge_app_platform_keyring_opts_t *opts,
                                     edge_eapp_key_t *keys, size_t *count) {
+    if (!count) return;
     *count = 0;
+    if (!config || !config->get || !opts || !keys) return;
     const char *ring = edge_app_platform_config_or(config, "EDGEC_PACKAGE_KEYRING_FILE", NULL);
     if (ring && ring[0]) {
         FILE *f = fopen(ring, "r");
@@ -115,9 +117,17 @@ void edge_app_platform_keyring_load(const edge_app_platform_config_t *config,
             while (fgets(line, sizeof(line), f) && *count < EDGE_EAPP_KEYRING_MAX) {
                 char publisher[EDGE_EAPP_PUBLISHER_SIZE];
                 char hex[80];
+                char verified_token[16];
                 unsigned trust = 0;
-                int verified = 0;
-                if (sscanf(line, "%63s %u %d %79s", publisher, &trust, &verified, hex) != 4) {
+                unsigned verified = 0;
+                char *p = line;
+                while (*p == ' ' || *p == '\t') p++;
+                if (*p == '#' || *p == '\n' || *p == '\0') continue;
+                if (sscanf(p, "%63s %u %u %79s", publisher, &trust, &verified, hex) != 4) {
+                    continue;
+                }
+                if (sscanf(p, "%*63s %*s %15s", verified_token) != 1 ||
+                    verified_token[0] == '-') {
                     continue;
                 }
                 if (!opts->clamp_keyring_trust && trust > 3) continue;
@@ -167,17 +177,22 @@ void edge_app_platform_keyring_load(const edge_app_platform_config_t *config,
 void edge_app_platform_configure_crash_hooks(const edge_app_platform_config_t *config,
                                              edge_app_mgr_t *mgr, sqlite_svc_t *db,
                                              bool registry_commit_hook) {
-    if (config->get("EDGEC_TEST_CRASH_AFTER_PACKAGE_WRITE")) {
-        edge_app_mgr_set_crash_after_package_write(mgr, true);
+    if (!config || !config->get) return;
+    if (mgr) {
+        if (config->get("EDGEC_TEST_CRASH_AFTER_PACKAGE_WRITE")) {
+            edge_app_mgr_set_crash_after_package_write(mgr, true);
+        }
+        if (config->get("EDGEC_TEST_CRASH_AFTER_UPGRADE_SWAP")) {
+            edge_app_mgr_set_crash_after_upgrade_swap(mgr, true);
+        }
+        if (registry_commit_hook && config->get("EDGEC_TEST_CRASH_AFTER_REGISTRY_COMMIT")) {
+            edge_app_mgr_set_crash_after_registry_commit(mgr, true);
+        }
     }
-    if (config->get("EDGEC_TEST_CRASH_AFTER_UPGRADE_SWAP")) {
-        edge_app_mgr_set_crash_after_upgrade_swap(mgr, true);
+    if (db) {
+        const char *tx_crash = config->get("EDGEC_TEST_CRASH_BEFORE_TX_COMMIT");
+        app_tx_set_crash_before_commit(db, tx_crash && tx_crash[0] && strcmp(tx_crash, "0") != 0);
     }
-    if (registry_commit_hook && config->get("EDGEC_TEST_CRASH_AFTER_REGISTRY_COMMIT")) {
-        edge_app_mgr_set_crash_after_registry_commit(mgr, true);
-    }
-    const char *tx_crash = config->get("EDGEC_TEST_CRASH_BEFORE_TX_COMMIT");
-    app_tx_set_crash_before_commit(db, tx_crash && tx_crash[0] && strcmp(tx_crash, "0") != 0);
 }
 
 int edge_app_platform_prepare_data_dir(void *ctx, const char *root, const char *app_id,

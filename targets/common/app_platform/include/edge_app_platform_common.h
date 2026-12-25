@@ -79,13 +79,9 @@ typedef enum {
 
 typedef struct {
     void *ctx;
-    void (*stop)(void *ctx, const char *app_id);
     void (*stop_now)(void *ctx, const char *app_id);
     int (*register_contributes_json)(void *ctx, const char *app_id, const char *manifest_json);
-    int (*restore_contributes)(void *ctx, const char *app_id);
-    void (*unregister_contributes)(void *ctx, const char *app_id);
     int (*notify_settings_changed)(void *ctx, const char *app_id, const char *key);
-    const char *(*health)(const void *ctx, const char *app_id);
 } edge_app_platform_runtime_ops_t;
 
 typedef struct {

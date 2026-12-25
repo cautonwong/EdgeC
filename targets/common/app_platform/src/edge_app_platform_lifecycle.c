@@ -93,33 +93,38 @@ int edge_app_platform_install(const edge_app_platform_lifecycle_t *lc, const cha
     }
     if (!manifest_json) return -1;
 
-    app_spec_t spec;
-    if (edge_app_manifest_parse(manifest_json, &spec, reason, sizeof(reason)) != 0) {
+    app_spec_t *spec = calloc(1, sizeof(*spec));
+    if (!spec) return -1;
+    if (edge_app_manifest_parse(manifest_json, spec, reason, sizeof(reason)) != 0) {
         LOG_WARN(LOG_CAT_CORE, "%s: install denied: %s", lc->log_tag, reason);
+        free(spec);
         return -1;
     }
     if (lc->limits_supported &&
-        lc->limits_supported(lc->ctx, &spec.limits, reason, sizeof(reason)) != 0) {
+        lc->limits_supported(lc->ctx, &spec->limits, reason, sizeof(reason)) != 0) {
         LOG_WARN(LOG_CAT_CORE, "%s: install denied: %s", lc->log_tag, reason);
+        free(spec);
         return -1;
     }
-    if (!app_spec_supports_product(&spec, lc->product_profile)) {
+    if (!app_spec_supports_product(spec, lc->product_profile)) {
         LOG_WARN(LOG_CAT_CORE, "%s: install denied: product profile mismatch", lc->log_tag);
+        free(spec);
         return -1;
     }
     app_manifest_t manifest;
     if (edge_app_mgr_parse_manifest_json(manifest_json, &manifest) != 0) {
         LOG_WARN(LOG_CAT_CORE, "%s: install denied: manifest has no usable id", lc->log_tag);
+        free(spec);
         return -1;
     }
-    if (spec.limits.heap_kb > 0) manifest.heap_limit_kb = spec.limits.heap_kb;
+    if (spec->limits.heap_kb > 0) manifest.heap_limit_kb = spec->limits.heap_kb;
 
     char *settings_json = NULL;
     char settings_reason[APP_SETTING_REASON_SIZE] = "";
     int points_rc = 0;
     int settings_rc = 0;
     if (lc->install_points_first) {
-        points_rc = app_points_check(lc->db, manifest.id, spec.points, spec.points_count, reason,
+        points_rc = app_points_check(lc->db, manifest.id, spec->points, spec->points_count, reason,
                                      sizeof(reason));
         if (points_rc == 0) {
             settings_rc = edge_app_platform_manifest_settings_json(
@@ -129,7 +134,7 @@ int edge_app_platform_install(const edge_app_platform_lifecycle_t *lc, const cha
         settings_rc = edge_app_platform_manifest_settings_json(
             manifest_json, &settings_json, settings_reason, sizeof(settings_reason));
         if (settings_rc >= 0) {
-            points_rc = app_points_check(lc->db, manifest.id, spec.points, spec.points_count,
+            points_rc = app_points_check(lc->db, manifest.id, spec->points, spec->points_count,
                                          reason, sizeof(reason));
         }
     }
@@ -137,6 +142,7 @@ int edge_app_platform_install(const edge_app_platform_lifecycle_t *lc, const cha
         LOG_WARN(LOG_CAT_CORE, "%s: install denied: %s", lc->log_tag,
                  settings_rc < 0 ? settings_reason : reason);
         free(settings_json);
+        free(spec);
         return -1;
     }
 
@@ -145,10 +151,12 @@ int edge_app_platform_install(const edge_app_platform_lifecycle_t *lc, const cha
         lc->task_begin(lc->ctx, EDGE_APP_TASK_INSTALL, idempotency_key, &task);
     if (begin == EDGE_APP_PLATFORM_TASK_ERROR || begin == EDGE_APP_PLATFORM_TASK_REPLAY_FAIL) {
         free(settings_json);
+        free(spec);
         return -1;
     }
     if (begin == EDGE_APP_PLATFORM_TASK_REPLAY_OK) {
         free(settings_json);
+        free(spec);
         return 0;
     }
     char task_id[EDGE_APP_TASK_ID_SIZE];
@@ -156,12 +164,13 @@ int edge_app_platform_install(const edge_app_platform_lifecycle_t *lc, const cha
 
     int package_staged = 0;
     if (package_data && package_len > 0) {
-        if (edge_app_package_store_stage(lifecycle_apps_root(lc), manifest.id, package_data, package_len,
-                                         1) != 0) {
+        if (edge_app_package_store_stage(lifecycle_apps_root(lc), manifest.id, package_data,
+                                         package_len, 1) != 0) {
             LOG_WARN(LOG_CAT_CORE, "%s: cannot persist signed package for %s", lc->log_tag,
                      manifest.id);
             lc->task_finish(lc->ctx, task_id, EDGE_APP_TASK_FAILED, "package persist failed");
             free(settings_json);
+            free(spec);
             return -1;
         }
         package_staged = 1;
@@ -177,11 +186,11 @@ int edge_app_platform_install(const edge_app_platform_lifecycle_t *lc, const cha
         snprintf(tx_reason, sizeof(tx_reason), "settings schema save failed");
         rc = -1;
     }
-    if (rc == 0 && app_points_sync(lc->db, manifest.id, spec.points, spec.points_count, tx_reason,
-                                    sizeof(tx_reason)) != 0) {
+    if (rc == 0 && app_points_sync(lc->db, manifest.id, spec->points, spec->points_count,
+                                    tx_reason, sizeof(tx_reason)) != 0) {
         rc = -1;
     }
-    if (rc == 0 && edge_app_mgr_set_limits(lc->mgr, manifest.id, &spec.limits) != 0) {
+    if (rc == 0 && edge_app_mgr_set_limits(lc->mgr, manifest.id, &spec->limits) != 0) {
         snprintf(tx_reason, sizeof(tx_reason), "limits save failed");
         rc = -1;
     }
@@ -194,12 +203,14 @@ int edge_app_platform_install(const edge_app_platform_lifecycle_t *lc, const cha
                  why);
         lc->task_finish(lc->ctx, task_id, EDGE_APP_TASK_FAILED, why);
         free(settings_json);
+        free(spec);
         return -1;
     }
     if (package_staged) (void)edge_app_package_store_commit(lifecycle_apps_root(lc), manifest.id, 0);
     lc->refresh_grants(lc->ctx);
     runtime_register_contributes(lc, manifest.id, manifest_json);
     free(settings_json);
+    free(spec);
     return lc->install_complete(lc->ctx, manifest.id, task_id);
 }
 

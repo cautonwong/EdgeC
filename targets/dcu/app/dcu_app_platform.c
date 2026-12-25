@@ -497,10 +497,6 @@ static void on_app_restarted(void *ctx, const char *app_id) {
     publish_snapshot(platform);
 }
 
-static void dcu_runtime_stop(void *ctx, const char *app_id) {
-    app_host_runtime_stop((app_host_runtime_t *)ctx, app_id);
-}
-
 static void dcu_runtime_stop_now(void *ctx, const char *app_id) {
     app_host_runtime_stop_now((app_host_runtime_t *)ctx, app_id);
 }
@@ -510,20 +506,8 @@ static int dcu_runtime_register_json(void *ctx, const char *app_id, const char *
                                                       manifest_json);
 }
 
-static int dcu_runtime_restore(void *ctx, const char *app_id) {
-    return app_host_runtime_restore_contributes((app_host_runtime_t *)ctx, app_id);
-}
-
-static void dcu_runtime_unregister(void *ctx, const char *app_id) {
-    app_host_runtime_unregister_contributes((app_host_runtime_t *)ctx, app_id);
-}
-
 static int dcu_runtime_notify(void *ctx, const char *app_id, const char *key) {
     return app_host_runtime_notify_settings_changed((app_host_runtime_t *)ctx, app_id, key);
-}
-
-static const char *dcu_runtime_health(const void *ctx, const char *app_id) {
-    return app_host_runtime_app_health((const app_host_runtime_t *)ctx, app_id);
 }
 
 static edge_app_platform_task_begin_t dcu_lifecycle_task_begin(void *ctx,
@@ -547,6 +531,7 @@ static void dcu_lifecycle_refresh_grants(void *ctx) {
 
 static int dcu_lifecycle_install_complete(void *ctx, const char *app_id, const char *task_id) {
     dcu_app_platform_t *platform = (dcu_app_platform_t *)ctx;
+    publish_snapshot(platform);
     int start_rc = start_app(platform, app_id);
     if (start_rc != 0) {
         dcu_task_finish(platform, task_id, EDGE_APP_TASK_FAILED, "start failed");
@@ -707,13 +692,9 @@ dcu_app_platform_t *dcu_app_platform_create(uv_loop_t *loop, const char *db_path
 
     platform->runtime_ops = (edge_app_platform_runtime_ops_t){
         .ctx = platform->runtime,
-        .stop = dcu_runtime_stop,
         .stop_now = dcu_runtime_stop_now,
         .register_contributes_json = dcu_runtime_register_json,
-        .restore_contributes = dcu_runtime_restore,
-        .unregister_contributes = dcu_runtime_unregister,
         .notify_settings_changed = dcu_runtime_notify,
-        .health = dcu_runtime_health,
     };
     platform->lifecycle = (edge_app_platform_lifecycle_t){
         .ctx = platform,

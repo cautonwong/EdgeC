@@ -81,7 +81,7 @@ static void read_manifest_metadata(const char *apps_root, const char *app_id, in
 char *edge_app_platform_apps_json(const app_manifest_t *apps, int count,
                                   const edge_app_platform_apps_json_opts_t *opts) {
     cJSON *arr = cJSON_CreateArray();
-    if (!arr) return NULL;
+    if (!arr) return strdup("[]");
     for (int i = 0; i < count; i++) {
         cJSON *item = cJSON_CreateObject();
         if (!item) continue;
@@ -126,5 +126,5 @@ char *edge_app_platform_apps_json(const app_manifest_t *apps, int count,
     }
     char *json = cJSON_PrintUnformatted(arr);
     cJSON_Delete(arr);
-    return json;
+    return json ? json : strdup("[]");
 }
