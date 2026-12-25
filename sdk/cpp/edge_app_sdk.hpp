@@ -15,6 +15,7 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <fcntl.h>
 
 #include "edge_app_abi_v2.hpp"
 
@@ -27,6 +28,11 @@ inline bool would_block(int err) {
     if (err == EWOULDBLOCK) return true;
 #endif
     return false;
+}
+
+inline bool fd_is_nonblocking(int fd) {
+    int flags = ::fcntl(fd, F_GETFL, 0);
+    return flags >= 0 && (flags & O_NONBLOCK) != 0;
 }
 
 inline bool wait_fd(int fd, short events) {
@@ -51,6 +57,7 @@ inline bool send_all(int fd, const void* data, size_t len) {
         if (n < 0) {
             if (errno == EINTR) continue;
             if (would_block(errno)) {
+                if (!fd_is_nonblocking(fd)) return false;
                 if (!wait_fd(fd, POLLOUT)) return false;
                 continue;
             }
@@ -70,6 +77,7 @@ inline bool read_all(int fd, void* data, size_t len) {
         if (n < 0) {
             if (errno == EINTR) continue;
             if (would_block(errno)) {
+                if (!fd_is_nonblocking(fd)) return false;
                 if (!wait_fd(fd, POLLIN)) return false;
                 continue;
             }
@@ -486,6 +494,10 @@ private:
                 n = ::read(fd_, rx_buf_.data() + old, need);
                 if (n < 0 && errno == EINTR) continue;
                 if (n < 0 && detail::would_block(errno)) {
+                    if (!detail::fd_is_nonblocking(fd_)) {
+                        rx_buf_.resize(old);
+                        return "transport";
+                    }
                     if (!detail::wait_fd(fd_, POLLIN)) {
                         rx_buf_.resize(old);
                         return "transport";

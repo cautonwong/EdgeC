@@ -280,8 +280,29 @@ static void *interop_host_thread(void *arg) {
     return NULL;
 }
 
-static int test_sync_nonblocking_interop(void) {
-    const char *event = "{\"id\":9,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"tick\","
+static int test_blocking_socket_rcvtimeo(void) {
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    CHECK((fcntl(sv[0], F_GETFL, 0) & O_NONBLOCK) == 0);
+    struct timeval timeout = {0, 100000};
+    CHECK(setsockopt(sv[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) == 0);
+    edge_app_sdk_t *sdk = edge_app_sdk_create(sv[0]);
+    CHECK(sdk != NULL);
+    char frame[64];
+    struct timespec start, now;
+    CHECK(clock_gettime(CLOCK_MONOTONIC, &start) == 0);
+    errno = 0;
+    CHECK(edge_app_sdk_next_frame(sdk, frame, sizeof frame) != 0);
+    CHECK(clock_gettime(CLOCK_MONOTONIC, &now) == 0);
+    long elapsed_ms =
+        (now.tv_sec - start.tv_sec) * 1000L + (now.tv_nsec - start.tv_nsec) / 1000000L;
+    CHECK(elapsed_ms < 2000);
+    edge_app_sdk_destroy(sdk);
+    close(sv[1]);
+    return 1;
+}
+
+static int test_sync_nonblocking_interop(void) {    const char *event = "{\"id\":9,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"tick\","
                         "\"payload\":\"later\"}}";
     size_t len = strlen(event);
     uint32_t prefix = htonl((uint32_t)len);
@@ -706,6 +727,7 @@ int main(void) {
     ok = test_multifd_poll() && ok;
     ok = test_reentrant_stash_drain() && ok;
     ok = test_sync_nonblocking_interop() && ok;
+    ok = test_blocking_socket_rcvtimeo() && ok;
     ok = test_eof_and_oversize() && ok;
     ok = test_uv_attach_and_detach() && ok;
     ok = test_uv_rpc_event_and_timer() && ok;
