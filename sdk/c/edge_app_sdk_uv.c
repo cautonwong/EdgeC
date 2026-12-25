@@ -18,8 +18,6 @@ struct edge_app_uv_adapter {
 };
 
 static void free_adapter(edge_app_uv_adapter_t *adapter) {
-    if (adapter == NULL) return;
-    edge_app_sdk_clear_stop_check(adapter->sdk, adapter);
     free(adapter);
 }
 
@@ -60,8 +58,10 @@ static void on_sdk_poll(uv_poll_t *handle, int status, int events) {
         if (adapter->free_pending) free_adapter(adapter);
         return;
     }
+    edge_app_sdk_set_stop_check(adapter->sdk, uv_stop_check, adapter);
     errno = 0;
     int rc = edge_app_sdk_poll_step(adapter->sdk, 0);
+    edge_app_sdk_clear_stop_check(adapter->sdk, adapter);
     if (!adapter->closing && rc < 0) {
         int err = adapter_poll_error_code();
         uv_poll_stop(handle);
@@ -93,7 +93,6 @@ edge_app_uv_adapter_t *edge_app_uv_attach(edge_app_sdk_t *sdk, uv_loop_t *loop,
         uv_close((uv_handle_t *)&adapter->poll_handle, on_adapter_closed);
         return NULL;
     }
-    edge_app_sdk_set_stop_check(sdk, uv_stop_check, adapter);
     return adapter;
 }
 

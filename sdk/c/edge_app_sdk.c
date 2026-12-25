@@ -68,7 +68,7 @@ static int wait_fd_events(int fd, short events) {
         }
         if (rc == 0) continue;
         if (pfd.revents & (POLLERR | POLLNVAL)) {
-            if (errno == 0) errno = EIO;
+            errno = (pfd.revents & POLLNVAL) ? EBADF : EIO;
             return -1;
         }
         if (pfd.revents & (events | POLLHUP)) return 0;
