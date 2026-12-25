@@ -18,32 +18,15 @@
 #include "edge_driver.h"
 #include "edge_log.h"
 #include "modbus_codec.h"
+#include "modbus_pdu.h"
 #include "net_buf.h"
 
 /* 寄存器数量上限。Modbus FC16 规范允许 123 个，但请求私有缓冲
  * （REQ_DRV_PRIV_MAX=128）只装得下 32 个原始寄存器加头字段，从站读缓冲
  * 也按同一上限开。扩到 123 需要先拆 scratch，超出本轮范围。 */
-#define MB_MAX_REGS 32
+#define MB_MAX_REGS MODBUS_PDU_MAX_REGS
 
-typedef struct {
-    uint16_t addr;
-    uint16_t quantity;
-    uint8_t slave_id;
-    uint8_t fc;             /**< 读请求功能码：3 或 4；写请求不用 */
-    bool signed_value;      /**< 单寄存器读按 int16 符号扩展 */
-    uint8_t value_type;     /**< MODBUS_READ_VALUE_* */
-    uint16_t raw[MB_MAX_REGS];
-    uint16_t raw_n;
-    bool is_write;  /**< 写请求：编码成 FC06/FC16 而不是读 */
-} modbus_rtu_req_t;
-
-static int _decode_native(uint32_t native_id, uint16_t *addr, uint16_t *quantity) {
-    *addr = MODBUS_NATIVE_ADDR(native_id);
-    *quantity = MODBUS_NATIVE_QTY(native_id);
-    if (*quantity == 0) *quantity = 1;
-    if (*quantity > MB_MAX_REGS) return -1;
-    return 0;
-}
+typedef modbus_pdu_req_t modbus_rtu_req_t;
 
 /* ==================== 主站侧 ==================== */
 
@@ -56,37 +39,8 @@ static int mb_rtu_req_prepare(void *priv, uint32_t slave_id, uint32_t point_id, 
     if (!p) return -1;
     /* 从站地址线上只有 1 字节：>247 会被截断成别的从站（256 -> 0 广播）。 */
     if (slave_id > 247) return -1;
-    if (_decode_native(point_id, &p->addr, &p->quantity) != 0) return -1;
-    p->slave_id = (uint8_t)slave_id;
-    p->raw_n = 0;
-    p->is_write = is_write;
-    p->fc = MODBUS_FC_READ_HOLDING_REGS;
-    p->signed_value = false;
-    p->value_type = MODBUS_READ_VALUE_DEFAULT;
-    if (is_write) {
-        /* 类型与字序是点位模型的知识，由消费方经 point_desc 给；描述只用于写，
-         * 读忽略（与 DLMS 一致）。尺寸不对或半截描述一律拒绝，不按默认猜。 */
-        const modbus_write_desc_t *desc = NULL;
-        if (point_desc_len != 0) {
-            if (!point_desc || point_desc_len != sizeof(modbus_write_desc_t)) return -1;
-            desc = (const modbus_write_desc_t *)point_desc;
-        }
-        if (modbus_encode_write_regs(value, desc, p->quantity, p->raw) != 0) return -1;
-        p->raw_n = p->quantity;
-    } else if (point_desc != NULL || point_desc_len != 0) {
-        /* 读描述：必须精确匹配尺寸，fc 只允许 3/4。描述由消费方以静态存储给出
-         * （请求层在总线异步 setup 时才读它）。 */
-        if (!point_desc || point_desc_len != sizeof(modbus_read_desc_t)) return -1;
-        const modbus_read_desc_t *desc = (const modbus_read_desc_t *)point_desc;
-        if (desc->fc != MODBUS_FC_READ_HOLDING_REGS &&
-            desc->fc != MODBUS_FC_READ_INPUT_REGS) {
-            return -1;
-        }
-        p->fc = desc->fc;
-        p->signed_value = desc->signed_value;
-        p->value_type = desc->value_type;
-    }
-    return 0;
+    return modbus_pdu_prepare(p, (uint8_t)slave_id, point_id, point_desc, point_desc_len, is_write,
+                              value);
 }
 
 static int mb_rtu_req_encode_impl(void *priv, bool hi_crc, net_buf_t *out) {
@@ -145,60 +99,8 @@ static int mb_rtu_req_decode_impl(void *priv, const uint8_t *buf, size_t len, si
         return -1;
     }
     /* 写应答不能结算读请求，反之亦然：迟到的写回显会把后续读填成 0 */
-    if (p->is_write) {
-        if (fc == MODBUS_FC_WRITE_SINGLE_REG) {
-            /* 写应答是原帧回显：地址或值对不上说明从站没照做，不能当成功 */
-            if (data_len < 4) return -1;
-            uint16_t addr = (uint16_t)((data[0] << 8) | data[1]);
-            uint16_t raw = (uint16_t)((data[2] << 8) | data[3]);
-            if (addr != p->addr || raw != p->raw[0]) return -1;
-            if (out_value) *out_value = (double)raw;
-            return 0;
-        }
-        if (fc == MODBUS_FC_WRITE_MULTIPLE_REGS) {
-            /* FC16 应答只回地址与数量，不回写值 */
-            if (data_len < 4) return -1;
-            uint16_t addr = (uint16_t)((data[0] << 8) | data[1]);
-            uint16_t count = (uint16_t)((data[2] << 8) | data[3]);
-            if (addr != p->addr || count != p->quantity) return -1;
-            if (out_value) *out_value = 0.0;
-            return 0;
-        }
-        return -1;
-    }
-    if (fc != MODBUS_FC_READ_HOLDING_REGS && fc != MODBUS_FC_READ_INPUT_REGS) return -1;
-    if (data_len < 1) return -1;
-
-    uint8_t byte_count = data[0];
-    if ((size_t)(1 + byte_count) > data_len) return -1;
-
-    uint16_t n = (uint16_t)(byte_count / 2);
-    if (n > p->quantity) n = p->quantity;
-    if (n > MB_MAX_REGS) n = MB_MAX_REGS;
-
-    p->raw_n = n;
-    for (uint16_t i = 0; i < n; i++) {
-        p->raw[i] = (uint16_t)((data[1 + 2 * i] << 8) | data[2 + 2 * i]);
-    }
-
-    /* 只回原始值。32 位量（2 个寄存器）按 ABCD 合包，与旧实现一致；
-     * 工程值由调用方按点位表换算。 */
-    double v = 0.0;
-    if (p->value_type == MODBUS_READ_VALUE_F32 && p->raw_n >= 2) {
-        /* Template float tags: 2 registers, IEEE-754 big-endian (ABCD). */
-        uint32_t bits = ((uint32_t)p->raw[0] << 16) | p->raw[1];
-        float f = 0.0f;
-        memcpy(&f, &bits, sizeof(f));
-        v = (double)f;
-    } else if (p->raw_n >= 2 && p->quantity == 2) {
-        uint32_t v32 = ((uint32_t)p->raw[0] << 16) | p->raw[1];
-        v = (double)v32;
-    } else if (p->raw_n >= 1) {
-        v = (p->signed_value && p->quantity == 1) ? (double)(int16_t)p->raw[0]
-                                                  : (double)p->raw[0];
-    }
-    if (out_value) *out_value = v;
-    return 0;
+    if (p->is_write) return modbus_pdu_decode_write_echo(p, fc, data, data_len, out_value);
+    return modbus_pdu_decode_read_response(p, fc, data, data_len, out_value);
 }
 
 static int mb_rtu_req_decode(void *priv, void *session, const uint8_t *buf, size_t len,

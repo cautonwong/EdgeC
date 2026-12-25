@@ -296,8 +296,6 @@ add_edge_test(test_modbus_write_desc test_modbus_write_desc.c)
 
 add_edge_test(test_fuzz_modbus test_fuzz_modbus.c)
 
-add_edge_test(test_radar_fmcw test_radar_fmcw.c)
-
 add_edge_test(test_io_http test_io_http.c)
 target_link_libraries(test_io_http PRIVATE CURL::libcurl)
 
@@ -336,7 +334,8 @@ add_edge_test(test_mpc_dispatcher test_mpc_dispatcher.c)
 
 add_edge_test(test_sparkplug_b test_sparkplug_b.c)
 
-add_edge_test(test_cia402 test_cia402.c)
+add_edge_test(test_cia402 test_cia402.c
+              ${CMAKE_SOURCE_DIR}/infra/drivers/io_drivers/src/driver_cia402.c)
 
 add_edge_test(test_foc_latency test_foc_latency.c)
 

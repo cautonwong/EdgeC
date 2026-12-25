@@ -4,26 +4,12 @@
 #include <string.h>
 #include <time.h>
 
+#include "edge_common_types.h"
+
 static uint64_t get_current_time_ns(void) {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
-}
-
-static uint16_t calc_modbus_crc16(const uint8_t *buf, size_t len) {
-    uint16_t crc = 0xFFFF;
-    for (size_t pos = 0; pos < len; pos++) {
-        crc ^= (uint16_t)buf[pos];
-        for (int i = 8; i != 0; i--) {
-            if ((crc & 0x0001) != 0) {
-                crc >>= 1;
-                crc ^= 0xA001;
-            } else {
-                crc >>= 1;
-            }
-        }
-    }
-    return crc;
 }
 
 int sniffer_init(void) {
@@ -152,7 +138,7 @@ static int dissect_dlt645(const uint8_t *raw, size_t len, sniffer_packet_t *out_
 static int dissect_modbus(const uint8_t *raw, size_t len, sniffer_packet_t *out_pkt) {
     if (len < 4) return -1;
 
-    uint16_t calc_crc = calc_modbus_crc16(raw, len - 2);
+    uint16_t calc_crc = edge_crc16_modbus(raw, len - 2);
     uint16_t pkt_crc = (uint16_t)raw[len - 2] | ((uint16_t)raw[len - 1] << 8);
     out_pkt->is_valid_checksum = (calc_crc == pkt_crc);
 
