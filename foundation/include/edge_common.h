@@ -12,6 +12,10 @@ extern "C" {
  */
 int edge_get_app_root(char *out_path, size_t size);
 
+/** Zero secret buffer contents through volatile stores and a compiler barrier.
+ *  Pure C11, no crypto-library dependency. */
+void edge_secure_zero(void *ptr, size_t len);
+
 #ifdef __cplusplus
 }
 #endif

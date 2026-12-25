@@ -46,6 +46,7 @@ typedef struct {
     char setting_key[32];
     char setting_value[64];
     char handles[64];
+    uint64_t expires_at;
     int install_calls;
     int install_app_calls;
     int upgrade_calls;
@@ -120,11 +121,11 @@ static int fake_uninstall_app(void *ctx, const char *app_id, const char *disposi
 static int fake_approve_grant(void *ctx, const char *app_id, const char *capability,
                               const char *scope, const char *purpose, uint64_t expires_at,
                               uint8_t sensitivity, const char *actor) {
-    (void)expires_at;
     (void)sensitivity;
     (void)actor;
     fake_ctl_t *fake = (fake_ctl_t *)ctx;
     fake->grant_calls++;
+    fake->expires_at = expires_at;
     snprintf(fake->app_id, sizeof(fake->app_id), "%s", app_id ? app_id : "");
     snprintf(fake->capability, sizeof(fake->capability), "%s", capability ? capability : "");
     snprintf(fake->scope, sizeof(fake->scope), "%s", scope ? scope : "");
@@ -603,6 +604,24 @@ static void test_uds_management_channel(void **state) {
     free(output);
     assert_int_equal(fake.settings_calls, 2);
 
+    /* Settings values must be exactly one JSON value, never injected members. */
+    int settings_before_bad = fake.settings_calls;
+    char *settings_inject[] = {"appctl", "settings", "set", "demo", "k", "1,\"x\":2", NULL};
+    assert_int_equal(run_appctl(&loop, path, settings_inject, &output), 1);
+    free(output);
+    char *settings_two_values[] = {"appctl", "settings", "set", "demo", "k", "true false", NULL};
+    assert_int_equal(run_appctl(&loop, path, settings_two_values, &output), 1);
+    free(output);
+    char *settings_bad_obj[] = {"appctl", "settings", "set", "demo", "k", "{\"a\":}", NULL};
+    assert_int_equal(run_appctl(&loop, path, settings_bad_obj, &output), 1);
+    free(output);
+    assert_int_equal(fake.settings_calls, settings_before_bad);
+    char *settings_obj[] = {"appctl", "settings", "set", "demo", "cfg",
+                            "{\"a\":[1,true,null,\"x\\\"y\"]}", NULL};
+    assert_int_equal(run_appctl(&loop, path, settings_obj, &output), 0);
+    free(output);
+    assert_int_equal(fake.settings_calls, settings_before_bad + 1);
+
     char *uninstall_args[] = {"appctl", "uninstall", "demo", "--disposition", "keep", NULL};
     assert_int_equal(run_appctl(&loop, path, uninstall_args, &output), 0);
     free(output);
@@ -615,6 +634,49 @@ static void test_uds_management_channel(void **state) {
     assert_non_null(strstr(output, "\"generation\":7"));
     free(output);
     assert_string_equal(fake.status_app, "");
+
+    /* Status app ids are strict path components; invalid ids never reach the server. */
+    int status_calls_before = fake.status_calls;
+    const char *bad_app_ids[] = {"../etc", "demo/x", "demo x", "demo\r\nX: y", "a..b", ".",
+                                 "1234567890123456789012345678901234567890123456789012345678901234"};
+    for (size_t i = 0; i < sizeof(bad_app_ids) / sizeof(bad_app_ids[0]); i++) {
+        char *bad_status_args[] = {"appctl", "status", (char *)bad_app_ids[i], NULL};
+        assert_int_equal(run_appctl(&loop, path, bad_status_args, &output), 1);
+        free(output);
+    }
+    assert_int_equal(fake.status_calls, status_calls_before);
+
+    /* Grant numeric options must be strict integers before JSON formatting. */
+    int grant_calls_before = fake.grant_calls;
+    char *bad_exp_inject[] = {"appctl", "grant", "demo", "tags.read", "--scope", "[\"U_A\"]",
+                              "--expires", "123,\"sensitivity_max\":9", NULL};
+    assert_int_equal(run_appctl(&loop, path, bad_exp_inject, &output), 1);
+    free(output);
+    char *bad_exp_negative[] = {"appctl", "grant", "demo", "tags.read", "--scope", "[\"U_A\"]",
+                                "--expires", "-1", NULL};
+    assert_int_equal(run_appctl(&loop, path, bad_exp_negative, &output), 1);
+    free(output);
+    char *bad_sens_inject[] = {"appctl", "grant", "demo", "tags.read", "--scope", "[\"U_A\"]",
+                               "--max-sensitivity", "1,\"purpose\":\"x\"", NULL};
+    assert_int_equal(run_appctl(&loop, path, bad_sens_inject, &output), 1);
+    free(output);
+    char *bad_sens_range[] = {"appctl", "grant", "demo", "tags.read", "--scope", "[\"U_A\"]",
+                              "--max-sensitivity", "256", NULL};
+    assert_int_equal(run_appctl(&loop, path, bad_sens_range, &output), 1);
+    free(output);
+    assert_int_equal(fake.grant_calls, grant_calls_before);
+    char *good_grant_nums[] = {"appctl", "grant", "demo", "tags.read", "--scope", "[\"U_A\"]",
+                               "--expires", "1767225600", "--max-sensitivity", "2", NULL};
+    assert_int_equal(run_appctl(&loop, path, good_grant_nums, &output), 0);
+    free(output);
+    assert_int_equal(fake.grant_calls, grant_calls_before + 1);
+    assert_int_equal(fake.expires_at, 1767225600ULL);
+    char *clamped_expires[] = {"appctl", "grant", "demo", "tags.read", "--scope", "[\"U_A\"]",
+                               "--expires", "18446744073709551615", NULL};
+    assert_int_equal(run_appctl(&loop, path, clamped_expires, &output), 0);
+    free(output);
+    assert_int_equal(fake.grant_calls, grant_calls_before + 2);
+    assert_int_equal(fake.expires_at, 9007199254740991ULL);
 
     char *list_args[] = {"appctl", "list", NULL};
     assert_int_equal(run_appctl(&loop, path, list_args, &output), 0);
