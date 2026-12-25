@@ -8,6 +8,7 @@
 /* Forward declarations for SQLite handle types */
 typedef struct sqlite3 sqlite3;
 typedef struct sqlite3_stmt sqlite3_stmt;
+typedef struct dcu_gc_job dcu_gc_job_t;
 
 #define STORAGE_CACHE_MAX 128
 #define STORAGE_ADDR_LEN 32
@@ -54,10 +55,9 @@ typedef struct {
     uint32_t retention_days;  // 0 = keep forever
     uint32_t quota_mb;        // 0 = no quota
 
-    uv_work_t gc_req;      // 后台增量回收请求（独立 SQLite 连接）
+    dcu_gc_job_t* gc_job;  // 在途后台回收作业（堆分配，可脱离 storage）
     bool gc_in_flight;     // 防止并发 GC
-    int gc_result;         // 最近一次异步 GC 结果（仅 loop 回调读取）
-    uv_mutex_t gc_lock;    // 串行化同步/异步回收
+    uv_mutex_t gc_lock;    // 串行化同步回收
     char* db_path;         // 独立连接复用的数据库路径
 
     sqlite3_stmt* stmt_freeze;  // [Optimization] 预编译的冻结写入语句，避免 6000 次高频释放
@@ -157,6 +157,9 @@ int dcu_storage_rollback_trans(dcu_storage_t* storage);
 
 /**
  * @brief 销毁存储服务，干净释放互斥锁并关闭 SQLite 指针
+ *
+ * 在途异步 GC 作业标记为 cancel + detached：不推进 loop，worker 每块检查取消，
+ * loop 回调只释放作业自身，不再访问 storage。
  */
 void dcu_storage_destroy(dcu_storage_t* storage);
 

@@ -255,6 +255,7 @@ typedef struct {
     const uint32_t *ids;
     size_t count;
     size_t visits;
+    int all_abnormal;
 } scan_tags_fixture_t;
 
 static int scan_tags_for_each(void *ctx, edge_mcp_tag_iter_fn cb, void *cb_ctx) {
@@ -276,13 +277,48 @@ static int scan_tags_read(void *ctx, uint32_t tag_id, edge_mcp_tag_value_t *out)
         *out = (edge_mcp_tag_value_t){
             .tag_id = tag_id,
             .value = tag_id == 0x20000200u ? 1.0 : 220.0,
-            .quality = tag_id == 1001 ? 1 : (tag_id == 0x20000200u ? 2 : 0),
+            .quality = tags->all_abnormal ? 1
+                                          : (tag_id == 1001
+                                                 ? 1
+                                                 : (tag_id == 0x20000200u ? 2 : 0)),
             .type = EDGE_MCP_TAG_TYPE_SCALAR,
             .timestamp_ms = 1,
         };
         return 0;
     }
     return -1;
+}
+
+static void test_scan_abnormal_caps_output(void) {
+    printf("[TEST] Testing abnormal scan caps output array...\n");
+    enum { kTotal = 300, kCap = 256 };
+    static uint32_t tag_ids[kTotal];
+    for (int i = 0; i < kTotal; i++) tag_ids[i] = (uint32_t)(i + 1);
+    scan_tags_fixture_t tags = {
+        .ids = tag_ids, .count = kTotal, .visits = 0, .all_abnormal = 1};
+    edge_mcp_env_t env = {0};
+    env.tools.ctx = &tags;
+    env.tools.read_tag = scan_tags_read;
+    env.tools.for_each_tag = scan_tags_for_each;
+    edge_mcp_dispatcher_t *disp = edge_mcp_dispatcher_create(&env);
+    assert(disp);
+
+    char *resp = edge_mcp_dispatch_json(
+        disp,
+        "{\"jsonrpc\":\"2.0\",\"id\":32,\"method\":\"tools/call\",\"params\":{\"name\":"
+        "\"datahub_scan_abnormal\",\"arguments\":{}}}");
+    assert(resp);
+    cJSON *payload = tool_text_payload(resp);
+    cJSON *list = cJSON_GetObjectItem(payload, "abnormal_tags");
+    assert(cJSON_IsArray(list));
+    assert(cJSON_GetArraySize(list) == kCap);
+    assert(cJSON_GetObjectItem(payload, "abnormal_count")->valueint == kCap);
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(payload, "truncated")));
+    assert(tags.visits >= kCap);
+    cJSON_Delete(payload);
+    free(resp);
+    edge_mcp_dispatcher_destroy(disp);
+    printf("  --> Abnormal scan output capped at %d entries.\n", kCap);
 }
 
 static void test_scan_abnormal_uses_enumerated_tags(void) {
@@ -602,6 +638,7 @@ int main(void) {
     test_dispatcher_with_fake_tool_port();
     test_write_unknown_tag_rejected();
     test_scan_abnormal_uses_enumerated_tags();
+    test_scan_abnormal_caps_output();
     test_read_without_port_is_not_found();
     test_jsonrpc_initialize_and_ping();
     test_jsonrpc_tools_list_and_call();

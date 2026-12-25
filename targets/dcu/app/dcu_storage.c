@@ -1,6 +1,7 @@
 #include "dcu_storage.h"
 
 #include <sqlite3.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +9,23 @@
 #include <time.h>
 
 #include "edge_log.h"
+
+#define GC_RETENTION_CHUNKS_PER_TICK 16
+#define GC_QUOTA_ROUNDS_PER_TICK 64
+
+/* Heap-allocated so dcu_storage_destroy() can detach an in-flight worker:
+ * the worker only touches this job (never storage), checks cancel per chunk,
+ * and the loop's after callback frees it even when storage is already gone. */
+struct dcu_gc_job {
+    uv_work_t req;
+    dcu_storage_t* storage;
+    atomic_bool cancel;
+    atomic_bool detached;
+    char* db_path;
+    uint32_t retention_days;
+    uint32_t quota_mb;
+    int result;
+};
 
 /**
  * @brief 定时批量事务合并刷写回调 (libuv timer 驱动)
@@ -99,11 +117,16 @@ static int _delete_expired_chunk(sqlite3* db, sqlite3_int64 cutoff, int limit) {
 
 /* Runs on either the loop thread (sync API) or the worker's private connection.
  * Never take the exclusive VACUUM lock on a live DB: bounded DELETE chunks,
- * PASSIVE/RESTART WAL checkpoints and bounded incremental_vacuum reclaim pages. */
+ * PASSIVE WAL checkpoints and bounded incremental_vacuum reclaim pages. */
+static int _gc_cancelled(const atomic_bool* cancel) {
+    return cancel && atomic_load(cancel);
+}
+
 static int _gc_on_connection(sqlite3* db, const char* db_path, uint32_t retention_days,
-                             uint32_t quota_mb) {
+                             uint32_t quota_mb, const atomic_bool* cancel) {
     if (!db) return -1;
     if (retention_days == 0 && (quota_mb == 0 || !db_path || !db_path[0])) return 0;
+    if (_gc_cancelled(cancel)) return -2;
     (void)sqlite3_exec(db, "PRAGMA wal_checkpoint(PASSIVE);", NULL, NULL, NULL);
     int cleaned = 0;
 
@@ -111,7 +134,8 @@ static int _gc_on_connection(sqlite3* db, const char* db_path, uint32_t retentio
         sqlite3_int64 cutoff =
             (sqlite3_int64)time(NULL) - (sqlite3_int64)retention_days * 86400;
         int removed_total = 0;
-        for (;;) {
+        for (int chunk = 0; chunk < GC_RETENTION_CHUNKS_PER_TICK; chunk++) {
+            if (_gc_cancelled(cancel)) return -2;
             int changed = _delete_expired_chunk(db, cutoff, 1000);
             if (changed < 0) return -1;
             if (changed == 0) break;
@@ -127,7 +151,8 @@ static int _gc_on_connection(sqlite3* db, const char* db_path, uint32_t retentio
         uint64_t limit = (uint64_t)quota_mb * 1024ULL * 1024ULL;
         uint64_t last_total = 0;
         int stagnant = 0;
-        for (int round = 0; round < 64; round++) {
+        for (int round = 0; round < GC_QUOTA_ROUNDS_PER_TICK; round++) {
+            if (_gc_cancelled(cancel)) return -2;
             (void)sqlite3_exec(db, "PRAGMA wal_checkpoint(PASSIVE);", NULL, NULL, NULL);
             uint64_t total = _db_total_bytes(db_path);
             if (total <= limit) break;
@@ -146,7 +171,8 @@ static int _gc_on_connection(sqlite3* db, const char* db_path, uint32_t retentio
             if (deleted < 0) return -1;
             if (deleted == 0) break; /* table empty: nothing more this GC may remove */
             cleaned = 1;
-            (void)sqlite3_exec(db, "PRAGMA wal_checkpoint(RESTART);", NULL, NULL, NULL);
+            (void)sqlite3_exec(db, "PRAGMA wal_checkpoint(PASSIVE);", NULL, NULL, NULL);
+            if (_gc_cancelled(cancel)) return -2;
             if (sqlite3_exec(db, "PRAGMA incremental_vacuum(256);", NULL, NULL, NULL) !=
                 SQLITE_OK) {
                 LOG_WARN(LOG_CAT_SCHED, "DCU storage GC: incremental_vacuum failed: %s",
@@ -170,46 +196,52 @@ int dcu_storage_gc(dcu_storage_t* storage) {
     uint32_t quota_mb = storage->quota_mb;
     uv_mutex_unlock(&storage->lock);
     uv_mutex_lock(&storage->gc_lock);
-    int cleaned = _gc_on_connection(storage->db, storage->db_path, retention_days, quota_mb);
+    int cleaned = _gc_on_connection(storage->db, storage->db_path, retention_days, quota_mb, NULL);
     uv_mutex_unlock(&storage->gc_lock);
     return cleaned;
 }
 
 static void _gc_worker(uv_work_t* req) {
-    dcu_storage_t* storage = (dcu_storage_t*)req->data;
-    if (!storage) return;
-    uv_mutex_lock(&storage->lock);
-    uint32_t retention_days = storage->retention_days;
-    uint32_t quota_mb = storage->quota_mb;
-    const char* db_path = storage->db_path;
-    uv_mutex_unlock(&storage->lock);
+    dcu_gc_job_t* job = (dcu_gc_job_t*)req->data;
+    if (!job) return;
+    if (atomic_load(&job->cancel)) return;
     int result = 0;
-    if (db_path && db_path[0]) {
+    if (job->db_path && job->db_path[0]) {
         sqlite3* db = NULL;
-        if (sqlite3_open(db_path, &db) != SQLITE_OK) {
+        if (sqlite3_open_v2(job->db_path, &db, SQLITE_OPEN_READWRITE, NULL) != SQLITE_OK) {
             LOG_ERROR(LOG_CAT_SCHED, "DCU storage GC: worker open failed: %s",
                       db ? sqlite3_errmsg(db) : "out of memory");
             if (db) sqlite3_close(db);
             result = -1;
         } else {
             sqlite3_busy_timeout(db, 5000);
-            uv_mutex_lock(&storage->gc_lock);
-            result = _gc_on_connection(db, db_path, retention_days, quota_mb);
-            uv_mutex_unlock(&storage->gc_lock);
+            result = _gc_on_connection(db, job->db_path, job->retention_days, job->quota_mb,
+                                       &job->cancel);
             sqlite3_close(db);
         }
     }
-    storage->gc_result = result;
+    job->result = result;
 }
 
 static void _gc_after(uv_work_t* req, int status) {
-    dcu_storage_t* storage = (dcu_storage_t*)req->data;
-    if (!storage) return;
-    if (status != 0 && storage->gc_result == 0) storage->gc_result = -1;
-    if (storage->gc_result < 0) {
+    dcu_gc_job_t* job = (dcu_gc_job_t*)req->data;
+    if (!job) return;
+    if (atomic_load(&job->detached)) {
+        free(job->db_path);
+        free(job);
+        return;
+    }
+    dcu_storage_t* storage = job->storage;
+    if (status != 0 && job->result == 0) job->result = -1;
+    if (storage && job->result < 0) {
         LOG_WARN(LOG_CAT_SCHED, "DCU storage GC: async worker failed (status=%d)", status);
     }
-    storage->gc_in_flight = false;
+    if (storage) {
+        storage->gc_job = NULL;
+        storage->gc_in_flight = false;
+    }
+    free(job->db_path);
+    free(job);
 }
 
 int dcu_storage_gc_async(dcu_storage_t* storage) {
@@ -224,12 +256,30 @@ int dcu_storage_gc_async(dcu_storage_t* storage) {
     uv_mutex_unlock(&storage->lock);
     if (retention_days == 0 && quota_mb == 0) return 0;
     if (storage->gc_in_flight) return 0;
+
+    dcu_gc_job_t* job = calloc(1, sizeof(*job));
+    if (!job) return -1;
+    size_t path_len = strlen(storage->db_path);
+    job->db_path = malloc(path_len + 1);
+    if (!job->db_path) {
+        free(job);
+        return -1;
+    }
+    memcpy(job->db_path, storage->db_path, path_len + 1);
+    job->storage = storage;
+    job->retention_days = retention_days;
+    job->quota_mb = quota_mb;
+    atomic_init(&job->cancel, false);
+    atomic_init(&job->detached, false);
+    job->req.data = job;
+    storage->gc_job = job;
     storage->gc_in_flight = true;
-    storage->gc_result = 0;
-    storage->gc_req.data = storage;
-    int rc = uv_queue_work(storage->loop, &storage->gc_req, _gc_worker, _gc_after);
+    int rc = uv_queue_work(storage->loop, &job->req, _gc_worker, _gc_after);
     if (rc != 0) {
+        storage->gc_job = NULL;
         storage->gc_in_flight = false;
+        free(job->db_path);
+        free(job);
         LOG_WARN(LOG_CAT_SCHED, "DCU storage GC: uv_queue_work failed: %s", uv_strerror(rc));
         return -1;
     }
@@ -251,11 +301,13 @@ void dcu_storage_set_retention(dcu_storage_t* storage, uint32_t retention_days,
 }
 
 /**
- * @brief 初始化 SQLite 数据库与事务合并存储服务 (单线程模型 - 绝无死锁)
+ * @brief 初始化 SQLite 数据库与事务合并存储服务
  *
  * 所有权约定：storage 只由创建它的 uv 循环线程使用（cmd/dcu 不创建线程）。
+ * 异步 GC 在独立堆作业与私有 SQLite 连接上运行，只读取作业内配置副本；
+ * 在途期间由 gc_in_flight 阻止重叠回收，destroy 可脱离作业而不触碰 storage。
  * SQLite 内部互斥量在 open/close 上顺序相反，TSAN 会报 lock-order-inversion；
- * 单线程下没有可并发的另一路径，属第三方库内部顺序，见 ci/tsan.supp。
+ * 属第三方库内部顺序，见 ci/tsan.supp。
  */
 int dcu_storage_init(dcu_storage_t* storage, uv_loop_t* loop, const char* db_path) {
     if (!storage || !loop || !db_path) return -1;
@@ -266,9 +318,8 @@ int dcu_storage_init(dcu_storage_t* storage, uv_loop_t* loop, const char* db_pat
     storage->gc_timer_active = false;
     storage->retention_days = 30;
     storage->quota_mb = 1024;
+    storage->gc_job = NULL;
     storage->gc_in_flight = false;
-    storage->gc_result = 0;
-    storage->gc_req.data = storage;
     storage->db_path = NULL;
     uv_mutex_init(&storage->lock);
     uv_mutex_init(&storage->gc_lock);
@@ -736,10 +787,16 @@ void dcu_storage_destroy(dcu_storage_t* storage) {
         }
         storage->gc_timer_active = false;
     }
-    /* Drain an in-flight background GC before closing the DB or freeing db_path. */
-    while (storage->gc_in_flight && storage->loop) {
-        uv_run(storage->loop, UV_RUN_ONCE);
+    /* Detach an in-flight GC job without pumping storage->loop: the worker
+     * checks cancel between chunks and the loop's after callback frees the job. */
+    dcu_gc_job_t* job = storage->gc_job;
+    if (job) {
+        atomic_store(&job->cancel, true);
+        atomic_store(&job->detached, true);
+        job->storage = NULL;
+        storage->gc_job = NULL;
     }
+    storage->gc_in_flight = false;
     dcu_storage_flush(storage);
     if (storage->stmt_freeze) {
         sqlite3_finalize(storage->stmt_freeze);

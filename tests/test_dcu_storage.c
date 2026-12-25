@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -330,7 +331,7 @@ static void test_storage_async_gc_and_destroy_drain(void** state) {
     unlink("test_dcu_storage_async.db-wal");
     unlink("test_dcu_storage_async.db-shm");
 
-    /* Destroy must wait for an in-flight worker instead of leaving a UAF. */
+    /* Destroy detaches an in-flight worker instead of pumping storage->loop. */
     assert_int_equal(uv_loop_init(&loop), 0);
     const char* drain_path = "test_dcu_storage_drain.db";
     unlink(drain_path);
@@ -351,16 +352,61 @@ static void test_storage_async_gc_and_destroy_drain(void** state) {
     assert_int_equal(dcu_storage_gc_async(&draining), 1);
     dcu_storage_destroy(&draining);
     assert_false(draining.gc_in_flight);
-    while (uv_loop_alive(&loop)) uv_run(&loop, UV_RUN_NOWAIT);
-    uv_loop_close(&loop);
+    while (uv_loop_alive(&loop)) uv_run(&loop, UV_RUN_ONCE);
+    assert_int_equal(uv_loop_close(&loop), 0);
     sqlite3* verify = NULL;
-    assert_int_equal(sqlite3_open(drain_path, &verify), SQLITE_OK);
-    assert_int_equal(count_rows(verify, "SELECT count(*) FROM telemetry WHERE timestamp < 100;"), 0);
+    assert_int_equal(sqlite3_open_v2(drain_path, &verify, SQLITE_OPEN_READWRITE, NULL),
+                     SQLITE_OK);
+    assert_true(count_rows(verify, "SELECT count(*) FROM telemetry;") <= 5000);
     assert_int_equal(count_rows(verify, "SELECT count(*) FROM dcu_telemetry_latest;"), 1);
     sqlite3_close(verify);
     unlink(drain_path);
     unlink("test_dcu_storage_drain.db-wal");
     unlink("test_dcu_storage_drain.db-shm");
+}
+
+static void test_storage_destroy_detaches_inflight_gc(void** state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    const char* path = "test_dcu_storage_detach.db";
+    unlink(path);
+    unlink("test_dcu_storage_detach.db-wal");
+    unlink("test_dcu_storage_detach.db-shm");
+    dcu_storage_t* draining = calloc(1, sizeof(*draining));
+    assert_non_null(draining);
+    assert_int_equal(dcu_storage_init(draining, &loop, path), 0);
+    assert_int_equal(sqlite3_exec(draining->db,
+                                  "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM "
+                                  "cnt WHERE x<20000) "
+                                  "INSERT INTO telemetry(timestamp,tag_id,value,device_id,quality) "
+                                  "SELECT x,1,1.0,1,0 FROM cnt;"
+                                  "INSERT INTO dcu_telemetry_latest(meter_address,oad,value,"
+                                  "updated_at) VALUES('meter',1,9.0,1);",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    dcu_storage_set_retention(draining, 1, 0);
+    assert_int_equal(dcu_storage_gc_async(draining), 1);
+    assert_true(draining->gc_in_flight);
+    /* Destroy and free storage while the worker is in flight: the job detaches,
+     * checks cancel per chunk, and the loop callback frees it without touching
+     * the released storage. */
+    dcu_storage_destroy(draining);
+    assert_false(draining->gc_in_flight);
+    /* Timer handles are embedded in storage until close callbacks run, so keep
+     * storage alive through this drain; the detached GC job must still be freed
+     * by the loop callback without touching storage. */
+    while (uv_loop_alive(&loop)) uv_run(&loop, UV_RUN_ONCE);
+    assert_int_equal(uv_loop_close(&loop), 0);
+    free(draining);
+    sqlite3* verify = NULL;
+    assert_int_equal(sqlite3_open_v2(path, &verify, SQLITE_OPEN_READWRITE, NULL), SQLITE_OK);
+    assert_int_equal(count_rows(verify, "SELECT count(*) FROM dcu_telemetry_latest;"), 1);
+    assert_true(count_rows(verify, "SELECT count(*) FROM telemetry;") <= 20000);
+    sqlite3_close(verify);
+    unlink(path);
+    unlink("test_dcu_storage_detach.db-wal");
+    unlink("test_dcu_storage_detach.db-shm");
 }
 
 static void test_storage_async_gc_skips_memory_db(void** state) {
@@ -394,6 +440,7 @@ int main(void) {
         cmocka_unit_test(test_write_telemetry_propagates_flush_error),
         cmocka_unit_test(test_trim_freeze_reuses_statement),
         cmocka_unit_test(test_storage_async_gc_and_destroy_drain),
+        cmocka_unit_test(test_storage_destroy_detaches_inflight_gc),
         cmocka_unit_test(test_storage_async_gc_skips_memory_db),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
