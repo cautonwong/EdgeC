@@ -41,6 +41,14 @@ static void test_ipv4_address_classes(void **state) {
         {"172.31.255.255", 0, 0},
         {"172.32.0.1", 1, 1},
         {"192.168.0.1", 0, 0},
+        {"100.64.0.1", 0, 0},
+        {"100.127.255.255", 0, 0},
+        {"100.128.0.1", 1, 1},
+        {"223.255.255.255", 1, 1},
+        {"224.0.0.1", 0, 0},
+        {"239.255.255.255", 0, 0},
+        {"240.0.0.1", 0, 0},
+        {"255.255.255.255", 0, 0},
         {"8.8.8.8", 1, 1},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
@@ -67,6 +75,14 @@ static void test_ipv6_and_mapped_addresses(void **state) {
         {"fe80::1", 0, 0},
         {"fc00::1", 0, 0},
         {"fd12::1", 0, 0},
+        {"ff02::1", 0, 0},
+        {"fec0::1", 0, 0},
+        {"::8.8.8.8", 0, 0},
+        {"::127.0.0.1", 0, 0},
+        {"64:ff9b::8.8.8.8", 0, 0},
+        {"64:ff9b:1::1", 0, 0},
+        {"64:ff9b:1:abcd::1", 0, 0},
+        {"::ffff:0:8.8.8.8", 0, 0},
         {"2001:4860:4860::8888", 1, 1},
         {"::ffff:127.0.0.1", 0, 1},
         {"::ffff:10.0.0.1", 0, 0},
@@ -95,6 +111,8 @@ static void test_egress_host_port_policy(void **state) {
     assert_false(app_manifest_egress_entry_valid("api.example.com:65536"));
     assert_false(app_manifest_egress_entry_valid("api.example.com:"));
     assert_false(app_manifest_egress_entry_valid("api.example.com:abc"));
+    assert_false(app_manifest_egress_entry_valid("api.example.com:0443"));
+    assert_false(app_manifest_egress_entry_valid("api.example.com:01"));
     assert_false(app_manifest_egress_entry_valid("api.example.com:443:1"));
     assert_false(app_manifest_egress_entry_valid("*.example.com"));
     assert_false(app_manifest_egress_entry_valid("api.example.com,evil.example.com"));

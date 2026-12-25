@@ -42,7 +42,7 @@ static int write_text(const char *dir, const char *file, const char *text) {
     char path[PATH_MAX];
     int n = snprintf(path, sizeof(path), "%s/%s", dir, file);
     if (n < 0 || (size_t)n >= sizeof(path)) return -1;
-    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    int fd = open(path, O_WRONLY | O_CLOEXEC | O_CREAT, 0644);
     if (fd < 0) return -1;
     size_t len = strlen(text);
     ssize_t wrote = write(fd, text, len);
@@ -54,6 +54,59 @@ static int write_text(const char *dir, const char *file, const char *text) {
 
 int launcher_mkdir_p(const char *path) {
     return edge_fs_mkdir_p(path);
+}
+
+/* systemd Delegate=yes places the launcher in the unit cgroup, where enabling a
+ * child controller hits the no-internal-process rule (EBUSY). Move the launcher
+ * into <root>/daemon, then enable controllers top-down. */
+int launcher_cgroup_delegate(const char *cgroup_root) {
+    if (!cgroup_root || cgroup_root[0] == '\0') return 0;
+    char procs[PATH_MAX];
+    char subtree[PATH_MAX];
+    int n = snprintf(procs, sizeof(procs), "%s/cgroup.procs", cgroup_root);
+    if (n < 0 || (size_t)n >= sizeof(procs)) return 0;
+    n = snprintf(subtree, sizeof(subtree), "%s/cgroup.subtree_control", cgroup_root);
+    if (n < 0 || (size_t)n >= sizeof(subtree)) return 0;
+    struct stat st;
+    if (stat(procs, &st) != 0 || stat(subtree, &st) != 0) return 0;
+
+    char daemon[PATH_MAX];
+    n = snprintf(daemon, sizeof(daemon), "%s/daemon", cgroup_root);
+    if (n < 0 || (size_t)n >= sizeof(daemon)) {
+        errno = ENAMETOOLONG;
+        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "cgroup daemon path");
+        return -1;
+    }
+    if (mkdir(daemon, 0755) != 0 && errno != EEXIST) {
+        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "cgroup daemon mkdir");
+        return -1;
+    }
+    char pid_text[32];
+    snprintf(pid_text, sizeof(pid_text), "%d\n", (int)getpid());
+    if (write_text(daemon, "cgroup.procs", pid_text) != 0) {
+        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "daemon cgroup.procs");
+        return -1;
+    }
+    if (write_text(cgroup_root, "cgroup.subtree_control", "+memory +pids +cpu\n") != 0) {
+        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "root cgroup.subtree_control");
+        return -1;
+    }
+    char edgeos[PATH_MAX];
+    n = snprintf(edgeos, sizeof(edgeos), "%s/edgeos", cgroup_root);
+    if (n < 0 || (size_t)n >= sizeof(edgeos)) {
+        errno = ENAMETOOLONG;
+        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "edgeos cgroup path");
+        return -1;
+    }
+    if (launcher_mkdir_p(edgeos) != 0) {
+        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "edgeos cgroup mkdir");
+        return -1;
+    }
+    if (write_text(edgeos, "cgroup.subtree_control", "+memory +pids +cpu\n") != 0) {
+        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "edgeos cgroup.subtree_control");
+        return -1;
+    }
+    return 0;
 }
 
 int launcher_resolve_target(const char *apps_root, const launch_spec_t *spec, char *out,
@@ -551,9 +604,9 @@ int launcher_map_inherited_fds(const int received[], uint32_t fd_count) {
 }
 
 int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, int target_fd,
-                           const char *argv0, int target_is_script, const char *args[],
-                           const char *env[], const int received[], int keep_fd, int result_fd,
-                           int egress_proxy_fd, int native_no_exec, uint32_t *degraded) {
+                           const char *argv0, const char *args[], const char *env[],
+                           const int received[], int keep_fd, int result_fd, int egress_proxy_fd,
+                           int native_no_exec, uint32_t *degraded) {
     int require = (spec->flags & EDGEC_LAUNCH_FLAG_REQUIRE_ISOLATION) != 0;
     g_degraded = 0;
     if (launcher_map_inherited_fds(received, spec->fd_count) != EDGEC_LAUNCH_OK) {
@@ -595,9 +648,6 @@ int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, i
         }
     }
     close_unneeded_fds(target_fd, spec->fd_count, keep_fd, listener_fd);
-    /* binfmt_script reopens /dev/fd/<target_fd>; execveat(AT_EMPTY_PATH) keeps
-     * the script fd only when it survives the interpreter exec. */
-    if (target_is_script) (void)fcntl(target_fd, F_SETFD, 0);
 
     char *exec_argv[EDGEC_LAUNCH_ARG_MAX + 2];
     exec_argv[0] = (char *)(argv0 && argv0[0] ? argv0 : "app-host");

@@ -89,6 +89,7 @@ static inline int app_manifest_egress_host_valid(const char *value) {
 static inline int app_manifest_egress_port_parse(const char *value, size_t len,
                                                  uint16_t *port_out) {
     if (!value || !port_out || len == 0 || len > 5) return 0;
+    if (len > 1 && value[0] == '0') return 0;
     unsigned long port = 0;
     for (size_t i = 0; i < len; i++) {
         char c = value[i];

@@ -97,6 +97,15 @@ target_include_directories(test_launcher_egress_policy PRIVATE
     ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include
     ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher)
 
+add_edge_test(test_launcher_cgroup_delegate test_launcher_cgroup_delegate.c
+              ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher/sandbox.c
+              ${CMAKE_SOURCE_DIR}/infra/storage/edge_infra_storage/edge_fs_sync.c
+              ${CMAKE_SOURCE_DIR}/infra/platform/src/edge_launcher_spec.c)
+target_include_directories(test_launcher_cgroup_delegate PRIVATE
+    ${CMAKE_SOURCE_DIR}/components/edge_app_host/include
+    ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include
+    ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher)
+
 add_edge_test(test_edge_backup test_edge_backup.c)
 
 add_edge_test(test_app_export test_app_export.c)

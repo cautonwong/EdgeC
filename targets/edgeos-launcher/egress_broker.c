@@ -41,6 +41,13 @@ static uint64_t broker_mono_ms(void) {
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
+static int broker_zero_bytes(const uint8_t *data, size_t len) {
+    for (size_t i = 0; i < len; i++) {
+        if (data[i] != 0) return 0;
+    }
+    return 1;
+}
+
 static int broker_ipv4_allowed(uint32_t ip, int allow_loopback) {
     if ((ip >> 24) == 0) return 0;                          /* 0.0.0.0/8 unspecified */
     if ((ip >> 24) == 127) return allow_loopback;           /* 127.0.0.0/8 loopback */
@@ -48,6 +55,8 @@ static int broker_ipv4_allowed(uint32_t ip, int allow_loopback) {
     if ((ip >> 24) == 10) return 0;                         /* 10.0.0.0/8 private */
     if ((ip & 0xfff00000u) == 0xac100000u) return 0;        /* 172.16.0.0/12 private */
     if ((ip & 0xffff0000u) == 0xc0a80000u) return 0;        /* 192.168.0.0/16 private */
+    if ((ip & 0xffc00000u) == 0x64400000u) return 0;        /* 100.64.0.0/10 CGNAT */
+    if ((ip >> 28) >= 14) return 0; /* 224.0.0.0/4 multicast, 240.0.0.0/4 reserved/broadcast */
     return 1;
 }
 
@@ -66,10 +75,24 @@ int launcher_egress_addr_allowed(const struct sockaddr *addr, socklen_t len, int
         if (IN6_IS_ADDR_LOOPBACK(a)) return allow_loopback;
         if (IN6_IS_ADDR_LINKLOCAL(a)) return 0;
         if ((a->s6_addr[0] & 0xfe) == 0xfc) return 0; /* fc00::/7 unique local */
+        if (a->s6_addr[0] == 0xff) return 0;          /* ff00::/8 multicast */
+        if (a->s6_addr[0] == 0xfe && (a->s6_addr[1] & 0xc0) == 0xc0) return 0; /* fec0::/10 */
         if (IN6_IS_ADDR_V4MAPPED(a)) {
             uint32_t ip = ((uint32_t)a->s6_addr[12] << 24) | ((uint32_t)a->s6_addr[13] << 16) |
                           ((uint32_t)a->s6_addr[14] << 8) | (uint32_t)a->s6_addr[15];
             return broker_ipv4_allowed(ip, allow_loopback);
+        }
+        /* 64:ff9b::/96 and 64:ff9b:1::/48 NAT64 prefixes. */
+        if (a->s6_addr[0] == 0x00 && a->s6_addr[1] == 0x64 && a->s6_addr[2] == 0xff &&
+            a->s6_addr[3] == 0x9b &&
+            (broker_zero_bytes(a->s6_addr + 4, 8) ||
+             (a->s6_addr[4] == 0x00 && a->s6_addr[5] == 0x01))) {
+            return 0;
+        }
+        if (broker_zero_bytes(a->s6_addr, 12)) return 0; /* ::a.b.c.d IPv4-compatible */
+        if (broker_zero_bytes(a->s6_addr, 8) && a->s6_addr[8] == 0xff &&
+            a->s6_addr[9] == 0xff && broker_zero_bytes(a->s6_addr + 10, 2)) {
+            return 0; /* ::ffff:0:0:0/96 SIIT IPv4-translated */
         }
         return 1;
     }

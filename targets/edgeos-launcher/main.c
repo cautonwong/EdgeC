@@ -482,9 +482,9 @@ static int allow_initial_native_exec(int listener_fd, pid_t pid) {
 }
 
 static int spawn_child(const launch_spec_t *spec, int target_fd, const char *argv0,
-                       int target_is_script, const char *args[], const char *env[],
-                       int egress_proxy_fd, int native_no_exec, const int received[],
-                       int *out_pid, pid_t *out_listener_pid, uint32_t *out_degraded) {
+                       const char *args[], const char *env[], int egress_proxy_fd,
+                       int native_no_exec, const int received[], int *out_pid,
+                       pid_t *out_listener_pid, uint32_t *out_degraded) {
     if (out_listener_pid) *out_listener_pid = 0;
     int result_sv[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, result_sv) != 0) {
@@ -527,9 +527,9 @@ static int spawn_child(const launch_spec_t *spec, int target_fd, const char *arg
         (void)sigaction(SIGINT, &dfl, NULL);
         uint32_t degraded = 0;
         launcher_child_result_t result;
-        result.error = launcher_child_sandbox(
-            spec, g_cgroup_root, target_fd, argv0, target_is_script, args, env, received,
-            result_sv[1], result_sv[1], egress_proxy_fd, native_no_exec, &degraded);
+        result.error = launcher_child_sandbox(spec, g_cgroup_root, target_fd, argv0, args, env,
+                                              received, result_sv[1], result_sv[1],
+                                              egress_proxy_fd, native_no_exec, &degraded);
         result.degraded = degraded;
         ssize_t wrote = write(result_sv[1], &result, sizeof(result));
         (void)wrote;
@@ -827,7 +827,6 @@ static void handle_client(int fd) {
     }
     char target[PATH_MAX];
     int target_fd = -1;
-    int target_is_script = 0;
     if (native) {
         rc = launcher_materialize_native(g_apps_root, spec.app_id, payload, payload_len,
                                          minfo->entry_sha256, target, sizeof(target), &target_fd,
@@ -876,9 +875,8 @@ static void handle_client(int fd) {
     pid_t listener_pid = 0;
     uint32_t degraded = 0;
     const char *argv0 = (sidecar || native) ? spec.app_id : "app-host";
-    rc = spawn_child(&spec, target_fd, argv0, target_is_script, (const char **)args,
-                     (const char **)env, proxy_child_fd, native, received, &pid, &listener_pid,
-                     &degraded);
+    rc = spawn_child(&spec, target_fd, argv0, (const char **)args, (const char **)env,
+                     proxy_child_fd, native, received, &pid, &listener_pid, &degraded);
     close(target_fd);
     if (rc != EDGEC_LAUNCH_OK) {
         if (listener_pid > 0) {
@@ -1087,6 +1085,9 @@ int main(int argc, char **argv) {
     if (load_peers_file(peers_file) != 0) return 2;
     if (g_allowed_count == 0) {
         log_msg("allowlist is empty; every spawn request will be denied", NULL);
+    }
+    if (launcher_cgroup_delegate(g_cgroup_root) != 0) {
+        log_msg("cgroup delegation setup failed", g_cgroup_root);
     }
     if (launcher_mkdir_p(g_apps_root) != 0) {
         log_msg("cannot create apps root", g_apps_root);

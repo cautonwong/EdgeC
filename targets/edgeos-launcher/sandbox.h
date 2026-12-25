@@ -17,6 +17,13 @@ typedef struct {
 /** mkdir -p for the socket dir and cgroup leaf paths. */
 int launcher_mkdir_p(const char *path);
 
+/**
+ * Under systemd Delegate=yes, move the launcher into <cgroup_root>/daemon and
+ * enable +memory +pids +cpu top-down on <cgroup_root> and <cgroup_root>/edgeos.
+ * Returns 0 when the root is not a real cgroupfs or delegation succeeded.
+ */
+int launcher_cgroup_delegate(const char *cgroup_root);
+
 /** Resolve and validate <apps_root>/<app_id>/app-host (root owned, no suid). */
 int launcher_resolve_target(const char *apps_root, const launch_spec_t *spec, char *out,
                             size_t out_size, int *out_fd);
@@ -36,9 +43,9 @@ int launcher_map_inherited_fds(const int received[], uint32_t fd_count);
  * on failure; *degraded carries applied-bit gaps.
  */
 int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, int target_fd,
-                           const char *argv0, int target_is_script, const char *args[],
-                           const char *env[], const int received[], int keep_fd, int result_fd,
-                           int egress_proxy_fd, int native_no_exec, uint32_t *degraded);
+                           const char *argv0, const char *args[], const char *env[],
+                           const int received[], int keep_fd, int result_fd, int egress_proxy_fd,
+                           int native_no_exec, uint32_t *degraded);
 
 /**
  * Fork a per-app unprivileged SECCOMP_RET_USER_NOTIF listener child for

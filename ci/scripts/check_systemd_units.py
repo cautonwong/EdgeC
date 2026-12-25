@@ -95,8 +95,12 @@ def check_unit(path):
             failures.append("ExecStart is missing --cgroup-root inside the delegated subtree")
         elif not (cgroup_root.startswith("/sys/fs/cgroup/") and
                   cgroup_root != "/sys/fs/cgroup" and
-                  ("%N" in cgroup_root or "edgeos-launcher.service" in cgroup_root)):
-            failures.append("--cgroup-root must point inside the unit's delegated cgroup subtree")
+                  "%N" not in cgroup_root and
+                  ("%n" in cgroup_root or "edgeos-launcher.service" in cgroup_root)):
+            failures.append(
+                "--cgroup-root must point inside the unit's delegated cgroup subtree "
+                "using %n or edgeos-launcher.service (not %N)"
+            )
         for key in ("MemoryMax", "CPUQuota"):
             if values.get(key):
                 failures.append(f"{key} must not cap delegated child apps")
@@ -220,10 +224,14 @@ def selftest():
 
         launcher_mutations = (
             ("Delegate=yes", "Delegate=no", "launcher without Delegate=yes"),
-            ("--cgroup-root /sys/fs/cgroup/system.slice/%N",
+            ("--cgroup-root /sys/fs/cgroup/system.slice/%n",
              "--cgroup-root /sys/fs/cgroup", "launcher cgroup root outside delegated subtree"),
+            ("--cgroup-root /sys/fs/cgroup/system.slice/%n",
+             "--cgroup-root /sys/fs/cgroup/system.slice/%N",
+             "launcher cgroup root %N outside unit subtree"),
             ("ExecStart=", "ExecStart=--allow-egress-loopback ", "launcher loopback egress"),
             ("Delegate=yes", "Delegate=yes\nMemoryMax=128M", "launcher unit memory cap"),
+            ("Delegate=yes", "Delegate=yes\nCPUQuota=50%", "launcher unit CPU quota"),
         )
         for old, new, label in launcher_mutations:
             mutation_root = os.path.join(tmp, "launcher-" + label.replace(" ", "-"))
@@ -245,7 +253,8 @@ def selftest():
                 print(f"{PREFIX} FAIL selftest: {label} accepted")
                 return 1
         print(f"{PREFIX} selftest PASS: hardened units accepted; weakened unit rejected; "
-              "experimental sidecar unit rejected; launcher delegation/cgroup/egress mutations rejected")
+              "experimental sidecar unit rejected; launcher delegation/cgroup/egress/CPUQuota "
+              "mutations rejected")
     return 0
 
 

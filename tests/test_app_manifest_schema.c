@@ -101,6 +101,11 @@ static void test_schema_rejects_shared_invalid_manifests(void **state) {
          "\"limits\":{\"heapKb\":1,\"storage_kb\":1},\"capabilities\":{\"egress\":"
          "{\"reason\":\"vendor cloud\",\"hosts\":[\"api.example.com:443:1\"]}}}",
          "ref-driver", "egress host with two ports"},
+        {"{\"abi\":2,\"id\":\"ref-driver\",\"version\":\"2.0.0\",\"language\":\"c\","
+         "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+         "\"limits\":{\"heapKb\":1,\"storage_kb\":1},\"capabilities\":{\"egress\":"
+         "{\"reason\":\"vendor cloud\",\"hosts\":[\"api.example.com:0443\"]}}}",
+         "ref-driver", "egress host with leading-zero port"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         assert_int_equal(edge_app_manifest_validate_json(cases[i].json, reason, sizeof(reason)),
