@@ -13,6 +13,7 @@
 #include "edgeos/edge_eapp.h"
 #include "point_store.h"
 #include "rest_control_port.h"
+#include "edge_app_platform_common.h"
 
 typedef struct uv_loop_s uv_loop_t;
 typedef struct stream_engine_s stream_engine_t;
@@ -48,6 +49,8 @@ typedef struct {
     /* REST 下行写策略输入：组合根注入，适配器不读 env。影子优先于显式允许。 */
     bool shadow_mode;
     bool rest_raw_io_enabled;
+    edge_app_platform_runtime_ops_t runtime_ops;
+    edge_app_platform_lifecycle_t lifecycle;
 } iems_control_ctx_t;
 
 /** Attach the app-host runtime; NULL keeps the legacy in-process wasm stage. */

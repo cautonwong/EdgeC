@@ -32,6 +32,9 @@ typedef struct {
 } iems_start_ctx_t;
 
 const char *iems_ctrl_device_key_path(void *ctx);
+extern const edge_app_platform_config_t iems_platform_config;
+void iems_ctrl_lifecycle_init(iems_control_ctx_t *ctx);
+void iems_ctrl_runtime_sync(iems_control_ctx_t *ctx);
 char *iems_ctrl_apps_json(void *ctx);
 int iems_ctrl_manifest_settings_json(const char *manifest_json, char **out, char *reason,
                                      size_t reason_size);
