@@ -12,6 +12,7 @@
 #include "generated/edge_app_abi_functions_v2.h"
 
 #define EDGE_APP_ABI_VERSION_V2 EDGE_APP_V2_ABI_VERSION
+#define EDGE_APP_KV_VALUE_MAX 2047u /* aligned with APP_HOST_KV_VALUE_MAX */
 
 /* Host-v2 KV wrappers. kv_get copies the raw stored value (not JSON text)
  * into value; returns NULL on success or a host error code. */

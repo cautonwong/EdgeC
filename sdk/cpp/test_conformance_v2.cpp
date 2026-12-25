@@ -324,11 +324,88 @@ bool check_interleaved_event_queue() {
     return ok;
 }
 
+bool check_reentrant_event_handler() {
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) return false;
+    struct timeval timeout = {2, 0};
+    setsockopt(sockets[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    setsockopt(sockets[1], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    bool host_ok = false;
+    std::thread host([&]() {
+        std::string request;
+        if (!recv_frame(sockets[1], request)) return;
+        cJSON* parsed = cJSON_Parse(request.c_str());
+        const cJSON* fn = parsed ? cJSON_GetObjectItem(parsed, "fn") : nullptr;
+        const cJSON* outer_id = parsed ? cJSON_GetObjectItem(parsed, "id") : nullptr;
+        if (!cJSON_IsString(fn) || std::strcmp(fn->valuestring, "point_read") != 0 ||
+            !outer_id) {
+            cJSON_Delete(parsed);
+            return;
+        }
+        std::string outer_id_raw = std::to_string((long long)outer_id->valuedouble);
+        cJSON_Delete(parsed);
+        send_frame(sockets[1],
+                   "{\"id\":301,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"outer\"}}");
+        send_frame(sockets[1], "{\"id\":" + outer_id_raw +
+                                   ",\"ok\":true,\"result\":{\"value\":{\"float\":2.5},"
+                                   "\"quality\":\"good\",\"source_ts\":9}}");
+        std::string nested;
+        if (!recv_frame(sockets[1], nested)) return;
+        cJSON* nested_json = cJSON_Parse(nested.c_str());
+        const cJSON* nested_fn = nested_json ? cJSON_GetObjectItem(nested_json, "fn") : nullptr;
+        const cJSON* nested_id = nested_json ? cJSON_GetObjectItem(nested_json, "id") : nullptr;
+        if (!cJSON_IsString(nested_fn) || std::strcmp(nested_fn->valuestring, "now") != 0 ||
+            !nested_id) {
+            cJSON_Delete(nested_json);
+            return;
+        }
+        send_frame(sockets[1],
+                   "{\"id\":" + std::to_string((long long)nested_id->valuedouble) +
+                       ",\"ok\":true,\"result\":{\"now_ms\":456}}");
+        cJSON_Delete(nested_json);
+        std::string ack;
+        if (!recv_frame(sockets[1], ack)) return;
+        cJSON* acked = cJSON_Parse(ack.c_str());
+        const cJSON* ack_id = acked ? cJSON_GetObjectItem(acked, "id") : nullptr;
+        if (!cJSON_IsNumber(ack_id) || (long long)ack_id->valuedouble != 301) {
+            cJSON_Delete(acked);
+            return;
+        }
+        cJSON_Delete(acked);
+        host_ok = true;
+    });
+    edgeappsdk::Client client(sockets[0]);
+    int nested_calls = 0;
+    std::string nested_result;
+    std::string nested_err;
+    client.set_event_handler([&](const std::string& args) {
+        if (args.find("outer") == std::string::npos) return;
+        nested_calls++;
+        nested_err = client.call("now", "{}", nested_result);
+    });
+    std::string result;
+    std::string err = client.call("point_read", "{\"handle\":7}", result);
+    ::close(sockets[0]);
+    host.join();
+    ::close(sockets[1]);
+    cJSON* got = cJSON_Parse(result.c_str());
+    bool ok = err.empty() && host_ok && nested_calls == 1 && nested_err.empty() &&
+              nested_result.find("\"now_ms\":456") != std::string::npos && got != nullptr &&
+              cJSON_GetObjectItem(got, "quality") != nullptr &&
+              std::string(cJSON_GetObjectItem(got, "quality")->valuestring) == "good";
+    cJSON_Delete(got);
+    if (!ok) {
+        std::cerr << "FAIL cpp reentrant event err=" << err << " nested_err=" << nested_err
+                  << " nested_calls=" << nested_calls << " host_ok=" << host_ok << "\n";
+    }
+    return ok;
+}
+
 }  // namespace
 
 int main() {
     if (!check_spaced_json_and_escapes() || !check_oversize_outbound_frame() ||
-        !check_interleaved_event_queue()) {
+        !check_interleaved_event_queue() || !check_reentrant_event_handler()) {
         return 1;
     }
     std::cout << "PASS cpp parser and framing regressions\n";

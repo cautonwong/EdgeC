@@ -432,3 +432,104 @@ func (c *Client) ActionAck(ack map[string]any) error {
 	_, err := c.call(FnActionAck, map[string]any{"ack": ack})
 	return err
 }
+
+// v2.1 typed wrappers (point_read_batch / point_list / KV).
+
+// BatchItem is one decoded point_read_batch result.
+type BatchItem struct {
+	Handle   uint32
+	Value    any
+	Quality  string
+	SourceTS uint64
+}
+
+// PointInfo is one point_list entry.
+type PointInfo struct {
+	Handle uint32
+	Name   string
+	Access string
+}
+
+func (c *Client) PointReadBatch(handles []uint32) ([]BatchItem, error) {
+	raw, err := c.call(FnPointReadBatch, map[string]any{"handles": handles})
+	if err != nil {
+		return nil, err
+	}
+	var wire struct {
+		Items []struct {
+			Handle uint32 `json:"handle"`
+			Sample struct {
+				Value    map[string]json.RawMessage `json:"value"`
+				Quality  string                     `json:"quality"`
+				SourceTS uint64                     `json:"source_ts"`
+			} `json:"sample"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return nil, &Error{Code: "protocol"}
+	}
+	items := make([]BatchItem, 0, len(wire.Items))
+	for _, item := range wire.Items {
+		value, err := decodeValue(item.Sample.Value)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, BatchItem{
+			Handle:   item.Handle,
+			Value:    value,
+			Quality:  item.Sample.Quality,
+			SourceTS: item.Sample.SourceTS,
+		})
+	}
+	return items, nil
+}
+
+func (c *Client) PointList(offset, limit uint32) ([]PointInfo, error) {
+	raw, err := c.call(FnPointList, map[string]any{"offset": offset, "limit": limit})
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Points []struct {
+			Handle uint32 `json:"handle"`
+			Name   string `json:"name"`
+			Access string `json:"access"`
+		} `json:"points"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, &Error{Code: "protocol"}
+	}
+	points := make([]PointInfo, 0, len(result.Points))
+	for _, point := range result.Points {
+		points = append(points, PointInfo{
+			Handle: point.Handle,
+			Name:   point.Name,
+			Access: point.Access,
+		})
+	}
+	return points, nil
+}
+
+func (c *Client) KVGet(key string) (string, error) {
+	raw, err := c.call(FnKvGet, map[string]any{"key": key})
+	if err != nil {
+		return "", err
+	}
+	var result struct {
+		Value string `json:"value"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return "", &Error{Code: "protocol"}
+	}
+	return result.Value, nil
+}
+
+func (c *Client) KVSet(key, value string) error {
+	_, err := c.call(FnKvSet, map[string]any{"key": key, "value": value})
+	return err
+}
+
+func (c *Client) KVDelete(key string) error {
+	_, err := c.call(FnKvDelete, map[string]any{"key": key})
+	return err
+}

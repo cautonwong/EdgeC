@@ -299,7 +299,9 @@ public:
                 else if (field.first == "id") id_raw = field.second;
             }
             if (id_raw != std::to_string(id) || ok_raw.empty()) return "protocol";
-            for (const auto& event : event_queue_) {
+            std::vector<QueuedEvent> events;
+            events.swap(event_queue_);
+            for (const auto& event : events) {
                 if (event_handler_) event_handler_(event.args);
                 std::string ack = "{\"id\":" + event.id + "}";
                 uint32_t ack_len = static_cast<uint32_t>(ack.size());
@@ -312,7 +314,6 @@ public:
                     return "transport";
                 }
             }
-            event_queue_.clear();
             if (ok_raw == "true") {
                 result_json = result_raw.empty() ? "{}" : result_raw;
                 return "";

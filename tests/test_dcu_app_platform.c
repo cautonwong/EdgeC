@@ -1294,6 +1294,7 @@ static void host_open(fixture_t *f) {
         0);
     approve_grant_sql(f->host_db, "demo", "tags.read", "[\"product.dcu.area.voltage.min\"]");
     approve_grant_sql(f->host_db, "demo", "points.publish", "[\"app.demo.value\"]");
+    approve_grant_sql(f->host_db, "demo", "kv", "[\"\"]");
 
     f->cache_mem = calloc(1, app_grant_cache_storage_size());
     assert_non_null(f->cache_mem);
@@ -1612,12 +1613,50 @@ static void test_dcu_host_ports_authorized(void **state) {
     assert_int_equal(ports->kv_delete(ports->ctx, "k1", reason, sizeof(reason)), 0);
     assert_int_equal(ports->kv_delete(ports->ctx, "", reason, sizeof(reason)), -1);
     assert_string_equal(reason, "internal");
-    char *oversize = malloc(9 * 1024 + 1);
+    char *oversize = malloc(APP_HOST_KV_VALUE_MAX + 2);
     assert_non_null(oversize);
-    memset(oversize, 'a', 9 * 1024);
-    oversize[9 * 1024] = '\0';
+    memset(oversize, 'a', APP_HOST_KV_VALUE_MAX + 1);
+    oversize[APP_HOST_KV_VALUE_MAX + 1] = '\0';
     assert_int_equal(ports->kv_set(ports->ctx, "k2", oversize, reason, sizeof(reason)), -1);
-    assert_string_equal(reason, "denied_quota");
+    assert_string_equal(reason, "too_large");
+    /* Storage quota still rejects cumulative writes under the value cap. */
+    memset(oversize, 'b', 1500);
+    oversize[1500] = '\0';
+    int quota_denied = 0;
+    for (int i = 0; i < 16; i++) {
+        char key[16];
+        snprintf(key, sizeof(key), "q%d", i);
+        if (ports->kv_set(ports->ctx, key, oversize, reason, sizeof(reason)) != 0) {
+            assert_string_equal(reason, "denied_quota");
+            quota_denied = 1;
+            break;
+        }
+    }
+    assert_int_equal(quota_denied, 1);
+    /* Oversized legacy rows fail closed on kv_get instead of overflowing. */
+    sqlite3 *kv_db = (sqlite3 *)sqlite_svc_get_db_handle(f.host_db);
+    sqlite3_stmt *raw_stmt = NULL;
+    assert_int_equal(sqlite3_prepare_v2(
+                         kv_db,
+                         "INSERT OR REPLACE INTO app_kv(app_id,key,value,updated_at) "
+                         "VALUES(?,?,?,1);",
+                         -1, &raw_stmt, NULL),
+                     SQLITE_OK);
+    char *raw_blob = malloc(4096);
+    assert_non_null(raw_blob);
+    memset(raw_blob, 'z', 4096);
+    sqlite3_bind_text(raw_stmt, 1, "demo", -1, SQLITE_STATIC);
+    sqlite3_bind_text(raw_stmt, 2, "legacy_big", -1, SQLITE_STATIC);
+    sqlite3_bind_blob(raw_stmt, 3, raw_blob, 4096, SQLITE_STATIC);
+    assert_int_equal(sqlite3_step(raw_stmt), SQLITE_DONE);
+    sqlite3_finalize(raw_stmt);
+    free(raw_blob);
+    char tiny[16];
+    memset(tiny, 0x5a, sizeof(tiny));
+    assert_int_equal(ports->kv_get(ports->ctx, "legacy_big", tiny, sizeof(tiny), reason,
+                                   sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "too_large");
     free(oversize);
 
     fixture_close(&f);

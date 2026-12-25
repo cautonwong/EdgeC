@@ -729,6 +729,7 @@ static void test_host_ports_end_to_end(void **state) {
     assert_int_equal(app_points_sync(db, "demo", &point, 1, reason, sizeof(reason)), 0);
     grant(db, "tags.read", "[\"U_A\"]");
     grant(db, "points.publish", "[\"app.demo.value\"]");
+    grant(db, "kv", "[\"\"]");
 
     static const char *settings_schema =
         "{\"schemaVersion\":1,\"fields\":{"
@@ -770,6 +771,31 @@ static void test_host_ports_end_to_end(void **state) {
     };
     app_host_ports_t ports;
     iems_app_host_ports_init(&ports, &ctx);
+
+    /* Oversized legacy KV rows fail closed on kv_get instead of overflowing. */
+    sqlite3_stmt *kv_big_stmt = NULL;
+    assert_int_equal(sqlite3_prepare_v2(
+                         raw,
+                         "INSERT OR REPLACE INTO app_kv(app_id,key,value,updated_at) "
+                         "VALUES(?,?,?,1);",
+                         -1, &kv_big_stmt, NULL),
+                     SQLITE_OK);
+    char *kv_big_blob = malloc(4096);
+    assert_non_null(kv_big_blob);
+    memset(kv_big_blob, 'z', 4096);
+    sqlite3_bind_text(kv_big_stmt, 1, "demo", -1, SQLITE_STATIC);
+    sqlite3_bind_text(kv_big_stmt, 2, "legacy_big", -1, SQLITE_STATIC);
+    sqlite3_bind_blob(kv_big_stmt, 3, kv_big_blob, 4096, SQLITE_STATIC);
+    assert_int_equal(sqlite3_step(kv_big_stmt), SQLITE_DONE);
+    sqlite3_finalize(kv_big_stmt);
+    free(kv_big_blob);
+    char kv_tiny[16];
+    memset(kv_tiny, 0x5a, sizeof(kv_tiny));
+    char kv_reason[APP_HOST_REASON_SIZE];
+    assert_int_equal(ports.kv_get(ports.ctx, "legacy_big", kv_tiny, sizeof(kv_tiny), kv_reason,
+                                  sizeof(kv_reason)),
+                     -1);
+    assert_string_equal(kv_reason, "too_large");
 
     int fds[2];
     assert_int_equal(socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);

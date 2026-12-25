@@ -188,6 +188,7 @@ static int dcu_kv_get(void *ctx, const char *app_id, const char *key, char *out,
     size_t len = 0;
     int rc = app_kv_get(self->db, app_id, key, out, cap - 1, &len);
     if (rc != 1) return fail(reason, reason_size, rc == 0 ? "not_found" : "internal");
+    if (len >= cap) return fail(reason, reason_size, "too_large");
     out[len] = '\0';
     return 0;
 }

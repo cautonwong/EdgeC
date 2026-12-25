@@ -460,6 +460,10 @@ static void handle_point_read_batch(app_host_server_t *srv, uint64_t id, cJSON *
         ah_send_error(srv, id, "invalid");
         return;
     }
+    if (!app_host_rate_debit(srv, (uint32_t)count, 0)) {
+        ah_send_error(srv, id, "rate_limited");
+        return;
+    }
     uint32_t parsed[64];
     int index = 0;
     cJSON *item = NULL;
@@ -669,7 +673,7 @@ static const app_host_v2_route_t kV2Routes[] = {
     {"alarm_clear", handle_alarm_clear, 1},
     {"point_history_query", handle_point_history_query, 1},
     {"action_ack", handle_action_ack, 1},
-    {"point_read_batch", handle_point_read_batch, 1},
+    {"point_read_batch", handle_point_read_batch, 0},
     {"point_list", handle_point_list, 1},
     {"kv_get", handle_kv_get, 1},
     {"kv_set", handle_kv_set, 1},

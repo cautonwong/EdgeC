@@ -15,8 +15,13 @@ import {
   FN_COMMAND_ACK,
   FN_COMMAND_SUBMIT,
   FN_HEALTH_REPORT,
+  FN_KV_DELETE,
+  FN_KV_GET,
+  FN_KV_SET,
   FN_POINT_HISTORY_QUERY,
+  FN_POINT_LIST,
   FN_POINT_PUBLISH_BATCH,
+  FN_POINT_READ_BATCH,
   FN_SECRET_GET,
   FN_STREAM_ACK,
   FN_STREAM_PULL,
@@ -280,5 +285,33 @@ export class AppSdk {
 
   async actionAck(ack) {
     await this._call(FN_ACTION_ACK, { ack });
+  }
+
+  // v2.1 typed wrappers (point_read_batch / point_list / KV).
+  async pointReadBatch(handles) {
+    const result = await this._call(FN_POINT_READ_BATCH, { handles });
+    return (result.items ?? []).map((item) => ({
+      handle: item.handle,
+      value: decodeValue(item.sample?.value ?? {}),
+      quality: item.sample?.quality ?? "",
+      source_ts: item.sample?.source_ts ?? 0,
+    }));
+  }
+
+  async pointList(offset, limit) {
+    const result = await this._call(FN_POINT_LIST, { offset, limit });
+    return result.points ?? [];
+  }
+
+  async kvGet(key) {
+    return (await this._call(FN_KV_GET, { key })).value;
+  }
+
+  async kvSet(key, value) {
+    await this._call(FN_KV_SET, { key, value });
+  }
+
+  async kvDelete(key) {
+    await this._call(FN_KV_DELETE, { key });
   }
 }

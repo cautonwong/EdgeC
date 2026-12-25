@@ -706,6 +706,8 @@ static int host_kv_get(void *ctx_v, const char *key, char *out, size_t cap, char
     if (!ctx || !ctx->product || !ctx->product->kv_get) {
         return fail(reason, reason_size, "not_supported");
     }
+    if (!key || !key[0]) return fail(reason, reason_size, "internal");
+    if (authz_check_scope_or_empty(ctx, "kv", key, reason, reason_size) != 0) return -1;
     return ctx->product->kv_get(ctx->product->ctx, ctx->app_id, key, out, cap, reason,
                                 reason_size);
 }
@@ -716,6 +718,11 @@ static int host_kv_set(void *ctx_v, const char *key, const char *value, char *re
     if (!ctx || !ctx->product || !ctx->product->kv_set) {
         return fail(reason, reason_size, "not_supported");
     }
+    if (!key || !key[0]) return fail(reason, reason_size, "internal");
+    if (authz_check_scope_or_empty(ctx, "kv", key, reason, reason_size) != 0) return -1;
+    if (value && strlen(value) > APP_HOST_KV_VALUE_MAX) {
+        return fail(reason, reason_size, "too_large");
+    }
     return ctx->product->kv_set(ctx->product->ctx, ctx->app_id, key, value, reason, reason_size);
 }
 
@@ -724,6 +731,8 @@ static int host_kv_delete(void *ctx_v, const char *key, char *reason, size_t rea
     if (!ctx || !ctx->product || !ctx->product->kv_delete) {
         return fail(reason, reason_size, "not_supported");
     }
+    if (!key || !key[0]) return fail(reason, reason_size, "internal");
+    if (authz_check_scope_or_empty(ctx, "kv", key, reason, reason_size) != 0) return -1;
     return ctx->product->kv_delete(ctx->product->ctx, ctx->app_id, key, reason, reason_size);
 }
 
@@ -776,6 +785,10 @@ static int host_point_list(void *ctx_v, uint32_t offset, uint32_t limit,
                             resolved_generation(ctx, product->app_base + slot), NULL, 0) != 0)
                 continue;
             access = APP_HOST_ACCESS_READ;
+        } else if (authz_check(ctx, "points.publish", scope,
+                               resolved_generation(ctx, product->app_base + slot), NULL, 0) !=
+                   0) {
+            continue;
         }
         if (skip > 0) {
             skip--;

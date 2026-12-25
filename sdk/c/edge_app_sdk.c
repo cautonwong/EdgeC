@@ -660,6 +660,9 @@ const char *edge_app_kv_set(edge_app_sdk_t *sdk, const char *key,
     if (sdk == NULL || key == NULL || value == NULL) {
         return sdk != NULL ? set_error(sdk, "protocol") : "protocol";
     }
+    if (strlen(value) > EDGE_APP_KV_VALUE_MAX) {
+        return set_error(sdk, "too_large");
+    }
     size_t key_cap = strlen(key) * 6 + 1;
     size_t val_cap = strlen(value) * 6 + 1;
     char *key_escaped = malloc(key_cap);

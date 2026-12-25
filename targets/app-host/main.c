@@ -158,7 +158,6 @@ static int abi_setting_watch(wasm_exec_env_t env) {
 
 /* WAMR host-v2 KV imports: raw values in guest memory. */
 #define APP_HOST_KV_KEY_MAX 64
-#define APP_HOST_KV_VALUE_MAX (64u * 1024u)
 
 static int abi_kv_get(wasm_exec_env_t env, const char *key, uint32_t key_len, char *out,
                       uint32_t cap) {
@@ -177,7 +176,7 @@ static int abi_kv_set(wasm_exec_env_t env, const char *key, uint32_t key_len,
     (void)env;
     if (!g_sdk || !key || key_len == 0) return 13;
     if (key_len >= APP_HOST_KV_KEY_MAX) return 10;
-    if (value_len > APP_HOST_KV_VALUE_MAX) return 10;
+    if (value_len > EDGE_APP_KV_VALUE_MAX) return 10;
     if (value_len > 0 && !value) return 13;
     char *payload = malloc((size_t)value_len + 1);
     if (!payload) return 14;

@@ -110,7 +110,7 @@ int app_kv_get(sqlite_svc_t *db, const char *app_id, const char *key, void *out,
     if (result == 1) {
         const void *blob = sqlite3_column_blob(stmt, 0);
         int bytes = sqlite3_column_bytes(stmt, 0);
-        if (out && cap && (size_t)bytes <= cap) memcpy(out, blob, (size_t)bytes);
+        if (bytes > 0 && out && cap && (size_t)bytes <= cap) memcpy(out, blob, (size_t)bytes);
         if (len) *len = bytes >= 0 ? (size_t)bytes : 0;
     }
     sqlite3_finalize(stmt);

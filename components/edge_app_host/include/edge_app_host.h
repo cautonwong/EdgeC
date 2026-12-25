@@ -18,6 +18,7 @@ typedef struct uv_loop_s uv_loop_t;
 #define APP_HOST_REASON_SIZE 64
 #define APP_HOST_TEXT_SIZE 64
 #define APP_HOST_POINT_NAME_SIZE 128
+#define APP_HOST_KV_VALUE_MAX 2047u /* fits APP_HOST_SETTING_SIZE with NUL */
 #define APP_HOST_MAX_FRAME (1024u * 1024u)
 
 typedef enum {

@@ -15,7 +15,7 @@
 struct sqlite_svc_s;
 typedef struct sqlite_svc_s sqlite_svc_t;
 
-#define APP_KV_VALUE_MAX (64u * 1024u)
+#define APP_KV_VALUE_MAX 2047u /* aligned with APP_HOST_KV_VALUE_MAX / EDGE_APP_KV_VALUE_MAX */
 
 /** Insert/replace one KV row; returns 0, -1 on quota/size/DB failure. */
 int app_kv_put(sqlite_svc_t *db, const char *app_id, const char *key, const void *value,
