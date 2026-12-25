@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"reflect"
 	"sync"
 	"syscall"
 )
@@ -68,6 +69,7 @@ type Client struct {
 	readerDone chan struct{}
 	pending    map[uint64]chan asyncResponse
 	asyncErr   error
+	asyncWG    sync.WaitGroup
 }
 
 func New(r io.Reader, w io.Writer) *Client {
@@ -119,6 +121,17 @@ func (c *Client) StartAsync() error {
 	return nil
 }
 
+func sameCloser(a, b io.Closer) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	if va.Type() != vb.Type() || !va.Type().Comparable() {
+		return false
+	}
+	return a == b
+}
+
 // Close stops async mode, wakes pending callers and closes Events(). It is
 // idempotent.
 func (c *Client) Close() error {
@@ -129,6 +142,7 @@ func (c *Client) Close() error {
 		c.mu.Unlock()
 		if started && rd != nil {
 			<-rd
+			c.asyncWG.Wait()
 		}
 		return nil
 	}
@@ -140,17 +154,21 @@ func (c *Client) Close() error {
 
 	var closeErr error
 	if c.rawRCloser != nil {
-		if fdProvider, ok := c.rawRCloser.(interface{ Fd() uintptr }); ok {
-			// Shutdown wakes a reader blocked in a syscall on an os.NewFile socket.
-			_ = syscall.Shutdown(int(fdProvider.Fd()), syscall.SHUT_RDWR)
+		if sc, ok := c.rawRCloser.(syscall.Conn); ok {
+			if raw, err := sc.SyscallConn(); err == nil {
+				_ = raw.Control(func(fd uintptr) {
+					_ = syscall.Shutdown(int(fd), syscall.SHUT_RDWR)
+				})
+			}
 		}
 		closeErr = c.rawRCloser.Close()
 	}
-	if c.rawWCloser != nil {
+	if c.rawWCloser != nil && !sameCloser(c.rawRCloser, c.rawWCloser) {
 		_ = c.rawWCloser.Close()
 	}
 	if started && rd != nil {
 		<-rd
+		c.asyncWG.Wait()
 	} else {
 		c.failPending(&Error{Code: "transport"})
 		c.closeEvents()
@@ -188,15 +206,28 @@ func (c *Client) readerLoop() {
 		}
 		if probe.Fn != "" {
 			if probe.Fn == "app_on_event" {
+				select {
+				case <-c.done:
+					loopErr = &Error{Code: "transport"}
+					goto cleanup
+				default:
+				}
 				args := probe.Args
 				if len(args) == 0 {
 					args = json.RawMessage("{}")
 				}
+				ev := Event{ID: probe.ID, Args: args}
 				select {
-				case c.events <- Event{ID: probe.ID, Args: args}:
-				case <-c.done:
-					loopErr = &Error{Code: "transport"}
-					goto cleanup
+				case c.events <- ev:
+				default:
+					select {
+					case <-c.events:
+					default:
+					}
+					select {
+					case c.events <- ev:
+					default:
+					}
 				}
 				if err := c.writeMessage(map[string]any{"id": probe.ID}); err != nil {
 					loopErr = err
@@ -208,6 +239,14 @@ func (c *Client) readerLoop() {
 			if err := json.Unmarshal(payload, &request); err != nil {
 				loopErr = &Error{Code: "protocol"}
 				break
+			}
+			if probe.Fn == "app_init" || probe.Fn == "app_stop" {
+				c.asyncWG.Add(1)
+				go func(req map[string]any) {
+					defer c.asyncWG.Done()
+					_ = c.writeMessage(c.Dispatch(req))
+				}(request)
+				continue
 			}
 			if err := c.writeMessage(c.Dispatch(request)); err != nil {
 				loopErr = err
@@ -240,7 +279,9 @@ cleanup:
 }
 
 func (c *Client) SetExports(exports Exports) {
+	c.mu.Lock()
 	c.exports = exports
+	c.mu.Unlock()
 }
 
 // Dispatch handles one host-to-app request (app_init / app_on_event / app_stop)
@@ -248,24 +289,27 @@ func (c *Client) SetExports(exports Exports) {
 func (c *Client) Dispatch(request map[string]any) map[string]any {
 	id := request["id"]
 	fn, _ := request["fn"].(string)
+	c.mu.Lock()
+	exports := c.exports
+	c.mu.Unlock()
 	switch fn {
 	case "hello":
 		return map[string]any{"id": id, "ok": true, "result": map[string]any{"abi": ABIVersion}}
 	case "app_init":
-		if c.exports.Init != nil {
-			c.exports.Init()
+		if exports.Init != nil {
+			exports.Init()
 		}
 	case "app_on_event":
-		if c.exports.OnEvent != nil {
+		if exports.OnEvent != nil {
 			event, err := json.Marshal(request["args"])
 			if err != nil {
 				return map[string]any{"id": id, "ok": false, "code": "protocol"}
 			}
-			c.exports.OnEvent(event)
+			exports.OnEvent(event)
 		}
 	case "app_stop":
-		if c.exports.Stop != nil {
-			c.exports.Stop()
+		if exports.Stop != nil {
+			exports.Stop()
 		}
 	default:
 		return map[string]any{"id": id, "ok": false, "code": "not_found"}

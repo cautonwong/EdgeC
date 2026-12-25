@@ -12,6 +12,68 @@ use json::{parse, write, Json};
 const EVENT_QUEUE_CAP: usize = 16;
 const MAX_FRAME_BYTES: usize = 1 << 20;
 
+struct BlockingRestore<'a>(&'a UnixStream);
+
+impl Drop for BlockingRestore<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.set_nonblocking(false);
+    }
+}
+
+fn take_frame_from(rx_buf: &mut Vec<u8>) -> Result<Option<String>, String> {
+    if rx_buf.len() < 4 {
+        return Ok(None);
+    }
+    let len = u32::from_be_bytes([rx_buf[0], rx_buf[1], rx_buf[2], rx_buf[3]]) as usize;
+    if len == 0 || len > MAX_FRAME_BYTES {
+        rx_buf.clear();
+        return Err("protocol".to_string());
+    }
+    let total = 4 + len;
+    if rx_buf.len() < total {
+        return Ok(None);
+    }
+    let payload = rx_buf[4..total].to_vec();
+    rx_buf.drain(..total);
+    String::from_utf8(payload).map(Some).map_err(|_| "protocol".to_string())
+}
+
+fn frame_need_from(rx_buf: &mut Vec<u8>) -> Result<usize, String> {
+    if rx_buf.len() < 4 {
+        return Ok(4 - rx_buf.len());
+    }
+    let len = u32::from_be_bytes([rx_buf[0], rx_buf[1], rx_buf[2], rx_buf[3]]) as usize;
+    if len == 0 || len > MAX_FRAME_BYTES {
+        rx_buf.clear();
+        return Err("protocol".to_string());
+    }
+    let total = 4 + len;
+    if rx_buf.len() >= total {
+        return Ok(0);
+    }
+    Ok(total - rx_buf.len())
+}
+
+fn collect_nonblocking_frames(
+    mut stream: &UnixStream,
+    rx_buf: &mut Vec<u8>,
+) -> Result<(Vec<String>, bool), String> {
+    let mut frames = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        while let Some(frame) = take_frame_from(rx_buf)? {
+            frames.push(frame);
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => return Ok((frames, true)),
+            Ok(n) => rx_buf.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok((frames, false)),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => return Err("transport".to_string()),
+        }
+    }
+}
+
 struct QueuedEvent {
     id: u64,
     args: Json,
@@ -57,79 +119,32 @@ impl Client {
     /// `call()`. Returns the number of host frames dispatched and ACKed, 0 when
     /// no complete frame is available, or "eof"/"protocol"/"transport".
     pub fn poll_step(&mut self) -> Result<usize, String> {
-        self.stream
-            .set_nonblocking(true)
-            .map_err(|_| "transport".to_string())?;
-        let result = self.poll_step_nonblocking();
-        let _ = self.stream.set_nonblocking(false);
-        result
-    }
-
-    fn poll_step_nonblocking(&mut self) -> Result<usize, String> {
-        let mut dispatched = 0usize;
-        let mut chunk = [0u8; 8192];
-        loop {
-            while let Some(frame) = self.take_frame()? {
-                self.dispatch_poll_frame(&frame)?;
-                dispatched += 1;
-            }
-            match self.stream.read(&mut chunk) {
-                Ok(0) => {
-                    return if dispatched > 0 {
-                        Ok(dispatched)
-                    } else {
-                        Err("eof".to_string())
-                    };
-                }
-                Ok(n) => self.rx_buf.extend_from_slice(&chunk[..n]),
-                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(dispatched),
-                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                Err(_) => return Err("transport".to_string()),
-            }
+        let frames;
+        let eof;
+        {
+            let _restore = BlockingRestore(&self.stream);
+            self.stream
+                .set_nonblocking(true)
+                .map_err(|_| "transport".to_string())?;
+            (frames, eof) = collect_nonblocking_frames(&self.stream, &mut self.rx_buf)?;
         }
+        let mut dispatched = 0usize;
+        for frame in &frames {
+            self.dispatch_poll_frame(frame)?;
+            dispatched += 1;
+        }
+        if eof && dispatched == 0 {
+            return Err("eof".to_string());
+        }
+        Ok(dispatched)
     }
 
     fn take_frame(&mut self) -> Result<Option<String>, String> {
-        if self.rx_buf.len() < 4 {
-            return Ok(None);
-        }
-        let len = u32::from_be_bytes([
-            self.rx_buf[0],
-            self.rx_buf[1],
-            self.rx_buf[2],
-            self.rx_buf[3],
-        ]) as usize;
-        if len > MAX_FRAME_BYTES {
-            self.rx_buf.clear();
-            return Err("protocol".to_string());
-        }
-        let total = 4 + len;
-        if self.rx_buf.len() < total {
-            return Ok(None);
-        }
-        let payload = self.rx_buf[4..total].to_vec();
-        self.rx_buf.drain(..total);
-        String::from_utf8(payload).map(Some).map_err(|_| "protocol".to_string())
+        take_frame_from(&mut self.rx_buf)
     }
 
-    fn frame_need(&self) -> Result<usize, String> {
-        if self.rx_buf.len() < 4 {
-            return Ok(4 - self.rx_buf.len());
-        }
-        let len = u32::from_be_bytes([
-            self.rx_buf[0],
-            self.rx_buf[1],
-            self.rx_buf[2],
-            self.rx_buf[3],
-        ]) as usize;
-        if len > MAX_FRAME_BYTES {
-            return Err("protocol".to_string());
-        }
-        let total = 4 + len;
-        if self.rx_buf.len() >= total {
-            return Ok(0);
-        }
-        Ok(total - self.rx_buf.len())
+    fn frame_need(&mut self) -> Result<usize, String> {
+        frame_need_from(&mut self.rx_buf)
     }
 
     fn dispatch_poll_frame(&mut self, frame: &str) -> Result<(), String> {

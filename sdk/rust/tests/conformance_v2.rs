@@ -238,6 +238,36 @@ fn poll_step_partial_writes_dispatch_ack_and_eof() {
 }
 
 #[test]
+fn poll_step_rejects_zero_length_and_restores_blocking() {
+    let (app, mut host) = UnixStream::pair().unwrap();
+    host.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut client = Client::new(app);
+    host.write_all(&0u32.to_be_bytes()).unwrap();
+    assert_eq!(client.poll_step().unwrap_err(), "protocol");
+
+    let host_thread = thread::spawn(move || -> Result<(), String> {
+        let request = parse(&read_frame(&mut host)?)?;
+        let id = request
+            .get("id")
+            .and_then(|v| match v {
+                Json::Num(n) => Some(*n),
+                _ => None,
+            })
+            .ok_or("missing id")?;
+        let response = Json::obj(vec![
+            ("id", Json::Num(id)),
+            ("ok", Json::Bool(true)),
+            ("result", Json::obj(vec![("now_ms", Json::Num(77.0))])),
+        ]);
+        write_frame(&mut host, &write(&response));
+        Ok(())
+    });
+    let now = client.call("now", &Json::obj(Vec::new())).expect("blocking call");
+    assert_eq!(now.get("now_ms"), Some(&Json::Num(77.0)));
+    host_thread.join().unwrap().expect("host");
+}
+
+#[test]
 fn poll_step_and_call_share_incremental_rx_buffer() {
     let (app, mut host) = UnixStream::pair().unwrap();
     host.set_read_timeout(Some(Duration::from_secs(2))).unwrap();

@@ -7,6 +7,7 @@ import socket
 import struct
 import sys
 import threading
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -180,6 +181,80 @@ class InterleavedEventsTest(unittest.TestCase):
             self.assertEqual(sdk.poll_step(0.5), -1)
             sdk.close()
             host_sock.close()
+
+    def test_nonblocking_socket_selector_and_call_interop(self):
+        app_sock, host_sock = socket.socketpair()
+        app_sock.setblocking(False)
+        host_sock.settimeout(2)
+        sdk = AppSdk(app_sock)
+        events = []
+        sdk.set_exports(on_event=lambda event: events.append(event))
+        selector = selectors.DefaultSelector()
+        selector.register(sdk.fileno(), selectors.EVENT_READ)
+        try:
+            write_frame(
+                host_sock,
+                {
+                    "id": 201,
+                    "fn": "app_on_event",
+                    "args": {"kind": "nonblock"},
+                },
+            )
+            ready = selector.select(timeout=1.0)
+            self.assertTrue(ready)
+            self.assertGreaterEqual(sdk.poll_step(0), 1)
+            ack = read_frame(host_sock)
+            self.assertEqual(ack["id"], 201)
+            self.assertEqual(events, [{"kind": "nonblock"}])
+            self.assertEqual(app_sock.gettimeout(), 0.0)
+
+            host_error = []
+
+            def fake_host():
+                try:
+                    request = read_frame(host_sock)
+                    self.assertEqual(request["fn"], "now")
+                    time.sleep(0.05)
+                    write_frame(
+                        host_sock,
+                        {"id": request["id"], "ok": True, "result": {"now_ms": 789}},
+                    )
+                except Exception as exc:
+                    host_error.append(exc)
+
+            host = threading.Thread(target=fake_host, daemon=True)
+            host.start()
+            self.assertEqual(sdk.now(), 789)
+            host.join(timeout=3)
+            self.assertFalse(host.is_alive(), "fake host did not finish")
+            if host_error:
+                raise host_error[0]
+        finally:
+            selector.close()
+            sdk.close()
+            host_sock.close()
+
+    def test_poll_step_propagates_callback_exception_and_default_init_stop(self):
+        app_sock, host_sock = socket.socketpair()
+        host_sock.settimeout(2)
+        sdk = AppSdk(app_sock)
+        # Without set_exports, init/stop still return a clean ok response.
+        self.assertEqual(sdk.dispatch({"id": 5, "fn": "app_init", "args": {}}),
+                         {"id": 5, "ok": True, "result": {}})
+        self.assertEqual(sdk.dispatch({"id": 6, "fn": "app_stop", "args": {}}),
+                         {"id": 6, "ok": True, "result": {}})
+
+        def boom(event):
+            raise RuntimeError("handler boom")
+
+        sdk.set_exports(on_event=boom)
+        write_frame(host_sock, {"id": 301, "fn": "app_on_event", "args": {}})
+        with self.assertRaises(RuntimeError):
+            sdk.poll_step(0)
+        # poll_step must restore the original blocking mode even on exception.
+        self.assertIsNone(app_sock.gettimeout())
+        sdk.close()
+        host_sock.close()
 
     def test_zero_and_oversize_frame_lengths_are_protocol_errors(self):
         for size in (0, (1 << 20) + 1):

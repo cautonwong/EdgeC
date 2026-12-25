@@ -1,4 +1,5 @@
 #include <cjson/cJSON.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <sys/socket.h>
@@ -421,6 +422,11 @@ bool check_fd_poll_step_and_call() {
     edgeappsdk::Client client(sockets[0]);
     if (client.fd() != sockets[0]) {
         std::cerr << "FAIL cpp fd() mismatch\n";
+        return false;
+    }
+    int flags = fcntl(client.fd(), F_GETFL, 0);
+    if (flags < 0 || fcntl(client.fd(), F_SETFL, flags | O_NONBLOCK) != 0) {
+        std::cerr << "FAIL cpp set O_NONBLOCK\n";
         return false;
     }
     std::vector<std::string> events;

@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 #include "edge_app_sdk_v2.h"
+#include "edge_app_sdk_internal.h"
 
 #include <errno.h>
 #include <stdlib.h>
@@ -16,6 +17,12 @@ struct edge_app_uv_adapter {
     int free_pending;
 };
 
+static void free_adapter(edge_app_uv_adapter_t *adapter) {
+    if (adapter == NULL) return;
+    edge_app_sdk_clear_stop_check(adapter->sdk, adapter);
+    free(adapter);
+}
+
 static void on_adapter_closed(uv_handle_t *handle) {
     edge_app_uv_adapter_t *adapter = (edge_app_uv_adapter_t *)handle->data;
     if (adapter == NULL) return;
@@ -23,11 +30,18 @@ static void on_adapter_closed(uv_handle_t *handle) {
         adapter->free_pending = 1;
         return;
     }
-    free(adapter);
+    free_adapter(adapter);
+}
+
+static int uv_stop_check(void *ctx) {
+    edge_app_uv_adapter_t *adapter = (edge_app_uv_adapter_t *)ctx;
+    return adapter != NULL && adapter->closing;
 }
 
 static int adapter_poll_error_code(void) {
     if (errno == 0) return UV_EOF;
+    if (errno == EPROTO) return UV_EPROTO;
+    if (errno == EIO) return UV_EIO;
     int code = uv_translate_sys_error(errno);
     return code != 0 ? code : UV_EIO;
 }
@@ -35,7 +49,7 @@ static int adapter_poll_error_code(void) {
 static void on_sdk_poll(uv_poll_t *handle, int status, int events) {
     (void)events;
     edge_app_uv_adapter_t *adapter = (edge_app_uv_adapter_t *)handle->data;
-    if (adapter == NULL) return;
+    if (adapter == NULL || adapter->closing) return;
     adapter->in_poll_cb = 1;
     if (status < 0) {
         uv_poll_stop(handle);
@@ -43,7 +57,7 @@ static void on_sdk_poll(uv_poll_t *handle, int status, int events) {
         void *ctx = adapter->ctx;
         if (cb != NULL) cb(ctx, status);
         adapter->in_poll_cb = 0;
-        if (adapter->free_pending) free(adapter);
+        if (adapter->free_pending) free_adapter(adapter);
         return;
     }
     errno = 0;
@@ -56,7 +70,7 @@ static void on_sdk_poll(uv_poll_t *handle, int status, int events) {
         if (cb != NULL) cb(ctx, err);
     }
     adapter->in_poll_cb = 0;
-    if (adapter->free_pending) free(adapter);
+    if (adapter->free_pending) free_adapter(adapter);
 }
 
 edge_app_uv_adapter_t *edge_app_uv_attach(edge_app_sdk_t *sdk, uv_loop_t *loop,
@@ -79,6 +93,7 @@ edge_app_uv_adapter_t *edge_app_uv_attach(edge_app_sdk_t *sdk, uv_loop_t *loop,
         uv_close((uv_handle_t *)&adapter->poll_handle, on_adapter_closed);
         return NULL;
     }
+    edge_app_sdk_set_stop_check(sdk, uv_stop_check, adapter);
     return adapter;
 }
 

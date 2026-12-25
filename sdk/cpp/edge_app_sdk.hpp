@@ -21,14 +21,42 @@
 namespace edgeappsdk {
 
 namespace detail {
+inline bool would_block(int err) {
+    if (err == EAGAIN) return true;
+#if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN
+    if (err == EWOULDBLOCK) return true;
+#endif
+    return false;
+}
+
+inline bool wait_fd(int fd, short events) {
+    struct pollfd pfd = {.fd = fd, .events = events, .revents = 0};
+    for (;;) {
+        pfd.revents = 0;
+        int rc = ::poll(&pfd, 1, -1);
+        if (rc < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (rc == 0) continue;
+        if (pfd.revents & (POLLERR | POLLNVAL)) return false;
+        if (pfd.revents & (events | POLLHUP)) return true;
+    }
+}
+
 inline bool send_all(int fd, const void* data, size_t len) {
     const unsigned char* p = static_cast<const unsigned char*>(data);
     while (len > 0) {
         ssize_t n = ::write(fd, p, len);
         if (n < 0) {
             if (errno == EINTR) continue;
+            if (would_block(errno)) {
+                if (!wait_fd(fd, POLLOUT)) return false;
+                continue;
+            }
             return false;
         }
+        if (n == 0) return false;
         p += n;
         len -= static_cast<size_t>(n);
     }
@@ -41,6 +69,10 @@ inline bool read_all(int fd, void* data, size_t len) {
         ssize_t n = ::read(fd, p, len);
         if (n < 0) {
             if (errno == EINTR) continue;
+            if (would_block(errno)) {
+                if (!wait_fd(fd, POLLIN)) return false;
+                continue;
+            }
             return false;
         }
         if (n == 0) return false;
@@ -251,6 +283,7 @@ public:
     // Non-blocking reactor step over the shared incremental receive buffer.
     // Returns >0 host frames dispatched, 0 timeout/incomplete, -1 EOF/protocol error.
     int poll_step(int timeout_ms = 0) {
+        if (fd_ < 0) return -1;
         int dispatched = 0;
         const auto start = std::chrono::steady_clock::now();
         for (;;) {
@@ -298,8 +331,7 @@ public:
             if (rc == 0) return dispatched > 0 ? dispatched : 0;
             if (pfd.revents & (POLLERR | POLLNVAL)) return -1;
             if (!(pfd.revents & (POLLIN | POLLHUP))) {
-                if (dispatched > 0) return dispatched;
-                continue;
+                return dispatched > 0 ? dispatched : -1;
             }
             size_t need = 0;
             if (!rx_next_need(need)) return -1;
@@ -410,7 +442,7 @@ private:
         protocol = false;
         if (rx_buf_.size() < 4) return false;
         const uint32_t len = header_len(rx_buf_.data());
-        if (len > detail::kMaxFrameBytes) {
+        if (len == 0 || len > detail::kMaxFrameBytes) {
             rx_buf_.clear();
             protocol = true;
             return false;
@@ -430,7 +462,7 @@ private:
             return true;
         }
         const uint32_t len = header_len(rx_buf_.data());
-        if (len > detail::kMaxFrameBytes) return false;
+        if (len == 0 || len > detail::kMaxFrameBytes) return false;
         const size_t total = 4u + static_cast<size_t>(len);
         if (rx_buf_.size() >= total) {
             need = 0;
@@ -449,10 +481,19 @@ private:
             if (!rx_next_need(need) || need == 0) return "protocol";
             const size_t old = rx_buf_.size();
             rx_buf_.resize(old + need);
-            ssize_t n;
-            do {
+            ssize_t n = 0;
+            for (;;) {
                 n = ::read(fd_, rx_buf_.data() + old, need);
-            } while (n < 0 && errno == EINTR);
+                if (n < 0 && errno == EINTR) continue;
+                if (n < 0 && detail::would_block(errno)) {
+                    if (!detail::wait_fd(fd_, POLLIN)) {
+                        rx_buf_.resize(old);
+                        return "transport";
+                    }
+                    continue;
+                }
+                break;
+            }
             if (n <= 0) {
                 rx_buf_.resize(old);
                 return "transport";

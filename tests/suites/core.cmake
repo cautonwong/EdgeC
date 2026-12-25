@@ -644,7 +644,7 @@ add_executable(test_sdk_reactor test_sdk_reactor.c
                "${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c"
                "${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk_uv.c")
 target_include_directories(test_sdk_reactor PRIVATE "${CMAKE_SOURCE_DIR}/sdk/c")
-target_link_libraries(test_sdk_reactor PRIVATE libuv::uv_a pthread dl rt m)
+target_link_libraries(test_sdk_reactor PRIVATE edge_common_interface libuv::uv_a pthread dl rt m)
 add_test(NAME test_sdk_reactor COMMAND test_sdk_reactor)
 add_test(NAME test_sdk_generated
          COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gen_sdk.py

@@ -2,6 +2,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -204,6 +205,59 @@ static int test_multifd_poll(void) {
 }
 
 typedef struct {
+    edge_app_sdk_t *sdk;
+    int events;
+    int rpc_calls;
+    const char *rpc_err;
+    uint64_t rpc_now;
+} reentrant_ctx_t;
+
+static int reentrant_on_event(void *ctx, const char *event_json) {
+    reentrant_ctx_t *r = ctx;
+    (void)event_json;
+    r->events++;
+    if (r->events == 1) {
+        uint64_t now = 0;
+        r->rpc_err = edge_app_now(r->sdk, &now);
+        r->rpc_now = now;
+        r->rpc_calls++;
+    }
+    return 0;
+}
+
+static int test_reentrant_stash_drain(void) {
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    set_timeout(sv[1]);
+    edge_app_sdk_t *sdk = edge_app_sdk_create(sv[0]);
+    CHECK(sdk != NULL);
+    reentrant_ctx_t ctx;
+    memset(&ctx, 0, sizeof ctx);
+    ctx.sdk = sdk;
+    edge_app_sdk_set_exports(sdk, NULL, reentrant_on_event, NULL, &ctx);
+    CHECK(send_frame(sv[1], "{\"id\":31,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"outer\"}}") == 0);
+    CHECK(send_frame(sv[1], "{\"id\":32,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"inner\"}}") == 0);
+    CHECK(send_frame(sv[1],
+                     "{\"id\":1,\"ok\":true,\"result\":{\"now_ms\":7001}}") == 0);
+    int rc = edge_app_sdk_poll_step(sdk, 0);
+    CHECK(rc == 2);
+    CHECK(ctx.events == 2);
+    CHECK(ctx.rpc_calls == 1);
+    CHECK(ctx.rpc_err == NULL);
+    CHECK(ctx.rpc_now == 7001);
+    char frame[512];
+    CHECK(recv_frame(sv[1], frame, sizeof frame) == 0);
+    CHECK(contains(frame, "\"fn\":\"now\""));
+    CHECK(recv_frame(sv[1], frame, sizeof frame) == 0);
+    CHECK(strcmp(frame, "{\"id\":31}") == 0);
+    CHECK(recv_frame(sv[1], frame, sizeof frame) == 0);
+    CHECK(strcmp(frame, "{\"id\":32}") == 0);
+    edge_app_sdk_destroy(sdk);
+    close(sv[1]);
+    return 1;
+}
+
+typedef struct {
     int fd;
     char tail[8];
     size_t tail_len;
@@ -316,6 +370,20 @@ static int test_eof_and_oversize(void) {
     close(sv[1]);
     CHECK(edge_app_sdk_poll_step(sdk, 100) == -1);
     edge_app_sdk_destroy(sdk);
+
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    sdk = edge_app_sdk_create(sv[0]);
+    CHECK(sdk != NULL);
+    uint32_t zero_len = 0;
+    CHECK(write_all(sv[1], &zero_len, sizeof zero_len) == 0);
+    CHECK(edge_app_sdk_poll_step(sdk, 100) == -1);
+    edge_app_sdk_destroy(sdk);
+    close(sv[1]);
+
+    sdk = edge_app_sdk_create(-1);
+    CHECK(sdk != NULL);
+    CHECK(edge_app_sdk_poll_step(sdk, 0) == -1);
+    edge_app_sdk_destroy(sdk);
     return 1;
 }
 
@@ -326,17 +394,37 @@ typedef struct {
     int detach_from_event;
     int detach_from_error;
     edge_app_uv_adapter_t *adapter;
+    edge_app_sdk_t *sdk;
+    int rpc_in_event;
+    const char *rpc_err;
+    uint64_t rpc_now;
+    int timer_done;
+    const char *timer_err;
+    uint64_t timer_now;
 } uv_test_ctx_t;
 
 static int uv_on_event(void *ctx, const char *event_json) {
     uv_test_ctx_t *u = ctx;
     (void)event_json;
     u->events++;
+    if (u->rpc_in_event && u->events == 1) {
+        uint64_t now = 0;
+        u->rpc_err = edge_app_now(u->sdk, &now);
+        u->rpc_now = now;
+    }
     if (u->detach_from_event) {
         edge_app_uv_detach(u->adapter);
         edge_app_uv_detach(u->adapter);
     }
     return 0;
+}
+
+static void uv_on_timer(uv_timer_t *handle) {
+    uv_test_ctx_t *u = handle->data;
+    uint64_t now = 0;
+    u->timer_err = edge_app_now(u->sdk, &now);
+    u->timer_now = now;
+    u->timer_done = 1;
 }
 
 static void uv_on_error(void *ctx, int err) {
@@ -399,10 +487,12 @@ static int test_uv_attach_and_detach(void) {
     CHECK(adapter != NULL);
     ctx.adapter = adapter;
     CHECK(send_frame(sv[1], "{\"id\":12,\"fn\":\"app_on_event\",\"args\":{}}") == 0);
+    CHECK(send_frame(sv[1], "{\"id\":13,\"fn\":\"app_on_event\",\"args\":{}}") == 0);
     CHECK(run_loop_until_int(&loop, &ctx.events, 1, 2000));
+    drain_loop(&loop);
+    CHECK(ctx.events == 1);
     CHECK(recv_frame(sv[1], ack, sizeof ack) == 0);
     CHECK(contains(ack, "\"id\":12"));
-    drain_loop(&loop);
     edge_app_sdk_destroy(sdk);
     close(sv[1]);
     CHECK(uv_loop_close(&loop) == 0);
@@ -428,12 +518,157 @@ static int test_uv_attach_and_detach(void) {
     return 1;
 }
 
+typedef struct {
+    int fd;
+    int ok;
+} uv_rpc_host_t;
+
+static void *uv_rpc_host_thread(void *arg) {
+    uv_rpc_host_t *h = arg;
+    char frame[512];
+    if (send_frame(h->fd, "{\"id\":21,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"rpc\"}}") != 0)
+        return NULL;
+    if (recv_frame(h->fd, frame, sizeof frame) != 0) return NULL;
+    if (!contains(frame, "\"fn\":\"now\"") || !contains(frame, "\"id\":1")) return NULL;
+    if (send_frame(h->fd, "{\"id\":1,\"ok\":true,\"result\":{\"now_ms\":8001}}") != 0)
+        return NULL;
+    if (recv_frame(h->fd, frame, sizeof frame) != 0 || !contains(frame, "\"id\":21")) return NULL;
+    if (send_frame(h->fd, "{\"id\":22,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"after\"}}") != 0)
+        return NULL;
+    if (recv_frame(h->fd, frame, sizeof frame) != 0 || !contains(frame, "\"id\":22")) return NULL;
+    if (recv_frame(h->fd, frame, sizeof frame) != 0) return NULL;
+    if (!contains(frame, "\"fn\":\"now\"") || !contains(frame, "\"id\":2")) return NULL;
+    if (send_frame(h->fd, "{\"id\":2,\"ok\":true,\"result\":{\"now_ms\":9001}}") != 0)
+        return NULL;
+    h->ok = 1;
+    return NULL;
+}
+
+static int test_uv_rpc_event_and_timer(void) {
+    uv_loop_t loop;
+    CHECK(uv_loop_init(&loop) == 0);
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    set_timeout(sv[1]);
+    edge_app_sdk_t *sdk = edge_app_sdk_create(sv[0]);
+    CHECK(sdk != NULL);
+    uv_test_ctx_t ctx;
+    memset(&ctx, 0, sizeof ctx);
+    ctx.sdk = sdk;
+    ctx.rpc_in_event = 1;
+    edge_app_sdk_set_exports(sdk, NULL, uv_on_event, NULL, &ctx);
+    edge_app_uv_adapter_t *adapter = edge_app_uv_attach(sdk, &loop, uv_on_error, &ctx);
+    CHECK(adapter != NULL);
+    int flags = fcntl(edge_app_sdk_fd(sdk), F_GETFL, 0);
+    CHECK(flags >= 0 && (flags & O_NONBLOCK) != 0);
+
+    uv_timer_t *timer = calloc(1, sizeof(*timer));
+    CHECK(timer != NULL);
+    CHECK(uv_timer_init(&loop, timer) == 0);
+    timer->data = &ctx;
+    uv_rpc_host_t host = {.fd = sv[1], .ok = 0};
+    pthread_t thread;
+    CHECK(pthread_create(&thread, NULL, uv_rpc_host_thread, &host) == 0);
+    int timer_started = 0;
+    for (int waited = 0; waited < 3000 && !ctx.timer_done; waited++) {
+        uv_run(&loop, UV_RUN_NOWAIT);
+        if (!timer_started && ctx.events >= 2) {
+            CHECK(uv_timer_start(timer, uv_on_timer, 20, 0) == 0);
+            timer_started = 1;
+        }
+        struct timespec ts = {0, 1000000L};
+        nanosleep(&ts, NULL);
+    }
+    pthread_join(thread, NULL);
+    CHECK(host.ok == 1);
+    CHECK(ctx.timer_done == 1);
+    CHECK(ctx.events == 2);
+    CHECK(ctx.rpc_err == NULL && ctx.rpc_now == 8001);
+    CHECK(ctx.timer_err == NULL && ctx.timer_now == 9001);
+    CHECK(ctx.errors == 0);
+    edge_app_uv_detach(adapter);
+    uv_close((uv_handle_t *)timer, NULL);
+    drain_loop(&loop);
+    edge_app_sdk_destroy(sdk);
+    close(sv[1]);
+    CHECK(uv_loop_close(&loop) == 0);
+    free(timer);
+    return 1;
+}
+
+static int test_uv_reentrant_stash_drain(void) {
+    uv_loop_t loop;
+    CHECK(uv_loop_init(&loop) == 0);
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    set_timeout(sv[1]);
+    edge_app_sdk_t *sdk = edge_app_sdk_create(sv[0]);
+    CHECK(sdk != NULL);
+    uv_test_ctx_t ctx;
+    memset(&ctx, 0, sizeof ctx);
+    ctx.sdk = sdk;
+    ctx.rpc_in_event = 1;
+    edge_app_sdk_set_exports(sdk, NULL, uv_on_event, NULL, &ctx);
+    edge_app_uv_adapter_t *adapter = edge_app_uv_attach(sdk, &loop, uv_on_error, &ctx);
+    CHECK(adapter != NULL);
+    CHECK(send_frame(sv[1], "{\"id\":51,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"outer\"}}") == 0);
+    CHECK(send_frame(sv[1], "{\"id\":52,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"inner\"}}") == 0);
+    CHECK(send_frame(sv[1], "{\"id\":1,\"ok\":true,\"result\":{\"now_ms\":6001}}") == 0);
+    uv_run(&loop, UV_RUN_ONCE);
+    CHECK(ctx.events == 2);
+    CHECK(ctx.rpc_err == NULL && ctx.rpc_now == 6001);
+    char frame[512];
+    CHECK(recv_frame(sv[1], frame, sizeof frame) == 0);
+    CHECK(contains(frame, "\"fn\":\"now\""));
+    CHECK(recv_frame(sv[1], frame, sizeof frame) == 0);
+    CHECK(strcmp(frame, "{\"id\":51}") == 0);
+    CHECK(recv_frame(sv[1], frame, sizeof frame) == 0);
+    CHECK(strcmp(frame, "{\"id\":52}") == 0);
+    edge_app_uv_detach(adapter);
+    drain_loop(&loop);
+    edge_app_sdk_destroy(sdk);
+    close(sv[1]);
+    CHECK(uv_loop_close(&loop) == 0);
+    return 1;
+}
+
+static int test_uv_protocol_error(void) {
+    uv_loop_t loop;
+    CHECK(uv_loop_init(&loop) == 0);
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    set_timeout(sv[1]);
+    edge_app_sdk_t *sdk = edge_app_sdk_create(sv[0]);
+    CHECK(sdk != NULL);
+    uv_test_ctx_t ctx;
+    memset(&ctx, 0, sizeof ctx);
+    ctx.sdk = sdk;
+    ctx.detach_from_error = 1;
+    edge_app_sdk_set_exports(sdk, NULL, uv_on_event, NULL, &ctx);
+    edge_app_uv_adapter_t *adapter = edge_app_uv_attach(sdk, &loop, uv_on_error, &ctx);
+    CHECK(adapter != NULL);
+    ctx.adapter = adapter;
+    CHECK(send_frame(sv[1], "{\"id\":1}") == 0);
+    CHECK(run_loop_until_int(&loop, &ctx.errors, 1, 2000));
+    CHECK(ctx.errors == 1);
+    CHECK(ctx.last_err == UV_EPROTO);
+    drain_loop(&loop);
+    edge_app_sdk_destroy(sdk);
+    close(sv[1]);
+    CHECK(uv_loop_close(&loop) == 0);
+    return 1;
+}
+
 int main(void) {
     int ok = test_partial_bytes_and_dispatch();
     ok = test_multifd_poll() && ok;
+    ok = test_reentrant_stash_drain() && ok;
     ok = test_sync_nonblocking_interop() && ok;
     ok = test_eof_and_oversize() && ok;
     ok = test_uv_attach_and_detach() && ok;
+    ok = test_uv_rpc_event_and_timer() && ok;
+    ok = test_uv_reentrant_stash_drain() && ok;
+    ok = test_uv_protocol_error() && ok;
     if (!ok) return 1;
     printf("PASS test_sdk_reactor\n");
     return 0;

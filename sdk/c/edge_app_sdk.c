@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "edge_app_sdk_v2.h"
+#include "edge_app_sdk_internal.h"
 #include "generated/edge_app_abi_functions.h"
 
 #include <arpa/inet.h>
@@ -34,15 +35,44 @@ struct edge_app_sdk {
     size_t stash_count;
     char result[EDGE_APP_SDK_FRAME_BUF];
     char args[4096];
+    char poll_frame[4096];
     char value[512];
     char access[16];
     char quality[16];
     char error[64];
+    edge_app_sdk_stop_check_fn stop_check;
+    void *stop_ctx;
 };
 
 static const char *set_error(edge_app_sdk_t *sdk, const char *code) {
     snprintf(sdk->error, sizeof sdk->error, "%s", code);
     return sdk->error;
+}
+
+static int errno_would_block(int err) {
+    if (err == EAGAIN) return 1;
+#if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN
+    if (err == EWOULDBLOCK) return 1;
+#endif
+    return 0;
+}
+
+static int wait_fd_events(int fd, short events) {
+    struct pollfd pfd = {.fd = fd, .events = events, .revents = 0};
+    for (;;) {
+        pfd.revents = 0;
+        int rc = poll(&pfd, 1, -1);
+        if (rc < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (rc == 0) continue;
+        if (pfd.revents & (POLLERR | POLLNVAL)) {
+            if (errno == 0) errno = EIO;
+            return -1;
+        }
+        if (pfd.revents & (events | POLLHUP)) return 0;
+    }
 }
 
 static int write_all(int fd, const void *buf, size_t len) {
@@ -51,6 +81,14 @@ static int write_all(int fd, const void *buf, size_t len) {
         ssize_t n = write(fd, p, len);
         if (n < 0) {
             if (errno == EINTR) continue;
+            if (errno_would_block(errno)) {
+                if (wait_fd_events(fd, POLLOUT) != 0) return -1;
+                continue;
+            }
+            return -1;
+        }
+        if (n == 0) {
+            errno = EIO;
             return -1;
         }
         p += n;
@@ -71,6 +109,7 @@ static int rx_reserve(edge_app_sdk_t *sdk, size_t need) {
     const size_t max_cap = EDGE_APP_SDK_MAX_FRAME + 4u;
     if (need > max_cap) {
         set_error(sdk, "protocol");
+        errno = EPROTO;
         return -1;
     }
     if (need <= sdk->rx_cap) return 0;
@@ -86,6 +125,7 @@ static int rx_reserve(edge_app_sdk_t *sdk, size_t need) {
     unsigned char *buf = realloc(sdk->rx_buf, cap);
     if (buf == NULL) {
         set_error(sdk, "protocol");
+        errno = ENOMEM;
         return -1;
     }
     sdk->rx_buf = buf;
@@ -102,8 +142,9 @@ static int rx_take_frame(edge_app_sdk_t *sdk, char **frame_out) {
     *frame_out = NULL;
     if (sdk->rx_len < 4) return 0;
     uint32_t len = rx_header_len(sdk->rx_buf);
-    if ((size_t)len > EDGE_APP_SDK_MAX_FRAME) {
+    if (len == 0 || (size_t)len > EDGE_APP_SDK_MAX_FRAME) {
         set_error(sdk, "protocol");
+        errno = EPROTO;
         sdk->rx_len = 0;
         return -1;
     }
@@ -130,7 +171,7 @@ static int rx_read_need(const edge_app_sdk_t *sdk, size_t *need) {
         return 0;
     }
     size_t len = (size_t)rx_header_len(sdk->rx_buf);
-    if (len > EDGE_APP_SDK_MAX_FRAME) return -1;
+    if (len == 0 || len > EDGE_APP_SDK_MAX_FRAME) return -1;
     size_t total = 4u + len;
     *need = sdk->rx_len < total ? total - sdk->rx_len : 0;
     return 0;
@@ -145,6 +186,7 @@ static int rx_next_frame_blocking(edge_app_sdk_t *sdk, char **frame_out) {
         size_t need = 0;
         if (rx_read_need(sdk, &need) != 0) {
             set_error(sdk, "protocol");
+            errno = EPROTO;
             return -2;
         }
         if (need == 0) {
@@ -152,11 +194,22 @@ static int rx_next_frame_blocking(edge_app_sdk_t *sdk, char **frame_out) {
             return -2;
         }
         if (rx_reserve(sdk, sdk->rx_len + need) != 0) return -2;
-        ssize_t n;
-        do {
+        ssize_t n = 0;
+        for (;;) {
+            errno = 0;
             n = read(sdk->fd, sdk->rx_buf + sdk->rx_len, need);
-        } while (n < 0 && errno == EINTR);
-        if (n <= 0) return -1;
+            if (n >= 0) break;
+            if (errno == EINTR) continue;
+            if (errno_would_block(errno)) {
+                if (wait_fd_events(sdk->fd, POLLIN) != 0) return -1;
+                continue;
+            }
+            return -1;
+        }
+        if (n == 0) {
+            errno = 0;
+            return -1;
+        }
         sdk->rx_len += (size_t)n;
     }
 }
@@ -166,14 +219,6 @@ static long monotonic_elapsed_ms(const struct timespec *start) {
     clock_gettime(CLOCK_MONOTONIC, &now);
     return (long)(now.tv_sec - start->tv_sec) * 1000L +
            (long)(now.tv_nsec - start->tv_nsec) / 1000000L;
-}
-
-static int errno_would_block(int err) {
-    if (err == EAGAIN) return 1;
-#if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN
-    if (err == EWOULDBLOCK) return 1;
-#endif
-    return 0;
 }
 
 static int poll_wait_readable(int fd, int timeout_ms, short *revents) {
@@ -485,6 +530,21 @@ int edge_app_sdk_fd(const edge_app_sdk_t *sdk) {
     return sdk != NULL ? sdk->fd : -1;
 }
 
+void edge_app_sdk_set_stop_check(edge_app_sdk_t *sdk, edge_app_sdk_stop_check_fn fn,
+                                 void *ctx) {
+    if (sdk == NULL) return;
+    sdk->stop_check = fn;
+    sdk->stop_ctx = ctx;
+}
+
+void edge_app_sdk_clear_stop_check(edge_app_sdk_t *sdk, void *ctx) {
+    if (sdk == NULL) return;
+    if (sdk->stop_ctx == ctx) {
+        sdk->stop_check = NULL;
+        sdk->stop_ctx = NULL;
+    }
+}
+
 void edge_app_sdk_set_exports(edge_app_sdk_t *sdk, edge_app_init_fn init,
                               edge_app_event_fn on_event, edge_app_stop_fn stop,
                               void *ctx) {
@@ -561,12 +621,21 @@ static int dispatch_poll_frame(edge_app_sdk_t *sdk, char *frame) {
     (void)json_u64_field(frame, "id", &id);
     char fn[32];
     const char *fn_pos = find_key(frame, "fn");
-    if (fn_pos == NULL || parse_string(&fn_pos, fn, sizeof fn) != 0) return -1;
+    if (fn_pos == NULL || parse_string(&fn_pos, fn, sizeof fn) != 0) {
+        errno = EPROTO;
+        return -1;
+    }
     if (strcmp(fn, "app_on_event") == 0) {
         char *args_pos = (char *)find_key(frame, "args");
-        if (args_pos == NULL || *args_pos != '{') return -1;
+        if (args_pos == NULL || *args_pos != '{') {
+            errno = EPROTO;
+            return -1;
+        }
         char *args_end = (char *)json_value_end(args_pos);
-        if (args_end == NULL) return -1;
+        if (args_end == NULL) {
+            errno = EPROTO;
+            return -1;
+        }
         char saved = *args_end;
         *args_end = '\0';
         int failed = 0;
@@ -581,36 +650,59 @@ static int dispatch_poll_frame(edge_app_sdk_t *sdk, char *frame) {
         } else {
             n = snprintf(ack, sizeof ack, "{\"id\":%llu}", (unsigned long long)id);
         }
-        if (n < 0 || (size_t)n >= sizeof ack) return -1;
-        return send_frame(sdk->fd, ack) == 0 ? 0 : -1;
+        if (n < 0 || (size_t)n >= sizeof ack) {
+            errno = EPROTO;
+            return -1;
+        }
+        if (send_frame(sdk->fd, ack) != 0) {
+            if (errno == 0) errno = EIO;
+            return -1;
+        }
+        return 0;
     }
     char response[256];
-    if (edge_app_sdk_dispatch(sdk, frame, response, sizeof response) != 0) return -1;
-    return send_frame(sdk->fd, response) == 0 ? 0 : -1;
+    if (edge_app_sdk_dispatch(sdk, frame, response, sizeof response) != 0) {
+        errno = EPROTO;
+        return -1;
+    }
+    if (send_frame(sdk->fd, response) != 0) {
+        if (errno == 0) errno = EIO;
+        return -1;
+    }
+    return 0;
 }
 
 int edge_app_sdk_poll_step(edge_app_sdk_t *sdk, int timeout_ms) {
-    if (sdk == NULL) return -1;
-    int count = 0;
-    while (sdk->stash_count > 0) {
-        const char *frame = sdk->stash[sdk->stash_head];
-        size_t len = strlen(frame);
-        if (len + 1u > sizeof sdk->rx) return -1;
-        memcpy(sdk->rx, frame, len + 1u);
-        sdk->stash_head = (sdk->stash_head + 1) % EDGE_APP_SDK_EVENT_QUEUE_CAP;
-        sdk->stash_count--;
-        int rc = dispatch_poll_frame(sdk, sdk->rx);
-        if (rc != 0) return -1;
-        count++;
+    if (sdk == NULL || sdk->fd < 0) {
+        errno = EBADF;
+        return -1;
     }
-    if (count > 0) return count;
-
+    int count = 0;
     struct timespec start;
     if (timeout_ms >= 0) clock_gettime(CLOCK_MONOTONIC, &start);
     for (;;) {
+        if (sdk->stop_check != NULL && sdk->stop_check(sdk->stop_ctx)) return count;
+        while (sdk->stash_count > 0) {
+            const char *frame = sdk->stash[sdk->stash_head];
+            size_t len = strlen(frame);
+            if (len + 1u > sizeof sdk->poll_frame) {
+                errno = EPROTO;
+                return -1;
+            }
+            memcpy(sdk->poll_frame, frame, len + 1u);
+            sdk->stash_head = (sdk->stash_head + 1) % EDGE_APP_SDK_EVENT_QUEUE_CAP;
+            sdk->stash_count--;
+            int rc = dispatch_poll_frame(sdk, sdk->poll_frame);
+            if (rc != 0) return -1;
+            count++;
+            if (sdk->stop_check != NULL && sdk->stop_check(sdk->stop_ctx)) return count;
+        }
         char *frame = NULL;
         int took = rx_take_frame(sdk, &frame);
-        if (took < 0) return -1;
+        if (took < 0) {
+            errno = EPROTO;
+            return -1;
+        }
         if (took > 0) {
             int rc = dispatch_poll_frame(sdk, frame);
             free(frame);
@@ -626,20 +718,32 @@ int edge_app_sdk_poll_step(edge_app_sdk_t *sdk, int timeout_ms) {
             wait = -1;
         }
         short revents = 0;
+        errno = 0;
         int pr = poll_wait_readable(sdk->fd, wait, &revents);
-        if (pr < 0) return -1;
+        if (pr < 0) {
+            if (errno == 0) errno = EIO;
+            return -1;
+        }
         if (pr == 0) return count > 0 ? count : 0;
-        if (revents & POLLNVAL) return -1;
-        if (revents & POLLERR) return -1;
+        if (revents & POLLNVAL) {
+            errno = EBADF;
+            return -1;
+        }
+        if (revents & POLLERR) {
+            errno = EIO;
+            return -1;
+        }
         if (revents & POLLIN) {
             size_t need = 0;
             if (rx_read_need(sdk, &need) != 0) {
                 set_error(sdk, "protocol");
                 sdk->rx_len = 0;
+                errno = EPROTO;
                 return -1;
             }
             if (need == 0) continue;
             if (rx_reserve(sdk, sdk->rx_len + need) != 0) return -1;
+            errno = 0;
             ssize_t n = read(sdk->fd, sdk->rx_buf + sdk->rx_len, need);
             if (n < 0) {
                 if (errno == EINTR) continue;
@@ -649,12 +753,18 @@ int edge_app_sdk_poll_step(edge_app_sdk_t *sdk, int timeout_ms) {
                 }
                 return -1;
             }
-            if (n == 0) return count > 0 ? count : -1;
+            if (n == 0) {
+                errno = 0;
+                return count > 0 ? count : -1;
+            }
             sdk->rx_len += (size_t)n;
             continue;
         }
-        if (revents & POLLHUP) return count > 0 ? count : -1;
-        if (count > 0) return count;
+        if (revents & POLLHUP) {
+            errno = 0;
+            return count > 0 ? count : -1;
+        }
+        return count > 0 ? count : 0;
     }
 }
 
