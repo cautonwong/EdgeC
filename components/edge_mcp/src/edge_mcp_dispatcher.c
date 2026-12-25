@@ -161,29 +161,60 @@ static int handle_datahub_get_tag_meta(edge_mcp_dispatcher_t *disp, const cJSON 
 }
 
 /* 4. datahub_scan_abnormal */
+#define SCAN_ABNORMAL_MAX_ENTRIES 256
+
+typedef struct {
+    edge_mcp_dispatcher_t *disp;
+    cJSON *abnormal_list;
+    int count;
+    bool truncated;
+    bool failed;
+} scan_abnormal_ctx_t;
+
+static int _scan_abnormal_tag(void *ctx, uint32_t tid) {
+    scan_abnormal_ctx_t *scan = (scan_abnormal_ctx_t *)ctx;
+    edge_mcp_tag_value_t value = {0};
+    if (edge_mcp_tool_read_tag(&scan->disp->env.tools, tid, &value) == 0 && value.quality != 0) {
+        if (scan->count >= SCAN_ABNORMAL_MAX_ENTRIES) {
+            scan->truncated = true;
+            return 1;
+        }
+        cJSON *item = cJSON_CreateObject();
+        if (!item) {
+            scan->failed = true;
+            return 1;
+        }
+        cJSON_AddNumberToObject(item, "tag_id", (double)tid);
+        cJSON_AddNumberToObject(item, "value", value.value);
+        cJSON_AddNumberToObject(item, "quality", value.quality);
+        cJSON_AddItemToArray(scan->abnormal_list, item);
+        scan->count++;
+    }
+    return 0;
+}
+
 static int handle_datahub_scan_abnormal(edge_mcp_dispatcher_t *disp, const cJSON *params, cJSON **out_result, char *err_msg, size_t err_len) {
     (void)params; (void)err_msg; (void)err_len;
     cJSON *res = cJSON_CreateObject();
+    if (!res) return MCP_RPC_INTERNAL_ERROR;
     cJSON *abnormal_list = cJSON_CreateArray();
+    if (!abnormal_list) {
+        cJSON_Delete(res);
+        return MCP_RPC_INTERNAL_ERROR;
+    }
     cJSON_AddItemToObject(res, "abnormal_tags", abnormal_list);
 
-    int count = 0;
-    if (disp->env.tools.read_tag) {
-        for (uint32_t tid = 1; tid < 256; tid++) {
-            edge_mcp_tag_value_t value = {0};
-            if (edge_mcp_tool_read_tag(&disp->env.tools, tid, &value) == 0) {
-                if (value.quality != 0) {
-                    cJSON *item = cJSON_CreateObject();
-                    cJSON_AddNumberToObject(item, "tag_id", tid);
-                    cJSON_AddNumberToObject(item, "value", value.value);
-                    cJSON_AddNumberToObject(item, "quality", value.quality);
-                    cJSON_AddItemToArray(abnormal_list, item);
-                    count++;
-                }
-            }
-        }
+    scan_abnormal_ctx_t scan = {.disp = disp, .abnormal_list = abnormal_list, .count = 0,
+                                .truncated = false, .failed = false};
+    if (disp->env.tools.read_tag && disp->env.tools.for_each_tag) {
+        (void)edge_mcp_tool_for_each_tag(&disp->env.tools, _scan_abnormal_tag, &scan);
     }
-    cJSON_AddNumberToObject(res, "abnormal_count", count);
+    if (scan.failed) {
+        cJSON_Delete(res);
+        return MCP_RPC_INTERNAL_ERROR;
+    }
+    cJSON_AddNumberToObject(res, "abnormal_count", scan.count);
+    if (scan.truncated) cJSON_AddBoolToObject(res, "truncated", 1);
 
     *out_result = res;
     return 0;

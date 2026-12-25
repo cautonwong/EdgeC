@@ -24,6 +24,16 @@ pub const FN_POINT_HISTORY_QUERY: &str = "point_history_query";
 pub const WASM_POINT_HISTORY_QUERY: Option<&str> = None;
 pub const FN_ACTION_ACK: &str = "action_ack";
 pub const WASM_ACTION_ACK: Option<&str> = None;
+pub const FN_POINT_READ_BATCH: &str = "point_read_batch";
+pub const WASM_POINT_READ_BATCH: Option<&str> = None;
+pub const FN_POINT_LIST: &str = "point_list";
+pub const WASM_POINT_LIST: Option<&str> = None;
+pub const FN_KV_GET: &str = "kv_get";
+pub const WASM_KV_GET: Option<&str> = Some("kv_get");
+pub const FN_KV_SET: &str = "kv_set";
+pub const WASM_KV_SET: Option<&str> = Some("kv_set");
+pub const FN_KV_DELETE: &str = "kv_delete";
+pub const WASM_KV_DELETE: Option<&str> = Some("kv_delete");
 
 pub struct AbiFunction {
     pub name: &'static str,
@@ -32,7 +42,7 @@ pub struct AbiFunction {
     pub implemented: bool,
 }
 
-pub const ABI_FUNCTIONS: [AbiFunction; 11] = [
+pub const ABI_FUNCTIONS: [AbiFunction; 16] = [
     AbiFunction { name: "point_publish_batch", wit: "point-publish-batch", wasm_symbol: None, implemented: true },
     AbiFunction { name: "health_report", wit: "health-report", wasm_symbol: None, implemented: true },
     AbiFunction { name: "command_ack", wit: "command-ack", wasm_symbol: None, implemented: true },
@@ -44,4 +54,9 @@ pub const ABI_FUNCTIONS: [AbiFunction; 11] = [
     AbiFunction { name: "alarm_clear", wit: "alarm-clear", wasm_symbol: None, implemented: true },
     AbiFunction { name: "point_history_query", wit: "point-history-query", wasm_symbol: None, implemented: true },
     AbiFunction { name: "action_ack", wit: "action-ack", wasm_symbol: None, implemented: true },
+    AbiFunction { name: "point_read_batch", wit: "point-read-batch", wasm_symbol: None, implemented: true },
+    AbiFunction { name: "point_list", wit: "point-list", wasm_symbol: None, implemented: true },
+    AbiFunction { name: "kv_get", wit: "kv-get", wasm_symbol: Some("kv_get"), implemented: true },
+    AbiFunction { name: "kv_set", wit: "kv-set", wasm_symbol: Some("kv_set"), implemented: true },
+    AbiFunction { name: "kv_delete", wit: "kv-delete", wasm_symbol: Some("kv_delete"), implemented: true },
 ];

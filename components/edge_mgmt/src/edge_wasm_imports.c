@@ -37,6 +37,9 @@ static const struct {
     {"env", "point_publish"},
     {"env", "app_log"},
     {"env", "app_now"},
+    {"env", "kv_get"},
+    {"env", "kv_set"},
+    {"env", "kv_delete"},
     /* Ext ABI imports, hand-written and not in the frozen WIT package. */
     {"env", "setting_get"},
     {"env", "setting_watch"},

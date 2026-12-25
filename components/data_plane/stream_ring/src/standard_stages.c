@@ -751,7 +751,6 @@ pipeline_stage_t *stage_ahrs_quaternion_create_v2(const edge_stage_def_t *def, p
 #endif
 
 #if defined(CONFIG_EDGEC_ALGO_VIBRA)
-pipeline_stage_t *stage_rul_prediction_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);
 pipeline_stage_t *stage_radar_tracker_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);
 pipeline_stage_t *stage_vpp_logger_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);
 pipeline_stage_t *stage_compactor_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);
@@ -777,7 +776,6 @@ static const edge_stage_factory_entry_t g_standard_stages[] = {
     {"ahrs_quaternion", stage_ahrs_quaternion_create_v2},
 #endif
 #if defined(CONFIG_EDGEC_ALGO_VIBRA)
-    {"rul_prediction", stage_rul_prediction_create_v2},
     {"radar_tracker", stage_radar_tracker_create_v2},
     {"vpp_logger", stage_vpp_logger_create_v2},
     {"compactor", stage_compactor_create_v2},

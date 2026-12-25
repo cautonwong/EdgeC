@@ -1,4 +1,5 @@
 add_subdirectory(assembly)
+add_subdirectory(app_platform)
 
 # Weak launcher env-bypass gate: production returns false; unit tests link the
 # strong override from tests/support. The explicit option exists only for

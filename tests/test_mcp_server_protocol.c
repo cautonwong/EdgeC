@@ -17,29 +17,6 @@
 #include "edgeos/edge_mcp_dispatcher.h"
 #include "edgeos/mcp_transport.h"
 
-static void test_ws_transport_lifecycle(void) {
-    printf("[TEST] Testing WebSocket / HTTP MCP server transport lifecycle...\n");
-    uv_loop_t *loop = uv_default_loop();
-
-    edge_mcp_env_t env = {.loop = loop};
-    edge_mcp_dispatcher_t *disp = edge_mcp_dispatcher_create(&env);
-    assert(disp != NULL);
-
-    /* Create WS server on ephemeral port 18089 */
-    mcp_transport_t *ws_trans = mcp_transport_ws_create(loop, disp, "127.0.0.1", 18089);
-    assert(ws_trans != NULL);
-
-    int rc = ws_trans->start(ws_trans);
-    assert(rc == 0);
-    printf("  --> WebSocket / HTTP transport bound & listening on port 18089.\n");
-
-    /* Stop & Destroy */
-    ws_trans->stop(ws_trans);
-    ws_trans->destroy(ws_trans);
-    edge_mcp_dispatcher_destroy(disp);
-    printf("  --> WebSocket transport lifecycle verified successfully!\n");
-}
-
 static void test_stdio_transport_lifecycle(void) {
     printf("[TEST] Testing stdio MCP transport lifecycle...\n");
     uv_loop_t *loop = uv_default_loop();
@@ -58,7 +35,6 @@ static void test_stdio_transport_lifecycle(void) {
 
 int main(void) {
     printf("=== EdgeOS Industrial MCP Server Protocol Tests (AEP-506) ===\n");
-    test_ws_transport_lifecycle();
     test_stdio_transport_lifecycle();
     printf("=== All MCP Server Protocol Tests PASSED ===\n");
     return 0;

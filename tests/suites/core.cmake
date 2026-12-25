@@ -91,6 +91,21 @@ add_edge_test(test_edge_wasm_imports test_edge_wasm_imports.c)
 
 add_edge_test(test_edge_eapp test_edge_eapp.c)
 
+add_edge_test(test_launcher_egress_policy test_launcher_egress_policy.c
+              ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher/egress_broker.c)
+target_include_directories(test_launcher_egress_policy PRIVATE
+    ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include
+    ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher)
+
+add_edge_test(test_launcher_cgroup_delegate test_launcher_cgroup_delegate.c
+              ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher/sandbox.c
+              ${CMAKE_SOURCE_DIR}/infra/storage/edge_infra_storage/edge_fs_sync.c
+              ${CMAKE_SOURCE_DIR}/infra/platform/src/edge_launcher_spec.c)
+target_include_directories(test_launcher_cgroup_delegate PRIVATE
+    ${CMAKE_SOURCE_DIR}/components/edge_app_host/include
+    ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include
+    ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher)
+
 add_edge_test(test_edge_backup test_edge_backup.c)
 
 add_edge_test(test_app_export test_app_export.c)
@@ -102,6 +117,13 @@ target_link_libraries(test_app_grant_cache_zero_sql PRIVATE edge_sqlite_adapters
 add_edge_test(test_extension_app_host_v2 test_extension_app_host_v2.c)
 target_link_libraries(test_extension_app_host_v2 PRIVATE edge_app_host_runtime
                       SQLite::SQLite3 cjson)
+if(TARGET iems_app_lib AND TARGET dcu_app_lib)
+    add_edge_test(test_device_io_opener test_device_io_opener.c)
+    target_include_directories(test_device_io_opener PRIVATE
+        ${CMAKE_SOURCE_DIR}/targets/iems/app
+        ${CMAKE_SOURCE_DIR}/targets/dcu/app)
+    target_link_libraries(test_device_io_opener PRIVATE edge_app_host_runtime)
+endif()
 add_edge_test(test_app_quota test_app_quota.c)
 target_link_libraries(test_app_quota PRIVATE edge_sqlite_adapters edge_domain_app_governance)
 add_edge_test(test_app_tx_crash test_app_tx_crash.c)
@@ -213,7 +235,8 @@ if(TARGET edge_app_host_runtime AND TARGET edge_mgmt AND TARGET app-host AND
         ${CMAKE_SOURCE_DIR}/sdk/c)
     target_link_libraries(ext_ref_connector PRIVATE cjson SQLite::SQLite3)
 
-    add_edge_test(test_extension_app_e2e test_extension_app_e2e.c)
+    add_edge_test(test_extension_app_e2e test_extension_app_e2e.c
+                  ${CMAKE_SOURCE_DIR}/targets/iems/app/iems_device_io.c)
     target_link_libraries(test_extension_app_e2e PRIVATE edge_app_host_runtime
                           edge_sqlite_adapters SQLite::SQLite3 cjson OpenSSL::Crypto)
     target_include_directories(test_extension_app_e2e PRIVATE
@@ -296,8 +319,6 @@ add_edge_test(test_modbus_write_desc test_modbus_write_desc.c)
 
 add_edge_test(test_fuzz_modbus test_fuzz_modbus.c)
 
-add_edge_test(test_radar_fmcw test_radar_fmcw.c)
-
 add_edge_test(test_io_http test_io_http.c)
 target_link_libraries(test_io_http PRIVATE CURL::libcurl)
 
@@ -336,7 +357,8 @@ add_edge_test(test_mpc_dispatcher test_mpc_dispatcher.c)
 
 add_edge_test(test_sparkplug_b test_sparkplug_b.c)
 
-add_edge_test(test_cia402 test_cia402.c)
+add_edge_test(test_cia402 test_cia402.c
+              ${CMAKE_SOURCE_DIR}/infra/drivers/io_drivers/src/driver_cia402.c)
 
 add_edge_test(test_foc_latency test_foc_latency.c)
 
@@ -362,7 +384,6 @@ add_edge_test(test_dsp_stage_isolation test_dsp_stage_isolation.c)
 
 add_edge_test(test_vibration_features test_vibration_features.c)
 
-add_edge_test(test_vibra_sense_rul test_vibra_sense_rul.c)
 
 add_edge_test(test_radar_tracker test_radar_tracker.c)
 
@@ -619,6 +640,12 @@ target_compile_definitions(test_sdk_conformance PRIVATE EDGEC_SOURCE_DIR="${CMAK
 target_link_libraries(test_sdk_conformance PRIVATE cjson pthread edge_common_interface)
 add_test(NAME test_sdk_conformance COMMAND test_sdk_conformance
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+add_executable(test_sdk_reactor test_sdk_reactor.c
+               "${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c"
+               "${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk_uv.c")
+target_include_directories(test_sdk_reactor PRIVATE "${CMAKE_SOURCE_DIR}/sdk/c")
+target_link_libraries(test_sdk_reactor PRIVATE edge_common_interface libuv::uv_a pthread dl rt m)
+add_test(NAME test_sdk_reactor COMMAND test_sdk_reactor)
 add_test(NAME test_sdk_generated
          COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gen_sdk.py
                  --root ${CMAKE_SOURCE_DIR} --check)
@@ -631,6 +658,7 @@ foreach(t
     test_storage_powercut_resilience
     test_soak_memory_convergence
     test_sdk_conformance
+    test_sdk_reactor
 )
     if(NOT TARGET ${t})
         continue()

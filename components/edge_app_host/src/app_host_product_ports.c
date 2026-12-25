@@ -706,6 +706,8 @@ static int host_kv_get(void *ctx_v, const char *key, char *out, size_t cap, char
     if (!ctx || !ctx->product || !ctx->product->kv_get) {
         return fail(reason, reason_size, "not_supported");
     }
+    if (!key || !key[0]) return fail(reason, reason_size, "internal");
+    if (authz_check_scope_or_empty(ctx, "kv", key, reason, reason_size) != 0) return -1;
     return ctx->product->kv_get(ctx->product->ctx, ctx->app_id, key, out, cap, reason,
                                 reason_size);
 }
@@ -716,7 +718,90 @@ static int host_kv_set(void *ctx_v, const char *key, const char *value, char *re
     if (!ctx || !ctx->product || !ctx->product->kv_set) {
         return fail(reason, reason_size, "not_supported");
     }
+    if (!key || !key[0]) return fail(reason, reason_size, "internal");
+    if (authz_check_scope_or_empty(ctx, "kv", key, reason, reason_size) != 0) return -1;
+    if (value && strlen(value) > APP_HOST_KV_VALUE_MAX) {
+        return fail(reason, reason_size, "too_large");
+    }
     return ctx->product->kv_set(ctx->product->ctx, ctx->app_id, key, value, reason, reason_size);
+}
+
+static int host_kv_delete(void *ctx_v, const char *key, char *reason, size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !ctx->product->kv_delete) {
+        return fail(reason, reason_size, "not_supported");
+    }
+    if (!key || !key[0]) return fail(reason, reason_size, "internal");
+    if (authz_check_scope_or_empty(ctx, "kv", key, reason, reason_size) != 0) return -1;
+    return ctx->product->kv_delete(ctx->product->ctx, ctx->app_id, key, reason, reason_size);
+}
+
+static int host_point_list(void *ctx_v, uint32_t offset, uint32_t limit,
+                           app_host_point_info_t *out, size_t cap, size_t *count, char *reason,
+                           size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !out || !count) {
+        return fail(reason, reason_size, "internal");
+    }
+    if (limit == 0 || limit > 64 || cap < limit) {
+        return fail(reason, reason_size, "invalid");
+    }
+    *count = 0;
+    const app_host_product_ports_t *product = ctx->product;
+    refresh_tags(ctx);
+    uint32_t skip = offset;
+    size_t produced = 0;
+    for (size_t i = 0; i < product->tag_count && product->tags && produced < limit; i++) {
+        const app_host_tag_t *tag = &product->tags[i];
+        if (!tag->name || !tag->name[0]) continue;
+        char scope[APP_SPEC_POINT_FULL_SIZE];
+        snprintf(scope, sizeof(scope), "%s", tag->name);
+        if (authz_check(ctx, "tags.read", scope, resolved_generation(ctx, tag->id), NULL, 0) != 0)
+            continue;
+        if (skip > 0) {
+            skip--;
+            continue;
+        }
+        memset(&out[produced], 0, sizeof(out[produced]));
+        out[produced].handle = tag->id;
+        snprintf(out[produced].name, sizeof(out[produced].name), "%s", tag->name);
+        out[produced].access = APP_HOST_ACCESS_READ;
+        produced++;
+    }
+    for (uint32_t slot = 0; slot < APP_HOST_APP_SLOT_TOTAL && produced < limit; slot++) {
+        char owner[APP_GRANT_CACHE_APP_ID_SIZE] = "";
+        char pname[APP_GRANT_CACHE_POINT_NAME_SIZE] = "";
+        if (!app_grant_cache_point_slot(ctx->grants, slot, owner, sizeof(owner), pname,
+                                        sizeof(pname)) ||
+            !pname[0]) {
+            continue;
+        }
+        char scope[APP_SPEC_POINT_FULL_SIZE];
+        int n = snprintf(scope, sizeof(scope), "app.%s.%s", owner, pname);
+        if (n < 0 || (size_t)n >= sizeof(scope)) continue;
+        uint8_t access = APP_HOST_ACCESS_PUBLISH;
+        if (strcmp(owner, ctx->app_id) != 0) {
+            if (authz_check(ctx, "tags.read", scope,
+                            resolved_generation(ctx, product->app_base + slot), NULL, 0) != 0)
+                continue;
+            access = APP_HOST_ACCESS_READ;
+        } else if (authz_check(ctx, "points.publish", scope,
+                               resolved_generation(ctx, product->app_base + slot), NULL, 0) !=
+                   0) {
+            continue;
+        }
+        if (skip > 0) {
+            skip--;
+            continue;
+        }
+        memset(&out[produced], 0, sizeof(out[produced]));
+        out[produced].handle = product->app_base + slot;
+        snprintf(out[produced].name, sizeof(out[produced].name), "%s", scope);
+        out[produced].access = access;
+        produced++;
+    }
+    *count = produced;
+    return 0;
 }
 
 static void host_log(void *ctx_v, int level, const char *message) {
@@ -767,6 +852,7 @@ void app_host_product_ports_init(app_host_ports_t *ports, app_host_product_ctx_t
     ports->setting_get = host_setting_get;
     ports->kv_get = host_kv_get;
     ports->kv_set = host_kv_set;
+    ports->kv_delete = host_kv_delete;
     ports->log = host_log;
     ports->now_ms = host_now_ms;
     ports->publish_batch = host_publish_batch;
@@ -781,6 +867,7 @@ void app_host_product_ports_init(app_host_ports_t *ports, app_host_product_ctx_t
     ports->alarm_clear = host_alarm_clear;
     ports->point_history_query = host_point_history_query;
     ports->action_ack = host_action_ack;
+    ports->point_list = host_point_list;
     ports->schedule_cron = host_schedule_cron;
     ports->wall_ms = host_wall_ms;
     if (ctx->health_timeout_ms == 0) ctx->health_timeout_ms = 5000u;

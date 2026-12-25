@@ -241,7 +241,7 @@ static int validate_egress_capability(cJSON *caps, int abi, app_capabilities_t *
             return fail(reason, size, "capabilities.egress.hosts must be an array");
         }
         for (cJSON *host = hosts->child; host; host = host->next) {
-            if (!cJSON_IsString(host) || !app_manifest_egress_host_valid(host->valuestring)) {
+            if (!cJSON_IsString(host) || !app_manifest_egress_entry_valid(host->valuestring)) {
                 return fail(reason, size, "capabilities.egress.hosts contains an invalid host");
             }
             if (count >= APP_SPEC_MAX_EGRESS_HOSTS) {

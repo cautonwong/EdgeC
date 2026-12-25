@@ -8,6 +8,7 @@
 /* Forward declarations for SQLite handle types */
 typedef struct sqlite3 sqlite3;
 typedef struct sqlite3_stmt sqlite3_stmt;
+typedef struct dcu_gc_job dcu_gc_job_t;
 
 #define STORAGE_CACHE_MAX 128
 #define STORAGE_ADDR_LEN 32
@@ -54,6 +55,11 @@ typedef struct {
     uint32_t retention_days;  // 0 = keep forever
     uint32_t quota_mb;        // 0 = no quota
 
+    dcu_gc_job_t* gc_job;  // 在途后台回收作业（堆分配，可脱离 storage）
+    bool gc_in_flight;     // 防止并发 GC
+    uv_mutex_t gc_lock;    // 串行化同步回收
+    char* db_path;         // 独立连接复用的数据库路径
+
     sqlite3_stmt* stmt_freeze;  // [Optimization] 预编译的冻结写入语句，避免 6000 次高频释放
     sqlite3_stmt* stmt_trim_freeze;  // 预编译的冻结裁剪语句，避免逐点 prepare/finalize
 } dcu_storage_t;
@@ -77,6 +83,14 @@ void dcu_storage_set_retention(dcu_storage_t* storage, uint32_t retention_days, 
  * 单表也至少保留 1 行。返回 1 有回收、0 无需回收、负值失败。
  */
 int dcu_storage_gc(dcu_storage_t* storage);
+
+/**
+ * @brief 在 libuv 工作线程上异步执行一次回收（独立 SQLite 连接）。
+ *
+ * 返回 1 已排队、0 跳过（:memory:、无保留/容量限制或已有 GC 在途）、负值失败。
+ * 仅在创建 storage 的 loop 线程调用。
+ */
+int dcu_storage_gc_async(dcu_storage_t* storage);
 
 /**
  * @brief 写入实时遥测数据进入内存缓冲队列 (双缓冲 Flash 保护)
@@ -143,6 +157,9 @@ int dcu_storage_rollback_trans(dcu_storage_t* storage);
 
 /**
  * @brief 销毁存储服务，干净释放互斥锁并关闭 SQLite 指针
+ *
+ * 在途异步 GC 作业标记为 cancel + detached：不推进 loop，worker 每块检查取消，
+ * loop 回调只释放作业自身，不再访问 storage。
  */
 void dcu_storage_destroy(dcu_storage_t* storage);
 

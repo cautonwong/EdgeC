@@ -1,4 +1,6 @@
 #include <cjson/cJSON.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -243,10 +245,304 @@ bool check_oversize_outbound_frame() {
     return true;
 }
 
+bool check_interleaved_event_queue() {
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) return false;
+    struct timeval timeout = {2, 0};
+    setsockopt(sockets[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    setsockopt(sockets[1], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    bool host_ok = false;
+    std::thread host([&]() {
+        std::string request;
+        if (!recv_frame(sockets[1], request)) return;
+        cJSON* parsed = cJSON_Parse(request.c_str());
+        const cJSON* fn = parsed ? cJSON_GetObjectItem(parsed, "fn") : nullptr;
+        if (!cJSON_IsString(fn) || std::strcmp(fn->valuestring, "point_read") != 0) {
+            cJSON_Delete(parsed);
+            return;
+        }
+        std::string id_raw = "1";
+        const cJSON* id_item = cJSON_GetObjectItem(parsed, "id");
+        if (id_item) id_raw = std::to_string((long long)id_item->valuedouble);
+        cJSON_Delete(parsed);
+        send_frame(sockets[1],
+                   "{\"id\":201,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"point_change\","
+                   "\"payload\":\"a\"}}");
+        send_frame(sockets[1],
+                   "{\"id\":202,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"tick\","
+                   "\"payload\":\"b\"}}");
+        send_frame(sockets[1], "{\"id\":" + id_raw +
+                                   ",\"ok\":true,\"result\":{\"value\":{\"float\":2.5},"
+                                   "\"quality\":\"good\",\"source_ts\":9}}");
+        for (const char* want : {"201", "202"}) {
+            std::string ack;
+            if (!recv_frame(sockets[1], ack)) return;
+            cJSON* acked = cJSON_Parse(ack.c_str());
+            const cJSON* ack_id = acked ? cJSON_GetObjectItem(acked, "id") : nullptr;
+            if (!cJSON_IsNumber(ack_id) || (long long)ack_id->valuedouble != std::atoll(want)) {
+                cJSON_Delete(acked);
+                return;
+            }
+            cJSON_Delete(acked);
+        }
+        std::string second;
+        if (!recv_frame(sockets[1], second)) return;
+        cJSON* second_json = cJSON_Parse(second.c_str());
+        const cJSON* second_fn = second_json ? cJSON_GetObjectItem(second_json, "fn") : nullptr;
+        const cJSON* second_id = second_json ? cJSON_GetObjectItem(second_json, "id") : nullptr;
+        if (!cJSON_IsString(second_fn) || std::strcmp(second_fn->valuestring, "now") != 0 ||
+            !second_id) {
+            cJSON_Delete(second_json);
+            return;
+        }
+        send_frame(sockets[1],
+                   "{\"id\":" + std::to_string((long long)second_id->valuedouble) +
+                       ",\"ok\":true,\"result\":{\"now_ms\":123}}");
+        cJSON_Delete(second_json);
+        host_ok = true;
+    });
+    edgeappsdk::Client client(sockets[0]);
+    std::vector<std::string> events;
+    client.set_event_handler([&](const std::string& args) { events.push_back(args); });
+    std::string result;
+    std::string err = client.call("point_read", "{\"handle\":7}", result);
+    std::string now_result;
+    std::string now_err = client.call("now", "{}", now_result);
+    ::close(sockets[0]);
+    host.join();
+    ::close(sockets[1]);
+    cJSON* got = cJSON_Parse(result.c_str());
+    bool ok = err.empty() && now_err.empty() && got != nullptr &&
+              cJSON_GetObjectItem(got, "quality") != nullptr &&
+              std::string(cJSON_GetObjectItem(got, "quality")->valuestring) == "good" &&
+              now_result.find("\"now_ms\":123") != std::string::npos && host_ok &&
+              events.size() == 2 && events[0].find("point_change") != std::string::npos &&
+              events[1].find("tick") != std::string::npos;
+    cJSON_Delete(got);
+    if (!ok) {
+        std::cerr << "FAIL cpp interleaved events err=" << err << " now_err=" << now_err
+                  << " host_ok=" << host_ok << " events=" << events.size() << "\n";
+    }
+    return ok;
+}
+
+bool check_reentrant_event_handler() {
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) return false;
+    struct timeval timeout = {2, 0};
+    setsockopt(sockets[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    setsockopt(sockets[1], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    bool host_ok = false;
+    std::thread host([&]() {
+        std::string request;
+        if (!recv_frame(sockets[1], request)) return;
+        cJSON* parsed = cJSON_Parse(request.c_str());
+        const cJSON* fn = parsed ? cJSON_GetObjectItem(parsed, "fn") : nullptr;
+        const cJSON* outer_id = parsed ? cJSON_GetObjectItem(parsed, "id") : nullptr;
+        if (!cJSON_IsString(fn) || std::strcmp(fn->valuestring, "point_read") != 0 ||
+            !outer_id) {
+            cJSON_Delete(parsed);
+            return;
+        }
+        std::string outer_id_raw = std::to_string((long long)outer_id->valuedouble);
+        cJSON_Delete(parsed);
+        send_frame(sockets[1],
+                   "{\"id\":301,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"outer\"}}");
+        send_frame(sockets[1], "{\"id\":" + outer_id_raw +
+                                   ",\"ok\":true,\"result\":{\"value\":{\"float\":2.5},"
+                                   "\"quality\":\"good\",\"source_ts\":9}}");
+        std::string nested;
+        if (!recv_frame(sockets[1], nested)) return;
+        cJSON* nested_json = cJSON_Parse(nested.c_str());
+        const cJSON* nested_fn = nested_json ? cJSON_GetObjectItem(nested_json, "fn") : nullptr;
+        const cJSON* nested_id = nested_json ? cJSON_GetObjectItem(nested_json, "id") : nullptr;
+        if (!cJSON_IsString(nested_fn) || std::strcmp(nested_fn->valuestring, "now") != 0 ||
+            !nested_id) {
+            cJSON_Delete(nested_json);
+            return;
+        }
+        send_frame(sockets[1],
+                   "{\"id\":" + std::to_string((long long)nested_id->valuedouble) +
+                       ",\"ok\":true,\"result\":{\"now_ms\":456}}");
+        cJSON_Delete(nested_json);
+        std::string ack;
+        if (!recv_frame(sockets[1], ack)) return;
+        cJSON* acked = cJSON_Parse(ack.c_str());
+        const cJSON* ack_id = acked ? cJSON_GetObjectItem(acked, "id") : nullptr;
+        if (!cJSON_IsNumber(ack_id) || (long long)ack_id->valuedouble != 301) {
+            cJSON_Delete(acked);
+            return;
+        }
+        cJSON_Delete(acked);
+        host_ok = true;
+    });
+    edgeappsdk::Client client(sockets[0]);
+    int nested_calls = 0;
+    std::string nested_result;
+    std::string nested_err;
+    client.set_event_handler([&](const std::string& args) {
+        if (args.find("outer") == std::string::npos) return;
+        nested_calls++;
+        nested_err = client.call("now", "{}", nested_result);
+    });
+    std::string result;
+    std::string err = client.call("point_read", "{\"handle\":7}", result);
+    ::close(sockets[0]);
+    host.join();
+    ::close(sockets[1]);
+    cJSON* got = cJSON_Parse(result.c_str());
+    bool ok = err.empty() && host_ok && nested_calls == 1 && nested_err.empty() &&
+              nested_result.find("\"now_ms\":456") != std::string::npos && got != nullptr &&
+              cJSON_GetObjectItem(got, "quality") != nullptr &&
+              std::string(cJSON_GetObjectItem(got, "quality")->valuestring) == "good";
+    cJSON_Delete(got);
+    if (!ok) {
+        std::cerr << "FAIL cpp reentrant event err=" << err << " nested_err=" << nested_err
+                  << " nested_calls=" << nested_calls << " host_ok=" << host_ok << "\n";
+    }
+    return ok;
+}
+
+bool check_fd_poll_step_and_call() {
+    auto wire = [](const std::string& body) {
+        uint32_t len = static_cast<uint32_t>(body.size());
+        std::string out(4, '\0');
+        out[0] = static_cast<char>(len >> 24);
+        out[1] = static_cast<char>(len >> 16);
+        out[2] = static_cast<char>(len >> 8);
+        out[3] = static_cast<char>(len);
+        out += body;
+        return out;
+    };
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) return false;
+    struct timeval timeout = {2, 0};
+    setsockopt(sockets[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    setsockopt(sockets[1], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    edgeappsdk::Client client(sockets[0]);
+    if (client.fd() != sockets[0]) {
+        std::cerr << "FAIL cpp fd() mismatch\n";
+        return false;
+    }
+    int flags = fcntl(client.fd(), F_GETFL, 0);
+    if (flags < 0 || fcntl(client.fd(), F_SETFL, flags | O_NONBLOCK) != 0) {
+        std::cerr << "FAIL cpp set O_NONBLOCK\n";
+        return false;
+    }
+    std::vector<std::string> events;
+    client.set_event_handler([&](const std::string& args) { events.push_back(args); });
+    if (client.poll_step(0) != 0) {
+        std::cerr << "FAIL cpp empty poll_step\n";
+        return false;
+    }
+    if (!send_frame(sockets[1], "{\"id\":0,\"fn\":\"hello\",\"args\":{}}") ||
+        client.poll_step(0) <= 0) {
+        std::cerr << "FAIL cpp hello poll_step\n";
+        return false;
+    }
+    std::string hello_reply;
+    if (!recv_frame(sockets[1], hello_reply) ||
+        hello_reply.find("\"abi\":\"1.0.0\"") == std::string::npos) {
+        std::cerr << "FAIL cpp hello reply " << hello_reply << "\n";
+        return false;
+    }
+
+    const std::string event_a =
+        "{\"id\":301,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"point_change\","
+        "\"payload\":\"partial\"}}";
+    const std::string wire_a = wire(event_a);
+    if (!write_all(sockets[1], wire_a.data(), 1) || client.poll_step(0) != 0) {
+        std::cerr << "FAIL cpp partial header poll_step\n";
+        return false;
+    }
+    if (!write_all(sockets[1], wire_a.data() + 1, wire_a.size() - 1)) return false;
+    if (client.poll_step(0) <= 0) {
+        std::cerr << "FAIL cpp partial frame dispatch\n";
+        return false;
+    }
+    std::string ack;
+    if (!recv_frame(sockets[1], ack) || ack.find("\"id\":301") == std::string::npos ||
+        events.size() != 1 || events[0].find("partial") == std::string::npos) {
+        std::cerr << "FAIL cpp event ack=" << ack << " events=" << events.size() << "\n";
+        return false;
+    }
+
+    int pfd[2];
+    if (pipe(pfd) != 0) return false;
+    if (!send_frame(sockets[1],
+                    "{\"id\":302,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"pipe\"}}") ||
+        write_all(pfd[1], "x", 1) != true) {
+        return false;
+    }
+    struct pollfd fds[2] = {{.fd = client.fd(), .events = POLLIN, .revents = 0},
+                            {.fd = pfd[0], .events = POLLIN, .revents = 0}};
+    if (::poll(fds, 2, 1000) != 2 || !(fds[0].revents & POLLIN) ||
+        !(fds[1].revents & POLLIN)) {
+        std::cerr << "FAIL cpp multifd poll\n";
+        return false;
+    }
+    char pipe_byte = 0;
+    if (!read_all(pfd[0], &pipe_byte, 1) || pipe_byte != 'x' ||
+        client.poll_step(0) <= 0 || !recv_frame(sockets[1], ack) ||
+        ack.find("\"id\":302") == std::string::npos || events.size() != 2) {
+        std::cerr << "FAIL cpp multifd dispatch ack=" << ack << "\n";
+        return false;
+    }
+    ::close(pfd[0]);
+    ::close(pfd[1]);
+
+    bool host_ok = false;
+    std::thread host([&]() {
+        std::string request;
+        if (!recv_frame(sockets[1], request)) return;
+        if (request.find("\"fn\":\"now\"") == std::string::npos ||
+            request.find("\"id\":1") == std::string::npos) {
+            return;
+        }
+        host_ok = send_frame(sockets[1],
+                             "{\"id\":1,\"ok\":true,\"result\":{\"now_ms\":321}}");
+    });
+    std::string result;
+    std::string err = client.call("now", "{}", result);
+    host.join();
+    ::close(sockets[0]);
+    ::close(sockets[1]);
+    if (!err.empty() || !host_ok || result.find("\"now_ms\":321") == std::string::npos) {
+        std::cerr << "FAIL cpp call after poll_step err=" << err << " result=" << result << "\n";
+        return false;
+    }
+    return true;
+}
+
+bool check_blocking_socket_rcvtimeo() {
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) return false;
+    struct timeval timeout = {0, 100000};
+    if (setsockopt(sockets[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) != 0) {
+        ::close(sockets[0]);
+        ::close(sockets[1]);
+        return false;
+    }
+    edgeappsdk::Client client(sockets[0]);
+    std::string result;
+    std::string err = client.call("now", "{}", result);
+    ::close(sockets[0]);
+    ::close(sockets[1]);
+    if (err != "transport") {
+        std::cerr << "FAIL cpp blocking SO_RCVTIMEO err=" << err << "\n";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
-    if (!check_spaced_json_and_escapes() || !check_oversize_outbound_frame()) return 1;
+    if (!check_spaced_json_and_escapes() || !check_oversize_outbound_frame() ||
+        !check_interleaved_event_queue() || !check_reentrant_event_handler() ||
+        !check_fd_poll_step_and_call() || !check_blocking_socket_rcvtimeo()) {
+        return 1;
+    }
     std::cout << "PASS cpp parser and framing regressions\n";
     std::string text = load_file("sdk/conformance/vectors_v2.json");
     if (text.empty()) {

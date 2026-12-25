@@ -31,12 +31,11 @@ add_library(iems_app_lib STATIC
     app/iems_wal_start.c
     app/iems_app_manager_adapter.c
     app/iems_control_port.c
-    app/iems_apps_json.c
-    app/iems_app_package_store.c
     app/iems_control_points.c
     app/iems_mcp_session.c
     app/iems_app_runtime.c
     app/iems_app_host_ports.c
+    app/iems_device_io.c
     app/iems_pressure_adapter.c
     app/iems_execution_adapter.c
     app/iems_capability_state.c
@@ -120,6 +119,7 @@ target_include_directories(iems_app_lib PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/generated
     ${CMAKE_SOURCE_DIR}/targets/common/assembly/include
     ${CMAKE_SOURCE_DIR}/targets/common/include
+    ${CMAKE_SOURCE_DIR}/targets/common/app_platform/include
     ${CMAKE_SOURCE_DIR}/infra/mcp_industry/include
     ${CMAKE_SOURCE_DIR}/components/edge_io/include
     ${CMAKE_SOURCE_DIR}/components/edge_io/src
@@ -154,6 +154,7 @@ target_link_libraries(iems_app_lib PUBLIC
     edge_runtime
     edge_mgmt
     edge_app_host_runtime
+    edge_app_platform_common
     edge_sqlite_adapters
     edge_opcua_history_sqlite
     edge_linux_platform

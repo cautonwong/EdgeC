@@ -1,7 +1,10 @@
 use std::io::{Read, Write};
+use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use edgeos_app_sdk::json::{parse, write, Json};
 use edgeos_app_sdk::Client;
@@ -117,6 +120,202 @@ fn run_vector(vector: &Json) -> Result<(), String> {
     drop(client);
     host.join().map_err(|_| "host thread panicked".to_string())??;
     Ok(())
+}
+
+#[test]
+fn interleaved_events_are_queued_dispatched_and_acked() {
+    let (app, mut host) = UnixStream::pair().unwrap();
+    let host_thread = thread::spawn(move || -> Result<(), String> {
+        let req1 = parse(&read_frame(&mut host)?)?;
+        if req1.get("fn").and_then(Json::as_str) != Some("point_read") {
+            return Err("first request was not point_read".to_string());
+        }
+        write_frame(
+            &mut host,
+            "{\"id\":201,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"point_change\",\"payload\":\"a\"}}",
+        );
+        write_frame(
+            &mut host,
+            "{\"id\":202,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"tick\",\"payload\":\"b\"}}",
+        );
+        let response = Json::obj(vec![
+            ("id", req1.get("id").cloned().unwrap_or(Json::Null)),
+            ("ok", Json::Bool(true)),
+            (
+                "result",
+                Json::obj(vec![
+                    (
+                        "value",
+                        Json::obj(vec![("float", Json::Num(2.5))]),
+                    ),
+                    ("quality", Json::Str("good".to_string())),
+                    ("source_ts", Json::Num(9.0)),
+                ]),
+            ),
+        ]);
+        write_frame(&mut host, &write(&response));
+        for want in [201.0, 202.0] {
+            let ack = parse(&read_frame(&mut host)?)?;
+            if ack.get("id") != Some(&Json::Num(want)) {
+                return Err(format!("ack id got {} want {want}", write(&ack)));
+            }
+        }
+        let req2 = parse(&read_frame(&mut host)?)?;
+        if req2.get("fn").and_then(Json::as_str) != Some("now") {
+            return Err("second request was not now".to_string());
+        }
+        let response2 = Json::obj(vec![
+            ("id", req2.get("id").cloned().unwrap_or(Json::Null)),
+            ("ok", Json::Bool(true)),
+            ("result", Json::obj(vec![("now_ms", Json::Num(123.0))])),
+        ]);
+        write_frame(&mut host, &write(&response2));
+        Ok(())
+    });
+
+    let mut client = Client::new(app);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    client.set_event_handler(move |args| {
+        sink.lock().unwrap().push(write(args));
+    });
+    let sample = client
+        .call(
+            "point_read",
+            &Json::obj(vec![("handle", Json::Num(7.0))]),
+        )
+        .expect("point_read");
+    assert_eq!(sample.get("quality").and_then(Json::as_str), Some("good"));
+    let now = client.call("now", &Json::obj(Vec::new())).expect("now");
+    assert_eq!(now.get("now_ms"), Some(&Json::Num(123.0)));
+    host_thread.join().unwrap().expect("host");
+    let events = seen.lock().unwrap();
+    assert_eq!(events.len(), 2);
+    assert!(events[0].contains("point_change"));
+    assert!(events[1].contains("tick"));
+}
+
+#[test]
+fn poll_step_partial_writes_dispatch_ack_and_eof() {
+    let (app, mut host) = UnixStream::pair().unwrap();
+    host.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let raw_fd = app.as_raw_fd();
+    let mut client = Client::new(app);
+    assert_eq!(client.as_raw_fd(), raw_fd);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    client.set_event_handler(move |args| {
+        sink.lock().unwrap().push(write(args));
+    });
+    assert_eq!(client.poll_step(), Ok(0));
+
+    let body = "{\"id\":501,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"point_change\",\"payload\":\"partial\"}}";
+    let mut wire = Vec::from((body.len() as u32).to_be_bytes());
+    wire.extend_from_slice(body.as_bytes());
+    host.write_all(&wire[..2]).unwrap();
+    assert_eq!(client.poll_step(), Ok(0));
+    host.write_all(&wire[2..6]).unwrap();
+    assert_eq!(client.poll_step(), Ok(0));
+    host.write_all(&wire[6..]).unwrap();
+    assert_eq!(client.poll_step(), Ok(1));
+    let ack = parse(&read_frame(&mut host).unwrap()).unwrap();
+    assert_eq!(ack.get("id"), Some(&Json::Num(501.0)));
+    assert_eq!(client.poll_step(), Ok(0));
+    let events = seen.lock().unwrap();
+    assert_eq!(events.len(), 1);
+    assert!(events[0].contains("point_change"));
+    assert!(events[0].contains("partial"));
+
+    let mut too_big = UnixStream::pair().unwrap();
+    let mut bad_client = Client::new(too_big.0);
+    too_big
+        .1
+        .write_all(&((1u32 << 20) + 1).to_be_bytes())
+        .unwrap();
+    assert_eq!(bad_client.poll_step().unwrap_err(), "protocol");
+    drop(too_big.1);
+    assert_eq!(bad_client.poll_step().unwrap_err(), "eof");
+}
+
+#[test]
+fn poll_step_rejects_zero_length_and_restores_blocking() {
+    let (app, mut host) = UnixStream::pair().unwrap();
+    host.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut client = Client::new(app);
+    host.write_all(&0u32.to_be_bytes()).unwrap();
+    assert_eq!(client.poll_step().unwrap_err(), "protocol");
+
+    let host_thread = thread::spawn(move || -> Result<(), String> {
+        let request = parse(&read_frame(&mut host)?)?;
+        let id = request
+            .get("id")
+            .and_then(|v| match v {
+                Json::Num(n) => Some(*n),
+                _ => None,
+            })
+            .ok_or("missing id")?;
+        let response = Json::obj(vec![
+            ("id", Json::Num(id)),
+            ("ok", Json::Bool(true)),
+            ("result", Json::obj(vec![("now_ms", Json::Num(77.0))])),
+        ]);
+        write_frame(&mut host, &write(&response));
+        Ok(())
+    });
+    let now = client.call("now", &Json::obj(Vec::new())).expect("blocking call");
+    assert_eq!(now.get("now_ms"), Some(&Json::Num(77.0)));
+    host_thread.join().unwrap().expect("host");
+}
+
+#[test]
+fn poll_step_and_call_share_incremental_rx_buffer() {
+    let (app, mut host) = UnixStream::pair().unwrap();
+    host.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut client = Client::new(app);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    client.set_event_handler(move |args| {
+        sink.lock().unwrap().push(write(args));
+    });
+
+    let body = "{\"id\":601,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"tick\"}}";
+    let mut wire = Vec::from((body.len() as u32).to_be_bytes());
+    wire.extend_from_slice(body.as_bytes());
+    host.write_all(&wire[..2]).unwrap();
+    assert_eq!(client.poll_step(), Ok(0));
+
+    let host_thread = thread::spawn(move || -> Result<(), String> {
+        host.write_all(&wire[2..]).map_err(|e| e.to_string())?;
+        let request = parse(&read_frame(&mut host)?)?;
+        if request.get("fn").and_then(Json::as_str) != Some("now") {
+            return Err("expected now request".to_string());
+        }
+        let id_raw = request
+            .get("id")
+            .and_then(|v| match v {
+                Json::Num(n) => Some(*n),
+                _ => None,
+            })
+            .ok_or("missing id")?;
+        let response = Json::obj(vec![
+            ("id", Json::Num(id_raw)),
+            ("ok", Json::Bool(true)),
+            ("result", Json::obj(vec![("now_ms", Json::Num(321.0))])),
+        ]);
+        write_frame(&mut host, &write(&response));
+        let ack = parse(&read_frame(&mut host)?)?;
+        if ack.get("id") != Some(&Json::Num(601.0)) {
+            return Err(format!("ack id mismatch: {}", write(&ack)));
+        }
+        Ok(())
+    });
+
+    let now = client.call("now", &Json::obj(Vec::new())).expect("now");
+    assert_eq!(now.get("now_ms"), Some(&Json::Num(321.0)));
+    host_thread.join().unwrap().expect("host");
+    let events = seen.lock().unwrap();
+    assert_eq!(events.len(), 1);
+    assert!(events[0].contains("tick"));
 }
 
 #[test]

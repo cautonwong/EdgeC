@@ -259,7 +259,7 @@ static int parse_manifest_egress(cJSON *caps, int abi, eapp_manifest_info_t *out
         return -1;
     }
     for (cJSON *host = hosts->child; host; host = host->next) {
-        if (!cJSON_IsString(host) || !app_manifest_egress_host_valid(host->valuestring)) {
+        if (!cJSON_IsString(host) || !app_manifest_egress_entry_valid(host->valuestring)) {
             set_reason(reason, size,
                        "manifest capabilities.egress.hosts contains an invalid host");
             return -1;
@@ -610,9 +610,8 @@ int launcher_materialize_sidecar(const char *apps_root, const char *app_id,
         set_reason(reason, reason_size, "bad payload arguments");
         return EDGEC_LAUNCH_ERR_ARG;
     }
-    int is_script = payload_len >= 2 && payload[0] == '#' && payload[1] == '!';
-    if (payload_len < 4 || (memcmp(payload, "\x7f" "ELF", 4) != 0 && !is_script)) {
-        set_reason(reason, reason_size, "sidecar payload is not an executable entry");
+    if (payload_len < 4 || memcmp(payload, "\x7f" "ELF", 4) != 0) {
+        set_reason(reason, reason_size, "sidecar payload is not an ELF binary");
         return EDGEC_LAUNCH_ERR_PATH;
     }
 
@@ -687,7 +686,7 @@ int launcher_materialize_sidecar(const char *apps_root, const char *app_id,
     }
     char proc_path[48];
     snprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", fd);
-    int opened = open(proc_path, (is_script ? O_RDONLY : O_PATH) | O_CLOEXEC);
+    int opened = open(proc_path, O_PATH | O_CLOEXEC);
     close(fd);
     struct stat st;
     if (opened < 0 || fstat(opened, &st) != 0 || !S_ISREG(st.st_mode) ||

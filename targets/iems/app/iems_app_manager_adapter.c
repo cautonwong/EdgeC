@@ -4,49 +4,55 @@
  */
 #include "iems_app_manager_adapter.h"
 #include "iems_app_manager_adapter_priv.h"
+
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+
 #include <cjson/cJSON.h>
+
 #include "app_repo_sqlite.h"
 #include "app_tx_sqlite.h"
 #include "app_points_sqlite.h"
 #include "app_settings_sqlite.h"
-#include "iems_app_runtime.h"
-#include "iems_app_profile.h"
-#include "iems_apps_json.h"
-#include "iems_app_package_store.h"
-#include "edge_app_task_sqlite.h"
-#include "edge_app_data.h"
-#include "edge_authz_sqlite.h"
-#include "edge_registry_snapshot.h"
-#include "edge_secret_sqlite.h"
 #include "app_repo_port.h"
 #include "app_authz_port.h"
 #include "app_secret_port.h"
+#include "iems_app_runtime.h"
+#include "iems_app_profile.h"
+#include "edge_app_package_store.h"
+#include "edge_app_task_sqlite.h"
+#include "edge_app_data.h"
+#include "edge_authz_sqlite.h"
+#include "edge_secret_sqlite.h"
 #include "edge_log.h"
 #include "edgeos/app_manifest.h"
 #include "edgeos/app_secret.h"
 #include "edgeos/app_settings.h"
 #include "edgeos/app_task.h"
 #include "edge_time_trust.h"
-#include "edgeos/edge_app_export.h"
 #include "edgeos/edge_app_mgr.h"
 #include "edgeos/edge_authz.h"
 #include "edgeos/edge_eapp.h"
 #include "sqlite_service.h"
 #include "stream_engine.h"
 #include "config_load.h"
+
+const edge_app_platform_config_t iems_platform_config = {.get = iems_config_get};
+
 const char *iems_ctrl_device_key_path(void *ctx) {
-    (void)ctx; return iems_config_get("EDGEC_DEVICE_KEY_PATH");
+    (void)ctx;
+    return iems_config_get("EDGEC_DEVICE_KEY_PATH");
 }
+
 static void iems_app_log(void *ctx, int level, const char *message) {
     (void)ctx;
     edge_log_out(NULL, LOG_CAT_CORE, level, "%s", message);
 }
+
 edge_app_mgr_t *iems_app_manager_create(uv_loop_t *loop, sqlite_svc_t *db,
                                         stream_engine_t *engine, void **storage_out) {
     if (storage_out) *storage_out = NULL;
@@ -68,76 +74,48 @@ edge_app_mgr_t *iems_app_manager_create(uv_loop_t *loop, sqlite_svc_t *db,
     edge_app_mgr_set_logger(mgr, &logger);
     const char *apps_dir = iems_config_get("EDGE_APPS_DIR");
     if (apps_dir && apps_dir[0]) edge_app_mgr_set_apps_dir(mgr, apps_dir);
-    if (iems_config_get("EDGEC_TEST_CRASH_AFTER_PACKAGE_WRITE")) {
-        edge_app_mgr_set_crash_after_package_write(mgr, true);
-    }
-    if (iems_config_get("EDGEC_TEST_CRASH_AFTER_UPGRADE_SWAP")) {
-        edge_app_mgr_set_crash_after_upgrade_swap(mgr, true);
-    }
-    if (iems_config_get("EDGEC_TEST_CRASH_AFTER_REGISTRY_COMMIT")) {
-        edge_app_mgr_set_crash_after_registry_commit(mgr, true);
-    }
-    const char *tx_crash = iems_config_get("EDGEC_TEST_CRASH_BEFORE_TX_COMMIT");
-    app_tx_set_crash_before_commit(db, tx_crash && tx_crash[0] && strcmp(tx_crash, "0") != 0);
+    edge_app_platform_configure_crash_hooks(&iems_platform_config, mgr, db, true);
     LOG_INFO(LOG_CAT_CORE, "AppMgr: Initialized with repository successfully");
     if (storage_out) *storage_out = storage;
     return mgr;
 }
+
 void iems_app_manager_destroy(edge_app_mgr_t *mgr, void *storage) {
     edge_app_mgr_destroy(mgr);
     free(storage);
 }
+
+static const char *iems_apps_health(void *ctx, const char *app_id) {
+    return iems_app_runtime_health((const iems_app_runtime_t *)ctx, app_id);
+}
+
 char *iems_ctrl_apps_json(void *ctx) {
     iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
     if (!control || !control->mgr) return strdup("[]");
     const edge_app_repo_t *repo = edge_app_mgr_get_repo(control->mgr);
     app_manifest_t apps[64];
     int count = (repo && repo->list_apps) ? repo->list_apps(repo->ctx, apps, 64) : 0;
-    const char *apps_root = iems_config_get("EDGEC_APPS_ROOT");
-    if (!apps_root || !apps_root[0]) apps_root = iems_config_get("EDGE_APPS_DIR");
-    if (!apps_root || !apps_root[0]) apps_root = "/var/edgeos/apps";
-    const char *data_root = iems_config_get("EDGEC_APP_DATA_ROOT");
-    if (!data_root || !data_root[0]) data_root = "/var/edgeos/data/apps";
-    char *json = iems_apps_json(apps, count, apps_root, data_root, control->app_runtime);
+    const edge_app_platform_apps_json_opts_t opts = {
+        .apps_root = edge_app_platform_apps_root(&iems_platform_config),
+        .data_root = edge_app_platform_data_root(&iems_platform_config),
+        .health = control->app_runtime ? iems_apps_health : NULL,
+        .health_ctx = control->app_runtime,
+        .include_desired_state = false,
+    };
+    char *json = edge_app_platform_apps_json(apps, count, &opts);
     return json ? json : strdup("[]");
 }
-typedef struct {
-    iems_control_ctx_t *control;
-    app_manifest_t manifest;
-    app_spec_t spec;
-    char task_id[EDGE_APP_TASK_ID_SIZE];
-    char *settings_json; /**< canonical schema, NULL when the manifest has none */
-} iems_install_job_ctx_t;
+
 /* Returns 1 with a canonical schema, 0 when the manifest has no settings,
  * -1 when the schema cannot be normalized. */
 int iems_ctrl_manifest_settings_json(const char *manifest_json, char **out, char *reason,
-                                   size_t reason_size) {
-    *out = NULL;
-    cJSON *root = cJSON_Parse(manifest_json);
-    if (!root) return -1;
-    int result = 0;
-    cJSON *settings = cJSON_GetObjectItemCaseSensitive(root, "settings");
-    if (cJSON_IsObject(settings)) {
-        char *printed = cJSON_PrintUnformatted(settings);
-        if (!printed) {
-            result = -1;
-        } else {
-            *out = edge_app_settings_normalize_json(printed, reason, reason_size);
-            result = *out ? 1 : -1;
-            free(printed);
-        }
-    }
-    cJSON_Delete(root);
-    return result;
+                                     size_t reason_size) {
+    return edge_app_platform_manifest_settings_json(manifest_json, out, reason, reason_size);
 }
-static void _install_job_free(iems_install_job_ctx_t *job) {
-    if (!job) return;
-    free(job->settings_json);
-    free(job);
-}
+
 /* 台账终态；无 task_id 表示该请求没有台账行。 */
 void iems_ctrl_finish_task(iems_control_ctx_t *control, const char *task_id,
-                         edge_app_task_state_t state, const char *reason) {
+                           edge_app_task_state_t state, const char *reason) {
     if (!control || !control->db || !task_id || !task_id[0]) return;
     char *result = NULL;
     cJSON *root = cJSON_CreateObject();
@@ -146,13 +124,14 @@ void iems_ctrl_finish_task(iems_control_ctx_t *control, const char *task_id,
         result = cJSON_PrintUnformatted(root);
         cJSON_Delete(root);
     }
-    edge_app_task_store_t store = edge_app_task_sqlite(control->db);
-    edge_app_task_finish(&store, task_id, state, result, iems_ctrl_now_ms());
+    (void)edge_app_platform_task_finish(control->db, task_id, state, result,
+                                        iems_ctrl_now_ms());
     free(result);
 }
+
 /* 提交或重放幂等键；缺省键由适配器生成，保证每次操作都有台账行。 */
 task_begin_t iems_ctrl_task_begin(iems_control_ctx_t *control, edge_app_task_kind_t kind,
-                                const char *idempotency_key, edge_app_task_t *task) {
+                                   const char *idempotency_key, edge_app_task_t *task) {
     if (!control || !control->db) return TASK_BEGIN_ERROR;
     static unsigned int auto_counter;
     char generated[EDGE_APP_TASK_KEY_SIZE];
@@ -161,37 +140,31 @@ task_begin_t iems_ctrl_task_begin(iems_control_ctx_t *control, edge_app_task_kin
                  (long)getpid(), ++auto_counter);
         idempotency_key = generated;
     }
-    edge_app_task_store_t store = edge_app_task_sqlite(control->db);
-    int replayed = 0;
-    if (edge_app_task_submit(&store, kind, idempotency_key, iems_ctrl_now_ms(), task, &replayed) !=
-        EDGE_APP_TASK_OK)
-        return TASK_BEGIN_ERROR;
-    if (!replayed) return TASK_BEGIN_RUN;
-    switch (task->state) {
-    case EDGE_APP_TASK_SUCCEEDED: return TASK_BEGIN_REPLAY_OK;
-    case EDGE_APP_TASK_FAILED: return TASK_BEGIN_REPLAY_FAIL;
-    default: return TASK_BEGIN_REPLAY_OK; /* PENDING/RUNNING: already in progress */
+    switch (edge_app_platform_task_begin(control->db, kind, idempotency_key,
+                                         iems_ctrl_now_ms(), task)) {
+    case EDGE_APP_PLATFORM_TASK_RUN: return TASK_BEGIN_RUN;
+    case EDGE_APP_PLATFORM_TASK_REPLAY_OK: return TASK_BEGIN_REPLAY_OK;
+    case EDGE_APP_PLATFORM_TASK_REPLAY_FAIL: return TASK_BEGIN_REPLAY_FAIL;
+    default: return TASK_BEGIN_ERROR;
     }
 }
+
 /* Registry snapshots are a cache over the database; a publish failure must not
  * fail the admin operation that triggered it. */
 void iems_ctrl_publish_snapshot(iems_control_ctx_t *control) {
     if (!control || !control->db) return;
-    const char *dir = iems_config_get("EDGEC_REGISTRY_DIR");
-    if (!dir || !dir[0]) dir = "/run/edgeos/registry";
-    char path[512];
-    char reason[160];
-    if (edge_registry_snapshot_publish(control->db, dir, path, sizeof(path), reason,
-                                       sizeof(reason)) != 0) {
-        LOG_WARN(LOG_CAT_CORE, "Registry: snapshot publish failed: %s", reason);
-        return;
-    }
-    LOG_INFO(LOG_CAT_CORE, "Registry: published %s", path);
+    (void)edge_app_platform_publish_snapshot(
+        control->db, edge_app_platform_registry_dir(&iems_platform_config),
+        "Registry: published", "Registry: snapshot publish failed");
 }
+
 /* The Host ABI hot path reads only this snapshot; reload it after commit. */
 void iems_ctrl_refresh_grants(iems_control_ctx_t *control) {
-    if (control && control->app_runtime) (void)iems_app_runtime_refresh_grants(control->app_runtime);
+    if (control && control->app_runtime) {
+        (void)iems_app_runtime_refresh_grants(control->app_runtime);
+    }
 }
+
 void iems_ctrl_start_done(int rc, const char *app_id, const char *reason, void *ctx) {
     iems_start_ctx_t *start = (iems_start_ctx_t *)ctx;
     if (rc != 0) {
@@ -206,7 +179,7 @@ void iems_ctrl_start_done(int rc, const char *app_id, const char *reason, void *
     if (edge_app_mgr_get_app(start->control->mgr, app_id, &manifest) != 0) {
         if (start->task_id[0]) {
             iems_ctrl_finish_task(start->control, start->task_id, EDGE_APP_TASK_FAILED,
-                         "registry read failed");
+                                  "registry read failed");
         }
         free(start);
         return;
@@ -216,7 +189,7 @@ void iems_ctrl_start_done(int rc, const char *app_id, const char *reason, void *
         if (edge_app_mgr_get_limits(start->control->mgr, app_id, &limits) != 0) {
             if (start->task_id[0]) {
                 iems_ctrl_finish_task(start->control, start->task_id, EDGE_APP_TASK_FAILED,
-                             "limits read failed");
+                                      "limits read failed");
             }
             free(start);
             return;
@@ -231,7 +204,7 @@ void iems_ctrl_start_done(int rc, const char *app_id, const char *reason, void *
             edge_app_mgr_stop(start->control->mgr, app_id);
             if (start->task_id[0]) {
                 iems_ctrl_finish_task(start->control, start->task_id, EDGE_APP_TASK_FAILED,
-                             "app-host start failed");
+                                      "app-host start failed");
             }
             free(start);
             return;
@@ -250,7 +223,9 @@ static void _start_after_install(iems_control_ctx_t *control, const char *app_id
     if (control->app_runtime) iems_app_runtime_stop_now(control->app_runtime, app_id);
     iems_start_ctx_t *start = calloc(1, sizeof(*start));
     if (!start) {
-        if (task_id[0]) iems_ctrl_finish_task(control, task_id, EDGE_APP_TASK_FAILED, "out of memory");
+        if (task_id[0]) {
+            iems_ctrl_finish_task(control, task_id, EDGE_APP_TASK_FAILED, "out of memory");
+        }
         return;
     }
     start->control = control;
@@ -258,7 +233,9 @@ static void _start_after_install(iems_control_ctx_t *control, const char *app_id
     snprintf(start->task_id, sizeof(start->task_id), "%s", task_id);
     if (edge_app_mgr_start_async(control->mgr, app_id, iems_ctrl_start_done, start) != 0) {
         LOG_WARN(LOG_CAT_CORE, "AppMgr: async start queue failed for %s", app_id);
-        if (task_id[0]) iems_ctrl_finish_task(control, task_id, EDGE_APP_TASK_FAILED, "start queue failed");
+        if (task_id[0]) {
+            iems_ctrl_finish_task(control, task_id, EDGE_APP_TASK_FAILED, "start queue failed");
+        }
         free(start);
     }
 }
@@ -334,10 +311,8 @@ static int _purge_private_data(iems_control_ctx_t *control, const char *app_id) 
         }
     }
 
-    if (iems_app_package_purge(app_id) != 0) rc = -1;
-    const char *apps_dir = iems_config_get("EDGEC_APPS_ROOT");
-    if (!apps_dir || !apps_dir[0]) apps_dir = iems_config_get("EDGE_APPS_DIR");
-    if (!apps_dir || !apps_dir[0]) apps_dir = "/var/edgeos/apps";
+    const char *apps_dir = edge_app_platform_apps_root(&iems_platform_config);
+    if (edge_app_package_store_purge(apps_dir, app_id) != 0) rc = -1;
     char path[512];
     snprintf(path, sizeof(path), "%s/%s/app-host", apps_dir, app_id);
     if (unlink(path) != 0 && errno != ENOENT) rc = -1;
@@ -349,74 +324,32 @@ static int _purge_private_data(iems_control_ctx_t *control, const char *app_id) 
     return rc;
 }
 
-int iems_ctrl_uninstall_app(void *ctx, const char *app_id, const char *disposition,
-                                  const char *export_path) {
+static void _iems_uninstall_after_commit(void *ctx, const char *app_id,
+                                         app_uninstall_disposition_t disposition) {
     iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
-    if (!control || !control->mgr || !app_id || !app_id[0]) return -1;
-
-    app_uninstall_opts_t opts;
-    memset(&opts, 0, sizeof(opts));
-    if (disposition && strcmp(disposition, "purge") == 0) {
-        opts.disposition = APP_UNINSTALL_PURGE;
-    } else if (disposition && strcmp(disposition, "export") == 0) {
-        opts.disposition = APP_UNINSTALL_EXPORT;
+    if (control->app_runtime) {
+        iems_app_runtime_unregister_contributes(control->app_runtime, app_id);
     }
-    snprintf(opts.actor, sizeof(opts.actor), "appctl");
-    if (opts.disposition == APP_UNINSTALL_EXPORT) {
-        char reason[EDGE_APP_EXPORT_REASON_SIZE];
-        if (!export_path || !export_path[0]) {
-            LOG_WARN(LOG_CAT_CORE, "AppMgr: export needs an export path");
-            return -1;
-        }
-        if (edge_app_export_archive(control->db, app_id, export_path, reason, sizeof(reason)) !=
-            0) {
-            LOG_WARN(LOG_CAT_CORE, "AppMgr: export failed for %s: %s", app_id, reason);
-            return -1;
-        }
-    }
-    if (control->app_runtime) iems_app_runtime_stop_now(control->app_runtime, app_id);
-    /* D-60: registry tombstone + point-slot release + grant rows commit in one
-     * transaction; private data (secrets/settings/package dir) is purged only
-     * after the commit so a failed uninstall leaves the app intact. */
-    int rc = app_tx_begin(control->db);
-    char reason_text[160] = "";
-    if (rc == 0 && edge_app_mgr_uninstall_ex(control->mgr, app_id, &opts) != 0) {
-        snprintf(reason_text, sizeof(reason_text), "uninstall failed");
-        rc = -1;
-    }
-    if (rc == 0 && app_points_release(control->db, app_id) != 0) {
-        snprintf(reason_text, sizeof(reason_text), "point release failed");
-        rc = -1;
-    }
-    if (rc == 0 && edge_authz_sqlite_delete_all_grants(control->db, app_id) != 0) {
-        snprintf(reason_text, sizeof(reason_text), "grant revoke failed");
-        rc = -1;
-    }
-    if (rc == 0 && app_tx_commit(control->db, reason_text, sizeof(reason_text)) != 0) rc = -1;
-    if (rc != 0) {
-        app_tx_rollback(control->db);
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: uninstall rolled back for %s: %s", app_id,
-                 reason_text[0] ? reason_text : "transaction failed");
-        return -1;
-    }
-    if (control->app_runtime) iems_app_runtime_unregister_contributes(control->app_runtime, app_id);
-    if (opts.disposition == APP_UNINSTALL_PURGE) {
-        const char *data_root = iems_config_get("EDGEC_APP_DATA_ROOT");
-        if (!data_root || !data_root[0]) data_root = "/var/edgeos/data/apps";
-        if (edge_app_data_purge(data_root, app_id) != 0) {
+    if (disposition == APP_UNINSTALL_PURGE) {
+        if (edge_app_data_purge(edge_app_platform_data_root(&iems_platform_config), app_id) != 0) {
             LOG_ERROR(LOG_CAT_CORE, "AppMgr: data_dir purge incomplete for %s", app_id);
         }
     }
     iems_ctrl_refresh_grants(control);
-    if (opts.disposition == APP_UNINSTALL_PURGE ||
-        opts.disposition == APP_UNINSTALL_EXPORT) {
+    if (disposition == APP_UNINSTALL_PURGE || disposition == APP_UNINSTALL_EXPORT) {
         if (_purge_private_data(control, app_id) != 0) {
             LOG_ERROR(LOG_CAT_CORE,
                       "AppMgr: purge incomplete for %s; uninstall is already committed", app_id);
         }
     }
     iems_ctrl_publish_snapshot(control);
-    return 0;
+}
+
+int iems_ctrl_uninstall_app(void *ctx, const char *app_id, const char *disposition,
+                            const char *export_path) {
+    iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
+    if (!control) return -1;
+    return edge_app_platform_uninstall(&control->lifecycle, app_id, disposition, export_path);
 }
 
 static int _clock_allows_install(iems_control_ctx_t *control, char *reason, size_t cap) {
@@ -433,6 +366,25 @@ static int _clock_allows_install(iems_control_ctx_t *control, char *reason, size
         LOG_WARN(LOG_CAT_CORE, "AppMgr: clock is degraded; install proceeds as an admin action");
     }
     return 0;
+}
+
+static int _iems_install_precheck(void *ctx, const char *manifest_json, char *reason,
+                                  size_t reason_size) {
+    iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
+    if (_clock_allows_install(control, reason, reason_size) != 0) return -1;
+    if (!manifest_json || !manifest_json[0]) {
+        if (reason && reason_size) {
+            snprintf(reason, reason_size, "raw wasm upload has no manifest");
+        }
+        return -1;
+    }
+    return 0;
+}
+
+static int _iems_limits_supported(void *ctx, const app_limits_t *limits, char *reason,
+                                  size_t reason_size) {
+    (void)ctx;
+    return iems_ctrl_limits_supported(limits, reason, reason_size);
 }
 
 char *iems_ctrl_time_status_json(void *ctx) {
@@ -477,234 +429,34 @@ int iems_ctrl_limits_supported(const app_limits_t *limits, char *reason, size_t 
     return 0; /* storageKb is persisted and enforced by app_kv_put */
 }
 
-static int _install_app_impl(iems_control_ctx_t *control, const char *manifest_json,
-                             const char *name, uint32_t trigger_tag, const char *entry_func,
-                             const void *wasm, size_t wasm_len, const char *idempotency_key,
-                             const void *package_data, size_t package_len) {
-    if (!control || !control->mgr || !control->db) return -1;
-
-    char clock_reason[EDGE_TIME_TRUST_REASON_SIZE];
-    if (_clock_allows_install(control, clock_reason, sizeof(clock_reason)) != 0) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: install denied: %s", clock_reason);
-        return -1;
-    }
-
-    /* T0: raw wasm has no manifest. Legacy request fields only existed for the
-     * removed default-manifest path; the manifest is the sole install entry. */
-    (void)name;
-    (void)trigger_tag;
-    (void)entry_func;
-
-    if (!manifest_json || !manifest_json[0]) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: install denied: raw wasm upload has no manifest");
-        return -1;
-    }
-
-    iems_install_job_ctx_t *job = calloc(1, sizeof(*job));
-    if (!job) return -1;
-    job->control = control;
-
-    char reason[160];
-    if (edge_app_manifest_parse(manifest_json, &job->spec, reason, sizeof(reason)) != 0) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: install denied: %s", reason);
-        _install_job_free(job);
-        return -1;
-    }
-    if (iems_ctrl_limits_supported(&job->spec.limits, reason, sizeof(reason)) != 0) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: install denied: %s", reason);
-        _install_job_free(job);
-        return -1;
-    }
-    if (!app_spec_supports_product(&job->spec, "iems@1")) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: install denied: product profile mismatch");
-        _install_job_free(job);
-        return -1;
-    }
-
-    if (edge_app_mgr_parse_manifest_json(manifest_json, &job->manifest) != 0) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: install denied: manifest has no usable id");
-        _install_job_free(job);
-        return -1;
-    }
-    char settings_reason[APP_SETTING_REASON_SIZE] = "";
-    if (iems_ctrl_manifest_settings_json(manifest_json, &job->settings_json, settings_reason,
-                                sizeof(settings_reason)) < 0) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: install denied: %s", settings_reason);
-        _install_job_free(job);
-        return -1;
-    }
-    if (job->spec.limits.heap_kb > 0) job->manifest.heap_limit_kb = job->spec.limits.heap_kb;
-    if (app_points_check(control->db, job->manifest.id, job->spec.points, job->spec.points_count,
-                         reason, sizeof(reason)) != 0) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: install denied: %s", reason);
-        _install_job_free(job);
-        return -1;
-    }
-
-    edge_app_task_t task;
-    task_begin_t begin = iems_ctrl_task_begin(control, EDGE_APP_TASK_INSTALL, idempotency_key, &task);
-    if (begin == TASK_BEGIN_ERROR) {
-        _install_job_free(job);
-        return -1;
-    }
-    if (begin == TASK_BEGIN_REPLAY_FAIL) {
-        _install_job_free(job);
-        return -1;
-    }
-    if (begin == TASK_BEGIN_REPLAY_OK) {
-        _install_job_free(job);
-        return 0;
-    }
-    snprintf(job->task_id, sizeof(job->task_id), "%s", task.id);
-
-    int package_staged = 0;
-    if (package_data && package_len > 0) {
-        if (iems_app_package_stage(job->manifest.id, package_data, package_len, 1) != 0) {
-            LOG_WARN(LOG_CAT_CORE, "AppMgr: cannot persist signed package for %s",
-                     job->manifest.id);
-            iems_ctrl_finish_task(control, job->task_id, EDGE_APP_TASK_FAILED,
-                                  "package persist failed");
-            _install_job_free(job);
-            return -1;
-        }
-        package_staged = 1;
-    }
-
-    /* D-60: registry + points + settings + limits commit as ONE transaction.
-     * The async worker path cannot own that transaction, so install runs on
-     * this thread; package bytes are still fsynced by edge_app_mgr first. */
-    int rc = app_tx_begin(control->db);
-    char reason_text[160] = "";
-    if (rc == 0) {
-        if (edge_app_mgr_install(control->mgr, &job->manifest, wasm, wasm_len) != 0) {
-            snprintf(reason_text, sizeof(reason_text), "install failed");
-            rc = -1;
-        }
-    }
-    if (rc == 0 &&
-        app_settings_schema_save(control->db, job->manifest.id, job->settings_json) != 0) {
-        snprintf(reason_text, sizeof(reason_text), "settings schema save failed");
-        rc = -1;
-    }
-    if (rc == 0 &&
-        app_points_sync(control->db, job->manifest.id, job->spec.points, job->spec.points_count,
-                        reason_text, sizeof(reason_text)) != 0) {
-        rc = -1;
-    }
-    if (rc == 0 && edge_app_mgr_set_limits(control->mgr, job->manifest.id, &job->spec.limits) != 0) {
-        snprintf(reason_text, sizeof(reason_text), "limits save failed");
-        rc = -1;
-    }
-    if (rc == 0 && app_tx_commit(control->db, reason_text, sizeof(reason_text)) != 0) rc = -1;
-    if (rc != 0) {
-        app_tx_rollback(control->db);
-        if (package_staged) (void)iems_app_package_abort(job->manifest.id);
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: install rolled back for %s: %s", job->manifest.id,
-                 reason_text[0] ? reason_text : "transaction failed");
-        iems_ctrl_finish_task(control, job->task_id, EDGE_APP_TASK_FAILED,
-                     reason_text[0] ? reason_text : "transaction failed");
-        _install_job_free(job);
-        return -1;
-    }
-    if (package_staged) (void)iems_app_package_commit(job->manifest.id, 0);
-    iems_ctrl_refresh_grants(control);
-    if (control->app_runtime) {
-        (void)iems_app_runtime_register_contributes_json(control->app_runtime, job->manifest.id,
-                                                         manifest_json);
-    }
-    iems_ctrl_publish_snapshot(control);
-    _start_after_install(control, job->manifest.id, job->task_id);
-    _install_job_free(job);
-    return 0;
-}
-
 int iems_ctrl_install_app(void *ctx, const char *manifest_json, const char *name,
                           uint32_t trigger_tag, const char *entry_func, const void *wasm,
                           size_t wasm_len, const char *idempotency_key) {
-    return _install_app_impl((iems_control_ctx_t *)ctx, manifest_json, name, trigger_tag,
-                             entry_func, wasm, wasm_len, idempotency_key, NULL, 0);
-}
-
-static int _parse_hex_key(const char *hex, uint8_t out[32]) {
-    if (!hex || strlen(hex) != 64) return -1;
-    for (size_t i = 0; i < 32; i++) {
-        char pair[3] = {hex[i * 2], hex[i * 2 + 1], '\0'};
-        char *end = NULL;
-        unsigned long value = strtoul(pair, &end, 16);
-        if (end != pair + 2 || value > 0xff) return -1;
-        out[i] = (uint8_t)value;
-    }
-    return 0;
-}
-
-static void _keyring_add(iems_control_ctx_t *ctx, const char *publisher,
-                         const uint8_t key[EDGE_EAPP_PUBLIC_KEY_LEN], uint8_t trust,
-                         bool verified) {
-    if (ctx->package_key_count >= EDGE_EAPP_KEYRING_MAX) return;
-    edge_eapp_key_t *entry = &ctx->package_keys[ctx->package_key_count++];
-    snprintf(entry->publisher_id, sizeof(entry->publisher_id), "%s", publisher);
-    memcpy(entry->public_key, key, EDGE_EAPP_PUBLIC_KEY_LEN);
-    entry->trust_level = trust;
-    entry->verified = verified;
+    (void)name;
+    (void)trigger_tag;
+    (void)entry_func;
+    iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
+    if (!control) return -1;
+    return edge_app_platform_install(&control->lifecycle, manifest_json, wasm, wasm_len,
+                                     idempotency_key, NULL, 0);
 }
 
 /* Keyring line: <publisher> <trust 0..3> <verified 0|1> <64 hex>. A single
  * EDGEC_PACKAGE_PUBKEY or _FILE entry stays supported for one-publisher units. */
 void iems_ctrl_load_package_keyring(iems_control_ctx_t *ctx) {
-    ctx->package_key_count = 0;
-    const char *ring = iems_config_get("EDGEC_PACKAGE_KEYRING_FILE");
-    if (ring && ring[0]) {
-        FILE *f = fopen(ring, "r");
-        if (f) {
-            char line[256];
-            while (fgets(line, sizeof(line), f)) {
-                char publisher[EDGE_EAPP_PUBLISHER_SIZE];
-                char hex[65];
-                unsigned trust = 0;
-                unsigned verified = 0;
-                char *p = line;
-                while (*p == ' ' || *p == '\t') p++;
-                if (*p == '#' || *p == '\n' || *p == '\0') continue;
-                if (sscanf(p, "%63s %u %u %64s", publisher, &trust, &verified, hex) != 4) continue;
-                uint8_t key[EDGE_EAPP_PUBLIC_KEY_LEN];
-                if (_parse_hex_key(hex, key) != 0) continue;
-                _keyring_add(ctx, publisher, key, (uint8_t)(trust > 3 ? 3 : trust),
-                             verified != 0);
-            }
-            fclose(f);
-        }
-        if (ctx->package_key_count > 0) return;
-    }
-
-    const char *hex = iems_config_get("EDGEC_PACKAGE_PUBKEY");
-    if (hex && hex[0]) {
-        uint8_t key[EDGE_EAPP_PUBLIC_KEY_LEN];
-        if (_parse_hex_key(hex, key) == 0) _keyring_add(ctx, "local", key, 1, true);
-        return;
-    }
-    const char *path = iems_config_get("EDGEC_PACKAGE_PUBKEY_FILE");
-    if (!path || !path[0]) return;
-
-    FILE *f = fopen(path, "rb");
-    if (!f) return;
-    uint8_t raw[65];
-    size_t n = fread(raw, 1, sizeof(raw), f);
-    fclose(f);
-    uint8_t key[EDGE_EAPP_PUBLIC_KEY_LEN];
-    if (n == 32) {
-        memcpy(key, raw, 32);
-        _keyring_add(ctx, "local", key, 1, true);
-    } else if (n == 64 || (n == 65 && raw[64] == '\n')) {
-        char text[65];
-        memcpy(text, raw, 64);
-        text[64] = '\0';
-        if (_parse_hex_key(text, key) == 0) _keyring_add(ctx, "local", key, 1, true);
-    }
+    static const edge_app_platform_keyring_opts_t opts = {
+        .single_key_trust = 1,
+        .allow_pubkey_file = true,
+        .clamp_keyring_trust = true,
+        .fallback_when_ring_empty = true,
+    };
+    edge_app_platform_keyring_load(&iems_platform_config, &opts, ctx->package_keys,
+                                   &ctx->package_key_count);
 }
 
 int iems_ctrl_install_package(void *ctx, const uint8_t *data, size_t len,
-                                    const char *idempotency_key,
-                                    const uint8_t expected_pubkey[32]) {
+                              const char *idempotency_key,
+                              const uint8_t expected_pubkey[32]) {
     iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
     if (!control || !control->mgr || !control->db) return -1;
     if (control->package_key_count == 0) {
@@ -746,14 +498,14 @@ int iems_ctrl_install_package(void *ctx, const uint8_t *data, size_t len,
                                       package.verified);
         }
     }
-    int rc = _install_app_impl(control, package.manifest_json, NULL, 0, NULL, package.wasm,
-                               package.wasm_len, idempotency_key, data, len);
+    int rc = edge_app_platform_install(&control->lifecycle, package.manifest_json, package.wasm,
+                                       package.wasm_len, idempotency_key, data, len);
     edge_eapp_package_free(&package);
     return rc;
 }
 
 int iems_ctrl_upgrade_package(void *ctx, const char *app_id, const uint8_t *data, size_t len,
-                                    const char *idempotency_key) {
+                              const char *idempotency_key) {
     iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
     if (!control || !control->mgr || !app_id || !app_id[0]) return -1;
     if (control->package_key_count == 0) {
@@ -804,4 +556,148 @@ int iems_ctrl_upgrade_package(void *ctx, const char *app_id, const uint8_t *data
                                                 package.wasm_len, idempotency_key, data, len);
     edge_eapp_package_free(&package);
     return rc;
+}
+
+static void _iems_runtime_stop_now(void *ctx, const char *app_id) {
+    iems_app_runtime_stop_now((iems_app_runtime_t *)ctx, app_id);
+}
+
+static int _iems_runtime_register_json(void *ctx, const char *app_id, const char *manifest_json) {
+    return iems_app_runtime_register_contributes_json((iems_app_runtime_t *)ctx, app_id,
+                                                      manifest_json);
+}
+
+static int _iems_runtime_notify(void *ctx, const char *app_id, const char *key) {
+    return iems_app_runtime_notify_settings_changed((iems_app_runtime_t *)ctx, app_id, key);
+}
+
+static edge_app_platform_task_begin_t _iems_lifecycle_task_begin(void *ctx,
+                                                                 edge_app_task_kind_t kind,
+                                                                 const char *idempotency_key,
+                                                                 edge_app_task_t *task) {
+    iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
+    switch (iems_ctrl_task_begin(control, kind, idempotency_key, task)) {
+    case TASK_BEGIN_RUN: return EDGE_APP_PLATFORM_TASK_RUN;
+    case TASK_BEGIN_REPLAY_OK: return EDGE_APP_PLATFORM_TASK_REPLAY_OK;
+    case TASK_BEGIN_REPLAY_FAIL: return EDGE_APP_PLATFORM_TASK_REPLAY_FAIL;
+    default: return EDGE_APP_PLATFORM_TASK_ERROR;
+    }
+}
+
+static void _iems_lifecycle_task_finish(void *ctx, const char *task_id,
+                                        edge_app_task_state_t state, const char *reason) {
+    iems_ctrl_finish_task((iems_control_ctx_t *)ctx, task_id, state, reason);
+}
+
+static void _iems_lifecycle_refresh_grants(void *ctx) {
+    iems_ctrl_refresh_grants((iems_control_ctx_t *)ctx);
+}
+
+static int _iems_lifecycle_install_complete(void *ctx, const char *app_id, const char *task_id) {
+    iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
+    iems_ctrl_publish_snapshot(control);
+    _start_after_install(control, app_id, task_id);
+    return 0;
+}
+
+static void _iems_lifecycle_upgrade_complete(void *ctx, const char *app_id, const char *task_id,
+                                             bool was_running) {
+    iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
+    if (was_running) {
+        iems_app_runtime_stop_now(control->app_runtime, app_id);
+        iems_start_ctx_t *start = calloc(1, sizeof(*start));
+        if (!start) {
+            iems_ctrl_finish_task(control, task_id, EDGE_APP_TASK_FAILED, "out of memory");
+            return;
+        }
+        start->control = control;
+        snprintf(start->app_id, sizeof(start->app_id), "%s", app_id);
+        snprintf(start->task_id, sizeof(start->task_id), "%s", task_id);
+        if (edge_app_mgr_start_async(control->mgr, app_id, iems_ctrl_start_done, start) != 0) {
+            LOG_WARN(LOG_CAT_CORE, "AppMgr: reload queue failed for %s", app_id);
+            iems_ctrl_finish_task(control, task_id, EDGE_APP_TASK_FAILED,
+                                  "reload queue failed");
+            free(start);
+        }
+        return;
+    }
+    LOG_INFO(LOG_CAT_CORE, "AppMgr: upgraded %s", app_id);
+    iems_ctrl_publish_snapshot(control);
+    iems_ctrl_finish_task(control, task_id, EDGE_APP_TASK_SUCCEEDED, NULL);
+}
+
+static void _iems_lifecycle_upgrade_fail(void *ctx, const char *app_id, const char *task_id,
+                                         const char *reason) {
+    iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
+    LOG_WARN(LOG_CAT_CORE, "AppMgr: async upgrade failed for %s: %s", app_id, reason);
+    iems_ctrl_finish_task(control, task_id, EDGE_APP_TASK_FAILED, reason);
+}
+
+static void _iems_lifecycle_rollback_after_restore(void *ctx, const char *app_id) {
+    iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
+    if (control->app_runtime) {
+        (void)iems_app_runtime_restore_contributes(control->app_runtime, app_id);
+        iems_ctrl_refresh_grants(control);
+    }
+    app_manifest_t manifest;
+    iems_ctrl_publish_snapshot(control);
+    if (edge_app_mgr_get_app(control->mgr, app_id, &manifest) != 0 ||
+        manifest.state != APP_STATE_RUNNING) {
+        LOG_INFO(LOG_CAT_CORE, "AppMgr: rolled back %s", app_id);
+        return;
+    }
+    if (control->app_runtime) iems_app_runtime_stop_now(control->app_runtime, app_id);
+    iems_start_ctx_t *start = calloc(1, sizeof(*start));
+    if (!start) return;
+    start->control = control;
+    snprintf(start->app_id, sizeof(start->app_id), "%s", app_id);
+    if (edge_app_mgr_start_async(control->mgr, app_id, iems_ctrl_start_done, start) != 0) {
+        LOG_WARN(LOG_CAT_CORE, "AppMgr: reload queue after rollback failed for %s", app_id);
+        free(start);
+    }
+}
+
+void iems_ctrl_runtime_sync(iems_control_ctx_t *ctx) {
+    if (!ctx) return;
+    ctx->runtime_ops.ctx = ctx->app_runtime;
+    ctx->lifecycle.runtime = ctx->app_runtime ? &ctx->runtime_ops : NULL;
+}
+
+void iems_ctrl_lifecycle_init(iems_control_ctx_t *ctx) {
+    if (!ctx) return;
+    ctx->runtime_ops = (edge_app_platform_runtime_ops_t){
+        .ctx = ctx->app_runtime,
+        .stop_now = _iems_runtime_stop_now,
+        .register_contributes_json = _iems_runtime_register_json,
+        .notify_settings_changed = _iems_runtime_notify,
+    };
+    ctx->lifecycle = (edge_app_platform_lifecycle_t){
+        .ctx = ctx,
+        .db = ctx->db,
+        .mgr = ctx->mgr,
+        .config = &iems_platform_config,
+        .apps_root = NULL,
+        .product_profile = "iems@1",
+        .log_tag = "AppMgr",
+        .runtime = NULL,
+        .precheck = _iems_install_precheck,
+        .limits_supported = _iems_limits_supported,
+        .task_begin = _iems_lifecycle_task_begin,
+        .task_finish = _iems_lifecycle_task_finish,
+        .refresh_grants = _iems_lifecycle_refresh_grants,
+        .install_complete = _iems_lifecycle_install_complete,
+        .upgrade_complete = _iems_lifecycle_upgrade_complete,
+        .upgrade_fail = _iems_lifecycle_upgrade_fail,
+        .rollback_after_restore = _iems_lifecycle_rollback_after_restore,
+        .uninstall_after_commit = _iems_uninstall_after_commit,
+        .verbose_upgrade_validation = true,
+        .upgrade_mutation_reasons = true,
+        .install_points_first = false,
+        .export_is_disposition = true,
+        .actor_appctl = true,
+        .verbose_export_logs = true,
+        .verbose_uninstall_rollback_logs = true,
+        .package_purge_always = false,
+    };
+    iems_ctrl_runtime_sync(ctx);
 }

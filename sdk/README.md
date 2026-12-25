@@ -100,10 +100,11 @@ non-integral float when the wire must say `float`.
 
 ## v2 additive contract
 `sdk/wit/app.v2.wit` (`edgeos:app@2.0.0`) is an additive superset over the frozen
-`app.v1.wit`; `sdk/abi/functions.v2.json` lists the eleven `host-v2` functions
-(`point_publish_batch`, `health_report`, `command_ack`, `command_submit`,
-`stream_pull`, `stream_ack`, `secret_get`, `alarm_raise`, `alarm_clear`,
-`point_history_query`, `action_ack`). `tools/gen_sdk.py` validates the v2 WIT
+`app.v1.wit`; `sdk/abi/functions.v2.json` lists the sixteen `host-v2` functions
+(`point_publish_batch`, `point_read_batch`, `point_list`, `health_report`,
+`command_ack`, `command_submit`, `stream_pull`, `stream_ack`, `secret_get`,
+`alarm_raise`, `alarm_clear`, `point_history_query`, `action_ack`, `kv_get`,
+`kv_set`, `kv_delete`). `tools/gen_sdk.py` validates the v2 WIT
 and generates v2 tables for C, Python, Go, JS, C++ and Rust alongside the frozen
 v1 tables (`--check` fails on drift). SDKs expose a generic `call(fn, args)` /
 `Call` / `call()` path for v2 functions plus typed v2 wrappers; C++ is the thin
@@ -119,13 +120,47 @@ Canonical manifest v2 schema (enforced by both `edge_mgmt` and `edgeos-launcher`
 - `limits.storage_kb` (positive integer) is canonical and required for ABI 2.
   `limits.storageKb` is accepted only as the documented ABI 1 alias.
 - `capabilities.egress` is either `true` (capability declared, no allowed host)
-  or an object `{"reason": "...", "hosts": ["api.example.com"]}`. Hosts are
-  exact hostnames without wildcards, ports, or commas. Top-level `egress`
-  allowlist arrays are rejected so capability declarations and target lists
-  cannot be confused.
+  or an object `{"reason": "...", "hosts": ["api.example.com", "api.example.com:8443"]}`.
+  Entries are exact hostnames with an optional `:port` (default `443`), without
+  wildcards or commas. Top-level `egress` allowlist arrays are rejected so
+  capability declarations and target lists cannot be confused.
 - `sdk/abi/functions.v2.json` records `not_supported` until the host-v2 handler
   lands; the generator allows a v2 function to be marked `implemented` without a
   `wasm_symbol` once the native JSON handler exists.
+
+## Non-blocking reactor APIs
+
+Native apps that multiplex the inherited ABI fd (`fd 3`), `EDGEC_DEVICE_FDS`
+(`fd 4..15`), or timers use the per-language reactor helpers instead of
+blocking inside a host call:
+
+- **C**: `edge_app_sdk_fd(sdk)` and `edge_app_sdk_poll_step(sdk, timeout_ms)`
+  use an incremental non-blocking receive buffer shared with
+  `edge_app_sdk_call()` / `edge_app_sdk_next_frame()`. `poll_step` dispatches
+  `hello` / `app_init` / `app_on_event` / `app_stop`, sends replies/ACKs, and
+  returns dispatched frames (`>0`), timeout/incomplete (`0`), or EOF/protocol
+  error (`-1`). `sdk/c/edge_app_sdk_uv.c` provides optional libuv integration:
+  `edge_app_uv_attach()` starts a `uv_poll_t` on the SDK fd, and
+  `edge_app_uv_detach()` is idempotent and safe from event/error callbacks.
+  Public headers forward-declare `uv_loop_t`; only `edge_app_sdk_uv.c` includes
+  `<uv.h>`.
+- **C++**: `Client::fd()` and `Client::poll_step(timeout_ms = 0)` share the
+  incremental receive buffer with `call()`, dispatch events through a local
+  handler copy plus ACK, and reply to `hello` / `app_init` / `app_stop`.
+- **Go**: `Client.StartAsync()` starts a full-duplex reader goroutine;
+  `Events() <-chan Event` (bounded) yields `app_on_event` frames as
+  `{ID, Args}` (ACKed automatically), concurrent `Call()` calls are routed by
+  id, and `Close()` wakes pending callers, closes `Events()`, and terminates
+  the reader without goroutine leaks. Sync `New(r, w)` remains unchanged.
+- **Python**: `AppSdk.fileno()` exposes the socket for `selectors`, and
+  `AppSdk.poll_step(timeout=0.0)` uses `select.select` with a non-blocking
+  incremental receive buffer shared with `call()`. It returns dispatched frames
+  (`>0`), timeout/incomplete (`0`), or EOF/protocol error (`-1`).
+- **Rust**: `Client` implements `AsRawFd`; `Client::poll_step()` performs
+  non-blocking reads over a shared `rx_buf` and restores blocking mode for
+  `call()`, returning `Ok(n)` dispatched+ACKed events, `Ok(0)` on
+  `WouldBlock`/partial frame, or `"eof"` / `"protocol"` / `"transport"`.
+- **JS**: already asynchronous on Node's libuv loop; unchanged.
 
 ## Layout
 

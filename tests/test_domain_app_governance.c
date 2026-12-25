@@ -115,6 +115,60 @@ static void test_cache_allows_scope_and_detects_revoke(void **state) {
     free(cache);
 }
 
+typedef struct {
+    char scopes[4][APP_GRANT_CACHE_SCOPE_SIZE];
+    size_t count;
+    int stop_after;
+} scope_visit_t;
+
+static int collect_scope(void *ctx, const char *scope) {
+    scope_visit_t *visit = ctx;
+    if (visit->count < sizeof(visit->scopes) / sizeof(visit->scopes[0])) {
+        snprintf(visit->scopes[visit->count], sizeof(visit->scopes[visit->count]), "%s", scope);
+    }
+    visit->count++;
+    return visit->stop_after > 0 && (int)visit->count >= visit->stop_after ? 7 : 0;
+}
+
+static void test_cache_iterates_matching_scopes(void **state) {
+    (void)state;
+    app_grant_cache_t *cache = app_grant_cache_init_in(malloc(app_grant_cache_storage_size()),
+                                                       app_grant_cache_storage_size());
+    assert_non_null(cache);
+    app_grant_cache_grant_t rows[4] = {
+        grant("demo", "tags.read", "U_A"),
+        grant("other", "tags.read", "U_X"),
+        grant("demo", "device_io", "/dev/ttyS3"),
+        grant("demo", "tags.read", "U_B"),
+    };
+    assert_int_equal(app_grant_cache_set(cache, rows, 4, NULL, 0, 5), 0);
+    scope_visit_t visit;
+    memset(&visit, 0, sizeof(visit));
+    assert_int_equal(
+        app_grant_cache_for_each_scope(cache, "demo", "tags.read", collect_scope, &visit), 0);
+    assert_int_equal(visit.count, 2);
+    assert_string_equal(visit.scopes[0], "U_A");
+    assert_string_equal(visit.scopes[1], "U_B");
+
+    memset(&visit, 0, sizeof(visit));
+    visit.stop_after = 1;
+    assert_int_equal(
+        app_grant_cache_for_each_scope(cache, "demo", "tags.read", collect_scope, &visit), 7);
+    assert_int_equal(visit.count, 1);
+
+    memset(&visit, 0, sizeof(visit));
+    assert_int_equal(app_grant_cache_for_each_scope(cache, "demo", "missing", collect_scope,
+                                                    &visit),
+                     0);
+    assert_int_equal(visit.count, 0);
+    assert_int_equal(
+        app_grant_cache_for_each_scope(NULL, "demo", "tags.read", collect_scope, &visit),
+        -EINVAL);
+    assert_int_equal(
+        app_grant_cache_for_each_scope(cache, "demo", "tags.read", NULL, &visit), -EINVAL);
+    free(cache);
+}
+
 static void test_cache_rejects_overflow_without_truncating(void **state) {
     (void)state;
     app_grant_cache_t *cache = app_grant_cache_init_in(malloc(app_grant_cache_storage_size()),
@@ -211,6 +265,7 @@ int main(void) {
         cmocka_unit_test(test_grant_generation_invalidates_cache),
         cmocka_unit_test(test_quota_rule),
         cmocka_unit_test(test_cache_allows_scope_and_detects_revoke),
+        cmocka_unit_test(test_cache_iterates_matching_scopes),
         cmocka_unit_test(test_cache_rejects_overflow_without_truncating),
         cmocka_unit_test(test_cache_concurrent_readers_never_miss),
     };

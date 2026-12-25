@@ -176,12 +176,13 @@ static int iems_setting_get(void *ctx, const char *app_id, const char *key, char
 static int iems_kv_get(void *ctx, const char *app_id, const char *key, char *out, size_t cap,
                        char *reason, size_t reason_size) {
     iems_app_host_ctx_t *self = (iems_app_host_ctx_t *)ctx;
-    if (!self || !self->db || !app_id || !key || cap == 0) {
+    if (!self || !self->db || !app_id || !key || !out || cap == 0) {
         return fail(reason, reason_size, "internal");
     }
     size_t len = 0;
     int rc = app_kv_get(self->db, app_id, key, out, cap - 1, &len);
     if (rc != 1) return fail(reason, reason_size, rc == 0 ? "not_found" : "internal");
+    if (len >= cap) return fail(reason, reason_size, "too_large");
     out[len] = '\0';
     return 0;
 }
@@ -193,6 +194,15 @@ static int iems_kv_set(void *ctx, const char *app_id, const char *key, const cha
         return fail(reason, reason_size, "internal");
     }
     return app_kv_put(self->db, app_id, key, value, strlen(value), reason, reason_size);
+}
+
+static int iems_kv_delete(void *ctx, const char *app_id, const char *key, char *reason,
+                              size_t reason_size) {
+    iems_app_host_ctx_t *self = (iems_app_host_ctx_t *)ctx;
+    if (!self || !self->db || !app_id || !key || !key[0]) {
+        return fail(reason, reason_size, "internal");
+    }
+    return app_kv_delete(self->db, app_id, key, reason, reason_size);
 }
 
 static void iems_log(void *ctx, const char *app_id, int level, const char *message) {
@@ -533,6 +543,7 @@ void iems_app_host_product_init(iems_app_host_ctx_t *ctx) {
         .setting_get = iems_setting_get,
         .kv_get = iems_kv_get,
         .kv_set = iems_kv_set,
+        .kv_delete = iems_kv_delete,
         .log = iems_log,
         .now_ms = iems_now_ms,
         .command_submit = iems_command_submit,

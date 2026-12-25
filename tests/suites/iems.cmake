@@ -984,3 +984,5 @@ target_include_directories(test_iems_product_profile PRIVATE
 target_link_libraries(test_iems_product_profile PRIVATE edge_point_store cmocka::cmocka)
 add_test(NAME test_iems_product_profile COMMAND test_iems_product_profile)
 set_tests_properties(test_iems_product_profile PROPERTIES TIMEOUT 60)
+
+add_edge_test(test_adc_driver test_adc_driver.c)

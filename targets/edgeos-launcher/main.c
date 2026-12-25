@@ -78,6 +78,7 @@ static const char *g_apps_root = "/var/edgeos/apps";
 static const char *g_cgroup_root = "/sys/fs/cgroup";
 static const char *g_pubkey = EDGEC_LAUNCHER_PUBKEY_DEFAULT;
 static int g_allow_sidecar_experimental;
+static int g_allow_egress_loopback;
 static char g_egress_allow[1024];
 static uint64_t g_last_quota_ms;
 static volatile sig_atomic_t g_terminate;
@@ -92,13 +93,22 @@ static void log_msg(const char *text, const char *detail) {
     fprintf(stderr, "edgeos-launcher: %s%s%s\n", text, detail ? ": " : "", detail ? detail : "");
 }
 
-static int egress_operator_allows(const char *host) {
+static int egress_policy_allows_entry(const char *entry) {
+    if (!entry) return 0;
+    size_t host_len = 0;
+    uint16_t port = 0;
+    if (!app_manifest_egress_entry_split_n(entry, strlen(entry), &host_len, &port)) return 0;
     const char *p = g_egress_allow;
-    size_t host_len = strlen(host);
     while (*p) {
         const char *comma = strchr(p, ',');
         size_t len = comma ? (size_t)(comma - p) : strlen(p);
-        if (len == host_len && memcmp(p, host, host_len) == 0) return 1;
+        size_t policy_host_len = 0;
+        uint16_t policy_port = 0;
+        if (app_manifest_egress_entry_split_n(p, len, &policy_host_len, &policy_port) &&
+            policy_host_len == host_len && policy_port == port &&
+            memcmp(p, entry, host_len) == 0) {
+            return 1;
+        }
         if (!comma) break;
         p = comma + 1;
     }
@@ -107,7 +117,7 @@ static int egress_operator_allows(const char *host) {
 
 static int egress_manifest_permitted(const eapp_manifest_info_t *info) {
     for (size_t i = 0; i < info->egress_host_count; i++) {
-        if (!egress_operator_allows(info->egress_hosts[i])) return 0;
+        if (!egress_policy_allows_entry(info->egress_hosts[i])) return 0;
     }
     return 1;
 }
@@ -472,9 +482,9 @@ static int allow_initial_native_exec(int listener_fd, pid_t pid) {
 }
 
 static int spawn_child(const launch_spec_t *spec, int target_fd, const char *argv0,
-                       int target_is_script, const char *args[], const char *env[],
-                       int egress_proxy_fd, int native_no_exec, const int received[],
-                       int *out_pid, pid_t *out_listener_pid, uint32_t *out_degraded) {
+                       const char *args[], const char *env[], int egress_proxy_fd,
+                       int native_no_exec, const int received[], int *out_pid,
+                       pid_t *out_listener_pid, uint32_t *out_degraded) {
     if (out_listener_pid) *out_listener_pid = 0;
     int result_sv[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, result_sv) != 0) {
@@ -517,9 +527,9 @@ static int spawn_child(const launch_spec_t *spec, int target_fd, const char *arg
         (void)sigaction(SIGINT, &dfl, NULL);
         uint32_t degraded = 0;
         launcher_child_result_t result;
-        result.error = launcher_child_sandbox(
-            spec, g_cgroup_root, target_fd, argv0, target_is_script, args, env, received,
-            result_sv[1], result_sv[1], egress_proxy_fd, native_no_exec, &degraded);
+        result.error = launcher_child_sandbox(spec, g_cgroup_root, target_fd, argv0, args, env,
+                                              received, result_sv[1], result_sv[1],
+                                              egress_proxy_fd, native_no_exec, &degraded);
         result.degraded = degraded;
         ssize_t wrote = write(result_sv[1], &result, sizeof(result));
         (void)wrote;
@@ -657,7 +667,7 @@ static int setup_egress_broker(launch_spec_t *spec, int received[], size_t *tota
         spec->fd_count = (uint32_t)*total_fds;
     }
     pid_t broker = launcher_egress_broker_spawn(info, spec->app_id, g_egress_allow, spec->uid,
-                                                spec->gid, pair[0]);
+                                                spec->gid, pair[0], g_allow_egress_loopback);
     close(pair[0]);
     if (broker < 0) {
         close(pair[1]);
@@ -817,13 +827,11 @@ static void handle_client(int fd) {
     }
     char target[PATH_MAX];
     int target_fd = -1;
-    int target_is_script = 0;
     if (native) {
         rc = launcher_materialize_native(g_apps_root, spec.app_id, payload, payload_len,
                                          minfo->entry_sha256, target, sizeof(target), &target_fd,
                                          reason, sizeof(reason));
     } else if (sidecar) {
-        target_is_script = payload_len >= 2 && payload[0] == '#' && payload[1] == '!';
         rc = launcher_materialize_sidecar(g_apps_root, spec.app_id, payload, payload_len, target,
                                           sizeof(target), &target_fd, reason, sizeof(reason));
     } else {
@@ -867,9 +875,8 @@ static void handle_client(int fd) {
     pid_t listener_pid = 0;
     uint32_t degraded = 0;
     const char *argv0 = (sidecar || native) ? spec.app_id : "app-host";
-    rc = spawn_child(&spec, target_fd, argv0, target_is_script, (const char **)args,
-                     (const char **)env, proxy_child_fd, native, received, &pid, &listener_pid,
-                     &degraded);
+    rc = spawn_child(&spec, target_fd, argv0, (const char **)args, (const char **)env,
+                     proxy_child_fd, native, received, &pid, &listener_pid, &degraded);
     close(target_fd);
     if (rc != EDGEC_LAUNCH_OK) {
         if (listener_pid > 0) {
@@ -996,7 +1003,8 @@ static void usage(const char *argv0) {
     fprintf(stderr,
             "usage: %s [--socket PATH] [--peers-file PATH] [--allowed-uid UID]... "
             "[--pubkey PATH] [--apps-root PATH] [--cgroup-root PATH] "
-            "[--allow-egress HOST[,HOST...]] [--allow-sidecar-experimental]\n",
+            "[--allow-egress HOST[:PORT][,HOST[:PORT]...]] [--allow-egress-loopback] "
+            "[--allow-sidecar-experimental]\n",
             argv0);
 }
 
@@ -1009,7 +1017,7 @@ static int validate_egress_csv(const char *list) {
         char host[APP_SPEC_EGRESS_HOST_SIZE];
         memcpy(host, p, len);
         host[len] = '\0';
-        if (!app_manifest_egress_host_valid(host)) return -1;
+        if (!app_manifest_egress_entry_valid(host)) return -1;
         if (!comma) break;
         p = comma + 1;
     }
@@ -1065,6 +1073,8 @@ int main(int argc, char **argv) {
                 log_msg("--allow-egress list too long", list);
                 return 2;
             }
+        } else if (strcmp(arg, "--allow-egress-loopback") == 0) {
+            g_allow_egress_loopback = 1;
         } else if (strcmp(arg, "--allow-sidecar-experimental") == 0) {
             g_allow_sidecar_experimental = 1;
         } else {
@@ -1075,6 +1085,9 @@ int main(int argc, char **argv) {
     if (load_peers_file(peers_file) != 0) return 2;
     if (g_allowed_count == 0) {
         log_msg("allowlist is empty; every spawn request will be denied", NULL);
+    }
+    if (launcher_cgroup_delegate(g_cgroup_root) != 0) {
+        log_msg("cgroup delegation setup failed", g_cgroup_root);
     }
     if (launcher_mkdir_p(g_apps_root) != 0) {
         log_msg("cannot create apps root", g_apps_root);

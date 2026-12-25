@@ -29,6 +29,16 @@
 #define EDGE_APP_V2_WASM_POINT_HISTORY_QUERY NULL
 #define EDGE_APP_V2_FN_ACTION_ACK "action_ack"
 #define EDGE_APP_V2_WASM_ACTION_ACK NULL
+#define EDGE_APP_V2_FN_POINT_READ_BATCH "point_read_batch"
+#define EDGE_APP_V2_WASM_POINT_READ_BATCH NULL
+#define EDGE_APP_V2_FN_POINT_LIST "point_list"
+#define EDGE_APP_V2_WASM_POINT_LIST NULL
+#define EDGE_APP_V2_FN_KV_GET "kv_get"
+#define EDGE_APP_V2_WASM_KV_GET "kv_get"
+#define EDGE_APP_V2_FN_KV_SET "kv_set"
+#define EDGE_APP_V2_WASM_KV_SET "kv_set"
+#define EDGE_APP_V2_FN_KV_DELETE "kv_delete"
+#define EDGE_APP_V2_WASM_KV_DELETE "kv_delete"
 
 typedef struct {
     const char *fn;
@@ -49,8 +59,13 @@ static const edge_app_v2_abi_function_t edge_app_v2_abi_functions[] = {
     {"alarm_clear", "alarm-clear", NULL, true},
     {"point_history_query", "point-history-query", NULL, true},
     {"action_ack", "action-ack", NULL, true},
+    {"point_read_batch", "point-read-batch", NULL, true},
+    {"point_list", "point-list", NULL, true},
+    {"kv_get", "kv-get", "kv_get", true},
+    {"kv_set", "kv-set", "kv_set", true},
+    {"kv_delete", "kv-delete", "kv_delete", true},
 };
 
-#define EDGE_APP_V2_ABI_FUNCTION_COUNT 11
+#define EDGE_APP_V2_ABI_FUNCTION_COUNT 16
 
 #endif

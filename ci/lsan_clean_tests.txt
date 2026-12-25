@@ -28,6 +28,7 @@ test_edge_params_store
 test_stage_factory_extension
 test_standard_stages_math
 test_adc_dsp_local
+test_adc_driver
 test_stream_yaml_assembly
 test_stream_stage_arena
 test_stream_batch_ownership
@@ -40,8 +41,8 @@ test_aggregate_roots_governance
 test_wavelet_anomaly
 test_integration
 test_sdk_full_chain
+test_sdk_reactor
 test_omnis_integration
-test_vibra_sense_rul
 test_vibration_features
 test_dcu_runtime_health
 test_stream_engine_industrial
@@ -106,3 +107,6 @@ test_dcu_app_host_v2_ports
 test_iems_app_host_v2_ports
 test_edge_app_data
 test_extension_app_e2e
+test_launcher_egress_policy
+test_launcher_cgroup_delegate
+test_device_io_opener

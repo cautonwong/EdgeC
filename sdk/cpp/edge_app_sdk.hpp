@@ -3,29 +3,67 @@
 #define EDGE_APP_SDK_HPP
 
 #include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <fcntl.h>
 
 #include "edge_app_abi_v2.hpp"
 
 namespace edgeappsdk {
 
 namespace detail {
+inline bool would_block(int err) {
+    if (err == EAGAIN) return true;
+#if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN
+    if (err == EWOULDBLOCK) return true;
+#endif
+    return false;
+}
+
+inline bool fd_is_nonblocking(int fd) {
+    int flags = ::fcntl(fd, F_GETFL, 0);
+    return flags >= 0 && (flags & O_NONBLOCK) != 0;
+}
+
+inline bool wait_fd(int fd, short events) {
+    struct pollfd pfd = {.fd = fd, .events = events, .revents = 0};
+    for (;;) {
+        pfd.revents = 0;
+        int rc = ::poll(&pfd, 1, -1);
+        if (rc < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (rc == 0) continue;
+        if (pfd.revents & (POLLERR | POLLNVAL)) return false;
+        if (pfd.revents & (events | POLLHUP)) return true;
+    }
+}
+
 inline bool send_all(int fd, const void* data, size_t len) {
     const unsigned char* p = static_cast<const unsigned char*>(data);
     while (len > 0) {
         ssize_t n = ::write(fd, p, len);
         if (n < 0) {
             if (errno == EINTR) continue;
+            if (would_block(errno)) {
+                if (!fd_is_nonblocking(fd)) return false;
+                if (!wait_fd(fd, POLLOUT)) return false;
+                continue;
+            }
             return false;
         }
+        if (n == 0) return false;
         p += n;
         len -= static_cast<size_t>(n);
     }
@@ -38,6 +76,11 @@ inline bool read_all(int fd, void* data, size_t len) {
         ssize_t n = ::read(fd, p, len);
         if (n < 0) {
             if (errno == EINTR) continue;
+            if (would_block(errno)) {
+                if (!fd_is_nonblocking(fd)) return false;
+                if (!wait_fd(fd, POLLIN)) return false;
+                continue;
+            }
             return false;
         }
         if (n == 0) return false;
@@ -234,9 +277,92 @@ inline void top_level_fields(const std::string& json, std::vector<std::pair<std:
 
 class Client {
 public:
+    using EventHandler = std::function<void(const std::string& args_json)>;
+
     explicit Client(int fd) : fd_(fd) {}
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;
+
+    /** Install the app_on_event consumer; events are dispatched and ACKed during call()/poll_step(). */
+    void set_event_handler(EventHandler handler) { event_handler_ = std::move(handler); }
+
+    int fd() const noexcept { return fd_; }
+
+    // Non-blocking reactor step over the shared incremental receive buffer.
+    // Returns >0 host frames dispatched, 0 timeout/incomplete, -1 EOF/protocol error.
+    int poll_step(int timeout_ms = 0) {
+        if (fd_ < 0) return -1;
+        int dispatched = 0;
+        const auto start = std::chrono::steady_clock::now();
+        for (;;) {
+            for (;;) {
+                std::string frame;
+                bool protocol = false;
+                if (!rx_take_frame(frame, protocol)) {
+                    if (protocol) return -1;
+                    break;
+                }
+                if (dispatch_host_frame(frame) != 0) return -1;
+                dispatched++;
+            }
+            int wait = 0;
+            if (dispatched == 0) {
+                if (timeout_ms < 0) {
+                    wait = -1;
+                } else {
+                    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                             std::chrono::steady_clock::now() - start)
+                                             .count();
+                    const long rem = static_cast<long>(timeout_ms) - static_cast<long>(elapsed);
+                    wait = rem > 0 ? static_cast<int>(rem) : 0;
+                }
+            }
+            struct pollfd pfd = {.fd = fd_, .events = POLLIN, .revents = 0};
+            int rc = 0;
+            for (;;) {
+                rc = ::poll(&pfd, 1, wait);
+                if (rc < 0 && errno == EINTR) {
+                    if (timeout_ms < 0 || dispatched > 0) continue;
+                    const auto elapsed =
+                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - start)
+                            .count();
+                    const long rem =
+                        static_cast<long>(timeout_ms) - static_cast<long>(elapsed);
+                    if (rem <= 0) return 0;
+                    wait = static_cast<int>(rem > 0 ? rem : 0);
+                    continue;
+                }
+                break;
+            }
+            if (rc < 0) return -1;
+            if (rc == 0) return dispatched > 0 ? dispatched : 0;
+            if (pfd.revents & (POLLERR | POLLNVAL)) return -1;
+            if (!(pfd.revents & (POLLIN | POLLHUP))) {
+                return dispatched > 0 ? dispatched : -1;
+            }
+            size_t need = 0;
+            if (!rx_next_need(need)) return -1;
+            if (need == 0) continue;
+            const size_t old = rx_buf_.size();
+            rx_buf_.resize(old + need);
+            const ssize_t n = ::read(fd_, rx_buf_.data() + old, need);
+            if (n < 0) {
+                rx_buf_.resize(old);
+                if (errno == EINTR) continue;
+                if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    if (dispatched > 0) return dispatched;
+                    continue;
+                }
+                return -1;
+            }
+            if (n == 0) {
+                rx_buf_.resize(old);
+                return dispatched > 0 ? dispatched : -1;
+            }
+            rx_buf_.resize(old + static_cast<size_t>(n));
+        }
+    }
 
     // Returns "" on success with result_json populated; otherwise returns the
     // host error code ("denied_scope", "protocol", "transport", ...).
@@ -245,24 +371,11 @@ public:
         std::string body = "{\"id\":" + std::to_string(id) + ",\"fn\":" + detail::quote(fn) +
                            ",\"args\":" + args_json + "}";
         if (body.size() > detail::kMaxFrameBytes) return "protocol";
-        uint32_t prefix = static_cast<uint32_t>(body.size());
-        unsigned char header[4] = {static_cast<unsigned char>(prefix >> 24),
-                                   static_cast<unsigned char>(prefix >> 16),
-                                   static_cast<unsigned char>(prefix >> 8),
-                                   static_cast<unsigned char>(prefix)};
-        if (!detail::send_all(fd_, header, 4) || !detail::send_all(fd_, body.data(), body.size())) {
-            return "transport";
-        }
+        if (!send_body(body)) return "transport";
         for (;;) {
-            unsigned char in_header[4];
-            if (!detail::read_all(fd_, in_header, 4)) return "transport";
-            uint32_t len = (static_cast<uint32_t>(in_header[0]) << 24) |
-                           (static_cast<uint32_t>(in_header[1]) << 16) |
-                           (static_cast<uint32_t>(in_header[2]) << 8) |
-                           static_cast<uint32_t>(in_header[3]);
-            if (len > (1u << 20)) return "protocol";
-            std::string frame(len, '\0');
-            if (len > 0 && !detail::read_all(fd_, frame.data(), len)) return "transport";
+            std::string frame;
+            std::string read_err = read_frame_blocking(frame);
+            if (!read_err.empty()) return read_err;
             std::vector<std::pair<std::string, std::string>> fields;
             detail::top_level_fields(frame, fields);
             std::string fn_value;
@@ -274,7 +387,17 @@ public:
                     break;
                 }
             }
-            if (is_event) continue;
+            if (is_event) {
+                std::string event_id = "0";
+                std::string event_args = "{}";
+                for (const auto& field : fields) {
+                    if (field.first == "id") event_id = field.second;
+                    else if (field.first == "args") event_args = field.second;
+                }
+                if (event_queue_.size() == 16) event_queue_.erase(event_queue_.begin());
+                event_queue_.push_back({event_id, event_args});
+                continue;
+            }
             std::string ok_raw, result_raw, code_raw, id_raw;
             for (const auto& field : fields) {
                 if (field.first == "ok") ok_raw = field.second;
@@ -283,6 +406,14 @@ public:
                 else if (field.first == "id") id_raw = field.second;
             }
             if (id_raw != std::to_string(id) || ok_raw.empty()) return "protocol";
+            std::vector<QueuedEvent> events;
+            events.swap(event_queue_);
+            for (const auto& event : events) {
+                auto handler = event_handler_;
+                if (handler) handler(event.args);
+                std::string ack = "{\"id\":" + event.id + "}";
+                if (!send_body(ack)) return "transport";
+            }
             if (ok_raw == "true") {
                 result_json = result_raw.empty() ? "{}" : result_raw;
                 return "";
@@ -294,8 +425,130 @@ public:
     }
 
 private:
+    struct QueuedEvent {
+        std::string id;
+        std::string args;
+    };
+
+    static uint32_t header_len(const unsigned char* h) {
+        return (static_cast<uint32_t>(h[0]) << 24) | (static_cast<uint32_t>(h[1]) << 16) |
+               (static_cast<uint32_t>(h[2]) << 8) | static_cast<uint32_t>(h[3]);
+    }
+
+    bool send_body(const std::string& body) {
+        if (body.size() > detail::kMaxFrameBytes) return false;
+        const uint32_t prefix = static_cast<uint32_t>(body.size());
+        unsigned char header[4] = {static_cast<unsigned char>(prefix >> 24),
+                                   static_cast<unsigned char>(prefix >> 16),
+                                   static_cast<unsigned char>(prefix >> 8),
+                                   static_cast<unsigned char>(prefix)};
+        return detail::send_all(fd_, header, 4) &&
+               detail::send_all(fd_, body.data(), body.size());
+    }
+
+    bool rx_take_frame(std::string& out, bool& protocol) {
+        protocol = false;
+        if (rx_buf_.size() < 4) return false;
+        const uint32_t len = header_len(rx_buf_.data());
+        if (len == 0 || len > detail::kMaxFrameBytes) {
+            rx_buf_.clear();
+            protocol = true;
+            return false;
+        }
+        const size_t total = 4u + static_cast<size_t>(len);
+        if (rx_buf_.size() < total) return false;
+        out.assign(reinterpret_cast<const char*>(rx_buf_.data() + 4),
+                   static_cast<size_t>(len));
+        rx_buf_.erase(rx_buf_.begin(),
+                      rx_buf_.begin() + static_cast<std::ptrdiff_t>(total));
+        return true;
+    }
+
+    bool rx_next_need(size_t& need) const {
+        if (rx_buf_.size() < 4) {
+            need = 4u - rx_buf_.size();
+            return true;
+        }
+        const uint32_t len = header_len(rx_buf_.data());
+        if (len == 0 || len > detail::kMaxFrameBytes) return false;
+        const size_t total = 4u + static_cast<size_t>(len);
+        if (rx_buf_.size() >= total) {
+            need = 0;
+            return true;
+        }
+        need = total - rx_buf_.size();
+        return true;
+    }
+
+    std::string read_frame_blocking(std::string& frame) {
+        for (;;) {
+            bool protocol = false;
+            if (rx_take_frame(frame, protocol)) return "";
+            if (protocol) return "protocol";
+            size_t need = 0;
+            if (!rx_next_need(need) || need == 0) return "protocol";
+            const size_t old = rx_buf_.size();
+            rx_buf_.resize(old + need);
+            ssize_t n = 0;
+            for (;;) {
+                n = ::read(fd_, rx_buf_.data() + old, need);
+                if (n < 0 && errno == EINTR) continue;
+                if (n < 0 && detail::would_block(errno)) {
+                    if (!detail::fd_is_nonblocking(fd_)) {
+                        rx_buf_.resize(old);
+                        return "transport";
+                    }
+                    if (!detail::wait_fd(fd_, POLLIN)) {
+                        rx_buf_.resize(old);
+                        return "transport";
+                    }
+                    continue;
+                }
+                break;
+            }
+            if (n <= 0) {
+                rx_buf_.resize(old);
+                return "transport";
+            }
+            rx_buf_.resize(old + static_cast<size_t>(n));
+        }
+    }
+
+    int dispatch_host_frame(const std::string& frame) {
+        std::vector<std::pair<std::string, std::string>> fields;
+        detail::top_level_fields(frame, fields);
+        std::string id_raw = "0";
+        std::string fn;
+        std::string args = "{}";
+        for (const auto& field : fields) {
+            if (field.first == "id") id_raw = field.second;
+            else if (field.first == "fn") fn = detail::unquote(field.second);
+            else if (field.first == "args") args = field.second;
+        }
+        if (fn.empty()) return -1;
+        if (fn == "app_on_event") {
+            auto handler = event_handler_;
+            if (handler) handler(args);
+            return send_body("{\"id\":" + id_raw + "}") ? 0 : -1;
+        }
+        if (fn == "hello") {
+            return send_body("{\"id\":" + id_raw +
+                             ",\"ok\":true,\"result\":{\"abi\":\"1.0.0\"}}")
+                       ? 0
+                       : -1;
+        }
+        if (fn == "app_init" || fn == "app_stop") {
+            return send_body("{\"id\":" + id_raw + ",\"ok\":true,\"result\":{}}") ? 0 : -1;
+        }
+        return send_body("{\"id\":" + id_raw + ",\"ok\":false,\"code\":\"not_found\"}") ? 0
+                                                                                       : -1;
+    }
+
     int fd_;
     uint64_t next_id_ = 1;
+    EventHandler event_handler_;
+    std::vector<QueuedEvent> event_queue_;
+    std::vector<unsigned char> rx_buf_;
 };
 
 }  // namespace edgeappsdk

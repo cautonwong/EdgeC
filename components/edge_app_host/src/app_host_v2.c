@@ -444,44 +444,255 @@ static void handle_action_ack(app_host_server_t *srv, uint64_t id, cJSON *args) 
     (void)ah_send_json(srv, buffer);
 }
 
-static int v2_is_known(const char *fn) {
-    return strcmp(fn, "health_report") == 0 || strcmp(fn, "command_submit") == 0 ||
-           strcmp(fn, "command_ack") == 0 || strcmp(fn, "stream_pull") == 0 ||
-           strcmp(fn, "stream_ack") == 0 || strcmp(fn, "secret_get") == 0 ||
-           strcmp(fn, "alarm_raise") == 0 || strcmp(fn, "alarm_clear") == 0 ||
-           strcmp(fn, "point_history_query") == 0 || strcmp(fn, "action_ack") == 0;
+
+static void handle_point_read_batch(app_host_server_t *srv, uint64_t id, cJSON *args) {
+    cJSON *handles = args ? cJSON_GetObjectItemCaseSensitive(args, "handles") : NULL;
+    if (!srv->ports->read) {
+        ah_send_error(srv, id, "not_supported");
+        return;
+    }
+    if (!cJSON_IsArray(handles)) {
+        ah_send_error(srv, id, "invalid");
+        return;
+    }
+    int count = cJSON_GetArraySize(handles);
+    if (count <= 0 || count > 64) {
+        ah_send_error(srv, id, "invalid");
+        return;
+    }
+    if (!app_host_rate_debit(srv, (uint32_t)count, 0)) {
+        ah_send_error(srv, id, "rate_limited");
+        return;
+    }
+    uint32_t parsed[64];
+    int index = 0;
+    cJSON *item = NULL;
+    cJSON_ArrayForEach(item, handles) {
+        if (index >= 64 || ah_json_u32(item, &parsed[index]) != 0) {
+            ah_send_error(srv, id, "invalid");
+            return;
+        }
+        index++;
+    }
+    cJSON *root = cJSON_CreateObject();
+    cJSON *result = cJSON_AddObjectToObject(root, "result");
+    cJSON *items = cJSON_AddArrayToObject(result, "items");
+    int build_ok = root != NULL && result != NULL && items != NULL;
+    char reason[APP_HOST_REASON_SIZE] = "";
+    for (int i = 0; i < count && build_ok; i++) {
+        app_host_sample_t sample;
+        memset(&sample, 0, sizeof(sample));
+        reason[0] = '\0';
+        if (srv->ports->read(srv->ports->ctx, parsed[i], &sample, reason, sizeof(reason)) != 0) {
+            cJSON_Delete(root);
+            ah_send_error(srv, id, reason[0] ? reason : "internal");
+            return;
+        }
+        char value[256];
+        if (ah_sample_value_json(&sample, value, sizeof(value)) < 0) {
+            build_ok = 0;
+            break;
+        }
+        cJSON *parsed_value = cJSON_Parse(value);
+        cJSON *entry = cJSON_CreateObject();
+        cJSON *sample_obj = cJSON_CreateObject();
+        if (!parsed_value || !entry || !sample_obj) {
+            cJSON_Delete(parsed_value);
+            cJSON_Delete(entry);
+            cJSON_Delete(sample_obj);
+            build_ok = 0;
+            break;
+        }
+        cJSON_AddNumberToObject(entry, "handle", (double)parsed[i]);
+        cJSON_AddItemToObject(sample_obj, "value", parsed_value);
+        cJSON_AddStringToObject(sample_obj, "quality", ah_quality_name(sample.quality));
+        cJSON_AddNumberToObject(sample_obj, "source_ts", (double)sample.source_ts);
+        cJSON_AddItemToObject(entry, "sample", sample_obj);
+        cJSON_AddItemToArray(items, entry);
+    }
+    if (!build_ok) {
+        cJSON_Delete(root);
+        ah_send_error(srv, id, "internal");
+        return;
+    }
+    cJSON_AddNumberToObject(root, "id", (double)id);
+    cJSON_AddBoolToObject(root, "ok", 1);
+    char *out = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!out) {
+        ah_send_error(srv, id, "internal");
+        return;
+    }
+    (void)ah_send_json(srv, out);
+    free(out);
 }
 
-int app_host_v2_dispatch(app_host_server_t *srv, uint64_t id, const char *fn, cJSON *args) {
-    if (strcmp(fn, "point_publish_batch") == 0) {
-        handle_point_publish_batch(srv, id, args);
-        return 1;
+static void handle_point_list(app_host_server_t *srv, uint64_t id, cJSON *args) {
+    if (!srv->ports->point_list) {
+        ah_send_error(srv, id, "not_supported");
+        return;
     }
-    if (!v2_is_known(fn)) return 0;
-    if (!app_host_rate_debit(srv, 1, 0)) {
+    cJSON *offset_item = args ? cJSON_GetObjectItemCaseSensitive(args, "offset") : NULL;
+    cJSON *limit_item = args ? cJSON_GetObjectItemCaseSensitive(args, "limit") : NULL;
+    uint32_t offset = 0;
+    uint32_t limit = 0;
+    if (ah_json_u32(offset_item, &offset) != 0 || ah_json_u32(limit_item, &limit) != 0 ||
+        limit == 0 || limit > 64) {
+        ah_send_error(srv, id, "invalid");
+        return;
+    }
+    app_host_point_info_t *points = srv->v2_points;
+    size_t count = 0;
+    char reason[APP_HOST_REASON_SIZE] = "";
+    if (srv->ports->point_list(srv->ports->ctx, offset, limit, points, 64, &count, reason,
+                               sizeof(reason)) != 0) {
+        ah_send_error(srv, id, reason[0] ? reason : "internal");
+        return;
+    }
+    if (count > limit) count = limit;
+    cJSON *root = cJSON_CreateObject();
+    cJSON *result = cJSON_AddObjectToObject(root, "result");
+    cJSON *array = cJSON_AddArrayToObject(result, "points");
+    int build_ok = root != NULL && result != NULL && array != NULL;
+    for (size_t i = 0; i < count && build_ok; i++) {
+        cJSON *obj = cJSON_CreateObject();
+        if (!obj) {
+            build_ok = 0;
+            break;
+        }
+        cJSON_AddNumberToObject(obj, "handle", (double)points[i].handle);
+        cJSON_AddStringToObject(obj, "name", points[i].name);
+        cJSON_AddStringToObject(obj, "access",
+                                points[i].access == APP_HOST_ACCESS_PUBLISH ? "publish" : "read");
+        cJSON_AddItemToArray(array, obj);
+    }
+    if (!build_ok) {
+        cJSON_Delete(root);
+        ah_send_error(srv, id, "internal");
+        return;
+    }
+    cJSON_AddNumberToObject(root, "id", (double)id);
+    cJSON_AddBoolToObject(root, "ok", 1);
+    char *out = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!out) {
+        ah_send_error(srv, id, "internal");
+        return;
+    }
+    (void)ah_send_json(srv, out);
+    free(out);
+}
+
+static void handle_kv_get(app_host_server_t *srv, uint64_t id, cJSON *args) {
+    cJSON *key = args ? cJSON_GetObjectItemCaseSensitive(args, "key") : NULL;
+    if (!key || !cJSON_IsString(key) || !key->valuestring || !key->valuestring[0] ||
+        !srv->ports->kv_get) {
+        ah_send_error(srv, id, srv->ports->kv_get ? "invalid" : "not_supported");
+        return;
+    }
+    char reason[APP_HOST_REASON_SIZE] = "";
+    if (srv->ports->kv_get(srv->ports->ctx, key->valuestring, srv->setting_value,
+                           sizeof(srv->setting_value), reason, sizeof(reason)) != 0) {
+        ah_send_error(srv, id, reason);
+        return;
+    }
+    cJSON *root = cJSON_CreateObject();
+    cJSON *result = cJSON_AddObjectToObject(root, "result");
+    if (!root || !result) {
+        cJSON_Delete(root);
+        ah_send_error(srv, id, "internal");
+        return;
+    }
+    cJSON_AddNumberToObject(root, "id", (double)id);
+    cJSON_AddBoolToObject(root, "ok", 1);
+    cJSON_AddStringToObject(result, "value", srv->setting_value);
+    char *out = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!out) {
+        ah_send_error(srv, id, "internal");
+        return;
+    }
+    (void)ah_send_json(srv, out);
+    free(out);
+}
+
+static void handle_kv_set(app_host_server_t *srv, uint64_t id, cJSON *args) {
+    cJSON *key = args ? cJSON_GetObjectItemCaseSensitive(args, "key") : NULL;
+    cJSON *value = args ? cJSON_GetObjectItemCaseSensitive(args, "value") : NULL;
+    if (!cJSON_IsString(key) || !key->valuestring[0] || !cJSON_IsString(value) ||
+        !srv->ports->kv_set) {
+        ah_send_error(srv, id, srv->ports->kv_set ? "invalid" : "not_supported");
+        return;
+    }
+    char reason[APP_HOST_REASON_SIZE] = "";
+    if (srv->ports->kv_set(srv->ports->ctx, key->valuestring, value->valuestring, reason,
+                           sizeof(reason)) != 0) {
+        ah_send_error(srv, id, reason);
+        return;
+    }
+    char buffer[128];
+    snprintf(buffer, sizeof(buffer), "{\"id\":%llu,\"ok\":true,\"result\":{}}",
+             (unsigned long long)id);
+    (void)ah_send_json(srv, buffer);
+}
+
+static void handle_kv_delete(app_host_server_t *srv, uint64_t id, cJSON *args) {
+    cJSON *key = args ? cJSON_GetObjectItemCaseSensitive(args, "key") : NULL;
+    if (!cJSON_IsString(key) || !key->valuestring[0] || !srv->ports->kv_delete) {
+        ah_send_error(srv, id, srv->ports->kv_delete ? "invalid" : "not_supported");
+        return;
+    }
+    char reason[APP_HOST_REASON_SIZE] = "";
+    if (srv->ports->kv_delete(srv->ports->ctx, key->valuestring, reason, sizeof(reason)) != 0) {
+        ah_send_error(srv, id, reason[0] ? reason : "internal");
+        return;
+    }
+    char buffer[128];
+    snprintf(buffer, sizeof(buffer), "{\"id\":%llu,\"ok\":true,\"result\":{}}",
+             (unsigned long long)id);
+    (void)ah_send_json(srv, buffer);
+}
+
+typedef void (*app_host_v2_handler_t)(app_host_server_t *srv, uint64_t id, cJSON *args);
+
+typedef struct {
+    const char *fn;
+    app_host_v2_handler_t handler;
+    uint8_t debit; /* 0 when the handler performs its own rate debit */
+} app_host_v2_route_t;
+
+static const app_host_v2_route_t kV2Routes[] = {
+    {"point_publish_batch", handle_point_publish_batch, 0},
+    {"health_report", handle_health_report, 1},
+    {"command_submit", handle_command_submit, 1},
+    {"command_ack", handle_command_ack, 1},
+    {"stream_pull", handle_stream_pull, 1},
+    {"stream_ack", handle_stream_ack, 1},
+    {"secret_get", handle_secret_get, 1},
+    {"alarm_raise", handle_alarm_raise, 1},
+    {"alarm_clear", handle_alarm_clear, 1},
+    {"point_history_query", handle_point_history_query, 1},
+    {"action_ack", handle_action_ack, 1},
+    {"point_read_batch", handle_point_read_batch, 0},
+    {"point_list", handle_point_list, 1},
+    {"kv_get", handle_kv_get, 1},
+    {"kv_set", handle_kv_set, 1},
+    {"kv_delete", handle_kv_delete, 1},
+};
+
+int app_host_v2_dispatch(app_host_server_t *srv, uint64_t id, const char *fn, cJSON *args) {
+    const app_host_v2_route_t *route = NULL;
+    for (size_t i = 0; i < sizeof(kV2Routes) / sizeof(kV2Routes[0]); i++) {
+        if (strcmp(fn, kV2Routes[i].fn) == 0) {
+            route = &kV2Routes[i];
+            break;
+        }
+    }
+    if (!route) return 0;
+    if (route->debit && !app_host_rate_debit(srv, 1, 0)) {
         ah_send_error(srv, id, "rate_limited");
         return 1;
     }
-    if (strcmp(fn, "health_report") == 0) {
-        handle_health_report(srv, id, args);
-    } else if (strcmp(fn, "command_submit") == 0) {
-        handle_command_submit(srv, id, args);
-    } else if (strcmp(fn, "command_ack") == 0) {
-        handle_command_ack(srv, id, args);
-    } else if (strcmp(fn, "stream_pull") == 0) {
-        handle_stream_pull(srv, id, args);
-    } else if (strcmp(fn, "stream_ack") == 0) {
-        handle_stream_ack(srv, id, args);
-    } else if (strcmp(fn, "secret_get") == 0) {
-        handle_secret_get(srv, id, args);
-    } else if (strcmp(fn, "alarm_raise") == 0) {
-        handle_alarm_raise(srv, id, args);
-    } else if (strcmp(fn, "alarm_clear") == 0) {
-        handle_alarm_clear(srv, id, args);
-    } else if (strcmp(fn, "point_history_query") == 0) {
-        handle_point_history_query(srv, id, args);
-    } else if (strcmp(fn, "action_ack") == 0) {
-        handle_action_ack(srv, id, args);
-    }
+    route->handler(srv, id, args);
     return 1;
 }

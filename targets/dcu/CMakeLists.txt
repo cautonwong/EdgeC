@@ -57,6 +57,7 @@ add_library(dcu_app_lib STATIC
     app/dcu_pipeline_adapter.c
     app/dcu_heartbeat.c
     app/dcu_app_host_ports.c
+    app/dcu_device_io.c
     app/dcu_app_platform.c
     app/config_load.c
     app/assembly.c
@@ -74,6 +75,7 @@ target_include_directories(dcu_app_lib PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/generated
     ${CMAKE_SOURCE_DIR}/targets/common/assembly/include
     ${CMAKE_SOURCE_DIR}/targets/common/include
+    ${CMAKE_SOURCE_DIR}/targets/common/app_platform/include
     ${CMAKE_SOURCE_DIR}/components/edge_io/include
     ${CMAKE_SOURCE_DIR}/components/edge_io/src
     ${CMAKE_SOURCE_DIR}/components/edge_north/include
@@ -108,6 +110,7 @@ target_link_libraries(dcu_app_lib PUBLIC
     edge_infra_security
     edge_mgmt
     edge_app_host_runtime
+    edge_app_platform_common
     edge_sqlite_adapters
     SQLite::SQLite3
     libuv::uv_a

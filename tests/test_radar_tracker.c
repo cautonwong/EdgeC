@@ -34,7 +34,7 @@ static void test_radar_tracker_basic(void** state) {
     detections[1] = 20.0;
     detections[2] = -5.0;
     detections[3] = -10.0;
-    ev.ts = 1000;
+    ev.ts = 1000000000ULL;
 
     // First frame should return STAGE_DROP as we need 2 hits for a stable track
     assert_int_equal(stage->process(stage, &ev), STAGE_DROP);
@@ -44,7 +44,7 @@ static void test_radar_tracker_basic(void** state) {
     detections[1] = 20.5;
     detections[2] = -5.5;
     detections[3] = -10.5;
-    ev.ts = 1100;
+    ev.ts = 1100000000ULL;
     s_test_batch.count = 4;
 
     assert_int_equal(stage->process(stage, &ev), STAGE_OK);
@@ -64,6 +64,7 @@ static void test_radar_tracker_basic(void** state) {
 
     // Cleanup
     if (stage->cleanup_state) stage->cleanup_state(stage->priv_state);
+    free(stage);
 }
 
 static void test_radar_tracker_rejects_oversized_frame(void** state) {
@@ -79,11 +80,12 @@ static void test_radar_tracker_rejects_oversized_frame(void** state) {
     ev.tag_id = 1001;
     ev.payload.batch.local = &s_test_batch; s_test_batch.values = detections; s_test_batch.capacity = 4096;
     s_test_batch.count = 2 * 257;
-    ev.ts = 1000;
+    ev.ts = 1000000000ULL;
 
     assert_int_equal(stage->process(stage, &ev), STAGE_DROP);
 
     if (stage->cleanup_state) stage->cleanup_state(stage->priv_state);
+    free(stage);
 }
 
 static void test_radar_tracker_clamps_output_to_buffer(void** state) {
@@ -100,9 +102,9 @@ static void test_radar_tracker_clamps_output_to_buffer(void** state) {
     ev.payload.batch.local = &s_test_batch; s_test_batch.values = detections; s_test_batch.capacity = 4096;
     s_test_batch.count = 4;
 
-    ev.ts = 1000;
+    ev.ts = 1000000000ULL;
     stage->process(stage, &ev);
-    ev.ts = 1100;
+    ev.ts = 1100000000ULL;
     s_test_batch.count = 4;  // 第一帧输出 0 个目标，重置输入长度
     assert_int_equal(stage->process(stage, &ev), STAGE_OK);
 
@@ -113,7 +115,7 @@ static void test_radar_tracker_clamps_output_to_buffer(void** state) {
     } small = {{12.0, 22.0}, 12345.0};
     ev.payload.batch.local = &s_test_batch; s_test_batch.values = small.data; s_test_batch.capacity = 4096;
     s_test_batch.count = 2;
-    ev.ts = 1200;
+    ev.ts = 1200000000ULL;
 
     assert_int_equal(stage->process(stage, &ev), STAGE_OK);
     assert_int_equal(s_test_batch.count, 2);
@@ -124,6 +126,42 @@ static void test_radar_tracker_clamps_output_to_buffer(void** state) {
     assert_int_equal(stage->process(stage, &ev), STAGE_ERROR);
 
     if (stage->cleanup_state) stage->cleanup_state(stage->priv_state);
+    free(stage);
+}
+
+static void test_radar_tracker_out_of_order_timestamp(void** state) {
+    (void)state;
+    pipeline_stage_t* stage = stage_radar_tracker_create(5001);
+    assert_non_null(stage);
+
+    double detections[2] = {10.0, -5.0};
+    pipe_msg_t ev = {0};
+    ev.type = PIPEMSG_TYPE_BATCH;
+    ev.tag_id = 1001;
+    ev.payload.batch.local = &s_test_batch;
+    s_test_batch.values = detections;
+    s_test_batch.capacity = 4096;
+    s_test_batch.count = 2;
+    ev.ts = 1000000000ULL;
+    assert_int_equal(stage->process(stage, &ev), STAGE_DROP);
+
+    detections[0] = 10.5;
+    detections[1] = -5.5;
+    s_test_batch.count = 2;
+    ev.ts = 1100000000ULL;
+    assert_int_equal(stage->process(stage, &ev), STAGE_OK);
+
+    detections[0] = 10.5;
+    detections[1] = -5.5;
+    s_test_batch.count = 2;
+    ev.ts = 1050000000ULL;
+    assert_int_equal(stage->process(stage, &ev), STAGE_OK);
+    double* out = (double*)s_test_batch.values;
+    assert_true(out[0] > 9.0 && out[0] < 12.0);
+    assert_true(out[1] > -8.0 && out[1] < -4.0);
+
+    if (stage->cleanup_state) stage->cleanup_state(stage->priv_state);
+    free(stage);
 }
 
 int main(void) {
@@ -131,6 +169,7 @@ int main(void) {
         cmocka_unit_test(test_radar_tracker_basic),
         cmocka_unit_test(test_radar_tracker_rejects_oversized_frame),
         cmocka_unit_test(test_radar_tracker_clamps_output_to_buffer),
+        cmocka_unit_test(test_radar_tracker_out_of_order_timestamp),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

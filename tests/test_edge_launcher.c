@@ -298,7 +298,7 @@ static int launcher_probe(const char *mode, const char *arg) {
     }
     if (strcmp(mode, "egress-allow") == 0 || strcmp(mode, "egress-deny") == 0 ||
         strcmp(mode, "egress-multi") == 0 || strcmp(mode, "egress-malformed") == 0 ||
-        strcmp(mode, "egress-stall") == 0) {
+        strcmp(mode, "egress-stall") == 0 || strcmp(mode, "egress-connect-fail") == 0) {
         const char *fds = getenv("EDGEC_EGRESS_PROXY_FD");
         if (!fds || !fds[0]) return 30;
         int pfd = atoi(fds);
@@ -324,6 +324,16 @@ static int launcher_probe(const char *mode, const char *arg) {
                 return 37;
             }
             return strncmp(line, "ERR denied", 10) == 0 ? 0 : 38;
+        }
+        if (strcmp(mode, "egress-connect-fail") == 0) {
+            int n = snprintf(req, sizeof(req), "CONNECT %s %u\n", host, port);
+            if (n <= 0 || (size_t)n >= sizeof(req) || probe_send_line(pfd, req) != 0) return 35;
+            if (probe_recv_reply(pfd, line, sizeof(line), &tcp_fd) <= 0) return 36;
+            if (tcp_fd >= 0) {
+                close(tcp_fd);
+                return 37;
+            }
+            return strncmp(line, "ERR connect_failed", 18) == 0 ? 0 : 38;
         }
         if (strcmp(mode, "egress-malformed") == 0) {
             char longhost[251];
@@ -624,6 +634,13 @@ static void write_package(const char *app_id) {
     write_package_full(app_id, "wasm", wasm, sizeof(wasm), NULL, NULL, 1024, 0);
 }
 
+static void write_nategress_package_for(const char *egress_entry) {
+    size_t self_len = 0;
+    uint8_t *self_bytes = read_file_bytes("/proc/self/exe", &self_len);
+    write_package_full("nategress", "native", self_bytes, self_len, NULL, egress_entry, 1024, 0);
+    free(self_bytes);
+}
+
 static void write_package_v1(const char *app_id) {
     const uint8_t wasm[8] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
     write_package_full(app_id, "wasm", wasm, sizeof(wasm), NULL, NULL, 0, 0);
@@ -733,13 +750,23 @@ static int wait_for_socket(const char *path, pid_t pid) {
     return -1;
 }
 
-static pid_t start_launcher(const char *socket_path, const char *peers, const char *cgroup_root) {
+static pid_t start_launcher_with(const char *socket_path, const char *peers,
+                                 const char *cgroup_root, const char *egress_allow,
+                                 int allow_loopback) {
     pid_t pid = fork();
     if (pid < 0) return -1;
     if (pid == 0) {
-        execl(g_launcher_path, "edgeos-launcher", "--socket", socket_path, "--peers-file", peers,
-              "--pubkey", g_pubkey, "--apps-root", g_apps_root, "--cgroup-root", cgroup_root,
-              "--allow-egress", "localhost,api.example.com", (char *)NULL);
+        if (allow_loopback) {
+            execl(g_launcher_path, "edgeos-launcher", "--socket", socket_path, "--peers-file",
+                  peers, "--pubkey", g_pubkey, "--apps-root", g_apps_root, "--cgroup-root",
+                  cgroup_root, "--allow-egress", egress_allow, "--allow-egress-loopback",
+                  "--allow-sidecar-experimental", (char *)NULL);
+        } else {
+            execl(g_launcher_path, "edgeos-launcher", "--socket", socket_path, "--peers-file",
+                  peers, "--pubkey", g_pubkey, "--apps-root", g_apps_root, "--cgroup-root",
+                  cgroup_root, "--allow-egress", egress_allow, "--allow-sidecar-experimental",
+                  (char *)NULL);
+        }
         _exit(127);
     }
     if (wait_for_socket(socket_path, pid) != 0) {
@@ -750,12 +777,25 @@ static pid_t start_launcher(const char *socket_path, const char *peers, const ch
     return pid;
 }
 
+static pid_t start_launcher(const char *socket_path, const char *peers, const char *cgroup_root) {
+    return start_launcher_with(socket_path, peers, cgroup_root,
+                               "localhost:443,api.example.com:80", 1);
+}
+
 static void stop_launcher(pid_t pid, const char *socket_path) {
     if (pid > 0) {
         kill(pid, SIGTERM);
         waitpid(pid, NULL, 0);
     }
     if (socket_path) unlink(socket_path);
+}
+
+static void restart_launcher_for(const char *egress_allow, int allow_loopback) {
+    stop_launcher(g_launcher_pid, g_socket);
+    g_launcher_pid =
+        start_launcher_with(g_socket, g_peers, g_cgroup_root, egress_allow, allow_loopback);
+    assert_true(g_launcher_pid > 0);
+    assert_int_equal(setenv("EDGEC_LAUNCHER_SOCKET", g_socket, 1), 0);
 }
 
 static int app_terminate(const launch_result_t *result) {
@@ -879,7 +919,8 @@ static int setup(void **state) {
     uint8_t *self_bytes = read_file_bytes("/proc/self/exe", &self_len);
     static const char *native_apps[] = {"native",    "natbad",     "natshamiss", "natscript",
                                         "nategress", "nategress_bad", "natempty",
-                                        "natquota",  "natquota2",   "natquota3", "natquota4"};
+                                        "natquota",  "natquota2",   "natquota3", "natquota4",
+                                        "sidecar_script"};
     for (size_t i = 0; i < sizeof(native_apps) / sizeof(native_apps[0]); i++) {
         char dir[512];
         snprintf(dir, sizeof(dir), "%s/%s", g_apps_root, native_apps[i]);
@@ -902,6 +943,9 @@ static int setup(void **state) {
     write_package_full("natquota2", "native", self_bytes, self_len, NULL, NULL, 8, 0);
     write_package_full("natquota3", "native", self_bytes, self_len, NULL, NULL, 8, 0);
     write_package_full("natquota4", "native", self_bytes, self_len, NULL, NULL, 32, 0);
+    const char *sidecar_script = "#!/bin/sh\necho hi\n";
+    write_package_full("sidecar_script", "sidecar", (const uint8_t *)sidecar_script,
+                       strlen(sidecar_script), NULL, NULL, 0, 0);
     free(self_bytes);
 
     g_root = geteuid() == 0;
@@ -967,6 +1011,20 @@ static void test_rejects_bad_app_id(void **state) {
         assert_int_equal(result.error_code, EDGEC_LAUNCH_ERR_APP_ID);
         assert_int_equal(result.pid, 0);
     }
+}
+
+static void test_rejects_unsafe_cgroup_path(void **state) {
+    (void)state;
+    static const char *bad[] = {"daemon", "daemon/app", "edgeos/", "edgeos/app/"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        launch_spec_t spec = base_spec("probe");
+        snprintf(spec.cgroup_path, sizeof(spec.cgroup_path), "%s", bad[i]);
+        assert_int_equal(edge_launcher_validate_spec(&spec), EDGEC_LAUNCH_ERR_PATH);
+    }
+    launch_spec_t ok = base_spec("probe");
+    assert_int_equal(edge_launcher_validate_spec(&ok), EDGEC_LAUNCH_OK);
+    ok.cgroup_path[0] = '\0';
+    assert_int_equal(edge_launcher_validate_spec(&ok), EDGEC_LAUNCH_OK);
 }
 
 static void test_rejects_uid_outside_pool(void **state) {
@@ -1369,6 +1427,15 @@ static void test_native_profile_policy_and_egress(void **state) {
                      EDGEC_LAUNCH_ERR_SIGNATURE);
     assert_int_equal(result.pid, 0);
 
+    /* Sidecar profile also enforces ELF-only payloads; #! scripts must fail. */
+    spec = base_spec("sidecar_script");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    spec.argv_count = 3;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, sleep_args, NULL,
+                                         NULL, &result),
+                     EDGEC_LAUNCH_ERR_PATH);
+    assert_int_equal(result.pid, 0);
+
     /* Empty egress: no proxy fd and socket() is denied at runtime. */
     spec = base_spec("natempty");
     spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
@@ -1395,6 +1462,13 @@ static void test_native_profile_policy_and_egress(void **state) {
     pthread_t thread;
     uint16_t port = 0;
     assert_int_equal(start_pong_server(&srv, &thread, &port), 0);
+    char hostport[64];
+    snprintf(hostport, sizeof(hostport), "localhost:%u", (unsigned)port);
+    write_nategress_package_for(hostport);
+    char allow_list[96];
+    snprintf(allow_list, sizeof(allow_list), "localhost:%u,api.example.com:80",
+             (unsigned)port);
+    restart_launcher_for(allow_list, 1);
     char allow_arg[64];
     snprintf(allow_arg, sizeof(allow_arg), "localhost %u", (unsigned)port);
     spec = base_spec("nategress");
@@ -1407,7 +1481,17 @@ static void test_native_profile_policy_and_egress(void **state) {
     edge_launcher_release(&result);
     assert_int_equal(notice.exit_status, 0);
     pthread_join(thread, NULL);
-    close(srv.listen_fd);
+
+    /* Same host on a port outside the manifest/operator allowlist is denied. */
+    const char *port_deny_args[] = {"--launcher-probe", "egress-deny", "localhost 80"};
+    spec = base_spec("nategress");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    spec.argv_count = 3;
+    assert_int_equal(spawn_probe_env(&spec, port_deny_args, NULL, &result),
+                     EDGEC_LAUNCH_OK);
+    assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
+    edge_launcher_release(&result);
+    assert_int_equal(notice.exit_status, 0);
 
     /* Operator-allowed host absent from this app's manifest is blocked at runtime. */
     spec = base_spec("nategress");
@@ -1415,6 +1499,32 @@ static void test_native_profile_policy_and_egress(void **state) {
     const char *deny_args[] = {"--launcher-probe", "egress-deny", "api.example.com 80"};
     spec.argv_count = 3;
     assert_int_equal(spawn_probe_env(&spec, deny_args, NULL, &result),
+                     EDGEC_LAUNCH_OK);
+    assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
+    edge_launcher_release(&result);
+    assert_int_equal(notice.exit_status, 0);
+
+    /* DNS resolving to loopback is rejected unless loopback opt-in is enabled. */
+    restart_launcher_for(allow_list, 0);
+    const char *loopback_args[] = {"--launcher-probe", "egress-connect-fail", allow_arg};
+    spec = base_spec("nategress");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    spec.argv_count = 3;
+    assert_int_equal(spawn_probe_env(&spec, loopback_args, NULL, &result),
+                     EDGEC_LAUNCH_OK);
+    assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
+    edge_launcher_release(&result);
+    assert_int_equal(notice.exit_status, 0);
+    close(srv.listen_fd);
+
+    /* RFC1918 destination is rejected after resolution even if allowlisted. */
+    write_nategress_package_for("10.0.0.1:502");
+    restart_launcher_for("10.0.0.1:502", 0);
+    const char *rfc1918_args[] = {"--launcher-probe", "egress-connect-fail", "10.0.0.1 502"};
+    spec = base_spec("nategress");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    spec.argv_count = 3;
+    assert_int_equal(spawn_probe_env(&spec, rfc1918_args, NULL, &result),
                      EDGEC_LAUNCH_OK);
     assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
     edge_launcher_release(&result);
@@ -1471,6 +1581,13 @@ static void test_egress_broker_multi_halfclose_and_malformed(void **state) {
     pthread_t mthread;
     uint16_t mport = 0;
     assert_int_equal(start_multi_pong_server(&msrv, &mthread, &mport, 2), 0);
+    char mhostport[64];
+    snprintf(mhostport, sizeof(mhostport), "localhost:%u", (unsigned)mport);
+    write_nategress_package_for(mhostport);
+    char allow_list[96];
+    snprintf(allow_list, sizeof(allow_list), "localhost:%u,api.example.com:80",
+             (unsigned)mport);
+    restart_launcher_for(allow_list, 1);
     char multi_arg[64];
     snprintf(multi_arg, sizeof(multi_arg), "localhost %u", (unsigned)mport);
     launch_spec_t spec = base_spec("nategress");
@@ -1489,6 +1606,11 @@ static void test_egress_broker_multi_halfclose_and_malformed(void **state) {
     pthread_t pthread_id;
     uint16_t pport = 0;
     assert_int_equal(start_pong_server(&psrv, &pthread_id, &pport), 0);
+    snprintf(mhostport, sizeof(mhostport), "localhost:%u", (unsigned)pport);
+    write_nategress_package_for(mhostport);
+    snprintf(allow_list, sizeof(allow_list), "localhost:%u,api.example.com:80",
+             (unsigned)pport);
+    restart_launcher_for(allow_list, 1);
     char mal_arg[64];
     snprintf(mal_arg, sizeof(mal_arg), "localhost %u", (unsigned)pport);
     spec = base_spec("nategress");
@@ -1520,6 +1642,13 @@ static void test_egress_stalled_app_does_not_block_launcher(void **state) {
     pthread_t sthread;
     uint16_t sport = 0;
     assert_int_equal(start_stall_server(&ssrv, &sthread, &sport), 0);
+    char shostport[64];
+    snprintf(shostport, sizeof(shostport), "localhost:%u", (unsigned)sport);
+    write_nategress_package_for(shostport);
+    char allow_list[96];
+    snprintf(allow_list, sizeof(allow_list), "localhost:%u,api.example.com:80",
+             (unsigned)sport);
+    restart_launcher_for(allow_list, 1);
     char stall_arg[64];
     snprintf(stall_arg, sizeof(stall_arg), "localhost %u", (unsigned)sport);
     launch_spec_t spec = base_spec("nategress");
@@ -2189,6 +2318,48 @@ static void test_require_isolation_fails_closed(void **state) {
     stop_launcher(pid, socket);
 }
 
+static void test_require_isolation_rejects_writable_non_cgroup_dir(void **state) {
+    (void)state;
+    if (!g_root) {
+        skip();
+        return;
+    }
+    char noncgroup[512];
+    char socket[512];
+    snprintf(noncgroup, sizeof(noncgroup), "%s/non-cgroupfs", g_tmp);
+    assert_int_equal(mkdir(noncgroup, 0755), 0);
+    snprintf(socket, sizeof(socket), "%s/strict-noncgroup.sock", g_tmp);
+    pid_t pid = start_launcher(socket, g_peers, noncgroup);
+    assert_true(pid > 0);
+    assert_int_equal(setenv("EDGEC_LAUNCHER_SOCKET", socket, 1), 0);
+    (void)dcu_config_load(0, NULL, NULL, 0);
+
+    launch_spec_t spec = base_spec("probe");
+    spec.flags = EDGEC_LAUNCH_FLAG_REQUIRE_ISOLATION;
+    launch_result_t result;
+    int rc = edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result);
+    assert_int_not_equal(rc, EDGEC_LAUNCH_OK);
+    assert_int_equal(result.pid, 0);
+
+    static const char *fake_files[] = {
+        "edgeos/cgroup.subtree_control",
+        "edgeos/probe/memory.max",
+        "edgeos/probe/pids.max",
+        "edgeos/probe/cgroup.procs",
+    };
+    struct stat st;
+    for (size_t i = 0; i < sizeof(fake_files) / sizeof(fake_files[0]); i++) {
+        char path[600];
+        snprintf(path, sizeof(path), "%s/%s", noncgroup, fake_files[i]);
+        assert_int_equal(stat(path, &st), -1);
+        assert_int_equal(errno, ENOENT);
+    }
+
+    assert_int_equal(setenv("EDGEC_LAUNCHER_SOCKET", g_socket, 1), 0);
+    (void)dcu_config_load(0, NULL, NULL, 0);
+    stop_launcher(pid, socket);
+}
+
 int main(int argc, char **argv) {
     (void)dcu_config_load(0, NULL, NULL, 0);
     if (argc >= 3 && strcmp(argv[1], "--launcher-probe") == 0) {
@@ -2196,6 +2367,7 @@ int main(int argc, char **argv) {
     }
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_rejects_bad_app_id),
+        cmocka_unit_test(test_rejects_unsafe_cgroup_path),
         cmocka_unit_test(test_rejects_uid_outside_pool),
         cmocka_unit_test(test_rejects_dangerous_env),
         cmocka_unit_test(test_rejects_missing_package_and_escaped_target),
@@ -2220,6 +2392,7 @@ int main(int argc, char **argv) {
         cmocka_unit_test(test_socket_mode_is_group_writable),
         cmocka_unit_test(test_sandbox_runtime_flags),
         cmocka_unit_test(test_require_isolation_fails_closed),
+        cmocka_unit_test(test_require_isolation_rejects_writable_non_cgroup_dir),
         cmocka_unit_test(test_seccomp_allows_pthread),
         cmocka_unit_test(test_data_dir_mount_hardening),
         cmocka_unit_test(test_seccomp_denies_socket),
