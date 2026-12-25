@@ -117,11 +117,13 @@ target_link_libraries(test_app_grant_cache_zero_sql PRIVATE edge_sqlite_adapters
 add_edge_test(test_extension_app_host_v2 test_extension_app_host_v2.c)
 target_link_libraries(test_extension_app_host_v2 PRIVATE edge_app_host_runtime
                       SQLite::SQLite3 cjson)
-add_edge_test(test_device_io_opener test_device_io_opener.c)
-target_include_directories(test_device_io_opener PRIVATE
-    ${CMAKE_SOURCE_DIR}/targets/iems/app
-    ${CMAKE_SOURCE_DIR}/targets/dcu/app)
-target_link_libraries(test_device_io_opener PRIVATE edge_app_host_runtime)
+if(TARGET iems_app_lib AND TARGET dcu_app_lib)
+    add_edge_test(test_device_io_opener test_device_io_opener.c)
+    target_include_directories(test_device_io_opener PRIVATE
+        ${CMAKE_SOURCE_DIR}/targets/iems/app
+        ${CMAKE_SOURCE_DIR}/targets/dcu/app)
+    target_link_libraries(test_device_io_opener PRIVATE edge_app_host_runtime)
+endif()
 add_edge_test(test_app_quota test_app_quota.c)
 target_link_libraries(test_app_quota PRIVATE edge_sqlite_adapters edge_domain_app_governance)
 add_edge_test(test_app_tx_crash test_app_tx_crash.c)

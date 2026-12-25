@@ -49,13 +49,17 @@ int iems_device_io_is_core_port(const char *path) {
     return strncmp(path, "/tmp/vbus", 9) == 0 || (strlen(path) >= 15 && strncmp(path, "/tmp/iems_north", 15) == 0);
 }
 
-static int path_allowed(const iems_device_io_policy_t *policy, const char *path) {
-    if (!policy || !policy->allowlist || !path) return 0;
-    if (path[0] != '/' || strstr(path, "..") != NULL) return 0;
+static int allowlist_index(const iems_device_io_policy_t *policy, const char *path) {
+    if (!policy || !policy->allowlist || !path) return -1;
+    if (path[0] != '/' || strstr(path, "..") != NULL) return -1;
     for (size_t i = 0; i < policy->allowlist_count; i++) {
-        if (policy->allowlist[i] && strcmp(policy->allowlist[i], path) == 0) return 1;
+        if (policy->allowlist[i] && strcmp(policy->allowlist[i], path) == 0) return (int)i;
     }
-    return 0;
+    return -1;
+}
+
+static int path_allowed(const iems_device_io_policy_t *policy, const char *path) {
+    return allowlist_index(policy, path) >= 0;
 }
 
 int iems_device_io_open_path(const iems_device_io_policy_t *policy, const char *path,
@@ -99,6 +103,7 @@ typedef struct {
     int failed;
     char *reason;
     size_t reason_size;
+    int seen[IEMS_DEVICE_IO_MAX];
 } iems_device_open_ctx_t;
 
 static void set_reason(char *reason, size_t reason_size, const char *code) {
@@ -108,12 +113,18 @@ static void set_reason(char *reason, size_t reason_size, const char *code) {
 static int open_granted_scope(void *ctx_v, const char *scope) {
     iems_device_open_ctx_t *ctx = (iems_device_open_ctx_t *)ctx_v;
     ctx->granted++;
-    if (!scope || !scope[0] || !path_allowed(ctx->policy, scope) ||
-        iems_device_io_is_core_port(scope)) {
+    if (!scope || !scope[0]) {
         set_reason(ctx->reason, ctx->reason_size, "denied_policy");
         ctx->failed = 1;
         return 1;
     }
+    int allow_idx = allowlist_index(ctx->policy, scope);
+    if (allow_idx < 0 || iems_device_io_is_core_port(scope)) {
+        set_reason(ctx->reason, ctx->reason_size, "denied_policy");
+        ctx->failed = 1;
+        return 1;
+    }
+    if (ctx->seen[allow_idx]) return 0;
     if (ctx->opened >= ctx->max_fds) {
         set_reason(ctx->reason, ctx->reason_size, "denied_policy");
         ctx->failed = 1;
@@ -125,6 +136,7 @@ static int open_granted_scope(void *ctx_v, const char *scope) {
         return 1;
     }
     ctx->out_fds[ctx->opened++] = fd;
+    ctx->seen[allow_idx] = 1;
     return 0;
 }
 
@@ -152,11 +164,15 @@ int iems_device_open_port(void *ctx, const app_host_device_open_request_t *req, 
         .failed = 0,
         .reason = reason,
         .reason_size = reason_size,
+        .seen = {0},
     };
     int rc = app_grant_cache_for_each_scope(req->grants, req->app_id, "device_io",
                                             open_granted_scope, &open_ctx);
     if (open_ctx.failed || rc != 0) {
-        for (size_t i = 0; i < open_ctx.opened; i++) close(out_fds[i]);
+        for (size_t i = 0; i < open_ctx.opened; i++) {
+            close(out_fds[i]);
+            out_fds[i] = -1;
+        }
         if (rc != 0 && !open_ctx.failed) set_reason(reason, reason_size, "internal");
         return -1;
     }

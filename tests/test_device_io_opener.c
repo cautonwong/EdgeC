@@ -85,15 +85,24 @@ static int open_pty_slave(char *path, size_t cap) {
     return master;
 }
 
+static void set_device_grants(app_grant_cache_t *cache, const char *const *scopes,
+                              size_t count, uint64_t version) {
+    assert_true(count <= 8);
+    app_grant_cache_grant_t grants[8];
+    memset(grants, 0, sizeof(grants));
+    for (size_t i = 0; i < count; i++) {
+        snprintf(grants[i].app_id, sizeof(grants[i].app_id), "demo");
+        snprintf(grants[i].capability, sizeof(grants[i].capability), "device_io");
+        snprintf(grants[i].scope, sizeof(grants[i].scope), "%.*s",
+                 (int)sizeof(grants[i].scope) - 1, scopes[i]);
+        grants[i].granted_at = version;
+    }
+    assert_int_equal(app_grant_cache_set(cache, grants, count, NULL, 0, version), 0);
+}
+
 static void set_device_grant(app_grant_cache_t *cache, const char *scope, uint64_t version) {
-    app_grant_cache_grant_t grant;
-    memset(&grant, 0, sizeof(grant));
-    snprintf(grant.app_id, sizeof(grant.app_id), "demo");
-    snprintf(grant.capability, sizeof(grant.capability), "device_io");
-    snprintf(grant.scope, sizeof(grant.scope), "%.*s",
-             (int)sizeof(grant.scope) - 1, scope);
-    grant.granted_at = version;
-    assert_int_equal(app_grant_cache_set(cache, &grant, 1, NULL, 0, version), 0);
+    const char *scopes[] = {scope};
+    set_device_grants(cache, scopes, 1, version);
 }
 
 static app_grant_cache_t *make_grants(void *storage, const char *scope, int grant_device_io) {
@@ -193,6 +202,58 @@ static void test_iems_device_opener_policy(void **state) {
     set_device_grant(granted, "/dev/null", 5);
     assert_int_equal(iems_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), -1);
     assert_string_equal(reason, "denied_policy");
+
+    /* Empty and wildcard grants fail closed. */
+    set_device_grant(granted, "", 6);
+    assert_int_equal(iems_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "denied_policy");
+    set_device_grant(granted, "*", 7);
+    assert_int_equal(iems_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "denied_policy");
+
+    /* Duplicate grant rows open only one FD. */
+    const char *dup_scopes[] = {slave, slave};
+    set_device_grants(granted, dup_scopes, 2, 8);
+    memset(fds, -1, sizeof(fds));
+    assert_int_equal(iems_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), 1);
+    assert_true(fds[0] >= 0);
+    assert_int_equal(fds[1], -1);
+    close(fds[0]);
+
+    /* Partial failure closes the first FD and resets the output slot. */
+    const char *pair_scopes[] = {slave, missing};
+    const char *pair_allow[] = {slave, missing};
+    iems_device_io_policy_t pair_policy = {.allowlist = pair_allow, .allowlist_count = 2};
+    set_device_grant(granted, slave, 9);
+    int probe_fds[1] = {-1};
+    assert_int_equal(iems_device_open_port(&policy, &req, probe_fds, 1, reason, sizeof(reason)),
+                     1);
+    int probe = probe_fds[0];
+    assert_true(probe >= 0);
+    close(probe);
+    set_device_grants(granted, pair_scopes, 2, 10);
+    memset(fds, -1, sizeof(fds));
+    assert_int_equal(iems_device_open_port(&pair_policy, &req, fds, 4, reason, sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "denied_policy");
+    assert_int_equal(fds[0], -1);
+    errno = 0;
+    assert_int_equal(fcntl(probe, F_GETFD), -1);
+    assert_int_equal(errno, EBADF);
+
+    /* More granted ports than max_fds fails closed and cleans up. */
+    const char *two_scopes[] = {slave, "/dev/null"};
+    const char *two_allow[] = {slave, "/dev/null"};
+    iems_device_io_policy_t two_policy = {.allowlist = two_allow, .allowlist_count = 2};
+    set_device_grants(granted, two_scopes, 2, 11);
+    memset(fds, -1, sizeof(fds));
+    assert_int_equal(iems_device_open_port(&two_policy, &req, fds, 1, reason, sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "denied_policy");
+    assert_int_equal(fds[0], -1);
+    errno = 0;
+    assert_int_equal(fcntl(probe, F_GETFD), -1);
+    assert_int_equal(errno, EBADF);
 
     char dir[] = "/tmp/device-io-iems-XXXXXX";
     assert_non_null(mkdtemp(dir));
@@ -308,6 +369,56 @@ static void test_dcu_device_opener_policy(void **state) {
     assert_int_equal(dcu_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), -1);
     assert_string_equal(reason, "denied_policy");
 
+    /* Empty and wildcard grants fail closed. */
+    set_device_grant(granted, "", 6);
+    assert_int_equal(dcu_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "denied_policy");
+    set_device_grant(granted, "*", 7);
+    assert_int_equal(dcu_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "denied_policy");
+
+    /* Duplicate grant rows open only one FD. */
+    const char *dup_scopes[] = {slave, slave};
+    set_device_grants(granted, dup_scopes, 2, 8);
+    memset(fds, -1, sizeof(fds));
+    assert_int_equal(dcu_device_open_port(&policy, &req, fds, 4, reason, sizeof(reason)), 1);
+    assert_true(fds[0] >= 0);
+    assert_int_equal(fds[1], -1);
+    close(fds[0]);
+
+    /* Partial failure closes the first FD and resets the output slot. */
+    const char *pair_scopes[] = {slave, missing};
+    const char *pair_allow[] = {slave, missing};
+    dcu_device_io_policy_t pair_policy = {.allowlist = pair_allow, .allowlist_count = 2};
+    set_device_grant(granted, slave, 9);
+    int probe_fds[1] = {-1};
+    assert_int_equal(dcu_device_open_port(&policy, &req, probe_fds, 1, reason, sizeof(reason)),
+                     1);
+    int probe = probe_fds[0];
+    assert_true(probe >= 0);
+    close(probe);
+    set_device_grants(granted, pair_scopes, 2, 10);
+    memset(fds, -1, sizeof(fds));
+    assert_int_equal(dcu_device_open_port(&pair_policy, &req, fds, 4, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "denied_policy");
+    assert_int_equal(fds[0], -1);
+    errno = 0;
+    assert_int_equal(fcntl(probe, F_GETFD), -1);
+    assert_int_equal(errno, EBADF);
+
+    /* More granted ports than max_fds fails closed and cleans up. */
+    const char *two_scopes[] = {slave, "/dev/null"};
+    const char *two_allow[] = {slave, "/dev/null"};
+    dcu_device_io_policy_t two_policy = {.allowlist = two_allow, .allowlist_count = 2};
+    set_device_grants(granted, two_scopes, 2, 11);
+    memset(fds, -1, sizeof(fds));
+    assert_int_equal(dcu_device_open_port(&two_policy, &req, fds, 1, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "denied_policy");
+    assert_int_equal(fds[0], -1);
+    errno = 0;
+    assert_int_equal(fcntl(probe, F_GETFD), -1);
+    assert_int_equal(errno, EBADF);
+
     char dir[] = "/tmp/device-io-dcu-XXXXXX";
     assert_non_null(mkdtemp(dir));
     char fifo_path[256];
@@ -357,6 +468,27 @@ static int fake_device_open(void *ctx, const app_host_device_open_request_t *req
     close(pipefd[0]);
     out_fds[0] = pipefd[1];
     return 1;
+}
+
+typedef struct {
+    int bad_fd;
+    int opened_fd;
+} bad_fd_ctx_t;
+
+static int fake_bad_fd_open(void *ctx_v, const app_host_device_open_request_t *req, int *out_fds,
+                            size_t max_fds, char *reason, size_t reason_size) {
+    (void)req;
+    (void)reason;
+    (void)reason_size;
+    bad_fd_ctx_t *ctx = ctx_v;
+    if (max_fds < 2 || !out_fds) return -1;
+    int pipefd[2];
+    if (pipe(pipefd) != 0) return -1;
+    close(pipefd[0]);
+    ctx->opened_fd = pipefd[1];
+    out_fds[0] = pipefd[1];
+    out_fds[1] = ctx->bad_fd;
+    return 2;
 }
 
 static void write_devapp_manifest(const char *root, char *manifest_path, size_t manifest_cap) {
@@ -485,12 +617,63 @@ static void test_runtime_rejects_denied_opener_before_spawn(void **state) {
     free(storage);
 }
 
+static void test_runtime_rejects_low_device_fd_without_closing(void **state) {
+    (void)state;
+    char root[] = "/tmp/device-io-lowfd-XXXXXX";
+    assert_non_null(mkdtemp(root));
+    char manifest_path[320];
+    write_devapp_manifest(root, manifest_path, sizeof(manifest_path));
+    char app_dir[256];
+    int n = snprintf(app_dir, sizeof(app_dir), "%s/devapp", root);
+    assert_true(n > 0 && (size_t)n < sizeof(app_dir));
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    fake_launch_t fake;
+    memset(&fake, 0, sizeof(fake));
+    g_fake = &fake;
+    product_profile_t profile = {.profile = "test@1", .points = NULL, .count = 0};
+    app_host_product_ports_t product;
+    memset(&product, 0, sizeof(product));
+    product.profile = &profile;
+    bad_fd_ctx_t bad = {.bad_fd = STDERR_FILENO, .opened_fd = -1};
+    assert_true(fcntl(bad.bad_fd, F_GETFD) >= 0);
+    app_host_runtime_config_t cfg = {
+        .product = &product,
+        .app_host_path = "/bin/true",
+        .apps_root = root,
+        .launcher_ops = &kFakeLauncherOps,
+        .use_launcher = 1,
+        .require_isolation = 0,
+        .device_open_port = fake_bad_fd_open,
+        .device_open_port_ctx = &bad,
+    };
+    app_host_runtime_t *rt = app_host_runtime_create(&loop, &cfg);
+    assert_non_null(rt);
+    int rc = app_host_runtime_start_ex(rt, "devapp", "unused", 64, 64, 8, 0, 0, 0, 0,
+                                       APP_EXECUTION_PROFILE_SIDECAR);
+    assert_int_not_equal(rc, 0);
+    assert_int_equal(fake.spawn_calls, 0);
+    assert_true(bad.opened_fd >= 0);
+    errno = 0;
+    assert_int_equal(fcntl(bad.opened_fd, F_GETFD), -1);
+    assert_int_equal(errno, EBADF);
+    assert_true(fcntl(bad.bad_fd, F_GETFD) >= 0);
+    app_host_runtime_destroy(rt);
+    g_fake = NULL;
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    assert_int_equal(uv_loop_close(&loop), 0);
+    assert_int_equal(unlink(manifest_path), 0);
+    assert_int_equal(rmdir(app_dir), 0);
+    assert_int_equal(rmdir(root), 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_iems_device_opener_policy),
         cmocka_unit_test(test_dcu_device_opener_policy),
         cmocka_unit_test(test_runtime_closes_device_fds_on_spawn_error),
         cmocka_unit_test(test_runtime_rejects_denied_opener_before_spawn),
+        cmocka_unit_test(test_runtime_rejects_low_device_fd_without_closing),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

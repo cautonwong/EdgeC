@@ -813,16 +813,16 @@ static int start_via_launcher(app_host_runtime_t *rt, app_runtime_t *app, int ab
         if (opened == 0 || (size_t)opened > APP_HOST_DEVICE_IO_MAX ||
             (size_t)opened + 1u > EDGEC_LAUNCH_FD_MAX) {
             for (int i = 0; i < APP_HOST_DEVICE_IO_MAX; i++) {
-                if (device_fds[i] >= 0) close(device_fds[i]);
+                if (device_fds[i] >= EDGEC_LAUNCH_FD_BASE) close(device_fds[i]);
             }
             free(manifest);
             app_host_log("warn", "AppHost: invalid device_io fd set for %s", app->app_id);
             return -1;
         }
         for (int i = 0; i < opened; i++) {
-            if (device_fds[i] < 0) {
+            if (device_fds[i] < EDGEC_LAUNCH_FD_BASE) {
                 for (int j = 0; j < opened; j++) {
-                    if (device_fds[j] >= 0) close(device_fds[j]);
+                    if (device_fds[j] >= EDGEC_LAUNCH_FD_BASE) close(device_fds[j]);
                 }
                 free(manifest);
                 app_host_log("warn", "AppHost: invalid device_io fd for %s", app->app_id);
@@ -841,7 +841,7 @@ static int start_via_launcher(app_host_runtime_t *rt, app_runtime_t *app, int ab
     int rc = rt->cfg.launcher_ops->spawn(rt->cfg.launcher_socket, &spec, args, NULL, inherit_fds,
                                          &result);
     for (size_t i = 0; i < device_count; i++) {
-        if (device_fds[i] >= 0) close(device_fds[i]);
+        if (device_fds[i] >= EDGEC_LAUNCH_FD_BASE) close(device_fds[i]);
     }
     if (rc != EDGEC_LAUNCH_OK) {
         app_host_log("warn", "AppHost: launcher rejected %s: %d", app->app_id, rc);
