@@ -302,7 +302,8 @@ public:
             std::vector<QueuedEvent> events;
             events.swap(event_queue_);
             for (const auto& event : events) {
-                if (event_handler_) event_handler_(event.args);
+                auto handler = event_handler_;
+                if (handler) handler(event.args);
                 std::string ack = "{\"id\":" + event.id + "}";
                 uint32_t ack_len = static_cast<uint32_t>(ack.size());
                 unsigned char ack_header[4] = {static_cast<unsigned char>(ack_len >> 24),

@@ -182,7 +182,7 @@ static int dcu_setting_get(void *ctx, const char *app_id, const char *key, char 
 static int dcu_kv_get(void *ctx, const char *app_id, const char *key, char *out, size_t cap,
                       char *reason, size_t reason_size) {
     dcu_app_host_ctx_t *self = (dcu_app_host_ctx_t *)ctx;
-    if (!self || !self->db || !app_id || !key || cap == 0) {
+    if (!self || !self->db || !app_id || !key || !out || cap == 0) {
         return fail(reason, reason_size, "internal");
     }
     size_t len = 0;

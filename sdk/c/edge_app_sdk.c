@@ -11,6 +11,8 @@
 #include <unistd.h>
 
 #define EDGE_APP_SDK_EVENT_QUEUE_CAP 8
+#define EDGE_APP_SDK_FRAME_BUF 16384u
+#define EDGE_APP_SDK_MAX_FRAME (1024u * 1024u)
 
 struct edge_app_sdk {
     int fd;
@@ -19,13 +21,13 @@ struct edge_app_sdk {
     edge_app_event_fn on_event;
     edge_app_stop_fn stop;
     void *ctx;
-    char tx[8192];
-    char rx[4096];
+    char tx[EDGE_APP_SDK_FRAME_BUF];
+    char rx[EDGE_APP_SDK_FRAME_BUF];
     char stash[EDGE_APP_SDK_EVENT_QUEUE_CAP][4096];
     size_t stash_head;
     size_t stash_tail;
     size_t stash_count;
-    char result[4096];
+    char result[EDGE_APP_SDK_FRAME_BUF];
     char args[4096];
     char value[512];
     char access[16];
@@ -79,7 +81,18 @@ static int recv_frame(int fd, char *out, size_t cap) {
     uint32_t prefix;
     if (read_all(fd, &prefix, sizeof prefix) != 0) return -1;
     uint32_t len = ntohl(prefix);
-    if ((size_t)len + 1 > cap) return -1;
+    if ((size_t)len > EDGE_APP_SDK_MAX_FRAME) return -1;
+    if ((size_t)len + 1 > cap) {
+        /* Drain the oversize payload so the next frame stays aligned. */
+        unsigned char discard[512];
+        uint32_t left = len;
+        while (left > 0) {
+            size_t chunk = left < sizeof(discard) ? (size_t)left : sizeof(discard);
+            if (read_all(fd, discard, chunk) != 0) return -1;
+            left -= (uint32_t)chunk;
+        }
+        return -1;
+    }
     if (read_all(fd, out, len) != 0) return -1;
     out[len] = '\0';
     return (int)len;
@@ -649,9 +662,17 @@ const char *edge_app_kv_get(edge_app_sdk_t *sdk, const char *key, char *value,
     const char *err = edge_app_sdk_call(sdk, EDGE_APP_V2_FN_KV_GET, sdk->args,
                                         sdk->result, sizeof sdk->result);
     if (err != NULL) return err;
-    if (json_string_field(sdk->result, "value", value, cap) != 0) {
+    /* Decode into the request scratch first so a small caller cap reports too_large. */
+    if (json_string_field(sdk->result, "value", sdk->args, sizeof sdk->args) != 0) {
+        value[0] = '\0';
         return set_error(sdk, "protocol");
     }
+    size_t len = strlen(sdk->args);
+    if (len + 1 > cap) {
+        value[0] = '\0';
+        return set_error(sdk, "too_large");
+    }
+    memcpy(value, sdk->args, len + 1);
     return NULL;
 }
 
