@@ -706,6 +706,11 @@ static int ensure_launcher_target(app_host_runtime_t *rt, app_runtime_t *app) {
     return access(target, X_OK) == 0 ? 0 : -1;
 }
 
+static int load_manifest_file(const app_host_runtime_t *rt, const char *app_id,
+                              app_spec_t *spec);
+static int manifest_path_for(const app_host_runtime_t *rt, const char *app_id, char *path,
+                             size_t cap);
+
 static int start_via_launcher(app_host_runtime_t *rt, app_runtime_t *app, int abi_fd,
                               uint32_t heap_kb, uint32_t stack_kb, uint32_t pids_max,
                               uint32_t cpu_ms_per_sec, app_execution_profile_t profile) {
@@ -765,11 +770,79 @@ static int start_via_launcher(app_host_runtime_t *rt, app_runtime_t *app, int ab
         args[7] = stack_text;
         spec.argv_count = 8;
     }
-    const int inherit_fds[] = {abi_fd};
+    int device_fds[APP_HOST_DEVICE_IO_MAX];
+    for (int i = 0; i < APP_HOST_DEVICE_IO_MAX; i++) device_fds[i] = -1;
+    size_t device_count = 0;
+    char manifest_path[512];
+    app_spec_t *manifest = NULL;
+    if (manifest_path_for(rt, app->app_id, manifest_path, sizeof(manifest_path)) == 0 &&
+        access(manifest_path, F_OK) == 0) {
+        manifest = calloc(1, sizeof(*manifest));
+        if (!manifest) {
+            app_host_log("warn", "AppHost: manifest allocation failed for %s", app->app_id);
+            return -1;
+        }
+        if (load_manifest_file(rt, app->app_id, manifest) != 0) {
+            free(manifest);
+            app_host_log("warn", "AppHost: invalid manifest for %s", app->app_id);
+            return -1;
+        }
+    }
+    if (manifest && manifest->capabilities.device_io) {
+        if (!rt->cfg.device_open_port) {
+            free(manifest);
+            app_host_log("warn", "AppHost: device_io opener unavailable for %s", app->app_id);
+            return -1;
+        }
+        app_host_device_open_request_t req = {
+            .app_id = app->app_id,
+            .apps_root = rt->apps_root,
+            .manifest = manifest,
+            .grants = rt->cfg.grants,
+            .product = rt->cfg.product,
+        };
+        char reason[APP_HOST_REASON_SIZE] = "";
+        int opened = rt->cfg.device_open_port(rt->cfg.device_open_port_ctx, &req, device_fds,
+                                              APP_HOST_DEVICE_IO_MAX, reason, sizeof(reason));
+        if (opened < 0) {
+            free(manifest);
+            app_host_log("warn", "AppHost: device_io denied for %s: %s", app->app_id,
+                         reason[0] ? reason : "denied_policy");
+            return -1;
+        }
+        if (opened == 0 || (size_t)opened > APP_HOST_DEVICE_IO_MAX ||
+            (size_t)opened + 1u > EDGEC_LAUNCH_FD_MAX) {
+            for (int i = 0; i < APP_HOST_DEVICE_IO_MAX; i++) {
+                if (device_fds[i] >= EDGEC_LAUNCH_FD_BASE) close(device_fds[i]);
+            }
+            free(manifest);
+            app_host_log("warn", "AppHost: invalid device_io fd set for %s", app->app_id);
+            return -1;
+        }
+        for (int i = 0; i < opened; i++) {
+            if (device_fds[i] < EDGEC_LAUNCH_FD_BASE) {
+                for (int j = 0; j < opened; j++) {
+                    if (device_fds[j] >= EDGEC_LAUNCH_FD_BASE) close(device_fds[j]);
+                }
+                free(manifest);
+                app_host_log("warn", "AppHost: invalid device_io fd for %s", app->app_id);
+                return -1;
+            }
+        }
+        device_count = (size_t)opened;
+    }
+    free(manifest);
+    int inherit_fds[EDGEC_LAUNCH_FD_MAX];
+    inherit_fds[0] = abi_fd;
+    for (size_t i = 0; i < device_count; i++) inherit_fds[1 + i] = device_fds[i];
+    spec.fd_count = (uint32_t)(1u + device_count);
 
     launch_result_t result;
     int rc = rt->cfg.launcher_ops->spawn(rt->cfg.launcher_socket, &spec, args, NULL, inherit_fds,
                                          &result);
+    for (size_t i = 0; i < device_count; i++) {
+        if (device_fds[i] >= EDGEC_LAUNCH_FD_BASE) close(device_fds[i]);
+    }
     if (rc != EDGEC_LAUNCH_OK) {
         app_host_log("warn", "AppHost: launcher rejected %s: %d", app->app_id, rc);
         return -1;
@@ -781,6 +854,20 @@ static int start_via_launcher(app_host_runtime_t *rt, app_runtime_t *app, int ab
     app->launcher_pid = (pid_t)result.pid;
     app->launcher_ctl = result.control_fd;
     return 0;
+}
+
+static int direct_device_io_denied(const app_host_runtime_t *rt, const char *app_id) {
+    char path[512];
+    if (manifest_path_for(rt, app_id, path, sizeof(path)) != 0 ||
+        access(path, F_OK) != 0) {
+        return 0;
+    }
+    app_spec_t *manifest = calloc(1, sizeof(*manifest));
+    if (!manifest) return 1;
+    int denied = load_manifest_file(rt, app_id, manifest) != 0 ||
+                 manifest->capabilities.device_io;
+    free(manifest);
+    return denied;
 }
 
 int app_host_runtime_start(app_host_runtime_t *rt, const char *app_id, const char *wasm_path,
@@ -880,6 +967,14 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
         rt->apps[slot] = app;
         apply_contributes(rt, app);
         return 0;
+    }
+    if (direct_device_io_denied(rt, app_id)) {
+        app_host_log("warn", "AppHost: device_io requires launcher fd inheritance for %s", app_id);
+        close(fds[1]);
+        app->process_closed = 1;
+        destroy_server(app);
+        maybe_free_app(app);
+        return -1;
     }
 
     if (profile == APP_EXECUTION_PROFILE_SIDECAR) {
@@ -1022,8 +1117,8 @@ int app_host_runtime_register_contributes(app_host_runtime_t *rt, const char *ap
     return 0;
 }
 
-static int manifest_path(const app_host_runtime_t *rt, const char *app_id, char *path,
-                         size_t cap) {
+static int manifest_path_for(const app_host_runtime_t *rt, const char *app_id, char *path,
+                             size_t cap) {
     if (!rt || !app_id || !app_id[0] || strchr(app_id, '/') || strstr(app_id, "..")) return -1;
     int n = snprintf(path, cap, "%s/%s/manifest.json", rt->apps_root, app_id);
     return n > 0 && (size_t)n < cap ? 0 : -1;
@@ -1035,7 +1130,7 @@ static int store_manifest_file(app_host_runtime_t *rt, const char *app_id,
     char path[512];
     char tmp[512];
     char dir[512];
-    if (manifest_path(rt, app_id, path, sizeof(path)) != 0) return -1;
+    if (manifest_path_for(rt, app_id, path, sizeof(path)) != 0) return -1;
     int n = snprintf(dir, sizeof(dir), "%s/%s", rt->apps_root, app_id);
     if (n <= 0 || (size_t)n >= sizeof(dir)) return -1;
     if (mkdir(dir, 0755) != 0 && errno != EEXIST) return -1;
@@ -1056,7 +1151,7 @@ static int store_manifest_file(app_host_runtime_t *rt, const char *app_id,
 static int load_manifest_file(const app_host_runtime_t *rt, const char *app_id,
                               app_spec_t *spec) {
     char path[512];
-    if (manifest_path(rt, app_id, path, sizeof(path)) != 0) return -1;
+    if (manifest_path_for(rt, app_id, path, sizeof(path)) != 0) return -1;
     FILE *file = fopen(path, "rb");
     if (!file) return -1;
     struct stat st;
@@ -1086,18 +1181,33 @@ static int load_manifest_file(const app_host_runtime_t *rt, const char *app_id,
 int app_host_runtime_register_contributes_json(app_host_runtime_t *rt, const char *app_id,
                                                const char *manifest_json) {
     if (!rt || !app_id || !app_id[0] || !manifest_json) return -1;
-    app_spec_t spec;
+    app_spec_t *spec = calloc(1, sizeof(*spec));
+    if (!spec) return -1;
     char reason[160] = "";
-    if (edge_app_manifest_parse(manifest_json, &spec, reason, sizeof(reason)) != 0) return -1;
-    if (store_manifest_file(rt, app_id, manifest_json) != 0) return -1;
-    return app_host_runtime_register_contributes(rt, app_id, &spec);
+    if (edge_app_manifest_parse(manifest_json, spec, reason, sizeof(reason)) != 0) {
+        free(spec);
+        return -1;
+    }
+    if (store_manifest_file(rt, app_id, manifest_json) != 0) {
+        free(spec);
+        return -1;
+    }
+    int rc = app_host_runtime_register_contributes(rt, app_id, spec);
+    free(spec);
+    return rc;
 }
 
 int app_host_runtime_restore_contributes(app_host_runtime_t *rt, const char *app_id) {
     if (!rt || !app_id || !app_id[0]) return -1;
-    app_spec_t spec;
-    if (load_manifest_file(rt, app_id, &spec) != 0) return -1;
-    return app_host_runtime_register_contributes(rt, app_id, &spec);
+    app_spec_t *spec = calloc(1, sizeof(*spec));
+    if (!spec) return -1;
+    if (load_manifest_file(rt, app_id, spec) != 0) {
+        free(spec);
+        return -1;
+    }
+    int rc = app_host_runtime_register_contributes(rt, app_id, spec);
+    free(spec);
+    return rc;
 }
 
 void app_host_runtime_unregister_contributes(app_host_runtime_t *rt, const char *app_id) {
@@ -1108,7 +1218,7 @@ void app_host_runtime_unregister_contributes(app_host_runtime_t *rt, const char 
     app_runtime_t *app = find_app(rt, app_id);
     if (app && app->server) app_host_server_clear_schedules(app->server);
     char path[512];
-    if (manifest_path(rt, app_id, path, sizeof(path)) == 0) unlink(path);
+    if (manifest_path_for(rt, app_id, path, sizeof(path)) == 0) unlink(path);
 }
 
 int app_host_runtime_active_schedule_count(const app_host_runtime_t *rt, const char *app_id) {

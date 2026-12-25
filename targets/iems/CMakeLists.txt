@@ -37,6 +37,7 @@ add_library(iems_app_lib STATIC
     app/iems_mcp_session.c
     app/iems_app_runtime.c
     app/iems_app_host_ports.c
+    app/iems_device_io.c
     app/iems_pressure_adapter.c
     app/iems_execution_adapter.c
     app/iems_capability_state.c

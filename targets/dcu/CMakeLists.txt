@@ -57,6 +57,7 @@ add_library(dcu_app_lib STATIC
     app/dcu_pipeline_adapter.c
     app/dcu_heartbeat.c
     app/dcu_app_host_ports.c
+    app/dcu_device_io.c
     app/dcu_app_platform.c
     app/config_load.c
     app/assembly.c

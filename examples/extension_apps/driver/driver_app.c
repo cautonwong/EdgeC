@@ -1,9 +1,11 @@
 /*
  * Reference Extension App: Southbound driver (native, ABI v2).
  */
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <cjson/cJSON.h>
 
@@ -44,8 +46,24 @@ static int report_health(edge_app_sdk_t *sdk) {
     return 0;
 }
 
+static int driver_device_io_ready(void) {
+    const char *fds = getenv("EDGEC_DEVICE_FDS");
+    if (!fds || !fds[0]) return 0;
+    if (strcmp(fds, "4") != 0) return -1;
+    if (fcntl(4, F_GETFD) < 0) return -1;
+    int flags = fcntl(4, F_GETFL, 0);
+    if (flags >= 0) (void)fcntl(4, F_SETFL, flags | O_NONBLOCK);
+    char buffer[8];
+    ssize_t got = read(4, buffer, sizeof(buffer));
+    if (got > 0 && buffer[0] != 'D') return -1;
+    return 1;
+}
+
 static int driver_ready(void *ctx, edge_app_sdk_t *sdk) {
     (void)ctx;
+    int device = driver_device_io_ready();
+    if (device < 0) return 7;
+    if (device > 0) (void)log_line(sdk, "info", "ref-driver device fd 4 ok");
     if (report_health(sdk) != 0) return 2;
     char resolved[256];
     const char *err = NULL;
