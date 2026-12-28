@@ -4,12 +4,12 @@
   "waivers": [
     {
       "budget_kib": 4096,
-      "ceiling_kib": 5888,
+      "ceiling_kib": 5376,
       "exit_condition": "iems stripped binary <= 4,096 KiB in Release caliber, then remove this waiver; or a reviewed product.yaml budget change with rationale. If neither happens by expires, CI goes red.",
       "expires": "2027-03-31",
-      "observed_kib": 4844,
+      "observed_kib": 4368,
       "product": "iems",
-      "reason": "Stage 0 audit (2026-12-28) measured iems at 5,841 KiB (+43% vs 4,096 KiB budget); stage0/integration Release stripped caliber re-measured 5,284 KiB. Stage 2 tail (2026-12-28) added -fdata-sections next to -ffunction-sections on edge_common_interface and the same production-only section flags on the vendored open62541 objects (largest archive, ~1,508 KiB, previously missing them), so --gc-sections now drops unreferenced data as well as code: x86_64 Release stripped 5,212 -> 4,844 KiB (-368 KiB, +18% over budget), no feature cut. Variance is build-configuration dependent (other calibers measured up to ~6,036 KiB before this change); ceiling_kib shrinks 6,144 -> 5,888 and must only shrink further. Remaining mass is mostly third-party static archives (open62541/sqlite3/curl/paho/libuv ~3,395 KiB pre-change); reaching 4,096 KiB needs a reviewed decision on those (dynamic linking, sqlite/open62541 feature trim, or -Os), not more section flags.",
+      "reason": "Stage 0 audit (2026-12-28) measured iems at 5,841 KiB (+43% vs 4,096 KiB budget); stage0/integration Release stripped caliber re-measured 5,284 KiB. Stage 2 tail (2026-12-28) added -fdata-sections next to -ffunction-sections on edge_common_interface and the same production-only section flags on the vendored open62541 objects (largest archive, ~1,508 KiB, previously missing them), so --gc-sections now drops unreferenced data as well as code: x86_64 Release stripped 5,212 -> 4,844 KiB (-368 KiB, +18% over budget), no feature cut. Variance is build-configuration dependent (other calibers measured up to ~6,036 KiB before this change); ceiling_kib shrinks 6,144 -> 5,888 and must only shrink further. Remaining mass is mostly third-party static archives (open62541/sqlite3/curl/paho/libuv ~3,395 KiB pre-change); reaching 4,096 KiB needs a reviewed decision on those (dynamic linking, sqlite/open62541 feature trim, or -Os), not more section flags. Stage 5 (2026-12-28) switched production configs (Release/RelWithDebInfo) from default -O3 to -Os on edge_common_interface plus the vendored open62541 objects: x86_64 Release stripped 4,848 -> 4,368 KiB (-480 KiB, +7% over budget), coverage caliber 5,083 KiB locally, no feature cut, no new warnings. ceiling_kib shrinks 5,888 -> 5,376 and must only shrink further. Remaining mass is mostly prebuilt third-party static archives in .local (sqlite3/quickjs/curl/iwasm/paho/libuv) plus open62541 namespace-zero data; reaching 4,096 KiB needs a reviewed decision on those (dynamic linking or feature trim), not more compiler flags.",
       "target_kib": 4096
     }
   ]
