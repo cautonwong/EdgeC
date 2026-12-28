@@ -7,17 +7,16 @@
  *
  * Every environment read of this target goes through iems_config_get(). It
  * reads the process environment directly, so no fixed-size snapshot can drop
- * variables when the environment is large.
+ * variables when the environment is large. The --config file mechanics live
+ * in targets/common/product_skeleton; the env policy stays product-owned.
  */
 
 #include <stddef.h>
 
+#include "edge_product_boot.h"
 #include "edge_product_config.h"
 
-typedef struct {
-    edge_product_config_t file;
-    char config_path[512];
-} iems_config_t;
+typedef edge_product_target_config_t iems_config_t;
 
 extern iems_config_t g_iems_config;
 

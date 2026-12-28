@@ -31,7 +31,7 @@
 #include "edge_driver_runtime.h"
 #include "edge_crypto_openssl.h"
 #include "edge_log.h"
-#include "edge_sd_notify.h"
+#include "edge_product_boot.h"
 #include "edge_service.h"
 #include "northbound_mgr.h"
 #include "stream_engine.h"
@@ -47,12 +47,7 @@ static service_t *g_running_svc = NULL;
 static edge_api_storage_t g_edge_api_storage;
 static edge_api_t *g_edge_api = NULL;
 void *g_running_se = NULL; /* Exported for poller */
-static uv_timer_t g_watchdog;
-
-static void on_watchdog(uv_timer_t *timer) {
-    (void)timer;
-    (void)edge_sd_notify_watchdog();
-}
+static edge_product_lifecycle_t g_lifecycle;
 
 static void on_sig_async(uv_signal_t *handle, int sig) {
     (void)handle;
@@ -228,11 +223,7 @@ int dcu_assembly_run(void) {
         return -1;
     }
 
-    static uv_signal_t sig_term, sig_int;
-    uv_signal_init(loop, &sig_term);
-    uv_signal_start(&sig_term, on_sig_async, SIGTERM);
-    uv_signal_init(loop, &sig_int);
-    uv_signal_start(&sig_int, on_sig_async, SIGINT);
+    edge_product_lifecycle_install_signals(&g_lifecycle, loop, on_sig_async);
 
     static stream_engine_storage_t se_storage;
     stream_engine_t *se = stream_engine_create_datahub_ex(
@@ -252,12 +243,10 @@ int dcu_assembly_run(void) {
         northbound_mgr_t *north = dcu_north_mgr();
         if (north) northbound_mgr_start(north);
     }
-    uv_timer_init(loop, &g_watchdog);
-    uv_timer_start(&g_watchdog, on_watchdog, 5000, 5000);
-    (void)edge_sd_notify_ready();
+    edge_product_lifecycle_watchdog_start(&g_lifecycle, loop);
 
     (void)service_run(svc);
-    uv_timer_stop(&g_watchdog);
+    edge_product_lifecycle_watchdog_stop(&g_lifecycle);
     dcu_node_stop(g_dcu_node);
     dcu_storage_flush(storage);
     dcu_management_stop();

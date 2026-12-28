@@ -1,0 +1,83 @@
+# Vendor BMS profile 'example_bms': declarative point mapping,
+# zero C code. addr/scale/unit below are UNCHECKED placeholders;
+# fill them from the vendor manual before shipping, then:
+#   hx schema validate targets/iems/mappings/profiles/example_bms.yaml
+#   hx schema gen targets/iems/mappings/profiles/example_bms.yaml -o <gen-dir>
+kind: edge_point_mapping
+name: example_bms_map
+prefix: example_bms
+protocol: modbus
+schema_version: 1
+points:
+  - handle: 4001
+    name: BATTERY_SOC
+    value_type: F64
+    access: RO
+    scale: 0.1
+    unit: "%"
+    min: 0.0
+    max: 100.0
+    address: { unit_id: 1, fc: 3, addr: 0, reg_type: U16, count: 1 }
+  - handle: 4002
+    name: BATTERY_SOH
+    value_type: F64
+    access: RO
+    scale: 0.1
+    unit: "%"
+    min: 0.0
+    max: 100.0
+    address: { unit_id: 1, fc: 3, addr: 1, reg_type: U16, count: 1 }
+  - handle: 4003
+    name: PACK_VOLTAGE
+    value_type: F64
+    access: RO
+    scale: 0.1
+    unit: "V"
+    min: 0.0
+    max: 1500.0
+    address: { unit_id: 1, fc: 3, addr: 2, reg_type: U16, count: 1 }
+  - handle: 4004
+    name: PACK_CURRENT
+    value_type: F64
+    access: RO
+    scale: 0.1
+    unit: "A"
+    min: -1000.0
+    max: 1000.0
+    address: { unit_id: 1, fc: 3, addr: 3, reg_type: I16, count: 1 }
+  - handle: 4005
+    name: MAX_CELL_TEMP
+    value_type: F64
+    access: RO
+    scale: 0.1
+    unit: "degC"
+    min: -40.0
+    max: 120.0
+    address: { unit_id: 1, fc: 3, addr: 4, reg_type: I16, count: 1 }
+  - handle: 4006
+    name: CHARGE_POWER_LIMIT
+    value_type: F64
+    access: RO
+    scale: 0.1
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    address: { unit_id: 1, fc: 3, addr: 5, reg_type: U32, count: 2 }
+  - handle: 4007
+    name: DISCHARGE_POWER_LIMIT
+    value_type: F64
+    access: RO
+    scale: 0.1
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    address: { unit_id: 1, fc: 3, addr: 7, reg_type: U32, count: 2 }
+  - handle: 4008
+    name: FAULT_CODE
+    value_type: U64
+    access: RO
+    scale: 1.0
+    unit: ""
+    min: 0.0
+    max: 65535.0
+    address: { unit_id: 1, fc: 3, addr: 9, reg_type: U16, count: 1 }

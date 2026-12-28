@@ -1,0 +1,74 @@
+# Vendor PCS profile 'feilton_pcs': declarative point mapping,
+# zero C code. addr/scale/unit below are UNCHECKED placeholders;
+# fill them from the vendor manual before shipping, then:
+#   hx schema validate targets/iems/mappings/profiles/feilton_pcs.yaml
+#   hx schema gen targets/iems/mappings/profiles/feilton_pcs.yaml -o <gen-dir>
+kind: edge_point_mapping
+name: feilton_pcs_map
+prefix: feilton_pcs
+protocol: modbus
+schema_version: 1
+points:
+  - handle: 5001
+    name: PCS_ACTIVE_POWER
+    value_type: F64
+    access: RO
+    scale: 0.1
+    unit: "kW"
+    min: -10000.0
+    max: 10000.0
+    address: { unit_id: 1, fc: 3, addr: 0, reg_type: I32, count: 2 }
+  - handle: 5002
+    name: PCS_REACTIVE_POWER
+    value_type: F64
+    access: RO
+    scale: 0.1
+    unit: "kvar"
+    min: -10000.0
+    max: 10000.0
+    address: { unit_id: 1, fc: 3, addr: 2, reg_type: I32, count: 2 }
+  - handle: 5003
+    name: PCS_DC_VOLTAGE
+    value_type: F64
+    access: RO
+    scale: 0.1
+    unit: "V"
+    min: 0.0
+    max: 1500.0
+    address: { unit_id: 1, fc: 3, addr: 4, reg_type: U16, count: 1 }
+  - handle: 5004
+    name: PCS_STATUS
+    value_type: U64
+    access: RO
+    scale: 1.0
+    unit: ""
+    min: 0.0
+    max: 65535.0
+    address: { unit_id: 1, fc: 3, addr: 5, reg_type: U16, count: 1 }
+  - handle: 5005
+    name: PCS_FAULT_CODE
+    value_type: U64
+    access: RO
+    scale: 1.0
+    unit: ""
+    min: 0.0
+    max: 65535.0
+    address: { unit_id: 1, fc: 3, addr: 6, reg_type: U16, count: 1 }
+  - handle: 5101
+    name: PCS_ACTIVE_POWER_SETPOINT
+    value_type: F64
+    access: RW
+    scale: 0.1
+    unit: "kW"
+    min: -10000.0
+    max: 10000.0
+    address: { unit_id: 1, fc: 3, addr: 7, reg_type: I32, count: 2 }
+  - handle: 5102
+    name: PCS_RUN_COMMAND
+    value_type: U64
+    access: RW
+    scale: 1.0
+    unit: ""
+    min: 0.0
+    max: 1.0
+    address: { unit_id: 1, fc: 3, addr: 9, reg_type: U16, count: 1 }

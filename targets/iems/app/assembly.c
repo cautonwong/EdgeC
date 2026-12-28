@@ -9,27 +9,20 @@
 #include <uv.h>
 
 #include "edge_license.h"
-#include "edge_sd_notify.h"
+#include "edge_product_boot.h"
 #include "iems_app.h"
 #include "thread_port_uv.h"
 
 #include "config_load.h"
 
 static iems_app_t *g_app = NULL;
-static uv_timer_t g_watchdog;
+static edge_product_lifecycle_t g_lifecycle;
 static edge_license_state_t g_license_state;
 
 static void on_signal_exit(uv_signal_t *handle, int signum) {
     (void)signum;
     fprintf(stderr, "IEMS: received termination signal, stopping event loop\n");
     uv_stop(handle->loop);
-}
-
-/* Watchdog ticks from the main loop. A background thread would prove the
- * wrong thread alive. */
-static void on_watchdog(uv_timer_t *timer) {
-    (void)timer;
-    (void)edge_sd_notify_watchdog();
 }
 
 static const char *empty_to_null(const char *value) {
@@ -56,11 +49,7 @@ int iems_assembly_run(void) {
     uv_loop_t *loop = uv_default_loop();
 
     /* 2. 信号处理 */
-    static uv_signal_t s1, s2;
-    uv_signal_init(loop, &s1);
-    uv_signal_start(&s1, on_signal_exit, SIGINT);
-    uv_signal_init(loop, &s2);
-    uv_signal_start(&s2, on_signal_exit, SIGTERM);
+    edge_product_lifecycle_install_signals(&g_lifecycle, loop, on_signal_exit);
 
     /* 3. 配置组装与 Assembler 装配 */
     const char *north_sock =
@@ -127,15 +116,13 @@ int iems_assembly_run(void) {
     }
 
     /* 6. 组装完成才进入 READY;看门狗由主循环定时器喂 */
-    uv_timer_init(loop, &g_watchdog);
-    uv_timer_start(&g_watchdog, on_watchdog, 5000, 5000);
-    (void)edge_sd_notify_ready();
+    edge_product_lifecycle_watchdog_start(&g_lifecycle, loop);
 
     /* 7. 运行事件循环 */
     iems_app_run(g_app);
 
     /* 8. 有序关闭 */
-    uv_timer_stop(&g_watchdog);
+    edge_product_lifecycle_watchdog_stop(&g_lifecycle);
     iems_app_destroy(g_app);
     curl_global_cleanup();
     return 0;

@@ -9,6 +9,7 @@ declarative manifest replaces the hand-maintained per-product target lists.
 
 import argparse
 import os
+import re
 import sys
 
 try:
@@ -17,7 +18,9 @@ except ImportError:  # Configure-time Python need not carry the dev deps.
     yaml = None
 
 SCHEMA_VERSION = 1
-PRODUCTS = {"dcu", "iems", "ftu", "dtu", "robot_base"}
+# Any products/<name>/product.yaml is a valid product: scaffolding a new
+# target must not require editing this generator (name shape is checked
+# in load_manifest; the manifest itself is the registration).
 RUNTIME_PROFILES = {"industrial", "robotics"}
 REQUIRED_KEYS = (
     "schema_version",
@@ -155,8 +158,8 @@ def load_manifest(root, product):
         fail(f"{path}: unsupported schema_version {data['schema_version']!r}")
     if data["product"] != product:
         fail(f"{path}: product is {data['product']!r}, expected {product!r}")
-    if data["product"] not in PRODUCTS:
-        fail(f"{path}: unknown product {data['product']!r}")
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", data["product"]):
+        fail(f"{path}: product {data['product']!r} must match [a-z][a-z0-9_]*")
     if data["runtime_profile"] not in RUNTIME_PROFILES:
         fail(f"{path}: unknown runtime_profile {data['runtime_profile']!r}")
     for key in ("domains", "components", "infra"):

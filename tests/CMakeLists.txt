@@ -119,9 +119,14 @@ elseif(EDGEC_PRODUCT STREQUAL "iems")
 elseif(EDGEC_PRODUCT STREQUAL "ftu" OR EDGEC_PRODUCT STREQUAL "dtu")
     # The unified FTU/DTU closure carries none of the DCU/IEMS test modules.
     include(suites/dist_terminal.cmake)
-else()
+elseif(EDGEC_PRODUCT STREQUAL "dcu")
     include(suites/core.cmake)
     include(suites/dcu.cmake)
+else()
+    # Scaffolded/new product: shared core suite only, until it grows its own
+    # suites/<product>.cmake. Falling through to the DCU suite here made
+    # every new target unconfigurable.
+    include(suites/core.cmake)
 endif()
 
 # Coverage anchor: a static archive only contributes .gcda for the members that

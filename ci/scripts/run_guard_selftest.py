@@ -2297,7 +2297,7 @@ def main():
         with open(changed_file_list, encoding="utf-8") as handle:
             changed = {line.strip() for line in handle if line.strip()}
         if changed and not any(
-            p.startswith(("ci/", "scripts/", "tools/scaffold.py", "tests/guards/"))
+            p.startswith(("ci/", "scripts/", "tools/scaffold.py", "tools/nd.py", "tests/guards/"))
             for p in changed
         ):
             skip_fixtures = True
@@ -3001,6 +3001,21 @@ def main():
             passed_tests += 1
         else:
             msg = f"❌ [FAIL] tools/scaffold.py --selftest (rc={rc}):\n{out}\n{err}"
+            print(msg)
+            failures.append(msg)
+
+        # ---- Affected selection: closure + fail-closed triggers --------------
+        print("\n" + "=" * 80)
+        print("🎯 [AFFECTED] Testing affected test/guard selection")
+        print("=" * 80)
+        affected = os.path.join(SCRIPTS_DIR, "run_affected.py")
+        total_tests += 1
+        rc, out, err = run_cmd([sys.executable, affected, "--selftest"])
+        if rc == 0:
+            print("  ✅ [PASS] ci/scripts/run_affected.py --selftest")
+            passed_tests += 1
+        else:
+            msg = f"❌ [FAIL] ci/scripts/run_affected.py --selftest (rc={rc}):\n{out}\n{err}"
             print(msg)
             failures.append(msg)
 

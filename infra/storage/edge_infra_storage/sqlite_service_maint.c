@@ -531,12 +531,15 @@ static void _exec_after_cb(uv_work_t *req, int status) {
     exec_task_t *t = (exec_task_t *)req->data;
     if (t->cb) t->cb(t->user_data, t->status, t->errmsg ? &t->errmsg : NULL);
     if (t->errmsg) sqlite3_free(t->errmsg);
+    /* Decrement last: destroy waits on this count before freeing svc/db,
+     * and the user callback above may still touch them. */
+    atomic_fetch_sub(&t->svc->exec_in_flight, 1);
     free(t->sql);
     free(t);
     free(req);
 }
 int sqlite_svc_exec(sqlite_svc_t *svc, const char *sql, sqlite_exec_cb cb, void *user_data) {
-    if (!svc || !sql) return -1;
+    if (!svc || !sql || atomic_load(&svc->destroying)) return -1;
     uv_work_t *req = malloc(sizeof(uv_work_t));
     exec_task_t *task = calloc(1, sizeof(exec_task_t));
     char *sql_copy = strdup(sql);
@@ -551,7 +554,15 @@ int sqlite_svc_exec(sqlite_svc_t *svc, const char *sql, sqlite_exec_cb cb, void 
     task->cb = cb;
     task->user_data = user_data;
     req->data = task;
-    return uv_queue_work(svc->loop, req, _exec_work_cb, _exec_after_cb);
+    atomic_fetch_add(&svc->exec_in_flight, 1);
+    int rc = uv_queue_work(svc->loop, req, _exec_work_cb, _exec_after_cb);
+    if (rc != 0) {
+        atomic_fetch_sub(&svc->exec_in_flight, 1);
+        free(sql_copy);
+        free(task);
+        free(req);
+    }
+    return rc;
 }
 void *sqlite_svc_get_db_handle(sqlite_svc_t *svc) {
     return svc ? svc->db : NULL;

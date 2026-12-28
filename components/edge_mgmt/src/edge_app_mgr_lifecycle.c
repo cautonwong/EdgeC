@@ -28,11 +28,16 @@
 /* ADR-0024 复位：清掉该应用的崩溃滑窗环（进程内状态）。注册表侧的
  * restart_count / last_fault_ms / state 由调用方在同一事务里复位。 */
 static void _clear_crash_slot(edge_app_mgr_t *mgr, const char *app_id) {
+    /* May run on a uv_queue_work worker (upgrade/rollback) while the loop
+     * thread runs report_fault/start: crash_slots_lock serializes all
+     * crash_slots access. */
+    uv_mutex_lock(&mgr->crash_slots_lock);
     for (uint32_t i = 0; i < EDGE_APP_MGR_CRASH_SLOTS; i++) {
         if (strcmp(mgr->crash_slots[i].app_id, app_id) == 0) {
             memset(&mgr->crash_slots[i], 0, sizeof(mgr->crash_slots[i]));
         }
     }
+    uv_mutex_unlock(&mgr->crash_slots_lock);
 }
 
 int edge_app_mgr_start_impl(edge_app_mgr_t *mgr, const char *app_id, char *reason, size_t reason_cap) {
@@ -593,10 +598,24 @@ int edge_app_mgr_rollback_impl(edge_app_mgr_t *mgr, const char *app_id,
     memset(restored.prev_version, 0, sizeof(restored.prev_version));
     memset(restored.prev_manifest_json, 0, sizeof(restored.prev_manifest_json));
     memset(restored.prev_wasm_path, 0, sizeof(restored.prev_wasm_path));
+    /* ADR-0024 复位路径（与 upgrade 对称）：回滚是运维把应用退回已知版本，
+     * 被回滚版本的崩溃滑窗不得记在恢复版本头上。快照里存的是升级前一刻的
+     * restart_count/last_fault_ms/state（可能正是 QUARANTINED），进程内
+     * crash_slots 里存的却是新版本升级后的崩溃环；若原样恢复注册表行又不清
+     * 环，下一次 report_fault 会用新版本的环重算计数，恢复版本首崩即可能
+     * 重新熔断。故回滚成功后与 upgrade 同口径：计数清零、QUARANTINED/FAULTED
+     * 按 desired_state 回到可拉起状态、清 crash_slots。清环放在 save 成功
+     * 之后，save 失败时滑窗与隔离态原样保留（与 upgrade 失败路径一致）。 */
+    restored.restart_count = 0;
+    restored.last_fault_ms = 0;
+    if (restored.state == APP_STATE_QUARANTINED || restored.state == APP_STATE_FAULTED) {
+        restored.state = restored.desired_state ? APP_STATE_RUNNING : APP_STATE_STOPPED;
+    }
     if (!mgr->repo.save_app || mgr->repo.save_app(mgr->repo.ctx, &restored) != 0) {
         _set_reason(reason, reason_cap, "registry save failed");
         return -1;
     }
+    _clear_crash_slot(mgr, app_id);
     return 0;
 }
 
@@ -615,6 +634,7 @@ int edge_app_mgr_report_fault(edge_app_mgr_t *mgr, const char *app_id, const cha
     uint64_t now_ms = (uint64_t)now_ts.tv_sec * 1000ULL + (uint64_t)(now_ts.tv_nsec / 1000000);
     /* ADR-0024 5 分钟滑动窗口计数：restart_count 为窗口内崩溃数，
      * 超过 EDGE_APP_CRASH_QUARANTINE_CAP 转入熔断隔离态停止拉起。 */
+    uv_mutex_lock(&mgr->crash_slots_lock);
     edge_app_crash_slot_t *slot = NULL;
     edge_app_crash_slot_t *free_slot = NULL;
     for (uint32_t i = 0; i < EDGE_APP_MGR_CRASH_SLOTS; i++) {
@@ -644,12 +664,16 @@ int edge_app_mgr_report_fault(edge_app_mgr_t *mgr, const char *app_id, const cha
     } else {
         /* 滑窗槽满：退回间隔 streak 计数，不因容量问题丢故障记录。
          * last_fault_ms 大于单调 now 只可能来自重启前（单调时钟已重置）
-         * 或旧版 epoch 值，按已出窗处理，不做无符号下溢减法。 */
+         * 或旧版 epoch 值，按已出窗处理，不做无符号下溢减法。
+         * 窗口为半开区间 [now-window, now]：恰好 window_ms 前的崩溃已出窗，
+         * 与上面环路径的 `now_ms - ts < fault_window_ms` 同口径（此前此处
+         * 用 `>`，恰在边界上两条路径计数差 1）。 */
         window_count = (m.last_fault_ms == 0 || m.last_fault_ms > now_ms ||
-                        now_ms - m.last_fault_ms > mgr->fault_window_ms)
+                        now_ms - m.last_fault_ms >= mgr->fault_window_ms)
                            ? 1u
                            : m.restart_count + 1u;
     }
+    uv_mutex_unlock(&mgr->crash_slots_lock);
     m.restart_count = window_count;
     m.last_fault_ms = now_ms;
     m.state = window_count > EDGE_APP_CRASH_QUARANTINE_CAP ? APP_STATE_QUARANTINED

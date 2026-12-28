@@ -7,16 +7,16 @@
  *
  * Every environment read of this target happens inside dcu_config_load();
  * the rest of the target and all injected infra ask dcu_config_get().
+ * The --config file mechanics live in targets/common/product_skeleton;
+ * the environment snapshot policy stays product-owned.
  */
 
 #include <stddef.h>
 
+#include "edge_product_boot.h"
 #include "edge_product_config.h"
 
-typedef struct {
-    edge_product_config_t file;
-    char config_path[512];
-} dcu_config_t;
+typedef edge_product_target_config_t dcu_config_t;
 
 extern dcu_config_t g_dcu_config;
 
