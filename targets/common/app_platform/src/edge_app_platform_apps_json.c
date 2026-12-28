@@ -74,7 +74,9 @@ static void read_manifest_metadata(const char *apps_root, const char *app_id, in
     if (!cJSON_IsNumber(storage) && limits) {
         storage = cJSON_GetObjectItemCaseSensitive(limits, "storageKb");
     }
-    if (cJSON_IsNumber(storage) && storage->valuedouble > 0.0) *storage_kb = storage->valuedouble;
+    if (storage && cJSON_IsNumber(storage) && storage->valuedouble > 0.0) {
+        *storage_kb = storage->valuedouble;
+    }
     cJSON_Delete(root);
 }
 

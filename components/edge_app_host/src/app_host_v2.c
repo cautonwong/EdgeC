@@ -620,8 +620,8 @@ static void handle_kv_get(app_host_server_t *srv, uint64_t id, cJSON *args) {
 static void handle_kv_set(app_host_server_t *srv, uint64_t id, cJSON *args) {
     cJSON *key = args ? cJSON_GetObjectItemCaseSensitive(args, "key") : NULL;
     cJSON *value = args ? cJSON_GetObjectItemCaseSensitive(args, "value") : NULL;
-    if (!cJSON_IsString(key) || !key->valuestring[0] || !cJSON_IsString(value) ||
-        !srv->ports->kv_set) {
+    if (!key || !cJSON_IsString(key) || !key->valuestring || !key->valuestring[0] ||
+        !value || !cJSON_IsString(value) || !value->valuestring || !srv->ports->kv_set) {
         ah_send_error(srv, id, srv->ports->kv_set ? "invalid" : "not_supported");
         return;
     }
@@ -639,7 +639,8 @@ static void handle_kv_set(app_host_server_t *srv, uint64_t id, cJSON *args) {
 
 static void handle_kv_delete(app_host_server_t *srv, uint64_t id, cJSON *args) {
     cJSON *key = args ? cJSON_GetObjectItemCaseSensitive(args, "key") : NULL;
-    if (!cJSON_IsString(key) || !key->valuestring[0] || !srv->ports->kv_delete) {
+    if (!key || !cJSON_IsString(key) || !key->valuestring || !key->valuestring[0] ||
+        !srv->ports->kv_delete) {
         ah_send_error(srv, id, srv->ports->kv_delete ? "invalid" : "not_supported");
         return;
     }

@@ -539,7 +539,8 @@ def main():
             else:
                 def isolated():
                     app = installed()
-                    return app["state"] == 4 and app["restart_count"] >= attempt and not app_host_children(
+                    # ADR-0024: crash window over cap -> QUARANTINED (5), not FAULTED (4)
+                    return app["state"] == 5 and app["restart_count"] >= attempt and not app_host_children(
                         proc.pid)
                 wait_for(isolated, 20, "isolation after the fault cap")
 
@@ -549,8 +550,10 @@ def main():
             15,
             "manual start",
         )
-        if installed()["restart_count"] < RESTART_CAP + 1:
-            raise Failure(f"manual start reset the streak: {installed()}")
+        # ADR-0024 manual start from QUARANTINED is the operator reset:
+        # it clears the crash window and restart_count.
+        if installed()["restart_count"] != 0:
+            raise Failure(f"manual start did not reset quarantined streak: {installed()}")
 
         snapshot = appctl_json(appctl, str(root / "appctl.sock"), "snapshot")
         if snapshot.get("status") != "ok" or not Path(snapshot["path"]).exists():
@@ -566,7 +569,7 @@ def main():
         proc = start_iems()
         wait_for(lambda: (root / "appctl.sock").exists(), 10, "appctl socket after restart")
         app = wait_for(lambda: installed(), 10, "registry after restart")
-        if app["id"] != APP_ID or app["state"] != 2 or app["restart_count"] < RESTART_CAP + 1:
+        if app["id"] != APP_ID or app["state"] != 2 or app["restart_count"] != 0:
             raise Failure(f"registry did not survive the restart: {app}")
         wait_for(lambda: app_host_children(proc.pid), 15, "boot reactivation")
 
