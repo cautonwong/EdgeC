@@ -637,10 +637,17 @@ static int _load_site_config(iems_app_t* app, const iems_app_config_t* cfg) {
              control_allowed ? "enabled" : "denied", app->capability_coverage.new_count,
              app->capability_coverage.total, app->capability_coverage.old_count,
              app->capability_coverage.shadow_count);
-    if (!cfg || !cfg->config_dir || !cfg->config_dir[0]) return 0;
+    /* Site config normally lives in EDGE_CONFIG_DIR; a minimal deployment
+     * (or the acceptance bench) may stage only launch + site config, so fall
+     * back to the launch dir. Absent file keeps safe-boot defaults; a present
+     * file is strict-validated either way (pcs_write_enable=true requires
+     * fire_input_tags). */
+    const char* site_dir = (cfg && cfg->config_dir && cfg->config_dir[0]) ? cfg->config_dir
+                           : launch_dir;
+    if (!site_dir || !site_dir[0]) return 0;
     char site_err[256];
-    if (iems_site_config_load_dir(cfg->config_dir, &app->site, site_err, sizeof(site_err)) != 0) {
-        LOG_ERROR(LOG_CAT_CORE, "IEMS site config refused at %s: %s; boot aborted", cfg->config_dir,
+    if (iems_site_config_load_dir(site_dir, &app->site, site_err, sizeof(site_err)) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS site config refused at %s: %s; boot aborted", site_dir,
                   site_err);
         return -1;
     }

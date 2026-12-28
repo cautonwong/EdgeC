@@ -60,7 +60,15 @@ static void _fire_tick(iems_app_t *app, uint64_t now_ms) {
      * bypasses write_enable; its completion callback reports the verified
      * driver response. The interlock tick recomputes the raw flag every beat,
      * so re-assert the latch after it. */
-    if (fire->is_pcs_emergency_stop && !app->fire_trip_latched) {
+    /* Latch only a *valid* trip (a live sensor reporting danger). Sensor
+     * unavailability also sets the emergency-stop flag (fail-closed gate),
+     * but latching it process-lifetime would brick writes forever after a
+     * boot transient: 20 inputs polled at 1s cannot all be fresh within the
+     * 3-tick unavailable budget. While unavailable the gate stays closed via
+     * iems_control_loop_gate_open; when inputs complete all-clear the
+     * interlock clears the flag. */
+    const bool danger = (fire->last_valid_mask & fire->last_active_mask) != 0u;
+    if (danger && fire->is_pcs_emergency_stop && !app->fire_trip_latched) {
         app->fire_trip_latched = true;
         LOG_ERROR(LOG_CAT_CORE,
                   "[IEMS-AUDIT] kind=fire_trip valid=0x%08x active=0x%08x action=emergency_stop",
@@ -126,7 +134,15 @@ static void _on_observe_timer(uv_timer_t *timer) {
     const uint64_t now_ms = (uint64_t)sched_mono_now();
     /* Fire safety runs even when no EMS config produced an observe host. */
     _fire_tick(app, now_ms);
-    if (!app->observe_host) return;
+    if (!app->observe_host) {
+        /* No EMS strategy host: the write gate must still follow site config
+         * + watchdog/fire health, or northbound writes can never open in a
+         * minimal deployment. */
+        const bool gate_open =
+            iems_control_loop_gate_open(app->node, app->site.pcs_write_enable);
+        (void)iems_node_set_write_enable(app->node, gate_open);
+        return;
+    }
     iems_observe_result_t result;
     const iems_observe_status_t observe_status =
         iems_observe_tick(&app->observe, now_ms, _local_minute_of_day(), &result);
