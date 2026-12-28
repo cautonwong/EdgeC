@@ -22,6 +22,17 @@ def load(root, rel):
         return yaml.safe_load(fh)
 
 
+def acl_tier_problems(objs):
+    # NOT_APPLICABLE must never be ACL-advertised; HW_GATED always is.
+    problems = []
+    for o in objs:
+        if o["tier"] == "NOT_APPLICABLE_DAR5" and not o["acl"]["exclude"]:
+            problems.append(f"NA OI {o['oi']:#06x} in ACL")
+        if o["tier"] == "HW_GATED" and o["acl"]["exclude"]:
+            problems.append(f"HW_GATED OI {o['oi']:#06x} excluded from ACL")
+    return problems
+
+
 def coverage(root):
     objs = load(root, "targets/dcu/mappings/dcu_698_registry.yaml")["objects"]
     tiers = collections.Counter(o["tier"] for o in objs)
@@ -40,12 +51,7 @@ def coverage(root):
     problems = []
     if stats["applicable"] + stats["not_applicable"] != stats["catalog"]:
         problems.append("tier sum != catalog")
-    # NOT_APPLICABLE must never be ACL-advertised; HW_GATED always is.
-    for o in objs:
-        if o["tier"] == "NOT_APPLICABLE_DAR5" and not o["acl"]["exclude"]:
-            problems.append(f"NA OI {o['oi']:#06x} in ACL")
-        if o["tier"] == "HW_GATED" and o["acl"]["exclude"]:
-            problems.append(f"HW_GATED OI {o['oi']:#06x} excluded from ACL")
+    problems += acl_tier_problems(objs)
     header = open(os.path.join(
         root, "targets/dcu/generated/dcu_698_counts_gen.h"),
         encoding="utf-8").read()
@@ -147,7 +153,19 @@ def main():
         if not red:
             print(f"{TAG} selftest FAIL: bogus root passed")
             return 1
-        print(f"{TAG} selftest ok (bogus root rejected)")
+        # Real-rule negatives: NA advertised in ACL, HW_GATED excluded.
+        bad_objs = [
+            {"oi": 0x1234, "tier": "NOT_APPLICABLE_DAR5",
+             "acl": {"exclude": False}},
+            {"oi": 0x5678, "tier": "HW_GATED",
+             "acl": {"exclude": True}},
+        ]
+        rule_problems = acl_tier_problems(bad_objs)
+        if len(rule_problems) != 2:
+            print(f"{TAG} selftest FAIL: ACL/tier negatives not caught: "
+                  f"{rule_problems}")
+            return 1
+        print(f"{TAG} selftest ok (bogus root + ACL/tier negatives rejected)")
     if problems:
         for p in problems:
             print(f"{TAG} FAIL: {p}")
