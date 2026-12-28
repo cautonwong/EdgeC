@@ -802,7 +802,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="1.0.0"
+          version="${GITHUB_REF_NAME#v}"
           expected=(
             "EdgeOS-${version}-Linux-x86_64.tar.gz"
             "EdgeOS-${version}-Linux-x86_64.deb"
