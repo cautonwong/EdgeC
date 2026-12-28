@@ -252,14 +252,17 @@ static void _slice_fill(edge_wasm_point_slice_t *slot, uint32_t handle,
     slot->flags = EDGE_APP_SLICE_FLAG_VALID;
     slot->source_ts_ns = sample->source_ts * 1000000ULL;
     slot->quality = (uint8_t)_quality_code(sample->quality);
+    /* value_type is the EDGE_VAL_* encoding (see edge_app_wasm_abi.h). The
+     * SDK sample has no u64 kind, so reads never produce VALUE_U64; text has
+     * no slice form and is reported per-item below. */
     if (sample->value.kind == EDGE_APP_VALUE_INTEGER) {
-        slot->value_type = 1;
+        slot->value_type = EDGE_APP_SLICE_VALUE_I64;
         slot->val.i64 = sample->value.integer;
     } else if (sample->value.kind == EDGE_APP_VALUE_BOOLEAN) {
-        slot->value_type = 2;
+        slot->value_type = EDGE_APP_SLICE_VALUE_BOOL;
         slot->val.u64 = sample->value.boolean ? 1u : 0u;
     } else if (sample->value.kind == EDGE_APP_VALUE_FLOAT) {
-        slot->value_type = 0;
+        slot->value_type = EDGE_APP_SLICE_VALUE_F64;
         slot->val.f64 = sample->value.number;
     } else {
         slot->flags = 0;
@@ -302,15 +305,29 @@ static int abi_point_publish_slice(wasm_exec_env_t env, uint32_t slots_off, uint
     for (uint32_t i = 0; i < count; i++) {
         edge_app_sample_t sample;
         memset(&sample, 0, sizeof(sample));
-        if (slots[i].value_type == 1) {
+        /* Unknown value_type (incl. 0) is rejected per-item, never silently
+         * published as float. U64 above INT64_MAX cannot ride the SDK JSON
+         * integer channel without losing precision, so it is rejected the
+         * same way instead of being truncated or floated. */
+        if (slots[i].value_type == EDGE_APP_SLICE_VALUE_F64) {
+            sample.value.kind = EDGE_APP_VALUE_FLOAT;
+            sample.value.number = slots[i].val.f64;
+        } else if (slots[i].value_type == EDGE_APP_SLICE_VALUE_I64) {
             sample.value.kind = EDGE_APP_VALUE_INTEGER;
             sample.value.integer = slots[i].val.i64;
-        } else if (slots[i].value_type == 2) {
+        } else if (slots[i].value_type == EDGE_APP_SLICE_VALUE_U64) {
+            if (slots[i].val.u64 > (uint64_t)INT64_MAX) {
+                slots[i].status = EDGE_APP_ERR_INVALID;
+                continue;
+            }
+            sample.value.kind = EDGE_APP_VALUE_INTEGER;
+            sample.value.integer = (int64_t)slots[i].val.u64;
+        } else if (slots[i].value_type == EDGE_APP_SLICE_VALUE_BOOL) {
             sample.value.kind = EDGE_APP_VALUE_BOOLEAN;
             sample.value.boolean = slots[i].val.u64 != 0;
         } else {
-            sample.value.kind = EDGE_APP_VALUE_FLOAT;
-            sample.value.number = slots[i].val.f64;
+            slots[i].status = EDGE_APP_ERR_INVALID;
+            continue;
         }
         sample.quality = slots[i].quality == 1 ? "bad" : (slots[i].quality == 2 ? "uncertain" : "good");
         sample.source_ts = slots[i].source_ts_ns / 1000000ULL;
@@ -358,6 +375,13 @@ static int abi_stream_pull_slice(wasm_exec_env_t env, uint64_t after_cursor, uin
     char args[96];
     snprintf(args, sizeof(args), "{\"after_cursor\":%llu,\"limit\":%u}",
              (unsigned long long)after_cursor, limit);
+    /* Single-threaded premise: app-host runs exactly one guest and imports
+     * are only invoked from that guest's execution thread, so this static
+     * buffer is neither shared across threads nor re-entered by a nested
+     * stream_pull_slice. If either stops holding (multi-guest, threaded or
+     * re-entrant imports), move it to per-call heap storage. The strstr
+     * field scan below likewise assumes the current numeric/quality-only
+     * stream_pull records; text-bearing events need structured parsing. */
     static char result[32768];
     const char *err = edge_app_sdk_call(g_sdk, "stream_pull", args, result, sizeof(result));
     if (err) return error_index(err);

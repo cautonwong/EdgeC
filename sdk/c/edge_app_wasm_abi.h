@@ -77,15 +77,37 @@ static inline int edge_abi_setting_get(const char *key, char *out, uint32_t cap)
 EDGE_APP_IMPORT("setting_watch")
 int edge_abi_setting_watch(void);
 
-/* ADR-0024 (edgeos:app@2.1): 64B fixed-size batch slices. Layout is
- * byte-isomorphic with the host point_slot_t; one call moves up to
- * EDGE_APP_SLICE_MAX_COUNT points (16 KiB) with no JSON and no per-point
+/* ADR-0024 (edgeos:app@2.1): 64B fixed-size batch slices. One call moves up
+ * to EDGE_APP_SLICE_MAX_COUNT points (16 KiB) with no JSON and no per-point
  * string lookup. These are the wasm_symbol forms of the v2 batch/stream
- * functions (point_read_batch / point_publish_batch / stream_pull). */
+ * functions (point_read_batch / point_publish_batch / stream_pull).
+ *
+ * The slice shares the host point_slot_t size (64B) and the offsets of
+ * handle / timestamps / seq / stale_after_ms / value_type / val, but it is
+ * NOT byte-isomorphic with point_slot_t: bytes 4..7 are slice flags (host:
+ * owner_id), bytes 38..39 are the per-item status (host: flags + padding),
+ * and quality uses the slice encoding below (host edge_quality_t orders
+ * uncertain/bad the other way round). Do not memcpy between the two.
+ *
+ * value_type encoding matches the host edge_val_type_t (domain_common.h
+ * EDGE_VAL_*): 1=f64, 2=i64, 3=u64, 4=bool (bool rides in val.u64 as 0/1).
+ * 0 and any other value are invalid: point_publish_slice rejects such an
+ * item per-item with EDGE_APP_ERR_INVALID and does not publish it. */
 #define EDGE_APP_SLICE_MAX_COUNT 256u
 #define EDGE_APP_SLICE_FLAG_VALID 0x01u
 #define EDGE_APP_SLICE_FLAG_OUT_OF_RANGE 0x02u
 #define EDGE_APP_SLICE_FLAG_STALE 0x04u
+
+enum {
+    EDGE_APP_SLICE_VALUE_F64 = 1,  /* == EDGE_VAL_F64 */
+    EDGE_APP_SLICE_VALUE_I64 = 2,  /* == EDGE_VAL_I64 */
+    EDGE_APP_SLICE_VALUE_U64 = 3,  /* == EDGE_VAL_U64 */
+    EDGE_APP_SLICE_VALUE_BOOL = 4, /* == EDGE_VAL_BOOL */
+};
+
+static inline int edge_wasm_slice_value_type_valid(uint8_t value_type) {
+    return value_type >= EDGE_APP_SLICE_VALUE_F64 && value_type <= EDGE_APP_SLICE_VALUE_BOOL;
+}
 
 typedef struct {
     uint32_t handle;         /* 0..3   handle from point_resolve */
@@ -94,7 +116,7 @@ typedef struct {
     uint64_t server_ts_ns;   /* 16..23 host commit timestamp (ns) */
     uint64_t seq;            /* 24..31 snapshot version / stream cursor */
     uint32_t stale_after_ms; /* 32..35 0 = never stale */
-    uint8_t value_type;      /* 36     0=f64, 1=i64, 2=u64 */
+    uint8_t value_type;      /* 36     EDGE_APP_SLICE_VALUE_* (1=f64, 2=i64, 3=u64, 4=bool) */
     uint8_t quality;         /* 37     0=good, 1=bad, 2=uncertain */
     uint16_t status;         /* 38..39 per-item EDGE_APP_ERR_* (0=OK) */
     union {

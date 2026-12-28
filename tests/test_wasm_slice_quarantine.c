@@ -13,6 +13,7 @@
 #include <uv.h>
 
 #include "app_host_quarantine.h"
+#include "domain_common.h"
 #include "edge_app_wasm_abi.h"
 #include "edge_wasm_imports.h"
 #include "edgeos/edge_app_mgr.h"
@@ -20,6 +21,19 @@
 static void test_slice_layout_and_validate(void) {
     assert(sizeof(edge_wasm_point_slice_t) == 64);
     assert(EDGE_APP_SLICE_MAX_COUNT == 256u);
+    /* value_type 编码与宿主 EDGE_VAL_* 对齐：F64=1/I64=2/U64=3/BOOL=4，
+     * 0 与未知值非法（publish 逐项 EDGE_APP_ERR_INVALID 拒绝）。 */
+    assert((int)EDGE_APP_SLICE_VALUE_F64 == (int)EDGE_VAL_F64);
+    assert((int)EDGE_APP_SLICE_VALUE_I64 == (int)EDGE_VAL_I64);
+    assert((int)EDGE_APP_SLICE_VALUE_U64 == (int)EDGE_VAL_U64);
+    assert((int)EDGE_APP_SLICE_VALUE_BOOL == (int)EDGE_VAL_BOOL);
+    assert(!edge_wasm_slice_value_type_valid(0));
+    assert(edge_wasm_slice_value_type_valid(EDGE_APP_SLICE_VALUE_F64));
+    assert(edge_wasm_slice_value_type_valid(EDGE_APP_SLICE_VALUE_I64));
+    assert(edge_wasm_slice_value_type_valid(EDGE_APP_SLICE_VALUE_U64));
+    assert(edge_wasm_slice_value_type_valid(EDGE_APP_SLICE_VALUE_BOOL));
+    assert(!edge_wasm_slice_value_type_valid(5));
+    assert(!edge_wasm_slice_value_type_valid(255));
     const uint32_t mem = 65536;
     /* 合法：256 点 handles 1KB + slots 16KB。 */
     assert(edge_wasm_slice_validate(256, 1024, 4096, mem) == EDGE_APP_OK);
@@ -190,6 +204,38 @@ static void test_mgr_quarantine(void) {
     assert(out.state == APP_STATE_RUNNING);
     assert(out.restart_count == 0);
     /* 复位后单次崩溃回到 FAULTED 计数 1。 */
+    assert(edge_app_mgr_report_fault(mgr, "crash_app", "exit") == 0);
+    assert(edge_app_mgr_get_app(mgr, "crash_app", &out) == 0);
+    assert(out.state == APP_STATE_FAULTED && out.restart_count == 1);
+
+    /* ADR-0024 upgrade 复位：新版本清滑窗与计数，FAULTED 按
+     * desired_state 回 RUNNING；升级后单次崩溃计数仍为 1（滑窗真清，
+     * 否则旧窗计数会累到 2）。 */
+    char reason[160];
+    app_manifest_t next = out;
+    snprintf(next.version, sizeof(next.version), "1.0.1");
+    assert(edge_app_mgr_upgrade(mgr, &next, NULL, 0, NULL, 0, NULL, reason, sizeof(reason)) == 0);
+    assert(edge_app_mgr_get_app(mgr, "crash_app", &out) == 0);
+    assert(out.state == APP_STATE_RUNNING);
+    assert(out.restart_count == 0 && out.last_fault_ms == 0);
+    assert(edge_app_mgr_report_fault(mgr, "crash_app", "exit") == 0);
+    assert(edge_app_mgr_get_app(mgr, "crash_app", &out) == 0);
+    assert(out.state == APP_STATE_FAULTED && out.restart_count == 1);
+
+    /* 再崩到熔断后 upgrade 同样复位 QUARANTINED：计数清零、回 RUNNING，
+     * 升级后单次崩溃只到 FAULTED 计数 1，不因旧滑窗立即再熔断。 */
+    for (uint32_t i = 0; i < 5; i++) {
+        assert(edge_app_mgr_start(mgr, "crash_app") == 0);
+        assert(edge_app_mgr_report_fault(mgr, "crash_app", "exit") == 0);
+    }
+    assert(edge_app_mgr_get_app(mgr, "crash_app", &out) == 0);
+    assert(out.state == APP_STATE_QUARANTINED && out.restart_count == 6);
+    next = out;
+    snprintf(next.version, sizeof(next.version), "1.0.2");
+    assert(edge_app_mgr_upgrade(mgr, &next, NULL, 0, NULL, 0, NULL, reason, sizeof(reason)) == 0);
+    assert(edge_app_mgr_get_app(mgr, "crash_app", &out) == 0);
+    assert(out.state == APP_STATE_RUNNING);
+    assert(out.restart_count == 0 && out.last_fault_ms == 0);
     assert(edge_app_mgr_report_fault(mgr, "crash_app", "exit") == 0);
     assert(edge_app_mgr_get_app(mgr, "crash_app", &out) == 0);
     assert(out.state == APP_STATE_FAULTED && out.restart_count == 1);

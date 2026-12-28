@@ -27,10 +27,14 @@
 ## 决策
 
 1. **64B 定长切片 ABI（`sdk/c/edge_app_wasm_abi.h`）。**
-   - 新增 edge_wasm_point_slice_t：与 point_slot_t 字节级同构
-     （handle/flags/source_ts_ns/server_ts_ns/seq/stale_after_ms/
-     value_type/quality/status/val/保留填充），静态断言 64B 与
-     各字段偏移。单次最多 256 点 = 16 KB 连续线性内存。
+   - 新增 edge_wasm_point_slice_t：与 point_slot_t 同为 64B 且
+     handle/时间戳/seq/stale_after_ms/value_type/val 偏移一致，但
+     不是字节级同构（4..7 为 slice flags 而非 owner_id，38..39 为
+     逐项 status 而非 flags+填充，quality 编码顺序亦不同），禁止
+     两者直接 memcpy。value_type 编码与宿主 EDGE_VAL_* 对齐
+     （1=f64、2=i64、3=u64、4=bool，0/未知值逐项
+     EDGE_APP_ERR_INVALID 拒绝发布）。静态断言 64B 与各字段偏移。
+     单次最多 256 点 = 16 KB 连续线性内存。
    - 新增 3 个导入：point_read_slice、point_publish_slice、
      stream_pull_slice。它们是 v2 既有 point_read_batch、
      point_publish_batch、stream_pull 的二进制 wasm_symbol 形态，
@@ -60,8 +64,11 @@
    - edge_app_mgr_report_fault() 接入滑窗计数：窗口内第 6 次崩溃
      转入 QUARANTINED（此前为 FAULTED 并允许产品层重启），
      产品层重启门（restart_count 不超过 cap）与开机恢复扫描
-     跳过 QUARANTINED，停止拉起。人工 start 或新版本 upgrade
-     清除滑窗与计数后恢复（复位路径）。
+     跳过 QUARANTINED，停止拉起。滑窗时间戳取 CLOCK_MONOTONIC
+     （只量间隔，不受 NTP 校时回拨/前跳影响；last_fault_ms 同为
+     单调毫秒）。人工 start 或新版本 upgrade 清除滑窗与计数后
+     恢复（复位路径；upgrade 成功后 QUARANTINED/FAULTED 按
+     desired_state 回到 RUNNING/STOPPED，失败回滚保留隔离态）。
    - 滑窗时间戳环为管理器进程内状态；QUARANTINED 状态本身经
      注册表持久化，产品进程重启后仍隔离、不会被自动拉起。
 3. **CPU/I/O 分离计费最小闭环。**

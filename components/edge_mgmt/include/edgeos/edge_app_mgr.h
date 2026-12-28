@@ -87,7 +87,7 @@ typedef struct app_manifest_s {
     uint32_t tick_ms;         /**< 清单 tick_ms；0 表示不投递定时事件 */
     app_state_t state;        /**< 当前运行状态 */
     uint32_t restart_count;   /**< current fault-streak length inside the window */
-    uint64_t last_fault_ms;   /**< epoch ms of the last fault; 0 when none yet */
+    uint64_t last_fault_ms;   /**< CLOCK_MONOTONIC ms of last fault; 0 = none/reset */
     uint64_t created_at;      /**< 安装创建时间戳 */
     uint32_t priority;        /**< resources.priority 0..10; higher wins */
     bool keep_alive;          /**< core app; never pressure-reclaimed */
