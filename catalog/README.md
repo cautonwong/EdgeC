@@ -12,6 +12,7 @@ Stage 3 产物：中文协议语义字典、工业网关装配层与种子目录
 - assembly/ — 工业网关装配清单、许可证台账、一键装配校验
 - seeds/ — 15 项种子目录（.eapp/Profile/驱动种子），状态分级由
   check_catalog.py 硬规则强制（runnable 须 manifest + 真构建/运行）
+- GOVERNANCE.md — Catalog 准入与认证流程（双轨/佣金草案，未对外发布）
 - check_catalog.py — 种子目录校验器（--selftest 为负例自检）
 - soc/ — SoC 预认证清单（参考设计/tier 分级/认证检查项/证据模板，
   check_soc.py 硬校验「无证据不标 supported/community」；当前全 wip）

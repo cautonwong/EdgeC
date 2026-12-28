@@ -30,7 +30,11 @@ if [ -x "$HX" ]; then
     done
     echo "hx validates iems mapping + profiles"
 else
-    echo "SKIP: hx not present at $HX (x86_64 pinned tool)" >&2
+    echo "WARNING: hx not present at $HX (x86_64 pinned tool); edge_point_mapping NOT validated by hx in this run" >&2
+    if [ "${EDGEC_REQUIRE_HX:-0}" = "1" ]; then
+        echo "ERROR: EDGEC_REQUIRE_HX=1 but hx missing; failing closed" >&2
+        exit 1
+    fi
 fi
 
 echo "== 3. shared CRC16 host test (foundation single source)"
