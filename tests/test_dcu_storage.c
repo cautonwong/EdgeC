@@ -118,7 +118,7 @@ static void test_storage_gc_retention(void** state) {
     assert_int_equal(dcu_storage_init(&storage, loop, path), 0);
 
     sqlite3_exec(storage.db,
-                 "INSERT INTO telemetry(timestamp,tag_id,value,device_id,quality) "
+                 "INSERT INTO dcu_telemetry_history(timestamp,tag_id,value,device_id,quality) "
                  "VALUES(1,1,1.0,1,0),(2,2,2.0,1,0);"
                  "INSERT INTO dcu_telemetry_latest(meter_address,oad,value,updated_at) "
                  "VALUES('meter',1,9.0,1);",
@@ -126,7 +126,7 @@ static void test_storage_gc_retention(void** state) {
 
     dcu_storage_set_retention(&storage, 1, 0);
     assert_int_equal(dcu_storage_gc(&storage), 1);
-    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM telemetry WHERE timestamp < 100;"),
+    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_history WHERE timestamp < 100;"),
                      0);
     assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_latest;"), 1);
 
@@ -152,7 +152,7 @@ static void test_storage_gc_quota_keeps_last_row(void** state) {
     assert_int_equal(sqlite3_exec(storage.db,
                                   "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM "
                                   "cnt WHERE x<60000) "
-                                  "INSERT INTO telemetry(timestamp,tag_id,value,device_id,quality) "
+                                  "INSERT INTO dcu_telemetry_history(timestamp,tag_id,value,device_id,quality) "
                                   "SELECT x,1,1.0,1,0 FROM cnt;",
                                   NULL, NULL, NULL),
                      SQLITE_OK);
@@ -162,7 +162,7 @@ static void test_storage_gc_quota_keeps_last_row(void** state) {
     assert_int_equal(dcu_storage_gc(&storage), 1);
     uint64_t after = dcu_file_bytes(path) + dcu_file_bytes("test_dcu_storage_quota.db-wal");
     assert_true(after < before);
-    int rows = count_rows(storage.db, "SELECT count(*) FROM telemetry;");
+    int rows = count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_history;");
     assert_true(rows >= 1);
     assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_latest;"), 1);
 
@@ -207,7 +207,7 @@ static void test_flush_failure_rolls_back_and_keeps_cache(void** state) {
     dcu_storage_t storage;
     assert_int_equal(dcu_storage_init(&storage, &loop, ":memory:"), 0);
     assert_int_equal(sqlite3_exec(storage.db,
-                                  "CREATE TRIGGER block_hist BEFORE INSERT ON telemetry "
+                                  "CREATE TRIGGER block_hist BEFORE INSERT ON dcu_telemetry_history "
                                   "BEGIN SELECT RAISE(ABORT, 'inject'); END;",
                                   NULL, NULL, NULL),
                      SQLITE_OK);
@@ -217,14 +217,14 @@ static void test_flush_failure_rolls_back_and_keeps_cache(void** state) {
     assert_true(rc < 0);
     assert_int_equal(storage.cache_count, 1);
     assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_latest;"), 0);
-    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM telemetry;"), 0);
+    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_history;"), 0);
 
     assert_int_equal(sqlite3_exec(storage.db, "DROP TRIGGER block_hist;", NULL, NULL, NULL),
                      SQLITE_OK);
     assert_int_equal(dcu_storage_flush(&storage), 0);
     assert_int_equal(storage.cache_count, 0);
     assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_latest;"), 1);
-    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM telemetry;"), 1);
+    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_history;"), 1);
     dcu_storage_destroy(&storage);
     uv_run(&loop, UV_RUN_NOWAIT);
     uv_loop_close(&loop);
@@ -237,7 +237,7 @@ static void test_write_telemetry_propagates_flush_error(void** state) {
     dcu_storage_t storage;
     assert_int_equal(dcu_storage_init(&storage, &loop, ":memory:"), 0);
     assert_int_equal(sqlite3_exec(storage.db,
-                                  "CREATE TRIGGER block_hist BEFORE INSERT ON telemetry "
+                                  "CREATE TRIGGER block_hist BEFORE INSERT ON dcu_telemetry_history "
                                   "BEGIN SELECT RAISE(ABORT, 'inject'); END;",
                                   NULL, NULL, NULL),
                      SQLITE_OK);
@@ -254,7 +254,7 @@ static void test_write_telemetry_propagates_flush_error(void** state) {
                      SQLITE_OK);
     assert_int_equal(dcu_storage_flush(&storage), 0);
     assert_int_equal(storage.cache_count, 0);
-    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM telemetry;"),
+    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_history;"),
                      STORAGE_CACHE_MAX);
     dcu_storage_destroy(&storage);
     uv_run(&loop, UV_RUN_NOWAIT);
@@ -310,7 +310,7 @@ static void test_storage_async_gc_and_destroy_drain(void** state) {
     unlink("test_dcu_storage_async.db-shm");
     assert_int_equal(dcu_storage_init(&storage, &loop, path), 0);
     assert_int_equal(sqlite3_exec(storage.db,
-                                  "INSERT INTO telemetry(timestamp,tag_id,value,device_id,quality) "
+                                  "INSERT INTO dcu_telemetry_history(timestamp,tag_id,value,device_id,quality) "
                                   "VALUES(1,1,1.0,1,0),(2,2,2.0,1,0);"
                                   "INSERT INTO dcu_telemetry_latest(meter_address,oad,value,"
                                   "updated_at) VALUES('meter',1,9.0,1);",
@@ -321,7 +321,7 @@ static void test_storage_async_gc_and_destroy_drain(void** state) {
     assert_true(storage.gc_in_flight);
     assert_int_equal(dcu_storage_gc_async(&storage), 0); /* overlap is skipped */
     while (storage.gc_in_flight) uv_run(&loop, UV_RUN_ONCE);
-    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM telemetry WHERE timestamp < 100;"),
+    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_history WHERE timestamp < 100;"),
                      0);
     assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_latest;"), 1);
     dcu_storage_destroy(&storage);
@@ -342,7 +342,7 @@ static void test_storage_async_gc_and_destroy_drain(void** state) {
     assert_int_equal(sqlite3_exec(draining.db,
                                   "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM "
                                   "cnt WHERE x<5000) "
-                                  "INSERT INTO telemetry(timestamp,tag_id,value,device_id,quality) "
+                                  "INSERT INTO dcu_telemetry_history(timestamp,tag_id,value,device_id,quality) "
                                   "SELECT x,1,1.0,1,0 FROM cnt;"
                                   "INSERT INTO dcu_telemetry_latest(meter_address,oad,value,"
                                   "updated_at) VALUES('meter',1,9.0,1);",
@@ -357,7 +357,7 @@ static void test_storage_async_gc_and_destroy_drain(void** state) {
     sqlite3* verify = NULL;
     assert_int_equal(sqlite3_open_v2(drain_path, &verify, SQLITE_OPEN_READWRITE, NULL),
                      SQLITE_OK);
-    assert_true(count_rows(verify, "SELECT count(*) FROM telemetry;") <= 5000);
+    assert_true(count_rows(verify, "SELECT count(*) FROM dcu_telemetry_history;") <= 5000);
     assert_int_equal(count_rows(verify, "SELECT count(*) FROM dcu_telemetry_latest;"), 1);
     sqlite3_close(verify);
     unlink(drain_path);
@@ -384,7 +384,7 @@ static void test_storage_destroy_detaches_inflight_gc(void** state) {
     assert_int_equal(sqlite3_exec(draining->db,
                                   "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM "
                                   "cnt WHERE x<20000) "
-                                  "INSERT INTO telemetry(timestamp,tag_id,value,device_id,quality) "
+                                  "INSERT INTO dcu_telemetry_history(timestamp,tag_id,value,device_id,quality) "
                                   "SELECT x,1,1.0,1,0 FROM cnt;"
                                   "INSERT INTO dcu_telemetry_latest(meter_address,oad,value,"
                                   "updated_at) VALUES('meter',1,9.0,1);",
@@ -425,7 +425,7 @@ static void test_storage_destroy_detaches_inflight_gc(void** state) {
     sqlite3* verify = NULL;
     assert_int_equal(sqlite3_open_v2(path, &verify, SQLITE_OPEN_READWRITE, NULL), SQLITE_OK);
     assert_int_equal(count_rows(verify, "SELECT count(*) FROM dcu_telemetry_latest;"), 1);
-    assert_true(count_rows(verify, "SELECT count(*) FROM telemetry;") <= 20000);
+    assert_true(count_rows(verify, "SELECT count(*) FROM dcu_telemetry_history;") <= 20000);
     sqlite3_close(verify);
     unlink(path);
     unlink("test_dcu_storage_detach.db-wal");
@@ -463,17 +463,52 @@ static void test_storage_async_gc_skips_memory_db(void** state) {
     dcu_storage_t storage;
     assert_int_equal(dcu_storage_init(&storage, &loop, ":memory:"), 0);
     assert_int_equal(sqlite3_exec(storage.db,
-                                  "INSERT INTO telemetry(timestamp,tag_id,value,device_id,quality) "
+                                  "INSERT INTO dcu_telemetry_history(timestamp,tag_id,value,device_id,quality) "
                                   "VALUES(1,1,1.0,1,0),(2,2,2.0,1,0);",
                                   NULL, NULL, NULL),
                      SQLITE_OK);
     dcu_storage_set_retention(&storage, 1, 0);
     assert_int_equal(dcu_storage_gc_async(&storage), 0);
     assert_false(storage.gc_in_flight);
-    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM telemetry;"), 2);
+    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_history;"), 2);
     dcu_storage_destroy(&storage);
     while (uv_loop_alive(&loop)) uv_run(&loop, UV_RUN_NOWAIT);
     uv_loop_close(&loop);
+}
+
+/* The product DB also carries sqlite_service's SnF telemetry table
+ * (wall_ts_us key, migration v18 DROP-recreates it). DCU history must not
+ * share that name: flush used to roll back whole batches and
+ * dcu_telemetry_latest stayed empty (acceptance dcu-acceptance red). */
+static void test_storage_coexists_with_snf_telemetry(void** state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    const char* path = "test_dcu_storage_snf_coexist.db";
+    unlink(path);
+    sqlite3* raw = NULL;
+    assert_int_equal(sqlite3_open(path, &raw), SQLITE_OK);
+    assert_int_equal(sqlite3_exec(raw,
+                                  "CREATE TABLE telemetry (wall_ts_us INTEGER NOT NULL, "
+                                  "tag_id INT NOT NULL, ts INT, val REAL, q INT, "
+                                  "synced INT DEFAULT 0, fail_count INT NOT NULL DEFAULT 0, "
+                                  "PRIMARY KEY(wall_ts_us, tag_id)) WITHOUT ROWID;",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    sqlite3_close(raw);
+    dcu_storage_t storage;
+    assert_int_equal(dcu_storage_init(&storage, &loop, path), 0);
+    assert_int_equal(dcu_storage_write_telemetry(&storage, "10000001", 1, OAD_VOLTAGE, 220.4), 0);
+    assert_int_equal(dcu_storage_flush(&storage), 0);
+    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_latest;"), 1);
+    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_history;"), 1);
+    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM telemetry;"), 0);
+    dcu_storage_destroy(&storage);
+    uv_run(&loop, UV_RUN_NOWAIT);
+    uv_loop_close(&loop);
+    unlink(path);
+    unlink("test_dcu_storage_snf_coexist.db-wal");
+    unlink("test_dcu_storage_snf_coexist.db-shm");
 }
 
 int main(void) {
@@ -490,6 +525,7 @@ int main(void) {
         cmocka_unit_test(test_storage_destroy_detaches_inflight_gc),
         cmocka_unit_test(test_storage_async_gc_missing_db_does_not_create),
         cmocka_unit_test(test_storage_async_gc_skips_memory_db),
+        cmocka_unit_test(test_storage_coexists_with_snf_telemetry),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

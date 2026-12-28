@@ -79,8 +79,8 @@ static uint64_t _db_total_bytes(const char* db_path) {
 static int _delete_oldest_telemetry(sqlite3* db, int limit) {
     if (!db || limit <= 0) return -1;
     sqlite3_stmt* count_stmt = NULL;
-    if (sqlite3_prepare_v2(db, "SELECT count(*) FROM telemetry;", -1, &count_stmt, NULL) !=
-        SQLITE_OK) {
+    if (sqlite3_prepare_v2(db, "SELECT count(*) FROM dcu_telemetry_history;", -1, &count_stmt,
+                           NULL) != SQLITE_OK) {
         return -1;
     }
     sqlite3_int64 rows = 0;
@@ -90,8 +90,8 @@ static int _delete_oldest_telemetry(sqlite3* db, int limit) {
     if ((sqlite3_int64)limit > rows - 1) limit = (int)(rows - 1);
 
     sqlite3_stmt* stmt = NULL;
-    const char* sql = "DELETE FROM telemetry WHERE rowid IN "
-                      "(SELECT rowid FROM telemetry ORDER BY timestamp ASC LIMIT ?);";
+    const char* sql = "DELETE FROM dcu_telemetry_history WHERE rowid IN "
+                      "(SELECT rowid FROM dcu_telemetry_history ORDER BY timestamp ASC LIMIT ?);";
     if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) return -1;
     sqlite3_bind_int(stmt, 1, limit);
     int rc = sqlite3_step(stmt);
@@ -103,8 +103,9 @@ static int _delete_oldest_telemetry(sqlite3* db, int limit) {
 static int _delete_expired_chunk(sqlite3* db, sqlite3_int64 cutoff, int limit) {
     if (!db || limit <= 0) return -1;
     sqlite3_stmt* stmt = NULL;
-    const char* sql = "DELETE FROM telemetry WHERE rowid IN "
-                      "(SELECT rowid FROM telemetry WHERE timestamp < ? ORDER BY timestamp ASC "
+    const char* sql = "DELETE FROM dcu_telemetry_history WHERE rowid IN "
+                      "(SELECT rowid FROM dcu_telemetry_history WHERE timestamp < ? "
+                      "ORDER BY timestamp ASC "
                       "LIMIT ?);";
     if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) return -1;
     sqlite3_bind_int64(stmt, 1, cutoff);
@@ -355,7 +356,10 @@ int dcu_storage_init(dcu_storage_t* storage, uv_loop_t* loop, const char* db_pat
     sqlite3_exec(storage->db, "PRAGMA journal_mode = WAL;", NULL, NULL, NULL);
     sqlite3_exec(storage->db, "PRAGMA synchronous = NORMAL;", NULL, NULL, NULL);
 
-    // 4. 原子化建表
+    // 4. 原子化建表。历史表叫 dcu_telemetry_history，不叫 telemetry：
+    // 同一 DB 文件里 telemetry 归 sqlite_service 的 SnF 迁移所有（v18
+    // DROP 重建为 wall_ts_us 键），同名会让 DCU flush 整批回滚、
+    // dcu_telemetry_latest 永远落不了库。
     const char* sql_init =
         "CREATE TABLE IF NOT EXISTS dcu_meters (meter_address TEXT PRIMARY KEY, protocol_type "
         "TEXT, channel_id INTEGER);"
@@ -364,7 +368,8 @@ int dcu_storage_init(dcu_storage_t* storage, uv_loop_t* loop, const char* db_pat
         "CREATE TABLE IF NOT EXISTS dcu_freeze_history (meter_address TEXT, freeze_oad INTEGER, "
         "freeze_time INTEGER, source_oad INTEGER, frozen_value REAL, PRIMARY KEY (meter_address, "
         "freeze_oad, freeze_time, source_oad));"
-        "CREATE TABLE IF NOT EXISTS telemetry (timestamp INTEGER, tag_id INTEGER, value REAL, "
+        "CREATE TABLE IF NOT EXISTS dcu_telemetry_history (timestamp INTEGER, tag_id INTEGER, "
+        "value REAL, "
         "device_id INTEGER, quality INTEGER);"
         "CREATE TABLE IF NOT EXISTS event_history (meter_address TEXT, oi INTEGER, start_time "
         "INTEGER, end_time INTEGER, snapshot_value REAL, PRIMARY KEY (meter_address, oi, "
@@ -383,7 +388,9 @@ int dcu_storage_init(dcu_storage_t* storage, uv_loop_t* loop, const char* db_pat
                  "(meter_address, freeze_oad, freeze_time);",
                  NULL, NULL, NULL);
     sqlite3_exec(storage->db,
-                 "CREATE INDEX IF NOT EXISTS idx_telemetry_ts ON telemetry(timestamp);", NULL, NULL,
+                 "CREATE INDEX IF NOT EXISTS idx_dcu_telemetry_history_ts ON "
+                 "dcu_telemetry_history(timestamp);",
+                 NULL, NULL,
                  NULL);
 
     // 6. 初始化并挂接闲时 10 秒合并落盘定时器 (libuv)
@@ -508,7 +515,8 @@ static int _dcu_storage_flush_locked(dcu_storage_t* storage) {
         "INSERT OR REPLACE INTO dcu_telemetry_latest (meter_address, oad, value, updated_at) "
         "VALUES (?, ?, ?, ?);";
     const char* hist_sql =
-        "INSERT INTO telemetry (timestamp, tag_id, value, device_id, quality) VALUES (?, ?, ?, ?, "
+        "INSERT INTO dcu_telemetry_history (timestamp, tag_id, value, device_id, quality) "
+        "VALUES (?, ?, ?, ?, "
         "?);";
     sqlite3_stmt *stmt_up = NULL, *stmt_hist = NULL;
     int rc = 0;

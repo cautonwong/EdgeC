@@ -41,7 +41,7 @@ def provision():
     cursor.executemany("INSERT INTO meter_inventory VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", meters)
     
     # 业务表
-    cursor.execute("CREATE TABLE IF NOT EXISTS telemetry (timestamp INTEGER, tag_id INTEGER, value REAL, device_id INTEGER, quality INTEGER)")
+    cursor.execute("CREATE TABLE IF NOT EXISTS dcu_telemetry_history (timestamp INTEGER, tag_id INTEGER, value REAL, device_id INTEGER, quality INTEGER)")
     cursor.execute("CREATE TABLE IF NOT EXISTS event_history (meter_address TEXT, oi INTEGER, start_time INTEGER, end_time INTEGER, snapshot_value REAL, PRIMARY KEY (meter_address, oi, start_time))")
     cursor.execute("CREATE TABLE IF NOT EXISTS dcu_freeze_history (meter_address TEXT, freeze_oad INTEGER, freeze_time INTEGER, source_oad INTEGER, frozen_value REAL, PRIMARY KEY (meter_address, freeze_oad, freeze_time, source_oad))")
 

@@ -329,8 +329,8 @@ static void test_dcu_v2_ports_wired(void **state) {
      * dcu_storage_init DB, the durable bookmark still delivers new rows with
      * cursors strictly above acked C. */
     assert_int_equal(sqlite3_exec(storage->db,
-                                  "DELETE FROM telemetry WHERE rowid = "
-                                  "(SELECT MIN(rowid) FROM telemetry);",
+                                  "DELETE FROM dcu_telemetry_history WHERE rowid = "
+                                  "(SELECT MIN(rowid) FROM dcu_telemetry_history);",
                                   NULL, NULL, NULL),
                      SQLITE_OK);
     assert_int_equal(
@@ -381,7 +381,7 @@ static void test_dcu_v2_ports_wired(void **state) {
     assert_non_null(storage2->db);
     sqlite3_stmt *ins = NULL;
     assert_int_equal(sqlite3_prepare_v2(storage2->db,
-                                        "INSERT INTO telemetry"
+                                        "INSERT INTO dcu_telemetry_history"
                                         "(timestamp, tag_id, value, device_id, quality) "
                                         "VALUES(?, ?, ?, ?, 0);",
                                         -1, &ins, NULL),
