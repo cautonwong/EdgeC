@@ -259,3 +259,10 @@ components/edge_core/src/edge_fd_ipc.c           # review-20 SCM_RIGHTS recv fix
 # 公开 ABI 仅新增配置/告警/统计三个函数，storage 5120 -> 10240。
 components/edge_core/include/arbiter_outlier.h    # ADR-0023
 components/edge_core/src/arbiter_outlier.c        # ADR-0023
+
+# ADR-0022 (#645 Stage 1 Sprint 3) - 定值锁元数据。edge_param_info_t 尾部
+# 追加 increment/locked（designated initializer 不受影响），
+# edge_param_set_float 新增 locked 拒绝与 increment 步长校验。
+components/edge_core/include/contract_data_types.h    # ADR-0022
+components/edge_core/src/edge_params.c                # ADR-0022
+

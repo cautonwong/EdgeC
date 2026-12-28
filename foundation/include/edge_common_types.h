@@ -70,7 +70,8 @@ typedef enum {
     EDGE_ERR_NOT_SUPPORTED = -7,
     EDGE_ERR_IO = -8,
     EDGE_ERR_OVERFLOW = -9,
-    EDGE_ERR_INCOMPLETE = -10
+    EDGE_ERR_INCOMPLETE = -10,
+    EDGE_ERR_LOCKED = -11 /**< [ADR-0022] param lock: write rejected */
 } edge_status_t;
 
 typedef int64_t wall_time_t;  /**< Unix Wall Time in Milliseconds */
