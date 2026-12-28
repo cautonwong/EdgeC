@@ -1,0 +1,28 @@
+# SAMPLE: hand-crafted in the real evcc template structure
+# (templates/definition/meter/*.yaml). Brand is fictional (Example);
+# this is NOT upstream data.
+template: example-meter
+product:
+  brand: Example
+  description: Example Modbus meter (sample)
+params:
+  - name: host
+    description: IP address or hostname
+  - name: port
+    default: 502
+render: |
+  type: template
+  template: example-meter
+  usage: grid
+  host: {{ .host }}
+  port: {{ .port }}
+  power:
+    source: modbus
+    register:
+      address: 4000
+      type: holding
+  energy:
+    source: modbus
+    register:
+      address: 4002
+      type: holding

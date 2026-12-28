@@ -3438,6 +3438,8 @@ def main():
          [sys.executable, os.path.join(REPO_ROOT, "catalog", "check_catalog.py"), "--root", REPO_ROOT, "--selftest"]),
         ("check_catalog.py",
          [sys.executable, os.path.join(REPO_ROOT, "catalog", "check_catalog.py"), "--root", REPO_ROOT]),
+        ("import_catalog.py --selftest",
+         [sys.executable, os.path.join(REPO_ROOT, "catalog", "importers", "import_catalog.py"), "--selftest"]),
         ("check_dict_ids.py --self-test",
          [sys.executable, os.path.join(REPO_ROOT, "examples", "dual-ecosystem-contract", "check_dict_ids.py"), "--root", REPO_ROOT, "--self-test"]),
         ("dual-ecosystem run_checks.sh",

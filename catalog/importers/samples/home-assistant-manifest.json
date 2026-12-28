@@ -1,0 +1,11 @@
+{
+  "domain": "example_meter",
+  "name": "Example Meter",
+  "codeowners": ["@example"],
+  "config_flow": true,
+  "documentation": "https://example.invalid/integrations/example_meter",
+  "iot_class": "local_polling",
+  "integration_type": "device",
+  "requirements": ["example-meter-lib==1.0.0"],
+  "version": "1.0.0"
+}
