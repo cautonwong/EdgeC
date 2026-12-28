@@ -66,6 +66,8 @@ struct edge_app_mgr_s {
     edge_app_logger_t logger;
     uint64_t fault_window_ms;
     edge_app_crash_slot_t crash_slots[EDGE_APP_MGR_CRASH_SLOTS];
+    uv_mutex_t crash_slots_lock; /**< guards crash_slots: worker (upgrade/rollback) vs loop (report_fault/start) */
+    bool crash_slots_lock_init;
     char apps_dir[256];
     bool crash_after_package_write; /**< 仅测试注入使用 */
     bool crash_after_upgrade_swap;  /**< 仅测试注入使用 */

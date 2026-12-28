@@ -63,6 +63,10 @@ def changed_files(root, base):
 
 
 def is_full_trigger(path):
+    # Any CMakeLists.txt / *.cmake can reshape compile flags, macros or
+    # link relations for its subtree; fail closed wherever it lives.
+    if os.path.basename(path) == "CMakeLists.txt" or path.endswith(".cmake"):
+        return True
     return path in FULL_TRIGGERS or any(
         path.startswith(p) for p in FULL_TRIGGERS if p.endswith("/")) \
         or bool(PRODUCT_YAML_RE.match(path))
@@ -168,6 +172,7 @@ def graph_from_ninja(root, build):
                         graph.add_owner(rel(root, os.path.join(root, src))
                                         if not os.path.isabs(src) else rel(root, src),
                                         match.group(1))
+                continue  # .o output: owner set above, never overwrite with filename
             lib = re.search(r"(?:^|/)lib([A-Za-z0-9_.-]+)\.(?:a|so)$", out)
             exe = re.search(r"(?:^|/)([A-Za-z0-9_.-]+)$", out)
             owner = lib.group(1) if lib else (exe.group(1) if exe else None)
@@ -182,7 +187,36 @@ def graph_from_ninja(root, build):
                 dep = target_of_output.get(src)
                 if dep:
                     graph.add_link(owner, dep)
+    _ninja_header_owners(root, build, target_of_output, graph)
     return graph
+
+
+def _ninja_header_owners(root, build, target_of_output, graph):
+    """Fill graph.owners for headers from `ninja -t deps` (depfile data).
+
+    Explicit degradation: if ninja/deps are unavailable the header map
+    stays empty and select_tests falls back to its module seed for
+    headers; it never silently claims header precision it does not have.
+    """
+    try:
+        rc, out = run(["ninja", "-C", build, "-t", "deps"])
+    except OSError:
+        rc, out = 1, ""
+    if rc != 0:
+        print("run_affected.py: ninja -t deps unavailable; header owners "
+              "degraded to module seed", file=sys.stderr)
+        return
+    current_target = None
+    for line in out.splitlines():
+        if line and not line.startswith((" ", "\t")):
+            # "<output>: #deps N, deps mtime ..." header line
+            output = line.split(":", 1)[0].strip()
+            current_target = target_of_output.get(output)
+        elif current_target:
+            header = line.strip()
+            if header.endswith((".h", ".hpp")):
+                path = header if os.path.isabs(header) else os.path.join(build, header)
+                graph.add_owner(rel(root, os.path.normpath(path)), current_target)
 
 
 def load_graph(root, build):
@@ -293,7 +327,8 @@ def select_guards(root, changed):
         guards[label] = argv
 
     for path in changed:
-        if re.match(r"targets/[^/]+/mappings/profiles/[^/]+\.yaml$", path):
+        if re.match(r"targets/[^/]+/mappings/profiles/[^/]+\.yaml$", path) \
+                and os.path.isfile(os.path.join(root, path)):
             hx = os.path.join(root, ".local", "linux-x86_64", "bin", "hx")
             add(f"hx validate {path}", [hx, "schema", "validate", path])
         elif path == "targets/iems/mappings/iems_modbus_mapping.yaml":
@@ -376,10 +411,34 @@ def selftest():
         failures.append("foundation/include must fail closed to full")
     if not is_full_trigger("products/iems/product.yaml"):
         failures.append("product.yaml closure change must fail closed to full")
+    if not is_full_trigger("third-party/CMakeLists.txt"):
+        failures.append("subdirectory CMakeLists.txt must fail closed to full")
+    if not is_full_trigger("components/edge_mgmt/cmake/flags.cmake"):
+        failures.append("*.cmake must fail closed to full")
     if is_full_trigger("domain/common/src/domain_common.c"):
         failures.append("ordinary source change must not trigger full")
-    guards = select_guards(".", ["targets/iems/mappings/profiles/acme_bms.yaml",
-                                 "tools/nd.py", "docs/architecture/SECONDARY-DEV.md"])
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "build.ninja"), "w", encoding="utf-8") as fh:
+            fh.write(
+                "build CMakeFiles/libx.dir/src/x.c.o: C_COMPILER src/x.c\n"
+                "build liblibx.a: STATIC_LIBRARY CMakeFiles/libx.dir/src/x.c.o\n"
+                "build test_a: C_EXECUTABLE CMakeFiles/test_a.dir/tests/test_a.c.o liblibx.a\n"
+                "build CMakeFiles/test_a.dir/tests/test_a.c.o: C_COMPILER tests/test_a.c\n")
+        ngraph = graph_from_ninja(tmp, tmp)
+        if ngraph.owners.get("src/x.c") != {"libx"}:
+            failures.append(f"ninja .o owner overwritten: {ngraph.owners}")
+        if "libx" not in ngraph.links.get("test_a", set()):
+            failures.append(f"ninja link edge test_a->libx missing: {ngraph.links}")
+    with tempfile.TemporaryDirectory() as tmp:
+        profile = os.path.join(tmp, "targets/iems/mappings/profiles")
+        os.makedirs(profile)
+        open(os.path.join(profile, "acme_bms.yaml"), "w").close()
+        guards = select_guards(tmp, ["targets/iems/mappings/profiles/acme_bms.yaml",
+                                     "tools/nd.py", "docs/architecture/SECONDARY-DEV.md"])
+        deleted = select_guards(tmp, ["targets/iems/mappings/profiles/gone.yaml"])
+        if deleted:
+            failures.append(f"deleted profile must skip hx validate: {sorted(deleted)}")
     if len(guards) != 3:
         failures.append(f"guard mapping selected {sorted(guards)}, expected 3")
     if fallback_tests(".", ["tests/test_foo.c"], {"test_foo": "test_foo"}) != {"test_foo"}:

@@ -196,6 +196,8 @@ edge_app_mgr_t *edge_app_mgr_create_with_repo_in(void *storage, size_t storage_s
     mgr->repo = *repo;
     mgr->stream_engine = stream_engine;
     mgr->fault_window_ms = EDGE_APP_FAULT_WINDOW_MS;
+    if (uv_mutex_init(&mgr->crash_slots_lock) != 0) return NULL;
+    mgr->crash_slots_lock_init = true;
     snprintf(mgr->apps_dir, sizeof(mgr->apps_dir), "%s", "/var/edgeos/apps");
     return mgr;
 }
@@ -229,6 +231,11 @@ void edge_app_mgr_destroy(edge_app_mgr_t *mgr) {
     if (!mgr) return;
     if (mgr->job_active) {
         edge_app_mgr_log(mgr, 4, "AppMgr: destroy refused while an async job is in flight");
+        return;
+    }
+    if (mgr->crash_slots_lock_init) {
+        uv_mutex_destroy(&mgr->crash_slots_lock);
+        mgr->crash_slots_lock_init = false;
     }
 }
 

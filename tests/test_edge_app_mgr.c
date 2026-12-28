@@ -676,6 +676,67 @@ static void test_quarantine_upgrade_rollback_window_reset(void **state) {
     free(mgr_mem);
 }
 
+
+/* crash_slots 并发回归：report_fault（loop 线程语义）与另一线程的
+ * report_fault/start 并发写同一滑窗槽。修复前 crash_slots 无锁，
+ * TSAN 下报数据竞争；修复后由 crash_slots_lock 串行化。仓储 mock
+ * 自带锁，保证竞争只剩被测对象本身。 */
+typedef struct {
+    uv_mutex_t lock;
+    app_manifest_t app;
+    int has_app;
+} ts_repo_ctx_t;
+static int _ts_save(void *ctx, const app_manifest_t *m) {
+    ts_repo_ctx_t *c = ctx;
+    uv_mutex_lock(&c->lock); c->app = *m; c->has_app = 1; uv_mutex_unlock(&c->lock);
+    return 0;
+}
+static int _ts_get(void *ctx, const char *id, app_manifest_t *out) {
+    ts_repo_ctx_t *c = ctx;
+    uv_mutex_lock(&c->lock);
+    int rc = (c->has_app && strcmp(c->app.id, id) == 0) ? (*out = c->app, 0) : -1;
+    uv_mutex_unlock(&c->lock);
+    return rc;
+}
+typedef struct { edge_app_mgr_t *mgr; int faults; } fault_hammer_t;
+static void _fault_hammer(void *arg) {
+    fault_hammer_t *h = arg;
+    for (int i = 0; i < 200; i++)
+        if (edge_app_mgr_report_fault(h->mgr, "race_app", "hammer") == 0) h->faults++;
+}
+static void test_crash_slots_concurrent_report_fault(void **state) {
+    uv_loop_t *loop = (uv_loop_t *)*state;
+    ts_repo_ctx_t ctx = {0};
+    assert_int_equal(uv_mutex_init(&ctx.lock), 0);
+    edge_app_repo_t repo = {.ctx = &ctx, .save_app = _ts_save, .get_app = _ts_get};
+    size_t mgr_size = edge_app_mgr_storage_size();
+    void *mgr_mem = malloc(mgr_size);
+    edge_app_mgr_t *mgr = edge_app_mgr_create_with_repo_in(mgr_mem, mgr_size, loop, &repo, NULL);
+    assert_non_null(mgr);
+    app_manifest_t m;
+    assert_int_equal(edge_app_mgr_construct_default_manifest("race_app", &m), 0);
+    const char dummy_wasm[] = "\x00\x61\x73\x6d\x01\x00\x00\x00";
+    assert_int_equal(edge_app_mgr_install(mgr, &m, dummy_wasm, sizeof(dummy_wasm) - 1), 0);
+    assert_int_equal(edge_app_mgr_start(mgr, "race_app"), 0);
+
+    fault_hammer_t h1 = {.mgr = mgr}, h2 = {.mgr = mgr};
+    uv_thread_t t1, t2;
+    assert_int_equal(uv_thread_create(&t1, _fault_hammer, &h1), 0);
+    assert_int_equal(uv_thread_create(&t2, _fault_hammer, &h2), 0);
+    uv_thread_join(&t1);
+    uv_thread_join(&t2);
+    assert_int_equal(h1.faults + h2.faults, 400);
+    app_manifest_t out;
+    assert_int_equal(edge_app_mgr_get_app(mgr, "race_app", &out), 0);
+    assert_int_equal(out.state, APP_STATE_QUARANTINED);
+    /* 窗口计数被环容量封顶，绝不出现撕裂读出的垃圾值。 */
+    assert_true(out.restart_count > (int)EDGE_APP_CRASH_QUARANTINE_CAP);
+    assert_true(out.restart_count <= 16);
+    edge_app_mgr_destroy(mgr);
+    free(mgr_mem);
+    uv_mutex_destroy(&ctx.lock);
+}
+
 static void test_uninstall_keep_and_audit(void **state) {
     uv_loop_t *loop = (uv_loop_t *)*state;
     mock_app_repo_ctx_t mock_ctx = {0};
@@ -1248,6 +1309,7 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_report_fault_marks_state, setup, teardown),
         cmocka_unit_test_setup_teardown(test_quarantine_upgrade_rollback_window_reset, setup,
                                         teardown),
+        cmocka_unit_test_setup_teardown(test_crash_slots_concurrent_report_fault, setup, teardown),
         cmocka_unit_test_setup_teardown(test_uninstall_keep_and_audit, setup, teardown),
         cmocka_unit_test_setup_teardown(test_uninstall_purge_and_export_registry_layer, setup, teardown),
         cmocka_unit_test(test_reconcile_converges_drift),

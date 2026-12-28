@@ -28,11 +28,16 @@
 /* ADR-0024 复位：清掉该应用的崩溃滑窗环（进程内状态）。注册表侧的
  * restart_count / last_fault_ms / state 由调用方在同一事务里复位。 */
 static void _clear_crash_slot(edge_app_mgr_t *mgr, const char *app_id) {
+    /* May run on a uv_queue_work worker (upgrade/rollback) while the loop
+     * thread runs report_fault/start: crash_slots_lock serializes all
+     * crash_slots access. */
+    uv_mutex_lock(&mgr->crash_slots_lock);
     for (uint32_t i = 0; i < EDGE_APP_MGR_CRASH_SLOTS; i++) {
         if (strcmp(mgr->crash_slots[i].app_id, app_id) == 0) {
             memset(&mgr->crash_slots[i], 0, sizeof(mgr->crash_slots[i]));
         }
     }
+    uv_mutex_unlock(&mgr->crash_slots_lock);
 }
 
 int edge_app_mgr_start_impl(edge_app_mgr_t *mgr, const char *app_id, char *reason, size_t reason_cap) {
@@ -629,6 +634,7 @@ int edge_app_mgr_report_fault(edge_app_mgr_t *mgr, const char *app_id, const cha
     uint64_t now_ms = (uint64_t)now_ts.tv_sec * 1000ULL + (uint64_t)(now_ts.tv_nsec / 1000000);
     /* ADR-0024 5 分钟滑动窗口计数：restart_count 为窗口内崩溃数，
      * 超过 EDGE_APP_CRASH_QUARANTINE_CAP 转入熔断隔离态停止拉起。 */
+    uv_mutex_lock(&mgr->crash_slots_lock);
     edge_app_crash_slot_t *slot = NULL;
     edge_app_crash_slot_t *free_slot = NULL;
     for (uint32_t i = 0; i < EDGE_APP_MGR_CRASH_SLOTS; i++) {
@@ -667,6 +673,7 @@ int edge_app_mgr_report_fault(edge_app_mgr_t *mgr, const char *app_id, const cha
                            ? 1u
                            : m.restart_count + 1u;
     }
+    uv_mutex_unlock(&mgr->crash_slots_lock);
     m.restart_count = window_count;
     m.last_fault_ms = now_ms;
     m.state = window_count > EDGE_APP_CRASH_QUARANTINE_CAP ? APP_STATE_QUARANTINED

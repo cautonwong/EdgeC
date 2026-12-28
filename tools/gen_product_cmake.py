@@ -9,6 +9,7 @@ declarative manifest replaces the hand-maintained per-product target lists.
 
 import argparse
 import os
+import re
 import sys
 
 try:
@@ -157,7 +158,7 @@ def load_manifest(root, product):
         fail(f"{path}: unsupported schema_version {data['schema_version']!r}")
     if data["product"] != product:
         fail(f"{path}: product is {data['product']!r}, expected {product!r}")
-    if not all(c.islower() or c.isdigit() or c == "_" for c in data["product"]):
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", data["product"]):
         fail(f"{path}: product {data['product']!r} must match [a-z][a-z0-9_]*")
     if data["runtime_profile"] not in RUNTIME_PROFILES:
         fail(f"{path}: unknown runtime_profile {data['runtime_profile']!r}")

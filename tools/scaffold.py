@@ -405,13 +405,13 @@ PROFILE_POINTS = {
 }
 
 
-def profile_yaml(name, device, unit_id=1, base_addr=0):
+def profile_yaml(name, device, unit_id=1, base_addr=0, product="iems"):
     lines = [
         f"# Vendor {device.upper()} profile '{name}': declarative point mapping,",
         "# zero C code. addr/scale/unit below are UNCHECKED placeholders;",
         "# fill them from the vendor manual before shipping, then:",
-        f"#   hx schema validate targets/iems/mappings/profiles/{name}.yaml",
-        f"#   hx schema gen targets/iems/mappings/profiles/{name}.yaml -o <gen-dir>",
+        f"#   hx schema validate targets/{product}/mappings/profiles/{name}.yaml",
+        f"#   hx schema gen targets/{product}/mappings/profiles/{name}.yaml -o <gen-dir>",
         "kind: edge_point_mapping",
         f"name: {name}_map",
         f"prefix: {name}",
@@ -442,7 +442,7 @@ def scaffold_profile(name, out, device="bms", product="iems", unit_id=1, base_ad
     check_name(product)
     path = os.path.join(out, "targets", product, "mappings", "profiles", f"{name}.yaml")
     refuse_existing(path)
-    write(path, profile_yaml(name, device, unit_id=unit_id, base_addr=base_addr))
+    write(path, profile_yaml(name, device, unit_id=unit_id, base_addr=base_addr, product=product))
     return [path]
 
 
