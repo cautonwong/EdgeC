@@ -253,3 +253,20 @@ components/edge_core/src/shmring.c               # review-10 dropped-slot skip m
 # overlapping iovec/control buffers on recv; fix the SCM_RIGHTS receive path.
 components/edge_core/include/edge_fd_ipc.h       # review-20 live FD helper
 components/edge_core/src/edge_fd_ipc.c           # review-20 SCM_RIGHTS recv fix
+
+# ADR-0023 (#645 Stage 1 Sprint 2) - arbiter 被动从站驱逐纯逻辑新文件。
+# arbiter.h/arbiter.c/CMakeLists 已有条目；outlier 表为定长无分配纯逻辑，
+# 公开 ABI 仅新增配置/告警/统计三个函数，storage 5120 -> 10240。
+components/edge_core/include/arbiter_outlier.h    # ADR-0023
+components/edge_core/src/arbiter_outlier.c        # ADR-0023
+
+# ADR-0022 (#645 Stage 1 Sprint 3) - 定值锁元数据。edge_param_info_t 尾部
+# 追加 increment/locked（designated initializer 不受影响），
+# edge_param_set_float 新增 locked 拒绝与 increment 步长校验。
+components/edge_core/include/contract_data_types.h    # ADR-0022
+components/edge_core/src/edge_params.c                # ADR-0022
+
+# ADR-0021 (#645 Stage 1 Sprint 3) - .elog 黑匣子新文件。纯逻辑写端/回放
+# 读端，缓冲与 sink 由调用方持有；CMakeLists 已有条目。
+components/edge_core/include/elog_writer.h    # ADR-0021
+components/edge_core/src/elog_writer.c        # ADR-0021

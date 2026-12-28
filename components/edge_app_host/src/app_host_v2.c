@@ -11,6 +11,7 @@
 
 #include <cjson/cJSON.h>
 
+#include "app_host_quarantine.h"
 #include "app_host_server_internal.h"
 
 static void handle_point_publish_batch(app_host_server_t *srv, uint64_t id, cJSON *args) {
@@ -693,6 +694,16 @@ int app_host_v2_dispatch(app_host_server_t *srv, uint64_t id, const char *fn, cJ
         ah_send_error(srv, id, "rate_limited");
         return 1;
     }
+    /* ADR-0024 CPU/I/O 分离计量：CPU 用线程 CPU 时钟，墙钟含 I/O 等待；
+     * 本次只累计与计数超预算，不中断执行（硬中止待 WAMR 真机验证）。 */
+    app_cpu_meter_t meter;
+    app_cpu_meter_begin(&meter, app_thread_cpu_ns(), app_wall_ns());
     route->handler(srv, id, args);
+    app_cpu_sample_t sample = app_cpu_meter_end(&meter, app_thread_cpu_ns(), app_wall_ns());
+    srv->cpu_total_ns += sample.cpu_ns;
+    srv->io_wait_total_ns += sample.io_ns;
+    if (app_cpu_meter_verdict(&sample, APP_CPU_BUDGET_DEFAULT_MS, 0) == APP_CPU_OVER_BUDGET) {
+        srv->cpu_over_budget_count++;
+    }
     return 1;
 }

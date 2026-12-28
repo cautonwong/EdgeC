@@ -5,6 +5,7 @@
 
 #include "edge_params.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -131,8 +132,29 @@ edge_status_t edge_param_set_float(edge_params_t *ctx, const char *key, double v
     if (!ctx || !key || !ctx->compact_cache) return EDGE_ERR_INVALID_PARAM;
     for (int i = 0; i < ctx->meta_count; i++) {
         if (strcmp(ctx->meta_table[i].name, key) == 0) {
+            /* ADR-0022 param lock: a locked protection setting rejects every
+             * write path that lands here, whatever the caller. */
+            if (ctx->meta_table[i].locked) {
+                return EDGE_ERR_LOCKED;
+            }
+            /* NaN slips through every range/step comparison below (all
+             * false) and would be cached and persisted; Inf likewise.
+             * Reject non-finite values before any check. */
+            if (!isfinite(val)) {
+                return EDGE_ERR_INVALID_PARAM;
+            }
             if (val < ctx->meta_table[i].min || val > ctx->meta_table[i].max) {
                 return EDGE_ERR_INVALID_PARAM;
+            }
+            if (ctx->meta_table[i].increment > 0.0) {
+                double steps = (val - ctx->meta_table[i].min) / ctx->meta_table[i].increment;
+                /* fabs/round stay in double: casting steps to an integer
+                 * type is UB when steps exceeds its range, and a tiny
+                 * increment can push steps to Inf. */
+                if (!isfinite(steps) ||
+                    fabs(steps - round(steps)) > 1e-9 * (1.0 + steps)) {
+                    return EDGE_ERR_INVALID_PARAM;
+                }
             }
             ctx->compact_cache[i].f = val;
             if (ctx->store && ctx->store->save_float)

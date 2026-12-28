@@ -40,6 +40,10 @@ static const struct {
     {"env", "kv_get"},
     {"env", "kv_set"},
     {"env", "kv_delete"},
+    /* ADR-0024 64B slice imports (edgeos:app@2.1) */
+    {"env", "point_read_slice"},
+    {"env", "point_publish_slice"},
+    {"env", "stream_pull_slice"},
     /* Ext ABI imports, hand-written and not in the frozen WIT package. */
     {"env", "setting_get"},
     {"env", "setting_watch"},

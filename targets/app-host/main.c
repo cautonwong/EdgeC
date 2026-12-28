@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "edge_app_sdk_v2.h"
+#include "edge_app_wasm_abi.h"
 #include "no_exec_filter.h"
 #include "wasm_export.h"
 
@@ -201,6 +202,243 @@ static int abi_kv_delete(wasm_exec_env_t env, const char *key, uint32_t key_len)
     return err ? error_index(err) : 0;
 }
 
+
+/* ADR-0024 64B slice imports. Guest passes linear-memory offsets; the host
+ * validates count/alignment/ranges once per range (pure contract in
+ * edge_app_wasm_abi.h plus one WAMR range validation per range), then
+ * fills/reads the slice array directly in guest memory. Any violation
+ * rejects the whole batch with no partial writes. */
+static bool _slice_map(wasm_exec_env_t env, uint32_t count, uint32_t handles_off,
+                       uint32_t slots_off, uint32_t out_off, uint32_t out_bytes,
+                       uint32_t out_align, void **handles_out, void **slots_out, void **out_out) {
+    wasm_module_inst_t inst = wasm_runtime_get_module_inst(env);
+    if (!inst || slots_off == 0 || out_off == 0) return false;
+    if (handles_out && handles_off == 0) return false;
+    uint64_t range_start = 0;
+    uint64_t range_end = 0;
+    uint32_t mem_size = UINT32_MAX;
+    if (wasm_runtime_get_app_addr_range(inst, 0, &range_start, &range_end) &&
+        range_end > range_start && range_end - range_start <= UINT32_MAX) {
+        mem_size = (uint32_t)(range_end - range_start);
+    }
+    uint32_t check_handles = handles_out ? handles_off : slots_off;
+    if (edge_wasm_slice_validate(count, check_handles, slots_off, mem_size) != EDGE_APP_OK)
+        return false;
+    if (edge_wasm_range_validate(out_off, out_bytes, out_align, mem_size) != EDGE_APP_OK)
+        return false;
+    if (handles_out &&
+        !wasm_runtime_validate_app_addr(inst, handles_off, (uint64_t)count * 4u))
+        return false;
+    if (!wasm_runtime_validate_app_addr(inst, slots_off, (uint64_t)count * 64u)) return false;
+    if (!wasm_runtime_validate_app_addr(inst, out_off, out_bytes)) return false;
+    if (handles_out) *handles_out = wasm_runtime_addr_app_to_native(inst, handles_off);
+    *slots_out = wasm_runtime_addr_app_to_native(inst, slots_off);
+    *out_out = wasm_runtime_addr_app_to_native(inst, out_off);
+    return *slots_out != NULL && *out_out != NULL && (!handles_out || *handles_out != NULL);
+}
+
+static uint32_t _quality_code(const char *quality) {
+    if (quality && strcmp(quality, "bad") == 0) return 1u;
+    if (quality && strcmp(quality, "uncertain") == 0) return 2u;
+    return 0u;
+}
+
+static void _slice_fill(edge_wasm_point_slice_t *slot, uint32_t handle,
+                        const edge_app_sample_t *sample, int status) {
+    memset(slot, 0, sizeof(*slot));
+    slot->handle = handle;
+    slot->status = (uint16_t)status;
+    if (status != 0 || !sample) return;
+    slot->flags = EDGE_APP_SLICE_FLAG_VALID;
+    slot->source_ts_ns = sample->source_ts * 1000000ULL;
+    slot->quality = (uint8_t)_quality_code(sample->quality);
+    /* value_type is the EDGE_VAL_* encoding (see edge_app_wasm_abi.h). The
+     * SDK sample has no u64 kind, so reads never produce VALUE_U64; text has
+     * no slice form and is reported per-item below. */
+    if (sample->value.kind == EDGE_APP_VALUE_INTEGER) {
+        slot->value_type = EDGE_APP_SLICE_VALUE_I64;
+        slot->val.i64 = sample->value.integer;
+    } else if (sample->value.kind == EDGE_APP_VALUE_BOOLEAN) {
+        slot->value_type = EDGE_APP_SLICE_VALUE_BOOL;
+        slot->val.u64 = sample->value.boolean ? 1u : 0u;
+    } else if (sample->value.kind == EDGE_APP_VALUE_FLOAT) {
+        slot->value_type = EDGE_APP_SLICE_VALUE_F64;
+        slot->val.f64 = sample->value.number;
+    } else {
+        slot->flags = 0;
+        slot->status = EDGE_APP_ERR_NOT_SUPPORTED;
+    }
+}
+
+static int abi_point_read_slice(wasm_exec_env_t env, uint32_t handles_off, uint32_t count,
+                                uint32_t slots_off, uint32_t out_written_off) {
+    if (!g_sdk) return EDGE_APP_ERR_INVALID;
+    void *handles_ptr = NULL;
+    void *slots_ptr = NULL;
+    void *out_ptr = NULL;
+    if (!_slice_map(env, count, handles_off, slots_off, out_written_off, 4, 4, &handles_ptr,
+                    &slots_ptr, &out_ptr))
+        return EDGE_APP_ERR_INVALID;
+    const uint32_t *handles = (const uint32_t *)handles_ptr;
+    edge_wasm_point_slice_t *slots = (edge_wasm_point_slice_t *)slots_ptr;
+    uint32_t written = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        edge_app_sample_t sample;
+        memset(&sample, 0, sizeof(sample));
+        const char *err = edge_app_point_read(g_sdk, handles[i], &sample);
+        _slice_fill(&slots[i], handles[i], err ? NULL : &sample, err ? error_index(err) : 0);
+        if (!err && slots[i].status == 0) written++;
+    }
+    *(uint32_t *)out_ptr = written;
+    return EDGE_APP_OK;
+}
+
+static int abi_point_publish_slice(wasm_exec_env_t env, uint32_t slots_off, uint32_t count,
+                                   uint32_t out_accepted_off) {
+    if (!g_sdk) return EDGE_APP_ERR_INVALID;
+    void *slots_ptr = NULL;
+    void *out_ptr = NULL;
+    if (!_slice_map(env, count, 0, slots_off, out_accepted_off, 4, 4, NULL, &slots_ptr, &out_ptr))
+        return EDGE_APP_ERR_INVALID;
+    edge_wasm_point_slice_t *slots = (edge_wasm_point_slice_t *)slots_ptr;
+    uint32_t accepted = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        edge_app_sample_t sample;
+        memset(&sample, 0, sizeof(sample));
+        /* Unknown value_type (incl. 0) is rejected per-item, never silently
+         * published as float. U64 above INT64_MAX cannot ride the SDK JSON
+         * integer channel without losing precision, so it is rejected the
+         * same way instead of being truncated or floated. */
+        if (slots[i].value_type == EDGE_APP_SLICE_VALUE_F64) {
+            sample.value.kind = EDGE_APP_VALUE_FLOAT;
+            sample.value.number = slots[i].val.f64;
+        } else if (slots[i].value_type == EDGE_APP_SLICE_VALUE_I64) {
+            sample.value.kind = EDGE_APP_VALUE_INTEGER;
+            sample.value.integer = slots[i].val.i64;
+        } else if (slots[i].value_type == EDGE_APP_SLICE_VALUE_U64) {
+            if (slots[i].val.u64 > (uint64_t)INT64_MAX) {
+                slots[i].status = EDGE_APP_ERR_INVALID;
+                continue;
+            }
+            sample.value.kind = EDGE_APP_VALUE_INTEGER;
+            sample.value.integer = (int64_t)slots[i].val.u64;
+        } else if (slots[i].value_type == EDGE_APP_SLICE_VALUE_BOOL) {
+            sample.value.kind = EDGE_APP_VALUE_BOOLEAN;
+            sample.value.boolean = slots[i].val.u64 != 0;
+        } else {
+            slots[i].status = EDGE_APP_ERR_INVALID;
+            continue;
+        }
+        sample.quality = slots[i].quality == 1 ? "bad" : (slots[i].quality == 2 ? "uncertain" : "good");
+        sample.source_ts = slots[i].source_ts_ns / 1000000ULL;
+        const char *err = edge_app_point_publish(g_sdk, slots[i].handle, &sample);
+        slots[i].status = (uint16_t)(err ? error_index(err) : 0);
+        if (!err) accepted++;
+    }
+    *(uint32_t *)out_ptr = accepted;
+    return EDGE_APP_OK;
+}
+
+/* Parse one unsigned field after `key` within [begin, end). */
+static bool _json_u64_field(const char *begin, const char *end, const char *key, uint64_t *out) {
+    const char *pos = strstr(begin, key);
+    if (!pos || pos >= end) return false;
+    pos += strlen(key);
+    char *parse_end = NULL;
+    unsigned long long value = strtoull(pos, &parse_end, 10);
+    if (parse_end == pos) return false;
+    *out = (uint64_t)value;
+    return true;
+}
+
+static int abi_stream_pull_slice(wasm_exec_env_t env, uint64_t after_cursor, uint32_t max_count,
+                                 uint32_t slots_off, uint32_t out_count_off,
+                                 uint32_t out_next_cursor_off) {
+    if (!g_sdk) return EDGE_APP_ERR_INVALID;
+    /* out_count and out_next_cursor are validated as one 16B block only when
+     * adjacent; validate each range separately via two map calls is overkill:
+     * check count range in _slice_map, cursor range right after. */
+    void *slots_ptr = NULL;
+    void *out_ptr = NULL;
+    if (!_slice_map(env, max_count, 0, slots_off, out_count_off, 4, 4, NULL, &slots_ptr, &out_ptr))
+        return EDGE_APP_ERR_INVALID;
+    wasm_module_inst_t inst = wasm_runtime_get_module_inst(env);
+    if (!inst || out_next_cursor_off == 0 ||
+        edge_wasm_range_validate(out_next_cursor_off, 8, 8, UINT32_MAX) != EDGE_APP_OK ||
+        !wasm_runtime_validate_app_addr(inst, out_next_cursor_off, 8))
+        return EDGE_APP_ERR_INVALID;
+    void *cursor_ptr = wasm_runtime_addr_app_to_native(inst, out_next_cursor_off);
+    if (!cursor_ptr) return EDGE_APP_ERR_INVALID;
+
+    /* Product-side stream_pull caps one JSON page at 64 records. */
+    uint32_t limit = max_count > 64u ? 64u : max_count;
+    char args[96];
+    snprintf(args, sizeof(args), "{\"after_cursor\":%llu,\"limit\":%u}",
+             (unsigned long long)after_cursor, limit);
+    /* Single-threaded premise: app-host runs exactly one guest and imports
+     * are only invoked from that guest's execution thread, so this static
+     * buffer is neither shared across threads nor re-entered by a nested
+     * stream_pull_slice. If either stops holding (multi-guest, threaded or
+     * re-entrant imports), move it to per-call heap storage. The strstr
+     * field scan below likewise assumes the current numeric/quality-only
+     * stream_pull records; text-bearing events need structured parsing. */
+    static char result[32768];
+    const char *err = edge_app_sdk_call(g_sdk, "stream_pull", args, result, sizeof(result));
+    if (err) return error_index(err);
+
+    edge_wasm_point_slice_t *slots = (edge_wasm_point_slice_t *)slots_ptr;
+    uint32_t count = 0;
+    uint64_t next_cursor = after_cursor;
+    const char *pos = result;
+    while (count < limit) {
+        const char *record = strstr(pos, "\"cursor\":");
+        if (!record) break;
+        const char *next = strstr(record + 9, "\"cursor\":");
+        const char *end = next ? next : result + strlen(result);
+        uint64_t cursor = 0;
+        uint64_t handle = 0;
+        uint64_t ts_ms = 0;
+        uint64_t source_ts = 0;
+        if (!_json_u64_field(record, end, "\"cursor\":", &cursor)) break;
+        (void)_json_u64_field(record, end, "\"handle\":", &handle);
+        (void)_json_u64_field(record, end, "\"ts_ms\":", &ts_ms);
+        (void)_json_u64_field(record, end, "\"source_ts\":", &source_ts);
+        edge_app_sample_t sample;
+        memset(&sample, 0, sizeof(sample));
+        sample.source_ts = source_ts;
+        sample.quality = "good";
+        const char *quality = strstr(record, "\"quality\":\"");
+        if (quality && quality < end) {
+            if (strncmp(quality + 11, "bad\"", 4) == 0) sample.quality = "bad";
+            if (strncmp(quality + 11, "uncertain\"", 10) == 0) sample.quality = "uncertain";
+        }
+        const char *float_pos = strstr(record, "\"float\":");
+        const char *int_pos = strstr(record, "\"integer\":");
+        const char *bool_pos = strstr(record, "\"boolean\":");
+        if (float_pos && float_pos < end) {
+            sample.value.kind = EDGE_APP_VALUE_FLOAT;
+            sample.value.number = strtod(float_pos + 8, NULL);
+        } else if (int_pos && int_pos < end) {
+            sample.value.kind = EDGE_APP_VALUE_INTEGER;
+            sample.value.integer = strtoll(int_pos + 10, NULL, 10);
+        } else if (bool_pos && bool_pos < end) {
+            sample.value.kind = EDGE_APP_VALUE_BOOLEAN;
+            sample.value.boolean = strncmp(bool_pos + 10, "true", 4) == 0;
+        } else {
+            sample.value.kind = EDGE_APP_VALUE_TEXT;
+        }
+        _slice_fill(&slots[count], (uint32_t)handle, &sample, 0);
+        slots[count].seq = cursor;
+        slots[count].server_ts_ns = ts_ms * 1000000ULL;
+        next_cursor = cursor;
+        count++;
+        pos = end;
+    }
+    *(uint32_t *)out_ptr = count;
+    *(uint64_t *)cursor_ptr = next_cursor;
+    return EDGE_APP_OK;
+}
+
 static NativeSymbol kSymbols[] = {
     {"point_resolve", abi_point_resolve, "($**)i", NULL},
     {"point_read", abi_point_read, "(i***)i", NULL},
@@ -213,6 +451,9 @@ static NativeSymbol kSymbols[] = {
     {"kv_get", abi_kv_get, "(*~*~)i", NULL},
     {"kv_set", abi_kv_set, "(*~*~)i", NULL},
     {"kv_delete", abi_kv_delete, "(*~)i", NULL},
+    {"point_read_slice", abi_point_read_slice, "(iiii)i", NULL},
+    {"point_publish_slice", abi_point_publish_slice, "(iii)i", NULL},
+    {"stream_pull_slice", abi_stream_pull_slice, "(Iiiii)i", NULL},
 };
 
 static uint8_t *read_file(const char *path, uint32_t *size_out) {

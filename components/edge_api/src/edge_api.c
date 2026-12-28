@@ -116,6 +116,7 @@ int edge_api_read_tag_ex(edge_api_t *api, int bus_id, const char *protocol, uint
     cmd->signature = 0x55AA;
     cmd->timeout_ms = 2000; // 💡 [Nexus Fix] 修复 0 毫秒立刻导致超时取消的问题
     cmd->on_cleanup = _on_api_cmd_cleanup;
+    cmd->device_id = slave_id; /* ADR-0023: arbiter 驱逐的从站身份 */
     strncpy(cmd->req_id, "LEGACY_READ", sizeof(cmd->req_id) - 1);
 
     int rc = bus_orchestrator_submit_cmd(api->orch, bus_id, cmd);
@@ -161,6 +162,7 @@ int edge_api_write_tag_ex(edge_api_t *api, int bus_id, const char *protocol, uin
     cmd->signature = 0x55AA;
     cmd->timeout_ms = 2000; // 💡 [Nexus Fix] 修复 0 毫秒立刻导致超时取消的问题
     cmd->on_cleanup = _on_api_cmd_cleanup;
+    cmd->device_id = slave_id; /* ADR-0023: arbiter 驱逐的从站身份 */
     strncpy(cmd->req_id, "LEGACY_WRITE", sizeof(cmd->req_id) - 1);
 
     return bus_orchestrator_submit_cmd(api->orch, bus_id, cmd);
@@ -196,6 +198,7 @@ int edge_api_control(edge_api_t *api, int bus_id, const char *protocol, uint32_t
     cmd->signature = 0x55AA;
     cmd->timeout_ms = 2000;
     cmd->on_cleanup = _on_api_cmd_cleanup;
+    cmd->device_id = slave_id; /* ADR-0023: arbiter 驱逐的从站身份 */
     strncpy(cmd->req_id, "CONTROL", sizeof(cmd->req_id) - 1);
 
     return bus_orchestrator_submit_cmd(api->orch, bus_id, cmd);

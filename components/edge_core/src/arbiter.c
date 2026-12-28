@@ -37,11 +37,48 @@ struct arbiter {
     uint64_t gap_timer_due_ns;
     arb_executor_ops_t executor;  // 💡 [Consumer-Driven] 注入的执行器
     edge_clock_port_t clock;      /**< mono_ns == NULL 时回退 uv_hrtime() */
+    /* ADR-0023 被动从站驱逐表（定长，无动态分配）与事件回调 */
+    arbiter_outlier_table_t outlier;
+    arbiter_outlier_alarm_cb_t outlier_cb;
+    void *outlier_cb_ctx;
 };
 
 static uint64_t _arbiter_now_ns(const arbiter_t *arb) {
     if (arb && arb->clock.mono_ns) return arb->clock.mono_ns(arb->clock.ctx);
     return uv_hrtime();
+}
+
+/* ADR-0023：结算结果记入驱逐表；事件在锁外经回调上报。 */
+typedef struct {
+    arbiter_outlier_event_t event;
+    int bus_id;
+    uint32_t slave_id;
+    uint32_t known;
+    uint32_t ejected;
+} outlier_notice_t;
+
+static void _outlier_record_locked(arbiter_t *arb, int bus_id, const cmd_msg_t *cmd, int status,
+                                   outlier_notice_t *notice) {
+    notice->event = ARBITER_OUTLIER_EVENT_NONE;
+    if (!cmd || cmd->device_id == 0) return;
+    arbiter_outlier_result_t result = ARBITER_OUTLIER_RESULT_OTHER_FAIL;
+    if (status == CMD_STATUS_SUCCESS) result = ARBITER_OUTLIER_RESULT_SUCCESS;
+    if (status == CMD_STATUS_TIMEOUT) result = ARBITER_OUTLIER_RESULT_TIMEOUT;
+    uint64_t now_ms = _arbiter_now_ns(arb) / 1000000ULL;
+    notice->event = arbiter_outlier_on_result(&arb->outlier, (uint16_t)bus_id, cmd->device_id,
+                                              result, now_ms);
+    if (notice->event != ARBITER_OUTLIER_EVENT_NONE) {
+        notice->bus_id = bus_id;
+        notice->slave_id = cmd->device_id;
+        arbiter_outlier_bus_stats(&arb->outlier, (uint16_t)bus_id, now_ms, &notice->known,
+                                  &notice->ejected);
+    }
+}
+
+static void _outlier_fire(arbiter_t *arb, const outlier_notice_t *notice) {
+    if (notice->event == ARBITER_OUTLIER_EVENT_NONE || !arb->outlier_cb) return;
+    arb->outlier_cb(arb->outlier_cb_ctx, notice->bus_id, notice->slave_id, notice->event,
+                    notice->known, notice->ejected);
 }
 
 #define ARBITER_AGING_INTERVAL_MS 50
@@ -69,6 +106,7 @@ static void _arbiter_timer_cb(uv_timer_t *handle) {
 }
 
 static void _arbiter_setup(arbiter_t *arb, uv_loop_t *loop) {
+    arbiter_outlier_init(&arb->outlier);
     arb->loop = loop;
     uv_mutex_init(&arb->lock);
     arb->paused = true;
@@ -229,9 +267,42 @@ static void _dispatch_next_locked(arbiter_t *arb, int bus_id) {
         }
     }
 
-    slot->owner = slot->queue;
-    slot->queue = slot->queue->next;
+    /* ADR-0023 驱逐准入：驱逐期从站的常规命令留在队列不派发，同总线
+     * 其他从站越过它继续轮询；到期只放行 1 个探活帧。EMERGENCY 与
+     * device_id=0（广播/未知）不拦截。全队被挡时在最近驱逐到期时唤醒。 */
+    uint64_t now_ms = now_ns / 1000000ULL;
+    cmd_msg_t **link = &slot->queue;
+    cmd_msg_t *picked = NULL;
+    uint64_t earliest_retry_ms = 0;
+    while (*link) {
+        cmd_msg_t *candidate = *link;
+        if (candidate->priority >= ARBITER_PRIO_EMERGENCY || candidate->device_id == 0) {
+            picked = candidate;
+            break;
+        }
+        uint64_t retry_at_ms = 0;
+        arbiter_outlier_admit_t admit = arbiter_outlier_admit(
+            &arb->outlier, (uint16_t)bus_id, candidate->device_id, now_ms, &retry_at_ms);
+        if (admit != ARBITER_OUTLIER_REJECT_EJECTED) {
+            picked = candidate;
+            break;
+        }
+        if (retry_at_ms > now_ms &&
+            (earliest_retry_ms == 0 || retry_at_ms < earliest_retry_ms)) {
+            earliest_retry_ms = retry_at_ms;
+        }
+        link = &candidate->next;
+    }
+    if (!picked) {
+        if (earliest_retry_ms > now_ms) {
+            _arm_gap_timer_locked(arb, earliest_retry_ms - now_ms);
+        }
+        return;
+    }
+    *link = picked->next;
+    picked->next = NULL;
     slot->queue_len--;
+    slot->owner = picked;
     slot->owner_start_ts_ns = _arbiter_now_ns(arb);
     cmd_msg_t *job = slot->owner;
 
@@ -345,9 +416,11 @@ void arbiter_on_io_done(arbiter_t *arb, int bus_id, cmd_msg_t *msg, int status) 
     // 先摘 owner 再结算:msg 马上就要被 free,而引擎侧 arbiter_owns_cmd() 是靠
     // 这个指针判断"我手里的命令还是我的吗";顺序反过来就会出现"已是 owner 的
     // 已释放命令"(断链/超时 use-after-free 的根因)
+    outlier_notice_t notice = {0};
     uv_mutex_lock(&arb->lock);
     if (arb->buses[bus_id].owner == msg) {
         arb->buses[bus_id].owner = NULL;
+        _outlier_record_locked(arb, bus_id, msg, status, &notice);
     }
     /* 这一帧到此结束：帧间静默从这里开始计时 */
     uint64_t now_ns = _arbiter_now_ns(arb);
@@ -359,6 +432,7 @@ void arbiter_on_io_done(arbiter_t *arb, int bus_id, cmd_msg_t *msg, int status) 
         arb->buses[bus_id].recovery_until_ns = now_ns + (uint64_t)to * 1000000ULL;
     }
     uv_mutex_unlock(&arb->lock);
+    _outlier_fire(arb, &notice);
 
     // 💡 [Consumer-Driven] 优先通过 executor 回调处理
     int handled = 0;
@@ -410,6 +484,7 @@ int arbiter_check_timeouts(arbiter_t *arb) {
 
     cmd_msg_t *expired_cmds[ARBITER_MAX_BUSES];
     int expired_buses[ARBITER_MAX_BUSES];
+    outlier_notice_t notices[ARBITER_MAX_BUSES];
     int expired_n = 0;
 
     uv_mutex_lock(&arb->lock);
@@ -425,6 +500,7 @@ int arbiter_check_timeouts(arbiter_t *arb) {
             if (deadline > 0 && now_ns >= deadline) {
                 expired_cmds[expired_n] = owner;
                 expired_buses[expired_n] = i;
+                _outlier_record_locked(arb, i, owner, CMD_STATUS_TIMEOUT, &notices[expired_n]);
                 expired_n++;
 
                 slot->owner = NULL;
@@ -444,6 +520,9 @@ int arbiter_check_timeouts(arbiter_t *arb) {
 
     uv_mutex_unlock(&arb->lock);
 
+    for (int j = 0; j < expired_n; j++) {
+        _outlier_fire(arb, &notices[j]);
+    }
     for (int j = 0; j < expired_n; j++) {
         cmd_msg_t *cmd = expired_cmds[j];
         int bus_id = expired_buses[j];
@@ -465,6 +544,33 @@ int arbiter_check_timeouts(arbiter_t *arb) {
     }
 
     return timed_out_count;
+}
+
+void arbiter_set_outlier_config(arbiter_t *arb, const arbiter_outlier_config_t *config) {
+    if (!arb || !config) return;
+    uv_mutex_lock(&arb->lock);
+    arbiter_outlier_configure(&arb->outlier, config);
+    uv_mutex_unlock(&arb->lock);
+}
+
+void arbiter_set_outlier_alarm_cb(arbiter_t *arb, arbiter_outlier_alarm_cb_t cb, void *ctx) {
+    if (!arb) return;
+    uv_mutex_lock(&arb->lock);
+    arb->outlier_cb = cb;
+    arb->outlier_cb_ctx = ctx;
+    uv_mutex_unlock(&arb->lock);
+}
+
+void arbiter_outlier_stats(arbiter_t *arb, int bus_id, uint32_t *known_out, uint32_t *ejected_out) {
+    if (!arb || bus_id < 0 || bus_id >= ARBITER_MAX_BUSES) {
+        if (known_out) *known_out = 0;
+        if (ejected_out) *ejected_out = 0;
+        return;
+    }
+    uv_mutex_lock(&arb->lock);
+    arbiter_outlier_bus_stats(&arb->outlier, (uint16_t)bus_id, _arbiter_now_ns(arb) / 1000000ULL,
+                              known_out, ejected_out);
+    uv_mutex_unlock(&arb->lock);
 }
 
 void arbiter_destroy(arbiter_t *arb) {

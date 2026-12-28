@@ -414,6 +414,15 @@ add_edge_test(test_snf_delivery_confirm test_snf_delivery_confirm.c)
 
 add_edge_test(test_snf_restart test_snf_restart.c)
 
+add_edge_test(test_snf_quarantine test_snf_quarantine.c)
+
+add_edge_test(test_arbiter_outlier_retry test_arbiter_outlier_retry.c)
+
+add_edge_test(test_wasm_slice_quarantine test_wasm_slice_quarantine.c)
+
+add_edge_test(test_elog_replay test_elog_replay.c)
+target_include_directories(test_wasm_slice_quarantine PRIVATE ${CMAKE_SOURCE_DIR}/sdk/c)
+
 add_edge_test(test_pid_antiwindup test_pid_antiwindup.c)
 
 add_edge_test(test_standard_stages_math test_standard_stages_math.c)
@@ -478,6 +487,9 @@ add_edge_test(test_stream_sql_dag test_stream_sql_dag.c)
 
 set(TEST_DEPS edge_runtime)
 add_edge_test(test_timeseries_compressor test_timeseries_compressor.c)
+
+set(TEST_DEPS edge_runtime)
+add_edge_test(test_telemetry_chunks_flash test_telemetry_chunks_flash.c)
 
 set(TEST_DEPS edge_runtime)
 # Automated OMG IDL 4.2 compilation target for clean builds

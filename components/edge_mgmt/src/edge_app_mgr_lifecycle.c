@@ -25,6 +25,16 @@
 #include <uv.h>
 #include "edge_app_mgr_internal.h"
 
+/* ADR-0024 复位：清掉该应用的崩溃滑窗环（进程内状态）。注册表侧的
+ * restart_count / last_fault_ms / state 由调用方在同一事务里复位。 */
+static void _clear_crash_slot(edge_app_mgr_t *mgr, const char *app_id) {
+    for (uint32_t i = 0; i < EDGE_APP_MGR_CRASH_SLOTS; i++) {
+        if (strcmp(mgr->crash_slots[i].app_id, app_id) == 0) {
+            memset(&mgr->crash_slots[i], 0, sizeof(mgr->crash_slots[i]));
+        }
+    }
+}
+
 int edge_app_mgr_start_impl(edge_app_mgr_t *mgr, const char *app_id, char *reason, size_t reason_cap) {
     app_manifest_t m;
     if (!mgr->repo.get_app || mgr->repo.get_app(mgr->repo.ctx, app_id, &m) != 0) {
@@ -36,6 +46,13 @@ int edge_app_mgr_start_impl(edge_app_mgr_t *mgr, const char *app_id, char *reaso
         return -1;
     }
 
+    if (m.state == APP_STATE_QUARANTINED) {
+        /* ADR-0024 人工复位：自动重启路径不会 start 熔断态应用，
+         * 能走到这里的 start 即运维复位，清滑窗与计数。 */
+        _clear_crash_slot(mgr, app_id);
+        m.restart_count = 0;
+        m.last_fault_ms = 0;
+    }
     m.state = APP_STATE_RUNNING;
     m.desired_state = true;
     m.last_active_ms = (uint64_t)uv_now(mgr->loop);
@@ -296,6 +313,50 @@ static int _validate_upgrade_payload(const char *profile, const void *wasm_data,
     return 0;
 }
 
+/* Snapshot and validate without writing: a failed package swap must not
+ * leave grants changed. The snapshot is what the recovery sidecar records.
+ * Caller guarantees capability_count <= APP_JOB_MAX_CAPABILITIES when both
+ * grants and capabilities are present. */
+static int _snapshot_and_validate_grants(const char *app_id,
+                                         const app_capability_scope_t *capabilities,
+                                         size_t capability_count,
+                                         const edge_authz_store_t *grants,
+                                         edge_app_grant_t *grant_snapshot, bool *grant_found,
+                                         char *reason, size_t reason_cap) {
+    memset(grant_found, 0, sizeof(bool) * APP_JOB_MAX_CAPABILITIES);
+    if (!grants || !capabilities) return 0;
+    if (!grants->get_grant) {
+        _set_reason(reason, reason_cap, "grant store unavailable");
+        return -1;
+    }
+    for (size_t i = 0; i < capability_count; i++) {
+        edge_app_grant_t existing;
+        memset(&existing, 0, sizeof(existing));
+        snprintf(existing.app_id, sizeof(existing.app_id), "%s", app_id);
+        snprintf(existing.capability, sizeof(existing.capability), "%s",
+                 capabilities[i].capability);
+        snprintf(existing.scope_json, sizeof(existing.scope_json), "[]");
+        edge_app_grant_t row;
+        int found = grants->get_grant(grants->ctx, app_id, capabilities[i].capability, &row);
+        if (found < 0) {
+            _set_reason(reason, reason_cap, "grant store unavailable");
+            return -1;
+        }
+        if (found == 1) {
+            existing = row;
+            grant_snapshot[i] = row;
+            grant_found[i] = true;
+        }
+        edge_app_grant_t probe;
+        if (edge_authz_inherit_grant(&existing, capabilities[i].scope_json, &probe) ==
+            EDGE_AUTHZ_INHERIT_INVALID) {
+            _set_reason(reason, reason_cap, "invalid capability scope");
+            return -1;
+        }
+    }
+    return 0;
+}
+
 int edge_app_mgr_upgrade_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
                          const void *wasm_data, size_t wasm_len,
                          const app_capability_scope_t *capabilities, size_t capability_count,
@@ -328,42 +389,11 @@ int edge_app_mgr_upgrade_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifes
         _set_reason(reason, reason_cap, "too many capabilities");
         return -1;
     }
-    /* Snapshot and validate without writing: a failed package swap must not
-     * leave grants changed. The snapshot is what the recovery sidecar records. */
     edge_app_grant_t grant_snapshot[APP_JOB_MAX_CAPABILITIES];
     bool grant_found[APP_JOB_MAX_CAPABILITIES];
-    memset(grant_found, 0, sizeof(grant_found));
-    if (grants && capabilities) {
-        if (!grants->get_grant) {
-            _set_reason(reason, reason_cap, "grant store unavailable");
-            return -1;
-        }
-        for (size_t i = 0; i < capability_count; i++) {
-            edge_app_grant_t existing;
-            memset(&existing, 0, sizeof(existing));
-            snprintf(existing.app_id, sizeof(existing.app_id), "%s", manifest->id);
-            snprintf(existing.capability, sizeof(existing.capability), "%s",
-                     capabilities[i].capability);
-            snprintf(existing.scope_json, sizeof(existing.scope_json), "[]");
-            edge_app_grant_t row;
-            int found = grants->get_grant(grants->ctx, manifest->id,
-                                          capabilities[i].capability, &row);
-            if (found < 0) {
-                _set_reason(reason, reason_cap, "grant store unavailable");
-                return -1;
-            }
-            if (found == 1) {
-                existing = row;
-                grant_snapshot[i] = row;
-                grant_found[i] = true;
-            }
-            edge_app_grant_t probe;
-            if (edge_authz_inherit_grant(&existing, capabilities[i].scope_json, &probe) ==
-                EDGE_AUTHZ_INHERIT_INVALID) {
-                _set_reason(reason, reason_cap, "invalid capability scope");
-                return -1;
-            }
-        }
+    if (_snapshot_and_validate_grants(manifest->id, capabilities, capability_count, grants,
+                                      grant_snapshot, grant_found, reason, reason_cap) != 0) {
+        return -1;
     }
 
     bool has_package = wasm_data && wasm_len > 0;
@@ -435,6 +465,16 @@ int edge_app_mgr_upgrade_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifes
     updated.tick_ms = manifest->tick_ms;
     updated.priority = manifest->priority;
     updated.keep_alive = manifest->keep_alive;
+    /* ADR-0024 复位路径：新版本不继承旧版本的崩溃滑窗与熔断态。
+     * QUARANTINED/FAULTED 升级后按 desired_state 恢复为可拉起状态
+     * （reconcile/boot 只拉 RUNNING），计数与 last_fault_ms 清零；
+     * crash_slots 在全部回滚路径通过、升级确定成功后才清（见函数尾），
+     * 失败回滚到旧行时滑窗与隔离态原样保留。 */
+    updated.restart_count = 0;
+    updated.last_fault_ms = 0;
+    if (old.state == APP_STATE_QUARANTINED || old.state == APP_STATE_FAULTED) {
+        updated.state = old.desired_state ? APP_STATE_RUNNING : APP_STATE_STOPPED;
+    }
     snprintf(updated.prev_version, sizeof(updated.prev_version), "%s", old.version);
     snprintf(updated.prev_manifest_json, sizeof(updated.prev_manifest_json), "%s", old_json);
     /* A metadata-only upgrade has no package to roll back. */
@@ -492,6 +532,8 @@ int edge_app_mgr_upgrade_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifes
     }
 
     app_upgrade_markers_remove(target_path);
+    /* 升级已确定成功：清进程内崩溃滑窗，与上面注册表侧的计数清零配对。 */
+    _clear_crash_slot(mgr, manifest->id);
     _set_reason(reason, reason_cap, "");
     return 0;
 }
@@ -565,18 +607,57 @@ int edge_app_mgr_report_fault(edge_app_mgr_t *mgr, const char *app_id, const cha
     if (!mgr->repo.get_app || mgr->repo.get_app(mgr->repo.ctx, app_id, &m) != 0) return -1;
     if (m.state == APP_STATE_UNINSTALLED) return -1;
 
+    /* 滑窗只量间隔，必须用单调时钟：CLOCK_REALTIME 在上电初期/NTP 校时
+     * 回拨时会让历史崩溃被判出窗（熔断失效），前跳则提前过期。
+     * last_fault_ms 因此是 CLOCK_MONOTONIC 毫秒（自开机），不是 epoch。 */
     struct timespec now_ts;
-    clock_gettime(CLOCK_REALTIME, &now_ts);
+    clock_gettime(CLOCK_MONOTONIC, &now_ts);
     uint64_t now_ms = (uint64_t)now_ts.tv_sec * 1000ULL + (uint64_t)(now_ts.tv_nsec / 1000000);
-    if (m.last_fault_ms == 0 || now_ms - m.last_fault_ms > mgr->fault_window_ms) {
-        m.restart_count = 1;
-    } else {
-        m.restart_count += 1;
+    /* ADR-0024 5 分钟滑动窗口计数：restart_count 为窗口内崩溃数，
+     * 超过 EDGE_APP_CRASH_QUARANTINE_CAP 转入熔断隔离态停止拉起。 */
+    edge_app_crash_slot_t *slot = NULL;
+    edge_app_crash_slot_t *free_slot = NULL;
+    for (uint32_t i = 0; i < EDGE_APP_MGR_CRASH_SLOTS; i++) {
+        if (mgr->crash_slots[i].app_id[0] == '\0') {
+            if (!free_slot) free_slot = &mgr->crash_slots[i];
+        } else if (strcmp(mgr->crash_slots[i].app_id, app_id) == 0) {
+            slot = &mgr->crash_slots[i];
+            break;
+        }
     }
+    if (!slot && free_slot) {
+        slot = free_slot;
+        snprintf(slot->app_id, sizeof(slot->app_id), "%s", app_id);
+    }
+    uint32_t window_count;
+    if (slot) {
+        slot->crash_ts_ms[slot->head] = now_ms;
+        slot->head = (slot->head + 1u) % EDGE_APP_MGR_CRASH_RING;
+        slot->total++;
+        uint32_t stored = slot->total < EDGE_APP_MGR_CRASH_RING ? slot->total
+                                                                : EDGE_APP_MGR_CRASH_RING;
+        window_count = 0;
+        for (uint32_t i = 0; i < stored; i++) {
+            uint64_t ts = slot->crash_ts_ms[i];
+            if (ts <= now_ms && now_ms - ts < mgr->fault_window_ms) window_count++;
+        }
+    } else {
+        /* 滑窗槽满：退回间隔 streak 计数，不因容量问题丢故障记录。
+         * last_fault_ms 大于单调 now 只可能来自重启前（单调时钟已重置）
+         * 或旧版 epoch 值，按已出窗处理，不做无符号下溢减法。 */
+        window_count = (m.last_fault_ms == 0 || m.last_fault_ms > now_ms ||
+                        now_ms - m.last_fault_ms > mgr->fault_window_ms)
+                           ? 1u
+                           : m.restart_count + 1u;
+    }
+    m.restart_count = window_count;
     m.last_fault_ms = now_ms;
-    m.state = APP_STATE_FAULTED;
+    m.state = window_count > EDGE_APP_CRASH_QUARANTINE_CAP ? APP_STATE_QUARANTINED
+                                                           : APP_STATE_FAULTED;
     if (!mgr->repo.save_app || mgr->repo.save_app(mgr->repo.ctx, &m) != 0) return -1;
-    edge_app_mgr_log(mgr, 3, "AppMgr: app %s faulted: %s", app_id, reason ? reason : "unknown");
+    edge_app_mgr_log(mgr, 3, "AppMgr: app %s %s (%u crashes in window): %s", app_id,
+                     m.state == APP_STATE_QUARANTINED ? "quarantined" : "faulted", window_count,
+                     reason ? reason : "unknown");
     return 0;
 }
 

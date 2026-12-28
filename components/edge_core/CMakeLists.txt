@@ -3,8 +3,10 @@
 add_library(edge_core STATIC
     src/edge_version.c
     src/shmring.c
+    src/elog_writer.c
     src/datahub.c
     src/arbiter.c
+    src/arbiter_outlier.c
     src/edge_params.c
     src/edge_service.c
     src/edge_mesh.c

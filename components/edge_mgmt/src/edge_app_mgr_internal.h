@@ -47,12 +47,25 @@ typedef struct {
     void *cb_ctx;
 } app_job_t;
 
+/* ADR-0024 崩溃滑窗环（进程内状态；QUARANTINED 状态本身经注册表持久化）。
+ * 语义与 app_host_quarantine.h 的纯逻辑一致：窗口 (now-window, now] 计数，
+ * 超过重启上限熔断。此处不 include edge_app_host 头，避免新增跨组件依赖边。 */
+#define EDGE_APP_MGR_CRASH_SLOTS 16u
+#define EDGE_APP_MGR_CRASH_RING 16u
+typedef struct {
+    char app_id[64];
+    uint64_t crash_ts_ms[EDGE_APP_MGR_CRASH_RING];
+    uint32_t head;
+    uint32_t total;
+} edge_app_crash_slot_t;
+
 struct edge_app_mgr_s {
     uv_loop_t *loop;
     edge_app_repo_t repo;
     void *stream_engine;
     edge_app_logger_t logger;
     uint64_t fault_window_ms;
+    edge_app_crash_slot_t crash_slots[EDGE_APP_MGR_CRASH_SLOTS];
     char apps_dir[256];
     bool crash_after_package_write; /**< 仅测试注入使用 */
     bool crash_after_upgrade_swap;  /**< 仅测试注入使用 */

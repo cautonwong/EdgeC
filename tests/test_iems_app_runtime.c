@@ -300,7 +300,7 @@ static void test_control_start_spawns_app_host(void **state) {
                 uv_run(&loop, UV_RUN_NOWAIT);
                 if (!iems_app_runtime_is_running(runtime, "demo") &&
                     edge_app_mgr_get_app(mgr, "demo", &manifest) == 0 &&
-                    manifest.state == APP_STATE_FAULTED &&
+                    manifest.state == APP_STATE_QUARANTINED &&
                     manifest.restart_count == attempt) {
                     isolated = 1;
                     break;

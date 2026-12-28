@@ -12,6 +12,7 @@
 #include "snf_manager.h"
 #include "north_driver_port.h"
 #include "north_ipc_port.h"
+#include "north_retry_budget.h"
 
 /* 私有实现状态容量；src/northbound_mgr_priv.h 静态断言实际大小不超过它。
  * 包含内嵌的 SnF 管理器存储（4 KiB），避免把 SnF 状态放回进程全局。 */
@@ -173,6 +174,12 @@ typedef struct {
     bool loop_ready;
     bool stop_requested;
     bool stop_claimed;
+
+    /* ADR-0023 北向 Retry Budget 与 70% 流式带宽桶。retry_budget 的
+     * active 由组合根按活跃正常流量维护；stream_bucket 未配置链路率
+     * 时不限速。两者只在北向调用方线程访问，不跨线程共享。 */
+    north_retry_budget_t retry_budget;
+    north_stream_bucket_t stream_bucket;
 
     /* 私有实现状态（uv 句柄、loop、锁、回执队列）。布局由
      * src/northbound_mgr_priv.h 定义，由实现静态断言容量。 */
@@ -356,5 +363,22 @@ int north_ipc_publish(northbound_mgr_t* mgr, const north_ipc_endpoint_t* ep,
 
 void northbound_mgr_set_north_source(northbound_mgr_t* mgr,
                                      const struct edge_north_source_ops_s* ops, void* ctx);
+
+/* ADR-0023 Retry Budget：重连/补发发起重试前取额度，结束后归还。
+ * 并发重试上限 max(10, active * 25%)；超限返回 false，调用方按
+ * northbound_mgr_retry_backoff_ms() 全抖动退避后再试。 */
+#define NB_ERR_RATE_LIMITED (-2)
+void northbound_mgr_retry_set_active(northbound_mgr_t* mgr, uint32_t active);
+bool northbound_mgr_retry_try_acquire(northbound_mgr_t* mgr);
+void northbound_mgr_retry_release(northbound_mgr_t* mgr);
+uint32_t northbound_mgr_retry_backoff_ms(uint32_t attempt, uint32_t base_ms, uint32_t cap_ms,
+                                         double rand01);
+
+/* ADR-0023 流式带宽配额：配置链路字节率后，publish_stream 受 70%
+ * 令牌桶限速，超额返回 NB_ERR_RATE_LIMITED 不阻塞；链路率为 0
+ * （默认）不限速。实时遥测走 publish_all，不受此桶限制。 */
+void northbound_mgr_set_link_rate(northbound_mgr_t* mgr, uint64_t link_bytes_per_sec);
+int northbound_mgr_publish_stream(northbound_mgr_t* mgr, const char* topic,
+                                  const uint8_t* payload, size_t len);
 
 #endif

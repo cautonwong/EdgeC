@@ -5,6 +5,7 @@
 
 #include "snf_manager.h"
 #include "edge_log.h"
+#include "snf_archive_backfill.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -19,6 +20,7 @@ struct snf_manager_s {
     bool is_caller_allocated;
     uint32_t batch_count; /* records published but not yet confirmed */
     uint64_t last_wall_us; /* 本实例最近一次入库的墙钟，用于严格递增钳制 */
+    snf_token_bucket_t backfill_bucket; /* ADR-0025 _archive_backfill 限速 */
 
     /* 整批确认用的待标记主键。telemetry 是 WITHOUT ROWID 且
      * PRIMARY KEY(wall_ts_us, tag_id)，所以只能按 (wall_ts_us, tag_id) 对标记。
@@ -105,6 +107,12 @@ static void _on_sync_timer(uv_timer_t *handle) {
     }
 
     uint32_t queued = 0;
+    /* ADR-0025 毒丸嫌疑：一般失败先记嫌疑并继续发本批其余记录。周期结束
+     * 时若至少一条成功（链路活着、失败是这条记录自己的问题），嫌疑才
+     * 持久化计数，连续达 SNF_MAX_POISON_RETRIES 次迁入隔离区；整批全
+     * 失败是链路故障，不计数、不隔离，断网不丢数据（既有语义）。 */
+    snf_record_t suspects[SNF_MAX_BATCH];
+    uint32_t suspect_count = 0;
     for (uint32_t i = 0; i < read_count; i++) {
         PipeMsg msg = {0};
         msg.ts = records[i].ts;
@@ -117,13 +125,52 @@ static void _on_sync_timer(uv_timer_t *handle) {
         LOG_DEBUG(LOG_CAT_NB, "SnF: Syncing record Tag=%u wall_us=%llu mono_ts=%llu", msg.tag_id,
                   (unsigned long long)records[i].wall_ts_us, (unsigned long long)msg.ts);
 
-        if (mgr->config.publish_fn(mgr->config.user_data, &msg, records[i].wall_ts_us) != 0) {
+        int publish_rc =
+            mgr->config.publish_fn(mgr->config.user_data, &msg, records[i].wall_ts_us);
+        if (publish_rc == 0) {
+            if (queued < SNF_MAX_BATCH) mgr->batch[queued] = records[i];
+            queued++;
+            continue;
+        }
+        if (publish_rc == SNF_PUBLISH_ERR_PERMANENT && store->note_failure &&
+            store->quarantine_move) {
+            uint32_t fail_count = 0;
+            store->note_failure(store->ctx, &records[i], publish_rc, &fail_count);
+            if (store->quarantine_move(store->ctx, &records[i], fail_count, publish_rc,
+                                       "permanent publish error") == 0) {
+                LOG_WARN(LOG_CAT_NB,
+                         "SnF: quarantined poison record Tag=%u wall_us=%llu "
+                         "fail_count=%u err=%d",
+                         msg.tag_id, (unsigned long long)records[i].wall_ts_us, fail_count,
+                         publish_rc);
+                continue;
+            }
+        }
+        if (!store->note_failure || !store->quarantine_move) {
+            /* 无隔离端口：旧语义整批停下等下一周期。 */
             LOG_WARN(LOG_CAT_NB, "SnF: Publish failed for Tag=%u TS=%llu", msg.tag_id,
                      (unsigned long long)msg.ts);
             break;
         }
-        if (queued < SNF_MAX_BATCH) mgr->batch[queued] = records[i];
-        queued++;
+        LOG_WARN(LOG_CAT_NB, "SnF: Publish failed for Tag=%u TS=%llu (poison suspect)",
+                 msg.tag_id, (unsigned long long)msg.ts);
+        if (suspect_count < SNF_MAX_BATCH) suspects[suspect_count++] = records[i];
+    }
+
+    if (queued > 0) {
+        for (uint32_t i = 0; i < suspect_count; i++) {
+            uint32_t fail_count = 0;
+            if (store->note_failure(store->ctx, &suspects[i], -1, &fail_count) != 0) continue;
+            if (fail_count >= SNF_MAX_POISON_RETRIES &&
+                store->quarantine_move(store->ctx, &suspects[i], fail_count, -1,
+                                       "poison: max retries exceeded") == 0) {
+                LOG_WARN(LOG_CAT_NB,
+                         "SnF: quarantined poison record Tag=%u wall_us=%llu "
+                         "fail_count=%u",
+                         suspects[i].tag_id, (unsigned long long)suspects[i].wall_ts_us,
+                         fail_count);
+            }
+        }
     }
 
     if (queued == 0) {
@@ -172,6 +219,16 @@ snf_manager_t *snf_manager_create_in(snf_manager_storage_t *storage, const snf_c
     /* 批大小受定长确认缓冲约束：超了没法标记，只会每轮重复发送。 */
     if (mgr->config.sync_batch_size > SNF_MAX_BATCH) mgr->config.sync_batch_size = SNF_MAX_BATCH;
     if (mgr->config.sync_interval_ms == 0) mgr->config.sync_interval_ms = 5000;
+    if (mgr->config.archive_backfill_per_sec == 0)
+        mgr->config.archive_backfill_per_sec = SNF_ARCHIVE_BACKFILL_PER_SEC;
+    {
+        struct timespec now;
+        uint64_t now_ms = 0;
+        if (clock_gettime(CLOCK_MONOTONIC, &now) == 0)
+            now_ms = (uint64_t)now.tv_sec * 1000ULL + (uint64_t)now.tv_nsec / 1000000ULL;
+        snf_token_bucket_init(&mgr->backfill_bucket, mgr->config.archive_backfill_per_sec,
+                              now_ms);
+    }
 
     if (mgr->config.store->ensure_schema &&
         mgr->config.store->ensure_schema(mgr->config.store->ctx) != 0) {
@@ -215,6 +272,49 @@ int snf_manager_buffer_data(snf_manager_t *mgr, const PipeMsg *msg) {
     mgr->last_wall_us = wall_ts_us;
 
     return store->insert(store->ctx, msg, wall_ts_us);
+}
+
+int snf_manager_archive_backfill(snf_manager_t *mgr, uint32_t max_records, uint32_t *out_moved) {
+    if (!mgr || !out_moved) return -1;
+    *out_moved = 0;
+    const snf_store_port_t *store = mgr->config.store;
+    if (!store || !store->quarantine_list || !store->quarantine_retry) return -1;
+    if (max_records == 0) return 0;
+
+    struct timespec now;
+    uint64_t now_ms = 0;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) == 0)
+        now_ms = (uint64_t)now.tv_sec * 1000ULL + (uint64_t)now.tv_nsec / 1000000ULL;
+    /* 独立路由 _archive_backfill 的令牌桶限速：不挤占实时通道。 */
+    uint32_t grant = snf_token_bucket_take(&mgr->backfill_bucket, max_records, now_ms);
+    if (grant == 0) return 0;
+
+    uint32_t moved = 0;
+    while (moved < grant) {
+        snf_quarantine_record_t list[SNF_MAX_BATCH];
+        uint32_t cap = grant - moved;
+        if (cap > SNF_MAX_BATCH) cap = SNF_MAX_BATCH;
+        uint32_t count = 0;
+        if (store->quarantine_list(store->ctx, list, cap, &count) != 0) {
+            /* Partial progress still counts: report what already moved. */
+            *out_moved = moved;
+            return -1;
+        }
+        if (count == 0) break;
+        for (uint32_t i = 0; i < count; i++) {
+            if (store->quarantine_retry(store->ctx, list[i].record.wall_ts_us,
+                                        list[i].record.tag_id) != 0) {
+                *out_moved = moved;
+                return moved > 0 ? 0 : -1;
+            }
+            moved++;
+        }
+    }
+    *out_moved = moved;
+    if (moved > 0)
+        LOG_INFO(LOG_CAT_NB, "SnF: %s moved %u quarantined record(s) back to queue",
+                 SNF_ARCHIVE_BACKFILL_ROUTE, moved);
+    return 0;
 }
 
 static void _on_snf_close(uv_handle_t *handle) {

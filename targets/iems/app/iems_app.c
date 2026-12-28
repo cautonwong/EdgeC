@@ -332,7 +332,8 @@ static void _reactivate_desired_apps(iems_app_t* app) {
     int count = repo->list_apps(repo->ctx, apps, 64);
     for (int i = 0; i < count; i++) {
         if (!apps[i].desired_state) continue;
-        if (apps[i].state == APP_STATE_UNINSTALLED || apps[i].state == APP_STATE_FAULTED) continue;
+        if (apps[i].state == APP_STATE_UNINSTALLED || apps[i].state == APP_STATE_FAULTED ||
+            apps[i].state == APP_STATE_QUARANTINED) continue;
         app->control.start_app(app->control.ctx, apps[i].id);
     }
 }

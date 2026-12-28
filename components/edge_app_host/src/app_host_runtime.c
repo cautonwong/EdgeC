@@ -560,6 +560,14 @@ const char *app_host_runtime_app_health(const app_host_runtime_t *rt, const char
     return NULL;
 }
 
+int app_host_runtime_cpu_counters(app_host_runtime_t *rt, const char *app_id, uint64_t *cpu_ns,
+                                  uint64_t *io_wait_ns, uint64_t *over_budget) {
+    app_runtime_t *app = find_app(rt, app_id);
+    if (!app || !app->server) return -1;
+    app_host_server_cpu_counters(app->server, cpu_ns, io_wait_ns, over_budget);
+    return 0;
+}
+
 int app_host_runtime_tick_counters(app_host_runtime_t *rt, const char *app_id,
                                    uint64_t *enqueued, uint64_t *skipped) {
     app_runtime_t *app = find_app(rt, app_id);

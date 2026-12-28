@@ -632,7 +632,7 @@ static void test_arbiter_min_gap(void** state) {
     virtual_clock_t clock = {.now_ns = 1000000000ULL};
     c.now_ns = clock.now_ns;
 
-    /* 用调用方分配存储：同时验证 5120 的 storage 契约成立 */
+    /* 用调用方分配存储：同时验证 10240 的 storage 契约成立 */
     arbiter_storage_t storage;
     arbiter_t* arb = arbiter_create_in(&storage, &c.loop);
     assert_non_null(arb);

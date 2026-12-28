@@ -63,6 +63,8 @@ typedef struct {
     bool reboot_required;
     uint32_t id;      /**< 紧凑缓存下标；必须等于注册顺序，0 起。 */
     uint32_t tag_id;  /**< 同步到 DataHub 时使用的 tag；0 表示不同步。 */
+    double increment; /**< [ADR-0022] 步长对齐(自 min 起)；0 表示任意值。 */
+    bool locked;      /**< [ADR-0022] 定值锁：true 时写入一律拒绝。 */
 } edge_param_info_t;
 
 // --- 数据处理管道元数据 ---
