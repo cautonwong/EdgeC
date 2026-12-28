@@ -1,0 +1,54 @@
+EdgeC
+Copyright 2025-2026 The EdgeC Authors
+
+This product includes software developed by the EdgeC project.
+
+Licensing
+---------
+Except as noted below, the EdgeC source code in this repository
+(Core, foundation shared layer, and the .eapp SDK / wit.v2.1 ABI)
+is licensed under the Apache License, Version 2.0. See the LICENSE
+file in this repository for the full text.
+
+Trademark reservation
+---------------------
+"EdgeC" and "modular-001", together with any associated names,
+logos, and certification marks, are trademarks / trade names of the
+project owner. The Apache License 2.0 does NOT grant any right to
+use these names or marks (see Section 6 of the License). In
+particular, no certification, endorsement, or directory-listing
+status may be claimed by using these names without prior written
+permission. Code may be copied under the License; the name may not.
+
+Commercial layer exclusion
+--------------------------
+The commercial semantic layer (including the Chinese protocol
+semantic dictionary, the certification directory, and high-value
+proprietary algorithms) is NOT part of this repository and is not
+licensed under the Apache License 2.0. It is distributed separately
+under commercial terms.
+
+Third-party components
+----------------------
+This repository depends on / bundles the following third-party
+components. Each remains under its own license; the obligations of
+that license apply as written in its original text, and nothing in
+this NOTICE relicenses them:
+
+  - cJSON 1.7.18            — MIT License
+  - libuv 1.48.0            — MIT License
+  - cmocka 2.0.1            — Apache License 2.0
+  - zlog 1.2.16             — GNU Lesser General Public License v2.1
+                              (LGPL-2.1); distributed as a shared
+                              library (libzlog.so)
+  - Cyclone DDS 11.0.1      — Eclipse Public License 2.0 (EPL-2.0);
+                              distributed as a shared library
+                              (libddsc.so)
+  - open62541 v1.5.10       — Mozilla Public License 2.0 (MPL-2.0),
+                              with portions under CC0-1.0
+
+Distributors must comply with the notice, source-availability, and
+other obligations of LGPL-2.1, EPL-2.0, and MPL-2.0 for the
+respective components when redistributing binaries. See
+ci/dependencies.json and ci/third-party.json for the pinned
+versions, and the SBOM (SPDX + CycloneDX) shipped with releases.
