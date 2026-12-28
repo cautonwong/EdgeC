@@ -556,8 +556,9 @@ static int history_source_query(void *ctx, const char *app_id, const char *contr
         }
         sqlite3_finalize(probe);
     }
-    char dcu_sql[640];
-    snprintf(dcu_sql, sizeof(dcu_sql),
+    sqlite3_str *dcu_sql_str = sqlite3_str_new(src->db);
+    if (!dcu_sql_str) return -1;
+    sqlite3_str_appendf(dcu_sql_str,
              "SELECT CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END, "
              "rowid, value, quality FROM %s WHERE tag_id = ?1 "
              "AND (CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) <= ?2 "
@@ -565,6 +566,8 @@ static int history_source_query(void *ctx, const char *app_id, const char *contr
              "OR ((CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) = ?4 AND rowid < ?5)) "
              "ORDER BY 1 DESC, rowid DESC LIMIT ?6;",
              table);
+    char *dcu_sql = sqlite3_str_finish(dcu_sql_str);
+    if (!dcu_sql) return -1;
     const char *sql =
         resolved == APP_STREAM_SCHEMA_DCU
             ? dcu_sql
@@ -582,7 +585,9 @@ static int history_source_query(void *ctx, const char *app_id, const char *contr
                     "OR ((CASE WHEN wall_ts_us <= 0 THEN 0 ELSE wall_ts_us / 1000 END) = ?4 AND wall_ts_us < ?5)) "
                     "ORDER BY 1 DESC, wall_ts_us DESC LIMIT ?6;";
     sqlite3_stmt *stmt = NULL;
-    if (sqlite3_prepare_v2(src->db, sql, -1, &stmt, NULL) != SQLITE_OK) return -1;
+    int prepare_rc = sqlite3_prepare_v2(src->db, sql, -1, &stmt, NULL);
+    sqlite3_free(dcu_sql);
+    if (prepare_rc != SQLITE_OK) return -1;
     sqlite3_bind_int64(stmt, 1, (sqlite3_int64)src->handle);
     sqlite3_bind_int64(stmt, 2,
                        end_ts > (uint64_t)INT64_MAX ? INT64_MAX : (sqlite3_int64)end_ts);
