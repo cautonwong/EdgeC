@@ -1,0 +1,354 @@
+{
+  "table": "meter_demo",
+  "version": 1,
+  "generated_from": "points.yaml",
+  "source_sha256": "db486d885f7634c3a42b4f7bba58aa01e16ceee52e15a787832ce622f8ec4c94",
+  "point_count": 7,
+  "vectors": [
+    {
+      "point": "voltage_a",
+      "type": "f32",
+      "unit": "V",
+      "range": [
+        0,
+        300
+      ],
+      "scale": 0.1,
+      "access": "ro",
+      "protocols": {
+        "modbus": {
+          "register": 8192,
+          "quantity": 2,
+          "word_order": "ABCD"
+        },
+        "dlt698": {
+          "oad": "20010200"
+        },
+        "dlt645": {
+          "di": "02010100"
+        },
+        "iec104": {
+          "ioa": 1001
+        }
+      },
+      "cases": [
+        {
+          "kind": "min",
+          "value": 0,
+          "expect": "accept"
+        },
+        {
+          "kind": "mid",
+          "value": 150,
+          "expect": "accept"
+        },
+        {
+          "kind": "max",
+          "value": 300,
+          "expect": "accept"
+        },
+        {
+          "kind": "below_range",
+          "value": -3,
+          "expect": "reject"
+        },
+        {
+          "kind": "above_range",
+          "value": 303,
+          "expect": "reject"
+        }
+      ]
+    },
+    {
+      "point": "current_a",
+      "type": "f32",
+      "unit": "A",
+      "range": [
+        0,
+        100
+      ],
+      "scale": 0.001,
+      "access": "ro",
+      "protocols": {
+        "modbus": {
+          "register": 8194,
+          "quantity": 2,
+          "word_order": "ABCD"
+        },
+        "dlt698": {
+          "oad": "20020200"
+        },
+        "iec104": {
+          "ioa": 1002
+        }
+      },
+      "cases": [
+        {
+          "kind": "min",
+          "value": 0,
+          "expect": "accept"
+        },
+        {
+          "kind": "mid",
+          "value": 50,
+          "expect": "accept"
+        },
+        {
+          "kind": "max",
+          "value": 100,
+          "expect": "accept"
+        },
+        {
+          "kind": "below_range",
+          "value": -1,
+          "expect": "reject"
+        },
+        {
+          "kind": "above_range",
+          "value": 101,
+          "expect": "reject"
+        }
+      ]
+    },
+    {
+      "point": "active_power_total",
+      "type": "i32",
+      "unit": "W",
+      "range": [
+        -100000,
+        100000
+      ],
+      "scale": 1,
+      "access": "ro",
+      "protocols": {
+        "modbus": {
+          "register": 8208,
+          "quantity": 2,
+          "word_order": "CDAB"
+        },
+        "dlt698": {
+          "oad": "20040200"
+        },
+        "iec104": {
+          "ioa": 1003
+        }
+      },
+      "cases": [
+        {
+          "kind": "min",
+          "value": -100000,
+          "expect": "accept"
+        },
+        {
+          "kind": "mid",
+          "value": 0,
+          "expect": "accept"
+        },
+        {
+          "kind": "max",
+          "value": 100000,
+          "expect": "accept"
+        },
+        {
+          "kind": "below_range",
+          "value": -100001,
+          "expect": "reject"
+        },
+        {
+          "kind": "above_range",
+          "value": 100001,
+          "expect": "reject"
+        }
+      ]
+    },
+    {
+      "point": "energy_total",
+      "type": "u64",
+      "unit": "Wh",
+      "range": [
+        0,
+        999999999
+      ],
+      "scale": 1,
+      "access": "ro",
+      "protocols": {
+        "modbus": {
+          "register": 8224,
+          "quantity": 4,
+          "word_order": "ABCD"
+        },
+        "dlt645": {
+          "di": "00010000"
+        },
+        "iec104": {
+          "ioa": 1004
+        }
+      },
+      "cases": [
+        {
+          "kind": "min",
+          "value": 0,
+          "expect": "accept"
+        },
+        {
+          "kind": "mid",
+          "value": 499999999,
+          "expect": "accept"
+        },
+        {
+          "kind": "max",
+          "value": 999999999,
+          "expect": "accept"
+        },
+        {
+          "kind": "below_range",
+          "value": -1,
+          "expect": "reject"
+        },
+        {
+          "kind": "above_range",
+          "value": 1000000000,
+          "expect": "reject"
+        }
+      ]
+    },
+    {
+      "point": "relay_state",
+      "type": "bool",
+      "unit": "1",
+      "range": [
+        0,
+        1
+      ],
+      "scale": 1,
+      "access": "rw",
+      "protocols": {
+        "modbus": {
+          "register": 8448,
+          "quantity": 1
+        },
+        "iec104": {
+          "ioa": 2001
+        }
+      },
+      "cases": [
+        {
+          "kind": "min",
+          "value": 0,
+          "expect": "accept"
+        },
+        {
+          "kind": "mid",
+          "value": 0,
+          "expect": "accept"
+        },
+        {
+          "kind": "max",
+          "value": 1,
+          "expect": "accept"
+        },
+        {
+          "kind": "below_range",
+          "value": -1,
+          "expect": "reject"
+        },
+        {
+          "kind": "above_range",
+          "value": 2,
+          "expect": "reject"
+        }
+      ]
+    },
+    {
+      "point": "temperature",
+      "type": "i16",
+      "unit": "degC",
+      "range": [
+        -40,
+        85
+      ],
+      "scale": 0.1,
+      "access": "ro",
+      "protocols": {
+        "modbus": {
+          "register": 8464,
+          "quantity": 1
+        }
+      },
+      "cases": [
+        {
+          "kind": "min",
+          "value": -40,
+          "expect": "accept"
+        },
+        {
+          "kind": "mid",
+          "value": 22,
+          "expect": "accept"
+        },
+        {
+          "kind": "max",
+          "value": 85,
+          "expect": "accept"
+        },
+        {
+          "kind": "below_range",
+          "value": -41,
+          "expect": "reject"
+        },
+        {
+          "kind": "above_range",
+          "value": 86,
+          "expect": "reject"
+        }
+      ]
+    },
+    {
+      "point": "setpoint_power_limit",
+      "type": "u16",
+      "unit": "W",
+      "range": [
+        0,
+        50000
+      ],
+      "scale": 1,
+      "access": "rw",
+      "protocols": {
+        "modbus": {
+          "register": 8480,
+          "quantity": 1
+        },
+        "dlt698": {
+          "oad": "40000200"
+        }
+      },
+      "cases": [
+        {
+          "kind": "min",
+          "value": 0,
+          "expect": "accept"
+        },
+        {
+          "kind": "mid",
+          "value": 25000,
+          "expect": "accept"
+        },
+        {
+          "kind": "max",
+          "value": 50000,
+          "expect": "accept"
+        },
+        {
+          "kind": "below_range",
+          "value": -1,
+          "expect": "reject"
+        },
+        {
+          "kind": "above_range",
+          "value": 50001,
+          "expect": "reject"
+        }
+      ]
+    }
+  ]
+}
