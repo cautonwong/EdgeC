@@ -132,4 +132,5 @@ endif()
 add_test(NAME app_platform_e2e COMMAND ${Python3_EXECUTABLE}
          ${CMAKE_CURRENT_SOURCE_DIR}/e2e/app_platform_e2e.py --build ${CMAKE_BINARY_DIR})
 set_tests_properties(app_platform_e2e PROPERTIES TIMEOUT 180
+    SKIP_RETURN_CODE 77
     ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0:halt_on_error=1")
