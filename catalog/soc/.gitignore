@@ -1,0 +1,5 @@
+# 根 .gitignore 忽略 logs/，但本目录的证据日志是认证证据，须入库。
+!evidence-template/board-template/logs/
+!evidence-template/board-template/logs/.gitkeep
+!evidence/*/logs/
+!evidence/*/logs/**
