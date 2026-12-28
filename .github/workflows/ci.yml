@@ -367,6 +367,7 @@ jobs:
           python3 ci/scripts/check_backward_compat.py --root .
           python3 ci/scripts/check_protocol_id_isolation.py --root .
           python3 ci/scripts/check_sbom.py --out build/sbom
+          python3 ci/generate_sbom.py --root . --out build/sbom
           python3 ci/scripts/check_component_budgets.py --root . --build build
           python3 ci/scripts/check_product_budgets.py --root . --build build
           python3 ci/scripts/check_resource_discipline.py --root .
