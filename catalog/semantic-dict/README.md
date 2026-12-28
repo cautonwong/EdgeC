@@ -1,0 +1,28 @@
+# 中文协议语义字典 v1
+
+从仓内现有代码抽取，不编造：抽不到的字段为 null，`verification=UNCHECKED`。
+
+## 条目（基线 main f0bf4a91 实测）
+
+| 文件 | 内容 | 条数 |
+|---|---|---|
+| dict.json | DL/T 698.45 对象（OI/接口类/中文名/单位/换算/ACL 读写/事件） | 514（ACL 广告 150） |
+| dict.json | DL/T 645-2007 数据标识（DI/倍率，中文名交叉引用 698） | 15 |
+| dlms-idl-unchecked.json | DLMS/COSEM OBIS（IDL 矩阵抽取，英文名，未核） | 8640 |
+| index.json | 计数与按协议/接口类索引 | — |
+| schema.json | 条目 schema | — |
+
+注：历史文档中的「126 对象 ACL」已漂移，当前注册表实测 ACL 广告 150、对象表 514，以 dict.json counts 为准。
+
+## 来源与边界
+
+- 698：targets/dcu/mappings/dcu_698_registry.yaml 的 doc 字段抽中文名/单位/换算/数据类型，ACL 属性权限抽读写；接口类 7 标事件。量程仓内无来源，range 全为 null。
+- 645：targets/dcu/app/dcu_698_rules.c 种子表 15 条 DI；中文名经 targets/dcu/app/dcu_router.h 的 OAD 定义交叉引用 698 对象名（如三相电压同引 0x2000 电压，相别在 name_en 的 tag 中区分）。645 驱动本身不查表、无 DI 语义表，字典不臆造其余 DI。
+- DLMS：contracts/idl 下两份 IDL 矩阵组合生成的英文 OBIS 条目，无中文名、未经标准/设备核对，单独成文件标 UNCHECKED，不得作为已核语义引用；核对后逐条迁入 dict.json 并补 name_zh。
+
+## 用法
+
+    python3 catalog/semantic-dict/generate_dict.py     # 重新抽取（需 PyYAML）
+    python3 catalog/semantic-dict/validate_dict.py     # schema/必填/重复标识/计数校验
+    python3 catalog/semantic-dict/validate_dict.py --self-test
+    python3 catalog/semantic-dict/validate_dict.py --search 电压
