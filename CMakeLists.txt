@@ -288,6 +288,18 @@ target_link_options(edge_common_interface INTERFACE
     $<$<CONFIG:Release,RelWithDebInfo>:-Wl,-z,relro,-z,now>
     $<$<CONFIG:Release,RelWithDebInfo>:-Wl,-z,noexecstack>)
 
+# Dead-code elimination for production configs: per-function sections plus
+# --gc-sections so product binaries do not carry unreferenced code pulled
+# in from static archives (iems exceeded its shrink-only waiver ceiling
+# by 4 KiB in the coverage build; this reclaims well over 100 KiB without
+# cutting any feature). Function sections alone reclaim enough; data
+# sections are left off to keep the change minimal. Debug keeps
+# whole-object linking for sanitizers.
+target_compile_options(edge_common_interface INTERFACE
+    $<$<CONFIG:Release,RelWithDebInfo>:-ffunction-sections>)
+target_link_options(edge_common_interface INTERFACE
+    $<$<CONFIG:Release,RelWithDebInfo>:-Wl,--gc-sections>)
+
 
 # ==============================================================================
 # 5. Modular Packages
