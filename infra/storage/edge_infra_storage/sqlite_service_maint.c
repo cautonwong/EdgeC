@@ -181,6 +181,15 @@ static const db_migration_t k_migrations[] = {
      "count INT NOT NULL, codec INT NOT NULL, payload BLOB NOT NULL, "
      "PRIMARY KEY(tag_id, start_ts_ms)) WITHOUT ROWID;"
      "CREATE INDEX IF NOT EXISTS idx_telemetry_chunks_end ON telemetry_chunks(end_ts_ms);"},
+    /* ADR-0025: SnF 毒丸死信隔离。telemetry.fail_count 持久化单条连续
+     * 失败次数（跨重启判定毒丸）；snf_quarantine 存被隔离记录。 */
+    {24, "snf_quarantine",
+     "ALTER TABLE telemetry ADD COLUMN fail_count INT NOT NULL DEFAULT 0;"
+     "CREATE TABLE IF NOT EXISTS snf_quarantine ("
+     "wall_ts_us INTEGER NOT NULL, tag_id INT NOT NULL, ts INT, val REAL, q INT, "
+     "fail_count INT NOT NULL DEFAULT 0, err_code INT NOT NULL DEFAULT 0, "
+     "err_detail TEXT, quarantined_at_ms INT NOT NULL DEFAULT 0, "
+     "PRIMARY KEY(wall_ts_us, tag_id)) WITHOUT ROWID;"},
 };
 
 int sqlite_service_schema_version(void) {
@@ -289,7 +298,8 @@ static bool _migration_recorded(sqlite_svc_t *svc, int version) {
 
 #define TELEMETRY_CREATE_SQL                                                                    \
     "CREATE TABLE %s (wall_ts_us INTEGER NOT NULL, tag_id INT NOT NULL, ts INT, val REAL, q INT, " \
-    "synced INT DEFAULT 0, PRIMARY KEY(wall_ts_us, tag_id)) WITHOUT ROWID;"
+    "synced INT DEFAULT 0, fail_count INT NOT NULL DEFAULT 0, " \
+    "PRIMARY KEY(wall_ts_us, tag_id)) WITHOUT ROWID;"
 
 static int _rebuild_one_telemetry(sqlite3 *db, const char *name, bool base) {
     char *quoted = sqlite3_mprintf("\"%w\"", name);

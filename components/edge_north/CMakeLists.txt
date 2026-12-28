@@ -7,6 +7,7 @@ add_library(edge_north STATIC
     src/north_protocol.c
     src/north_result_queue.c
     src/snf_manager.c
+    src/snf_archive_backfill.c
     src/edge_uns_engine.c
 )
 

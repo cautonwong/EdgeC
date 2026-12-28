@@ -414,6 +414,8 @@ add_edge_test(test_snf_delivery_confirm test_snf_delivery_confirm.c)
 
 add_edge_test(test_snf_restart test_snf_restart.c)
 
+add_edge_test(test_snf_quarantine test_snf_quarantine.c)
+
 add_edge_test(test_pid_antiwindup test_pid_antiwindup.c)
 
 add_edge_test(test_standard_stages_math test_standard_stages_math.c)
