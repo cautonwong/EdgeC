@@ -25,6 +25,7 @@
 | 0018 | 规格是期望值的唯一权威 | Accepted | `docs/adr/0018-spec-authority-over-legacy-trace.md` |
 | 0019 | DataHub 归 infra，组件只通过端口访问 | Accepted | `docs/adr/0019-datahub-ownership.md` |
 | 0020 | 统一扩展应用平台 `edgeos:app@2.0.0` | Accepted | `docs/adr/0020-unified-extension-app-platform.md` |
+| 0021 | `stream_ring` 二进制黑匣子（`.elog`）、双有界故障快照与闭环虚拟时钟回放 | Accepted | `docs/adr/0021-elog-blackbox-virtual-clock-replay.md` |
 | 0022 | Core 统一故障降级严格偏序仲裁格（Failsafe Escalation Lattice）与定值锁 | Accepted | `docs/adr/0022-failsafe-lattice-param-lock.md` |
 | 0023 | `edge_io` 被动从站异常驱逐（Outlier Detection）与北向 Retry Budget | Accepted | `docs/adr/0023-edge-io-outlier-detection-north-retry-budget.md` |
 | 0024 | `edgeos:app@2.1` WASM 批量 64B 定长切片 ABI、崩溃熔断与 CPU/I/O 分离配额 | Accepted | `docs/adr/0024-wasm-slice-abi-quarantine-cpu-io-quota.md` |
@@ -37,4 +38,4 @@
 - 0011 曾同时存在两份文件（DataHub 归属与北向两族）。2026-12-03 保留
   `0011-northbound-two-family-model.md`，DataHub 归属改为 0019，相关引用同步更新。
 - 0006 空缺：编号在历史迁移中被跳过，没有可恢复的决策记录。
-- 0021、0027–0030 尚未落盘（#645 第七部分草案，Stage 1 各 Sprint 逐项实施）；0025/0026 已于 Stage 1 Sprint 1 落盘，0023/0024 于 Sprint 2 落盘，0022 于 Sprint 3 落盘；0031 按 #645 v2 / #647 v2 裁决编号落盘。
+- 0027–0030 尚未落盘（#645 第七部分草案，Stage 1 各 Sprint 逐项实施）；0025/0026 已于 Stage 1 Sprint 1 落盘，0023/0024 于 Sprint 2 落盘，0021/0022 于 Sprint 3 落盘；0031 按 #645 v2 / #647 v2 裁决编号落盘。

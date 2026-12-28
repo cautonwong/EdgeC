@@ -419,6 +419,8 @@ add_edge_test(test_snf_quarantine test_snf_quarantine.c)
 add_edge_test(test_arbiter_outlier_retry test_arbiter_outlier_retry.c)
 
 add_edge_test(test_wasm_slice_quarantine test_wasm_slice_quarantine.c)
+
+add_edge_test(test_elog_replay test_elog_replay.c)
 target_include_directories(test_wasm_slice_quarantine PRIVATE ${CMAKE_SOURCE_DIR}/sdk/c)
 
 add_edge_test(test_pid_antiwindup test_pid_antiwindup.c)

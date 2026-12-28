@@ -75,6 +75,31 @@ static uint64_t ps_system_now_ns(void) {
 #define POINT_STORE_NOW_NS() ps_system_now_ns()
 #endif
 
+/* ADR-0021: injected clock wins; NULL mono_ns keeps CLOCK_MONOTONIC. */
+static uint64_t ps_now_ns(const point_store_t *st) {
+    if (st != NULL && st->clock.mono_ns != NULL) {
+        return st->clock.mono_ns(st->clock.ctx);
+    }
+    return POINT_STORE_NOW_NS();
+}
+
+void point_store_set_clock(point_store_t *st, const edge_clock_port_t *clock) {
+    if (st == NULL) {
+        return;
+    }
+    if (clock != NULL) {
+        st->clock = *clock;
+    } else {
+        st->clock.ctx = NULL;
+        st->clock.mono_ns = NULL;
+        st->clock.wall_ms = NULL;
+    }
+}
+
+uint64_t point_store_now_ns(const point_store_t *st) {
+    return ps_now_ns(st);
+}
+
 static bool ps_valid_type(uint8_t type) {
     return type >= (uint8_t)EDGE_VAL_F64 && type <= (uint8_t)EDGE_VAL_BOOL;
 }
@@ -262,7 +287,7 @@ int point_store_write(point_store_t *st, uint32_t handle, const point_slot_t *va
         return -EINVAL;
     }
 
-    int rc = ps_commit(st, handle, value, POINT_STORE_NOW_NS(), value->flags);
+    int rc = ps_commit(st, handle, value, ps_now_ns(st), value->flags);
 
     if (rc != 0) {
         return rc;
@@ -318,7 +343,7 @@ int point_store_read(point_store_t *st, uint32_t handle, point_slot_t *out, bool
         memset(tmp._pad1, 0, sizeof(tmp._pad1));
         *out = tmp;
         if (stale != NULL) {
-            *stale = point_store_is_stale(out, POINT_STORE_NOW_NS());
+            *stale = point_store_is_stale(out, ps_now_ns(st));
         }
         return 0;
     }

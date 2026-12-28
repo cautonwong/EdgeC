@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "edge_clock_port.h"
 #include "point_store_types.h"
 
 /* Product slots carry the static product profile; app slots are the reserved
@@ -50,6 +51,10 @@ typedef struct {
      * epoch are skipped on replay. Snapshot saves and WAL appends may run on
      * different threads, so access it through the PS_ATOMIC_* macros. */
     uint64_t persist_epoch;
+    /* Optional injected clock (ADR-0021). mono_ns == NULL (the init
+     * default) reads CLOCK_MONOTONIC; replay binds a virtual clock so
+     * server timestamps and stale checks follow event time. */
+    edge_clock_port_t clock;
 } point_store_t;
 
 /* Returns 0 or -errno. product_cap/app_cap beyond the reserved maxima are
@@ -62,6 +67,14 @@ int point_store_init(point_store_t *st, point_slot_t *slots_buf, uint32_t produc
  * The wakeup callback runs after the commit, outside every lock. */
 int point_store_write(point_store_t *st, uint32_t handle, const point_slot_t *value);
 int point_store_read(point_store_t *st, uint32_t handle, point_slot_t *out, bool *stale);
+
+/* Bind an optional clock port (ADR-0021). Passing NULL or a port with
+ * mono_ns == NULL restores the CLOCK_MONOTONIC default. Not thread-safe
+ * against concurrent write/read: bind before use or while quiesced. */
+void point_store_set_clock(point_store_t *st, const edge_clock_port_t *clock);
+
+/* Current time from the bound clock (or CLOCK_MONOTONIC by default). */
+uint64_t point_store_now_ns(const point_store_t *st);
 
 /* Pure stale predicate: stale iff stale_after_ms != 0 and
  * now_ns - server_ts_ns > stale_after_ms * 1e6. */
