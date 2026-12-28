@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """中文协议语义字典检索 CLI（免费工具，纯标准库，单文件）。
 
-检索 catalog/semantic-dict/dict.json（DL/T 698.45 OI / DL/T 645-2007 DI），
-按中文名子串、对象标识（OI/DI）、英文名检索。只读，不改字典；
+检索 catalog/semantic-dict/dict.json（DL/T 698.45 OI / DL/T 645-2007 DI /
+DLMS/COSEM OBIS，字典共 548 条），按中文名子串、对象标识（OI/DI/OBIS）、
+英文名检索。只读，不改字典；
 字典的生成与校验见 catalog/semantic-dict/{generate,validate}_dict.py。
 
 用法:
   python3 tools/free/dict_search.py 电压
   python3 tools/free/dict_search.py 0x2000          # OI 精确（也可写 2000）
   python3 tools/free/dict_search.py 02010100        # 645 DI（也可写 0x02010100）
+  python3 tools/free/dict_search.py 1.0.1.8.0.255   # DLMS OBIS
   python3 tools/free/dict_search.py 电能 --protocol 698 --limit 5
   python3 tools/free/dict_search.py --exact 正向有功电能 --json
   python3 tools/free/dict_search.py --self-test     # 夹具 + 真字典冒烟自检
@@ -62,11 +64,17 @@ def id_matches(entry_id, query, exact):
     if not ID_QUERY_RE.match(query):
         return False
     eid, q = norm_id(entry_id), norm_id(query)
+    if not ID_QUERY_RE.match(eid):
+        return False  # OBIS 等非十六进制标识只走上面的 OBIS 精确匹配
     # 完整标识（带 0x 或 4/8 位十六进制）按等值匹配，避免 0x0010
-    # 子串误命中 DI 0x00010000；短片段才做子串。允许省略前导零:
-    # 2000 == 0x2000, 2010100 == 0x02010100。
+    # 子串误命中 DI 0x00010000；短片段才做子串。省前导零只在同位宽
+    # 档内允许：查询归一到其位宽档（<=4 位为 4 位 OI 档，5-8 位为
+    # 8 位 DI 档），条目须同档才做 lstrip 比较。故 2000 == 0x2000、
+    # 2010100 == 0x02010100，但 4 位 OI 0x0010 不得命中 8 位 DI
+    # 0x00000010，反之亦然。
     if exact or query.lower().startswith("0x") or len(q) in (4, 8):
-        return eid.lstrip("0") == q.lstrip("0") and len(eid) >= len(q)
+        width = 4 if len(q) <= 4 else 8
+        return len(eid) == width and eid.lstrip("0") == q.lstrip("0")
     return q in eid
 
 
@@ -109,6 +117,12 @@ FIXTURE = {"entries": [
     {"protocol": "DLT645-2007", "id": "0x02010100", "name_zh": "电压",
      "name_en": "OAD_VOLTAGE", "class_id": None, "unit": "V", "scale_exp": -1,
      "status": "SEED_RULE", "verification": "SOURCE_EXTRACTED"},
+    # 夹具条目（非真字典语义）：与 OI 0x0010 数值相同、位宽不同，
+    # 专测 OI/DI 不得跨位宽误命中。
+    {"protocol": "DLT645-2007", "id": "0x00000010", "name_zh": "夹具八位DI",
+     "name_en": "fixture_di_00000010", "class_id": None, "unit": None,
+     "scale_exp": None, "status": "SEED_RULE",
+     "verification": "SOURCE_EXTRACTED"},
 ]}
 
 
@@ -138,6 +152,18 @@ def self_test(dict_path):
            len(search(entries, "2010100", exact=True)) == 1)
     expect("0x0010 非精确也不误命中含 0010 的 DI",
            [e["id"] for e in search(entries, "0x0010")] == ["0x0010"])
+    expect("4 位 OI 0x0010 精确不误命中 8 位 DI 0x00000010",
+           [e["id"] for e in search(entries, "0x0010", exact=True)]
+           == ["0x0010"]
+           and not id_matches("0x00000010", "0x0010", exact=True))
+    expect("8 位 DI 0x00000010 精确不误命中 4 位 OI 0x0010",
+           [e["id"] for e in search(entries, "0x00000010", exact=True)]
+           == ["0x00000010"]
+           and [e["id"] for e in search(entries, "00000010")]
+           == ["0x00000010"]
+           and not id_matches("0x0010", "0x00000010", exact=True))
+    expect("省前导零只在同位宽档内：10 精确只命中 OI 0x0010",
+           [e["id"] for e in search(entries, "10", exact=True)] == ["0x0010"])
     expect("英文名 oad_voltage 大小写不敏感命中",
            len(search(entries, "oad_voltage")) == 1)
     expect("--protocol 698 过滤后 电压 只剩 1 条",
@@ -154,6 +180,16 @@ def self_test(dict_path):
         expect("真字典 0x0010 精确命中正向有功电能",
                any(e.get("name_zh") == "正向有功电能"
                    for e in search(real, "0x0010", exact=True)))
+        expect("真字典 DLMS OBIS 1.0.1.8.0.255 命中正向有功电能",
+               [(e.get("protocol"), e.get("name_zh"))
+                for e in search(real, "1.0.1.8.0.255", exact=True)]
+               == [("DLMS/COSEM", "正向有功电能")])
+        expect("真字典 0x0010 精确不跨位宽命中 645 DI",
+               all(e.get("protocol") != "DLT645-2007"
+                   for e in search(real, "0x0010", exact=True)))
+        expect("真字典 0x00000010 精确不跨位宽命中 698 OI 0x0010",
+               all(e.get("id") != "0x0010"
+                   for e in search(real, "0x00000010", exact=True)))
     else:
         print("  ⚠️ 真字典不存在，跳过冒烟: %s" % dict_path)
 
@@ -166,8 +202,8 @@ def self_test(dict_path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="中文协议语义字典检索（698 OI / 645 DI / 中文名 / 英文名）")
-    parser.add_argument("query", nargs="?", help="中文名子串 / OI / DI / 英文名")
+        description="中文协议语义字典检索（698 OI / 645 DI / DLMS OBIS / 中文名 / 英文名）")
+    parser.add_argument("query", nargs="?", help="中文名子串 / OI / DI / OBIS / 英文名")
     parser.add_argument("--dict", default=None, help="dict.json 路径（默认仓内）")
     parser.add_argument("--field", choices=("auto", "zh", "id", "en"),
                         default="auto", help="限定检索字段（默认 auto 全查）")

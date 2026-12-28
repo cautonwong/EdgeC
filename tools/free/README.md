@@ -6,7 +6,7 @@
 
 | 工具 | 用途 | 依赖 |
 |---|---|---|
-| dict_search.py | 中文协议语义字典检索（698 OI / 645 DI / 中文名 / 英文名） | 纯标准库；字典 catalog/semantic-dict/dict.json |
+| dict_search.py | 中文协议语义字典检索（698 OI / 645 DI / DLMS OBIS / 中文名 / 英文名） | 纯标准库；字典 catalog/semantic-dict/dict.json |
 | profile_check.py | 厂商 Profile 点表结构校验（targets/*/mappings/profiles/*.yaml） | PyYAML（仓内 requirements.txt 已含） |
 
 ## dict_search.py
@@ -14,23 +14,26 @@
     python3 tools/free/dict_search.py 电压 --limit 3
     python3 tools/free/dict_search.py 0x2000        # OI，也可写 2000
     python3 tools/free/dict_search.py 02010100      # 645 DI
+    python3 tools/free/dict_search.py 1.0.1.8.0.255 # DLMS OBIS
     python3 tools/free/dict_search.py 电能 --protocol 698 --json
     python3 tools/free/dict_search.py --self-test
 
-实测输出（基线 main c5cafcdd，字典 529 条）：
+实测输出（字典 548 条）：
 
     $ python3 tools/free/dict_search.py 电压 --limit 3
     DLT698.45   0x2000     电压                       oi_2000                  单位=V      换算=x10^-1  类=3    REQUIRED_REAL/SOURCE_EXTRACTED
     DLT698.45   0x2002     电压相角                     oi_2002                  单位=度      换算=x10^-1  类=3    NOT_APPLICABLE_DAR5/SOURCE_EXTRACTED
     DLT698.45   0x2003     电压电流相角                   oi_2003                  单位=度      换算=x10^-1  类=3    NOT_APPLICABLE_DAR5/SOURCE_EXTRACTED
-    命中 19 条，显示前 3 条，--limit 0 看全部（字典共 529 条）
+    命中 22 条，显示前 3 条，--limit 0 看全部（字典共 548 条）
 
     $ python3 tools/free/dict_search.py 02010100
     DLT645-2007 0x02010100 电压                       OAD_VOLTAGE              单位=V      换算=x10^-1  类=-    SEED_RULE/SOURCE_EXTRACTED
-    命中 1 条（字典共 529 条）
+    命中 1 条（字典共 548 条）
 
 无命中退出码 1；完整标识（带 0x 或 4/8 位十六进制）按等值匹配，
-短片段按子串匹配。字典本身的生成/校验见 catalog/semantic-dict/。
+短片段按子串匹配。省前导零只在同位宽档内允许（2010100 = 0x02010100），
+4 位 OI 与 8 位 DI 不互命中（0x0010 不命中 0x00000010，反之亦然）。
+字典本身的生成/校验见 catalog/semantic-dict/。
 
 ## profile_check.py
 
