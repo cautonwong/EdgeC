@@ -38,8 +38,8 @@
 2. **列式 BLOB 批写。**
    - 内存中按 `tag_id` 聚合 100–1,000 个采样点（规避 <2,800 行微块膨胀，
      同时掉电丢失窗口可控），经 `ts_compress_batch()` 打包成 1 个 BLOB
-     写入分片表 `telemetry_chunks(tag_id, start_ts_ms, end_ts_ms, count,
-     codec, payload)`（schema 迁移 v23）。
+     写入 telemetry_chunks 分片表（tag_id, start_ts_ms, end_ts_ms,
+     count, codec, payload；schema 迁移 v23）。
    - 过期清理按时间范围删 chunk 行（配合 incremental auto_vacuum 回收），
      不再逐行删遥测。Sprint 1 先落 schema + 写入/读回最小闭环；把现有
      逐行 `telemetry` 写路径整体切换到 chunk 聚合是后续增量，不在本

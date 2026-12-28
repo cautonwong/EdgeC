@@ -33,8 +33,8 @@
      隔离。整批全失败判定为链路故障，不计数不隔离——断网期间数据留在
      主队列，恢复后按序排空，不因毒丸机制丢数据。
 2. **死信表与持久化失败计数（schema 迁移 v24）。**
-   - 新增 `snf_quarantine(wall_ts_us, tag_id, ts, val, q, fail_count,
-     err_code, err_detail, quarantined_at_ms)`，
+   - 新增 snf_quarantine 死信表（wall_ts_us, tag_id, ts, val, q,
+     fail_count, err_code, err_detail, quarantined_at_ms），
      主键 `(wall_ts_us, tag_id)` 与 `telemetry` 身份一致。
    - `telemetry` 增加 `fail_count` 列持久化单条连续失败次数，重启不丢，
      毒丸判定跨重启成立；送达确认后该行即 synced，计数自然失效。
