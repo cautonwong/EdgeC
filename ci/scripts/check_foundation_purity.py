@@ -16,6 +16,7 @@ ALLOWED = frozenset(
     """
     edge_common.h
     edge_common_types.h
+    edge_crc16.h
     edge_version.h
     edge_tlv.h
     queue.h

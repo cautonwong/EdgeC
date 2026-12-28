@@ -1,0 +1,190 @@
+{
+ "kind": "gateway_assembly_inventory",
+ "note": "盘点基线 main f0bf4a91。direction: south=主站/客户端主动请求(req_prepare/encode/decode)，north=从站/服务端应答(req_slave_exchange 或独立服务)。both=同一驱动两者皆有，装配时按通道角色选用。",
+ "protocols": [
+  {
+   "assembly": "driver_manager_register",
+   "direction": [
+    "south",
+    "north"
+   ],
+   "family": "Modbus",
+   "license": "Apache-2.0 (first-party)",
+   "name": "ModbusRTU",
+   "register_fn": "modbus_rtu_driver_register",
+   "source": "infra/drivers/io_drivers/src/modbus_rtu_driver.c",
+   "transport": "serial-rtu"
+  },
+  {
+   "assembly": "driver_manager_register",
+   "direction": [
+    "south",
+    "north"
+   ],
+   "family": "Modbus",
+   "license": "Apache-2.0 (first-party)",
+   "name": "ModbusRTUHiCRC",
+   "note": "CRC 高字节先发变体，与 ModbusRTU 互为字节序，迁移配置专用",
+   "register_fn": "modbus_rtu_hicrc_driver_register",
+   "source": "infra/drivers/io_drivers/src/modbus_rtu_driver.c",
+   "transport": "serial-rtu-hicrc"
+  },
+  {
+   "assembly": "driver_manager_register",
+   "direction": [
+    "south",
+    "north"
+   ],
+   "family": "Modbus",
+   "license": "Apache-2.0 (first-party)",
+   "name": "ModbusTCP",
+   "register_fn": "modbus_tcp_driver_register",
+   "source": "infra/drivers/io_drivers/src/modbus_tcp_driver.c",
+   "transport": "tcp"
+  },
+  {
+   "assembly": "driver_manager_register",
+   "direction": [
+    "south",
+    "north"
+   ],
+   "family": "DL/T 645-2007",
+   "license": "Apache-2.0 (first-party)",
+   "name": "DLT645",
+   "register_fn": "dlt645_driver_register",
+   "source": "infra/drivers/io_drivers/src/driver_dlt645.c",
+   "transport": "serial"
+  },
+  {
+   "assembly": "driver_manager_register",
+   "direction": [
+    "south",
+    "north"
+   ],
+   "family": "DL/T 698.45",
+   "license": "Apache-2.0 (first-party)",
+   "name": "DLT698",
+   "register_fn": "dlt698_driver_register",
+   "source": "infra/drivers/io_drivers/src/driver_dlt698.c",
+   "transport": "serial/tcp"
+  },
+  {
+   "assembly": "driver_manager_register",
+   "direction": [
+    "south",
+    "north"
+   ],
+   "family": "DLMS/COSEM",
+   "license": "Apache-2.0 (first-party)",
+   "name": "DLMS",
+   "register_fn": "dlms_driver_register",
+   "source": "infra/drivers/io_drivers/src/driver_dlms.c",
+   "transport": "hdlc/tcp"
+  },
+  {
+   "assembly": "driver_manager_register",
+   "direction": [
+    "south",
+    "north"
+   ],
+   "family": "IEC 60870-5-104",
+   "license": "Apache-2.0 (first-party)",
+   "name": "IEC104",
+   "register_fn": "iec104_driver_register",
+   "source": "infra/drivers/io_drivers/src/driver_iec104.c",
+   "transport": "tcp"
+  },
+  {
+   "assembly": "driver_manager_register",
+   "direction": [
+    "south",
+    "north"
+   ],
+   "family": "IEC 60870-5-101",
+   "license": "Apache-2.0 (first-party)",
+   "name": "IEC101",
+   "note": "已知潜伏缺陷：缺 req_priv_size，经 driver_manager_register 会失败（docs/as-is/northbound-southbound.md）；装配校验对 IEC101 给 warning",
+   "register_fn": "iec101_driver_register",
+   "source": "infra/drivers/io_drivers/src/driver_iec101.c",
+   "transport": "serial"
+  },
+  {
+   "assembly": "driver_manager_register",
+   "direction": [
+    "south"
+   ],
+   "family": "CAN",
+   "license": "Apache-2.0 (first-party)",
+   "name": "CAN",
+   "register_fn": "can_driver_register",
+   "source": "infra/drivers/io_drivers/src/driver_can.c",
+   "transport": "can"
+  },
+  {
+   "assembly": "driver_manager_register",
+   "direction": [
+    "south"
+   ],
+   "family": "CANopen CiA402",
+   "license": "Apache-2.0 (first-party)",
+   "name": "CiA402",
+   "note": "只消费 TPDO、不应答，不作北向从站",
+   "register_fn": "cia402_driver_register",
+   "source": "infra/drivers/io_drivers/src/driver_cia402.c",
+   "transport": "can"
+  },
+  {
+   "assembly": "driver_manager_register",
+   "direction": [
+    "north"
+   ],
+   "family": "MQTT JSON",
+   "license": "Apache-2.0 (first-party)",
+   "name": "MqttJson",
+   "register_fn": "mqtt_json_driver_register",
+   "source": "infra/drivers/io_drivers/src/driver_mqtt_json.c",
+   "transport": "mqtt",
+   "note": "仅 req_encode 发布、无从站应答，作北向出口"
+  },
+  {
+   "assembly": "driver_manager_register",
+   "direction": [
+    "north"
+   ],
+   "family": "MQTT Sparkplug B",
+   "license": "Apache-2.0 (first-party)",
+   "name": "SparkplugB",
+   "register_fn": "sparkplug_b_driver_register",
+   "source": "infra/drivers/io_drivers/src/driver_sparkplug_b.c",
+   "transport": "mqtt",
+   "note": "仅 req_encode 发布、无从站应答，作北向出口"
+  },
+  {
+   "assembly": "driver_manager_register",
+   "direction": [
+    "south"
+   ],
+   "family": "YD/T 1363",
+   "license": "Apache-2.0 (first-party)",
+   "name": "YDT1363",
+   "note": "register_fn 仅在 driver_ydt1363.c 本地声明，未进 driver_manager.h",
+   "register_fn": "ydt1363_driver_register",
+   "source": "infra/drivers/io_drivers/src/driver_ydt1363.c",
+   "transport": "serial"
+  },
+  {
+   "assembly": "third-party/open62541 已 vendored 并由 third-party/CMakeLists.txt add_subdirectory；服务层目前在 iems 目标内（iems_opcua_service），尚非通用网关库，跨产品装配需先抽服务层或在产品组合根复用",
+   "direction": [
+    "north"
+   ],
+   "family": "OPC UA (open62541)",
+   "license": "MPL-2.0 (open62541 v1.5.10, portions CC0-1.0)",
+   "name": "OPCUA",
+   "note": "已在仓，无需下载引入；历史访问+OpenSSL 加密端点已启用（EDGEC_OPCUA_HISTORIZING/ENCRYPTION）",
+   "register_fn": null,
+   "source": "targets/iems/app/iems_opcua_service.c",
+   "transport": "tcp"
+  }
+ ],
+ "schema_version": 1
+}

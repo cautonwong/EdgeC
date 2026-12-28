@@ -101,6 +101,14 @@ cleanup() {
 trap cleanup EXIT
 
 python3 ci/scripts/run_guard_selftest.py
+python3 catalog/semantic-dict/validate_dict.py --self-test
+python3 catalog/semantic-dict/generate_dict.py --root . --check
+python3 catalog/assembly/assemble.py --self-test
+python3 catalog/check_catalog.py --root . --selftest
+python3 catalog/check_catalog.py --root .
+python3 examples/dual-ecosystem-contract/check_dict_ids.py --root . --self-test
+sh examples/dual-ecosystem-contract/run_checks.sh
+python3 tools/rt/rt_detect.py > /dev/null
 python3 ci/scripts/run_mutation_guards.py --build "$BUILD_DIR"
 python3 ci/scripts/check_architecture_graph.py --root . --compile-commands "$BUILD_DIR/compile_commands.json"
 python3 ci/scripts/check_ci_gate_parity.py --root .

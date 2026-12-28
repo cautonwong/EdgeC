@@ -1,0 +1,78 @@
+{
+ "schema_version": 1,
+ "kind": "gateway_assembly_plan",
+ "gateway": "modbus-gateway-example",
+ "channels": [
+  {
+   "id": "south-modbus-rtu",
+   "protocol": "ModbusRTU",
+   "direction": "south",
+   "endpoint": {
+    "baud": 9600,
+    "parity": "none",
+    "serial": "/dev/ttyS1"
+   },
+   "register_fn": "modbus_rtu_driver_register",
+   "assembly": "driver_manager_register",
+   "license": "Apache-2.0 (first-party)",
+   "source": "infra/drivers/io_drivers/src/modbus_rtu_driver.c"
+  },
+  {
+   "id": "south-dlt645",
+   "protocol": "DLT645",
+   "direction": "south",
+   "endpoint": {
+    "baud": 2400,
+    "parity": "even",
+    "serial": "/dev/ttyS2"
+   },
+   "register_fn": "dlt645_driver_register",
+   "assembly": "driver_manager_register",
+   "license": "Apache-2.0 (first-party)",
+   "source": "infra/drivers/io_drivers/src/driver_dlt645.c"
+  },
+  {
+   "id": "north-modbus-tcp",
+   "protocol": "ModbusTCP",
+   "direction": "north",
+   "endpoint": {
+    "listen": "0.0.0.0:502"
+   },
+   "register_fn": "modbus_tcp_driver_register",
+   "assembly": "driver_manager_register",
+   "license": "Apache-2.0 (first-party)",
+   "source": "infra/drivers/io_drivers/src/modbus_tcp_driver.c"
+  },
+  {
+   "id": "north-dlt698",
+   "protocol": "DLT698",
+   "direction": "north",
+   "endpoint": {
+    "listen": "0.0.0.0:6980"
+   },
+   "register_fn": "dlt698_driver_register",
+   "assembly": "driver_manager_register",
+   "license": "Apache-2.0 (first-party)",
+   "source": "infra/drivers/io_drivers/src/driver_dlt698.c"
+  },
+  {
+   "id": "north-opcua",
+   "protocol": "OPCUA",
+   "direction": "north",
+   "endpoint": {
+    "listen": "0.0.0.0:4840"
+   },
+   "register_fn": null,
+   "assembly": "third-party/open62541 已 vendored 并由 third-party/CMakeLists.txt add_subdirectory；服务层目前在 iems 目标内（iems_opcua_service），尚非通用网关库，跨产品装配需先抽服务层或在产品组合根复用",
+   "license": "MPL-2.0 (open62541 v1.5.10, portions CC0-1.0)",
+   "source": "targets/iems/app/iems_opcua_service.c"
+  }
+ ],
+ "warnings": [
+  "channel 'north-opcua': OPCUA 服务层目前在 iems 目标内，通用网关装配需先抽服务层（见 inventory note）"
+ ],
+ "license_obligations": [
+  "Apache-2.0 (first-party)",
+  "MPL-2.0 (open62541 v1.5.10, portions CC0-1.0)"
+ ]
+}
