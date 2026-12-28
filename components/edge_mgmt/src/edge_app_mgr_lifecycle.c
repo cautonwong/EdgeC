@@ -313,6 +313,50 @@ static int _validate_upgrade_payload(const char *profile, const void *wasm_data,
     return 0;
 }
 
+/* Snapshot and validate without writing: a failed package swap must not
+ * leave grants changed. The snapshot is what the recovery sidecar records.
+ * Caller guarantees capability_count <= APP_JOB_MAX_CAPABILITIES when both
+ * grants and capabilities are present. */
+static int _snapshot_and_validate_grants(const char *app_id,
+                                         const app_capability_scope_t *capabilities,
+                                         size_t capability_count,
+                                         const edge_authz_store_t *grants,
+                                         edge_app_grant_t *grant_snapshot, bool *grant_found,
+                                         char *reason, size_t reason_cap) {
+    memset(grant_found, 0, sizeof(bool) * APP_JOB_MAX_CAPABILITIES);
+    if (!grants || !capabilities) return 0;
+    if (!grants->get_grant) {
+        _set_reason(reason, reason_cap, "grant store unavailable");
+        return -1;
+    }
+    for (size_t i = 0; i < capability_count; i++) {
+        edge_app_grant_t existing;
+        memset(&existing, 0, sizeof(existing));
+        snprintf(existing.app_id, sizeof(existing.app_id), "%s", app_id);
+        snprintf(existing.capability, sizeof(existing.capability), "%s",
+                 capabilities[i].capability);
+        snprintf(existing.scope_json, sizeof(existing.scope_json), "[]");
+        edge_app_grant_t row;
+        int found = grants->get_grant(grants->ctx, app_id, capabilities[i].capability, &row);
+        if (found < 0) {
+            _set_reason(reason, reason_cap, "grant store unavailable");
+            return -1;
+        }
+        if (found == 1) {
+            existing = row;
+            grant_snapshot[i] = row;
+            grant_found[i] = true;
+        }
+        edge_app_grant_t probe;
+        if (edge_authz_inherit_grant(&existing, capabilities[i].scope_json, &probe) ==
+            EDGE_AUTHZ_INHERIT_INVALID) {
+            _set_reason(reason, reason_cap, "invalid capability scope");
+            return -1;
+        }
+    }
+    return 0;
+}
+
 int edge_app_mgr_upgrade_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
                          const void *wasm_data, size_t wasm_len,
                          const app_capability_scope_t *capabilities, size_t capability_count,
@@ -345,42 +389,11 @@ int edge_app_mgr_upgrade_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifes
         _set_reason(reason, reason_cap, "too many capabilities");
         return -1;
     }
-    /* Snapshot and validate without writing: a failed package swap must not
-     * leave grants changed. The snapshot is what the recovery sidecar records. */
     edge_app_grant_t grant_snapshot[APP_JOB_MAX_CAPABILITIES];
     bool grant_found[APP_JOB_MAX_CAPABILITIES];
-    memset(grant_found, 0, sizeof(grant_found));
-    if (grants && capabilities) {
-        if (!grants->get_grant) {
-            _set_reason(reason, reason_cap, "grant store unavailable");
-            return -1;
-        }
-        for (size_t i = 0; i < capability_count; i++) {
-            edge_app_grant_t existing;
-            memset(&existing, 0, sizeof(existing));
-            snprintf(existing.app_id, sizeof(existing.app_id), "%s", manifest->id);
-            snprintf(existing.capability, sizeof(existing.capability), "%s",
-                     capabilities[i].capability);
-            snprintf(existing.scope_json, sizeof(existing.scope_json), "[]");
-            edge_app_grant_t row;
-            int found = grants->get_grant(grants->ctx, manifest->id,
-                                          capabilities[i].capability, &row);
-            if (found < 0) {
-                _set_reason(reason, reason_cap, "grant store unavailable");
-                return -1;
-            }
-            if (found == 1) {
-                existing = row;
-                grant_snapshot[i] = row;
-                grant_found[i] = true;
-            }
-            edge_app_grant_t probe;
-            if (edge_authz_inherit_grant(&existing, capabilities[i].scope_json, &probe) ==
-                EDGE_AUTHZ_INHERIT_INVALID) {
-                _set_reason(reason, reason_cap, "invalid capability scope");
-                return -1;
-            }
-        }
+    if (_snapshot_and_validate_grants(manifest->id, capabilities, capability_count, grants,
+                                      grant_snapshot, grant_found, reason, reason_cap) != 0) {
+        return -1;
     }
 
     bool has_package = wasm_data && wasm_len > 0;
