@@ -86,7 +86,15 @@ static void test_ansi_terminal_view_structure(void **state) {
     assert_non_null(strstr(content, "navigateHistory"));
     assert_non_null(strstr(content, "handleTabCompletion"));
     assert_non_null(strstr(content, "clearScreen"));
-    assert_non_null(strstr(content, "renderAnsiText"));
+    // ANSI rendering is delegated to the shared util (renderAnsi), the
+    // component no longer defines a local renderAnsiText.
+    assert_non_null(strstr(content, "import { renderAnsi } from '../../utils/ansi'"));
+    assert_non_null(strstr(content, "renderAnsi(entry.output)"));
+
+    char ansi_content[16384];
+    read_file_content("web/core/src/utils/ansi.ts", ansi_content, sizeof(ansi_content));
+    assert_non_null(strstr(ansi_content, "export function renderAnsi"));
+    assert_non_null(strstr(ansi_content, "export function escapeHtml"));
 
     // Built-in EdgeOS Commands
     assert_non_null(strstr(content, "datahub"));

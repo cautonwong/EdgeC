@@ -132,11 +132,58 @@ class BusSockets:
             sock.close()
 
 
+def preflight_skip_reason():
+    """Privileged-sandbox prerequisites, or None when the E2E can really run.
+
+    The production iems binary requires launcher isolation (the
+    EDGEC_LAUNCHER_REQUIRE_ISOLATION env bypass is compiled out), so the
+    launcher must be able to delegate a cgroup v2 subtree and drop to the
+    sandbox uid. CI runs this suite under sudo on a host with a writable
+    cgroup root; a container/sandbox cell with a read-only /sys/fs/cgroup
+    (or a non-root caller) cannot pass no matter what the code does, and
+    previously burned the full install timeout before failing with an
+    opaque "launcher rejected: -6". Report a CTest skip (77) with the
+    reason instead. EDGEC_E2E_FORCE=1 bypasses the probe for debugging.
+    """
+    if os.environ.get("EDGEC_E2E_FORCE") == "1":
+        return None
+    if os.geteuid() != 0:
+        return f"needs root for edgeos-launcher sandbox uid drop (euid={os.geteuid()}); CI runs it under sudo"
+    cgroup_root = Path(os.environ.get("EDGEC_CGROUP_ROOT", "/sys/fs/cgroup"))
+    # mkdir alone is not proof: masked/sandbox cgroup roots accept child
+    # dirs but expose no controllers, and writing cgroup.subtree_control
+    # then fails ENOENT inside the launcher. Require the controllers the
+    # launcher enables (+memory +pids +cpu) to actually be delegated.
+    try:
+        controllers = (cgroup_root / "cgroup.controllers").read_text().split()
+    except OSError as exc:
+        return f"cgroup root {cgroup_root} unreadable ({exc}); launcher isolation cannot be set up here"
+    missing = [c for c in ("memory", "pids", "cpu") if c not in controllers]
+    if missing:
+        return (f"cgroup root {cgroup_root} delegates no {','.join(missing)} controller "
+                f"(controllers={controllers or 'none'}); launcher isolation cannot be set up here")
+    probe = cgroup_root / f".edgec-e2e-probe-{os.getpid()}"
+    try:
+        probe.mkdir()
+    except OSError as exc:
+        return f"cgroup root {cgroup_root} is not delegable ({exc}); launcher isolation cannot be set up here"
+    try:
+        probe.rmdir()
+    except OSError:
+        pass
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--build", default="build")
     parser.add_argument("--keep", action="store_true")
     args = parser.parse_args()
+
+    skip = preflight_skip_reason()
+    if skip:
+        print(f"SKIP: app_platform_e2e {skip}")
+        return 77  # CTest SKIP_RETURN_CODE
 
     repo = Path(__file__).resolve().parents[2]
     build = Path(args.build).resolve()

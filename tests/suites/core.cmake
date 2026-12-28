@@ -541,13 +541,24 @@ add_test(NAME test_dds_idl_codec COMMAND test_dds_idl_codec)
 
 
 # AEP-454 DDS 现场运维观测与 edge-cli dds 诊断测试
+# 该套件 shell out 到 tools/edge-cli 的 `go run`；无 Go 工具链的机器上
+# 显式 CTest skip（77）并说明原因，而不是四条误导性的断言失败。
+# CI 有 setup-go，仍会真跑。
 add_executable(test_dds_cli_diagnostics test_dds_cli_diagnostics.c)
 target_link_libraries(test_dds_cli_diagnostics PRIVATE
     cmocka::cmocka
     pthread dl rt m
 )
+find_program(EDGEC_GO_EXECUTABLE NAMES go)
+if(EDGEC_GO_EXECUTABLE)
+    target_compile_definitions(test_dds_cli_diagnostics PRIVATE
+        EDGEC_GO_EXECUTABLE="${EDGEC_GO_EXECUTABLE}")
+else()
+    target_compile_definitions(test_dds_cli_diagnostics PRIVATE EDGEC_GO_MISSING=1)
+endif()
 add_test(NAME test_dds_cli_diagnostics COMMAND test_dds_cli_diagnostics
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(test_dds_cli_diagnostics PROPERTIES SKIP_RETURN_CODE 77)
 
 
 # AEP-720 确定性任务调度死线监控与熔断器单测
