@@ -11,7 +11,9 @@
  * while a vote's hold_ms is a minimum dwell during which same-source
  * downgrade votes and clear requests are ignored. A high-severity action
  * therefore clears only after every high source recovered and its hold
- * window expired. hold_ms == 0 latches until an explicit clear.
+ * window expired. hold_ms == 0 means no debounce dwell: the vote stays
+ * in effect until the same source downgrades or clears, and that
+ * downgrade/clear then applies immediately, same millisecond included.
  *
  * If the winning level is physically infeasible on this hardware (declared
  * via feasible_mask, e.g. no black-start capability for ISLAND_PROTECT),
@@ -77,8 +79,10 @@ edge_failsafe_t *edge_failsafe_init_in(void *storage, size_t storage_size,
 /**
  * @brief Cast or refresh a source's vote.
  *
- * Escalation (level >= current vote) applies immediately and restarts the
- * hold window. A downgrade inside the current hold window is ignored
+ * Escalation (level > current vote) applies immediately and restarts the
+ * hold window; a same-level re-vote extends the window to
+ * max(current hold_until, now_ms + hold_ms) and never shortens it.
+ * A downgrade inside the current hold window is ignored
  * (debounce) and returns 1; the standing vote is unchanged. Voting
  * EDGE_FS_NORMAL is a clear request and follows the same debounce rule.
  *

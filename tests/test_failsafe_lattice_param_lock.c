@@ -71,6 +71,36 @@ static void test_hold_debounce(void **state) {
     free(storage);
 }
 
+/* Same-level re-vote never shortens a running hold window; hold_ms == 0
+ * is no dwell at all (downgrade/clear applies immediately, it does not
+ * latch until an explicit clear). */
+static void test_same_level_revote_never_shortens_hold(void **state) {
+    (void)state;
+    void *storage = NULL;
+    edge_failsafe_t *fs = make_lattice(&storage, NULL);
+    assert_int_equal(edge_failsafe_vote(fs, EDGE_FS_SRC_MANUAL, EDGE_FS_WARN, 5000, 1000),
+                     0);
+    /* Re-vote same level with a shorter (zero) hold: window stays to 6000. */
+    assert_int_equal(edge_failsafe_vote(fs, EDGE_FS_SRC_MANUAL, EDGE_FS_WARN, 0, 2000), 0);
+    assert_int_equal(edge_failsafe_clear(fs, EDGE_FS_SRC_MANUAL, 3000), 1);
+    assert_int_equal(edge_failsafe_evaluate(fs, 3000).effective, EDGE_FS_WARN);
+    assert_int_equal(edge_failsafe_clear(fs, EDGE_FS_SRC_MANUAL, 5999), 1);
+    assert_int_equal(edge_failsafe_clear(fs, EDGE_FS_SRC_MANUAL, 6000), 0);
+    assert_int_equal(edge_failsafe_evaluate(fs, 6000).effective, EDGE_FS_NORMAL);
+    /* A longer same-level re-vote extends the window. */
+    assert_int_equal(edge_failsafe_vote(fs, EDGE_FS_SRC_MANUAL, EDGE_FS_WARN, 1000, 10000),
+                     0);
+    assert_int_equal(
+        edge_failsafe_vote(fs, EDGE_FS_SRC_MANUAL, EDGE_FS_WARN, 5000, 10500), 0);
+    assert_int_equal(edge_failsafe_clear(fs, EDGE_FS_SRC_MANUAL, 11000), 1);
+    assert_int_equal(edge_failsafe_clear(fs, EDGE_FS_SRC_MANUAL, 15500), 0);
+    /* hold_ms == 0: no dwell, same-millisecond clear applies. */
+    assert_int_equal(edge_failsafe_vote(fs, EDGE_FS_SRC_MANUAL, EDGE_FS_WARN, 0, 20000), 0);
+    assert_int_equal(edge_failsafe_clear(fs, EDGE_FS_SRC_MANUAL, 20000), 0);
+    assert_int_equal(edge_failsafe_evaluate(fs, 20000).effective, EDGE_FS_NORMAL);
+    free(storage);
+}
+
 /* Infeasible ISLAND_PROTECT (no black-start) falls back to RAMP_ZERO;
  * infeasible RAMP_ZERO falls back to the always-feasible EMERGENCY_TRIP. */
 static void test_infeasible_fallback(void **state) {
@@ -199,6 +229,7 @@ int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_concurrent_votes_strict_order),
         cmocka_unit_test(test_hold_debounce),
+        cmocka_unit_test(test_same_level_revote_never_shortens_hold),
         cmocka_unit_test(test_infeasible_fallback),
         cmocka_unit_test(test_all_source_adapters),
         cmocka_unit_test(test_param_lock_commit_guards_writes),

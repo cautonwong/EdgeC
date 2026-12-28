@@ -89,8 +89,12 @@ elog_writer_t *elog_writer_init_in(void *storage, size_t storage_size,
  * record would overflow the byte bound. Pending drop accounting is
  * flushed as an 'O' record ahead of this record.
  *
- * @return 0 stored, -1 argument error / record larger than an empty
- *         buffer (counted as dropped), -2 sink failure on swap.
+ * @return 0 stored (a quota-deferred sealed snapshot still counts as
+ *         stored: the record lands in the new buffer), -1 argument
+ *         error / record larger than an empty buffer (counted as
+ *         dropped), -2 sink failure on swap, or a previous snapshot
+ *         still pending so this record could not be stored (counted
+ *         as dropped).
  */
 int elog_write_record(elog_writer_t *w, uint8_t type, const void *payload, uint16_t len,
                       uint64_t now_ns);

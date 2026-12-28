@@ -205,9 +205,86 @@ static void test_token_bucket(void) {
     printf("token bucket ok\n");
 }
 
+/* Partial backfill failure must still report how many records moved:
+ * retry failing mid-batch (rc 0 with moved > 0) and list failing after
+ * a full batch moved (rc -1) both write *out_moved. */
+typedef struct {
+    int list_calls;
+    int retry_calls;
+    int retry_fail_at; /* 1-based retry call to fail; 0 = never */
+    int list_fail_at;  /* 1-based list call to fail; 0 = never */
+} fake_backfill_t;
+
+static int fake_quarantine_list(void *ctx, snf_quarantine_record_t *out, uint32_t cap,
+                                uint32_t *out_count) {
+    fake_backfill_t *fake = (fake_backfill_t *)ctx;
+    fake->list_calls++;
+    if (fake->list_fail_at == fake->list_calls) return -1;
+    for (uint32_t i = 0; i < cap; i++) {
+        memset(&out[i], 0, sizeof(out[i]));
+        out[i].record.wall_ts_us = 1000 + i;
+        out[i].record.tag_id = 7;
+    }
+    *out_count = cap;
+    return 0;
+}
+
+static int fake_quarantine_retry(void *ctx, uint64_t wall_ts_us, uint32_t tag_id) {
+    fake_backfill_t *fake = (fake_backfill_t *)ctx;
+    (void)wall_ts_us;
+    (void)tag_id;
+    fake->retry_calls++;
+    return fake->retry_fail_at == fake->retry_calls ? -1 : 0;
+}
+
+static int fake_publish_ok(void *ud, const PipeMsg *msg, uint64_t wall_ts_us) {
+    (void)ud;
+    (void)msg;
+    (void)wall_ts_us;
+    return 0;
+}
+
+static void test_backfill_partial_failure_reports_moved(void) {
+    uv_loop_t loop;
+    assert(uv_loop_init(&loop) == 0);
+
+    /* Retry fails on the 3rd record: rc 0, moved == 2 (not 0). */
+    fake_backfill_t fake = {.retry_fail_at = 3};
+    snf_store_port_t store = {.ctx = &fake,
+                              .quarantine_list = fake_quarantine_list,
+                              .quarantine_retry = fake_quarantine_retry};
+    snf_config_t cfg = {.store = &store,
+                        .loop = &loop,
+                        .publish_fn = fake_publish_ok,
+                        .archive_backfill_per_sec = 1000};
+    snf_manager_storage_t storage;
+    snf_manager_t *mgr = snf_manager_create_in(&storage, &cfg);
+    assert(mgr != NULL);
+    uint32_t moved = 999;
+    assert(snf_manager_archive_backfill(mgr, 10, &moved) == 0);
+    assert(moved == 2);
+    snf_manager_destroy(mgr);
+    uv_run(&loop, UV_RUN_NOWAIT);
+
+    /* List fails after a full batch (64) moved: rc -1, moved == 64. */
+    fake_backfill_t fake2 = {.list_fail_at = 2};
+    store.ctx = &fake2;
+    snf_manager_storage_t storage2;
+    mgr = snf_manager_create_in(&storage2, &cfg);
+    assert(mgr != NULL);
+    moved = 999;
+    assert(snf_manager_archive_backfill(mgr, 100, &moved) == -1);
+    assert(moved == SNF_MAX_BATCH);
+    snf_manager_destroy(mgr);
+    uv_run(&loop, UV_RUN_NOWAIT);
+    uv_loop_close(&loop);
+    printf("backfill partial failure moved ok\n");
+}
+
 int main(void) {
     printf("=== Test SnF Poison Quarantine (ADR-0025) ===\n");
     test_token_bucket();
+    test_backfill_partial_failure_reports_moved();
     test_poison_isolation();
     test_permanent_immediate();
     printf("=== Passed ===\n");

@@ -295,12 +295,18 @@ int snf_manager_archive_backfill(snf_manager_t *mgr, uint32_t max_records, uint3
         uint32_t cap = grant - moved;
         if (cap > SNF_MAX_BATCH) cap = SNF_MAX_BATCH;
         uint32_t count = 0;
-        if (store->quarantine_list(store->ctx, list, cap, &count) != 0) return -1;
+        if (store->quarantine_list(store->ctx, list, cap, &count) != 0) {
+            /* Partial progress still counts: report what already moved. */
+            *out_moved = moved;
+            return -1;
+        }
         if (count == 0) break;
         for (uint32_t i = 0; i < count; i++) {
             if (store->quarantine_retry(store->ctx, list[i].record.wall_ts_us,
-                                        list[i].record.tag_id) != 0)
+                                        list[i].record.tag_id) != 0) {
+                *out_moved = moved;
                 return moved > 0 ? 0 : -1;
+            }
             moved++;
         }
     }

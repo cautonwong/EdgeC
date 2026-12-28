@@ -120,10 +120,35 @@ bool elog_rate_allow(elog_rate_t *rate, uint64_t bytes, uint64_t now_ns) {
         rate->started = true;
         rate->last_ns = now_ns;
     } else if (now_ns > rate->last_ns) {
-        uint64_t refill = (now_ns - rate->last_ns) * rate->quota_bps / 1000000000ULL;
-        rate->tokens += (int64_t)refill;
-        if (rate->tokens > (int64_t)rate->quota_bps) {
-            rate->tokens = (int64_t)rate->quota_bps;
+        /* Split elapsed into sec/rem and saturate: elapsed_ns * quota_bps
+         * overflows uint64 after ~263 s idle at a 70 MB/s quota, which
+         * would wrap the refill to a small (or zero) value. The bucket
+         * caps at one second of quota, so any refill past the deficit
+         * is clamped away. */
+        uint64_t elapsed_ns = now_ns - rate->last_ns;
+        uint64_t sec = elapsed_ns / 1000000000ULL;
+        uint64_t rem = elapsed_ns % 1000000000ULL;
+        uint64_t refill =
+            sec > UINT64_MAX / rate->quota_bps ? UINT64_MAX : sec * rate->quota_bps;
+        /* rem < 1e9: rem * (quota / 1e9) + rem * (quota % 1e9) / 1e9
+         * cannot overflow (each term < 2^64), unlike rem * quota. */
+        uint64_t rem_refill = rem * (rate->quota_bps / 1000000000ULL) +
+                              rem * (rate->quota_bps % 1000000000ULL) / 1000000000ULL;
+        refill = refill > UINT64_MAX - rem_refill ? UINT64_MAX : refill + rem_refill;
+        if (rate->tokens < (int64_t)rate->quota_bps) {
+            uint64_t deficit =
+                rate->tokens >= 0
+                    ? rate->quota_bps - (uint64_t)rate->tokens
+                    : rate->quota_bps + (uint64_t)(-(rate->tokens + 1)) + 1u;
+            if (refill >= deficit) {
+                rate->tokens = (int64_t)rate->quota_bps;
+            } else if (rate->tokens >= 0) {
+                rate->tokens += (int64_t)refill;
+            } else {
+                uint64_t debt = (uint64_t)(-(rate->tokens + 1)) + 1u;
+                rate->tokens = refill >= debt ? (int64_t)(refill - debt)
+                                              : -(int64_t)(debt - refill);
+            }
         }
         rate->last_ns = now_ns;
     }
@@ -140,12 +165,15 @@ bool elog_rate_allow(elog_rate_t *rate, uint64_t bytes, uint64_t now_ns) {
     return true;
 }
 
+/* 0 sent/none, 1 quota-deferred (snapshot stays pending), -2 sink
+ * failure (snapshot dropped and accounted). Callers must not conflate
+ * 1 and -2: only 1 leaves a pending snapshot behind. */
 static int flush_sealed(elog_writer_t *w, uint64_t now_ns) {
     if (!w->pending) {
         return 0;
     }
     if (!elog_rate_allow(&w->rate, (uint64_t)w->sealed_len, now_ns)) {
-        return -2;
+        return 1;
     }
     if (w->cfg.sink.write &&
         w->cfg.sink.write(w->cfg.sink.ctx, buf_of(w, w->sealed_idx), w->sealed_len) != 0) {
@@ -162,16 +190,25 @@ int elog_flush_pending(elog_writer_t *w, uint64_t now_ns) {
     if (!w) {
         return -1;
     }
-    return flush_sealed(w, now_ns);
+    /* Public contract: -2 covers both still-over-quota and sink failure. */
+    return flush_sealed(w, now_ns) == 0 ? 0 : -2;
 }
 
-/* Seal the active buffer as a snapshot and switch to the other buffer. */
+/* Seal the active buffer as a snapshot and switch to the other buffer.
+ * 0 = sealed and sent; 1 = sealed but quota-deferred (the other buffer
+ * is active and writable); -2 = failure: either the sink rejected the
+ * sealed snapshot, or a previous snapshot is still pending and sealing
+ * another would overwrite it (active buffer unchanged, not writable
+ * past its bound). -2 must be reported, never swallowed. */
 static int swap_buffers(elog_writer_t *w, uint64_t now_ns) {
-    if (w->pending && flush_sealed(w, now_ns) != 0) {
-        /* The previous snapshot still cannot go out; sealing another would
-         * overwrite it, so the caller drops instead. */
-        elog_note_drop(w, 0u, (uint8_t)ELOG_DROP_REASON_QUOTA);
-        return -2;
+    if (w->pending) {
+        int flush_rc = flush_sealed(w, now_ns);
+        if (flush_rc != 0) {
+            if (flush_rc == 1) {
+                elog_note_drop(w, 0u, (uint8_t)ELOG_DROP_REASON_QUOTA);
+            }
+            return -2;
+        }
     }
     w->sealed_idx = w->active;
     w->sealed_len = w->len[w->active];
@@ -179,8 +216,7 @@ static int swap_buffers(elog_writer_t *w, uint64_t now_ns) {
     w->active = 1u - w->active;
     w->swap_count++;
     start_buffer(w, now_ns, false);
-    /* 1 = sealed but quota-deferred (not a failure); -2 = sink failure. */
-    return flush_sealed(w, now_ns) == 0 ? 0 : (w->pending ? 1 : -2);
+    return flush_sealed(w, now_ns);
 }
 
 int elog_snapshot(elog_writer_t *w, uint64_t now_ns) {
@@ -219,7 +255,11 @@ int elog_write_record(elog_writer_t *w, uint8_t type, const void *payload, uint1
                        now_ns > w->buffer_start_ns &&
                        now_ns - w->buffer_start_ns > w->cfg.max_age_ns;
     if (age_expired || w->len[w->active] + rec_size > w->cfg.buf_cap) {
-        if (swap_buffers(w, now_ns) != 0 && w->pending) {
+        /* 1 = sealed snapshot quota-deferred: the new buffer is writable,
+         * so this record is stored normally. -2 = sink failure (or the
+         * previous snapshot still blocks sealing): report it as-is and
+         * count this record as dropped instead of pretending success. */
+        if (swap_buffers(w, now_ns) == -2) {
             w->dropped_records++;
             return -2;
         }

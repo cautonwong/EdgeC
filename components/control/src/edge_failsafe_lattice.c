@@ -62,9 +62,16 @@ int edge_failsafe_vote(edge_failsafe_t *fs, uint32_t source, edge_fs_level_t lev
         vote->hold_until_ms = 0;
         return 0;
     }
+    uint64_t hold_until_ms =
+        (uint64_t)hold_ms > UINT64_MAX - now_ms ? UINT64_MAX : now_ms + (uint64_t)hold_ms;
+    /* A same-level re-vote may extend the dwell, never shorten a window
+     * that is still running. */
+    if (vote->active && level == vote->level && vote->hold_until_ms > hold_until_ms) {
+        hold_until_ms = vote->hold_until_ms;
+    }
     vote->active = true;
     vote->level = level;
-    vote->hold_until_ms = now_ms + (uint64_t)hold_ms;
+    vote->hold_until_ms = hold_until_ms;
     return 0;
 }
 

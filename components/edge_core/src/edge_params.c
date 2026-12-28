@@ -5,6 +5,7 @@
 
 #include "edge_params.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -136,14 +137,22 @@ edge_status_t edge_param_set_float(edge_params_t *ctx, const char *key, double v
             if (ctx->meta_table[i].locked) {
                 return EDGE_ERR_LOCKED;
             }
+            /* NaN slips through every range/step comparison below (all
+             * false) and would be cached and persisted; Inf likewise.
+             * Reject non-finite values before any check. */
+            if (!isfinite(val)) {
+                return EDGE_ERR_INVALID_PARAM;
+            }
             if (val < ctx->meta_table[i].min || val > ctx->meta_table[i].max) {
                 return EDGE_ERR_INVALID_PARAM;
             }
             if (ctx->meta_table[i].increment > 0.0) {
                 double steps = (val - ctx->meta_table[i].min) / ctx->meta_table[i].increment;
-                double nearest = (double)(long long)(steps + 0.5);
-                double diff = steps > nearest ? steps - nearest : nearest - steps;
-                if (diff > 1e-9 * (1.0 + steps)) {
+                /* fabs/round stay in double: casting steps to an integer
+                 * type is UB when steps exceeds its range, and a tiny
+                 * increment can push steps to Inf. */
+                if (!isfinite(steps) ||
+                    fabs(steps - round(steps)) > 1e-9 * (1.0 + steps)) {
                     return EDGE_ERR_INVALID_PARAM;
                 }
             }

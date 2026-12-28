@@ -1,4 +1,5 @@
 #include <cmocka.h>
+#include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -117,12 +118,50 @@ static void test_params_instances_are_isolated(void **state) {
     edge_params_destroy(b);
 }
 
+/* NaN/Inf must be rejected, not cached/persisted: NaN makes every
+ * range and step comparison false, so without an isfinite guard it
+ * sails through (and the old integer cast of steps was UB). */
+static void test_set_float_rejects_non_finite_and_off_step(void **state) {
+    (void)state;
+    static const edge_param_info_t params[] = {
+        {
+            .id = 0,
+            .name = "setpoint",
+            .type = PARAM_TYPE_FLOAT,
+            .def_val = {.f = 10.0},
+            .min = 0.0,
+            .max = 100.0,
+            .increment = 0.5,
+        },
+    };
+    edge_params_storage_t storage;
+    edge_params_t *ctx = edge_params_create_in(&storage, NULL, NULL);
+    assert_non_null(ctx);
+    edge_params_register_metadata(ctx, params, 1);
+
+    assert_int_equal(edge_param_set_float(ctx, "setpoint", NAN),
+                     EDGE_ERR_INVALID_PARAM);
+    assert_int_equal(edge_param_set_float(ctx, "setpoint", INFINITY),
+                     EDGE_ERR_INVALID_PARAM);
+    assert_int_equal(edge_param_set_float(ctx, "setpoint", -INFINITY),
+                     EDGE_ERR_INVALID_PARAM);
+    assert_float_equal(edge_params_get_float(ctx, 0), 10.0f, 0.001);
+
+    /* Step validation still works in both directions. */
+    assert_int_equal(edge_param_set_float(ctx, "setpoint", 10.3),
+                     EDGE_ERR_INVALID_PARAM);
+    assert_int_equal(edge_param_set_float(ctx, "setpoint", 10.5), EDGE_OK);
+    assert_float_equal(edge_params_get_float(ctx, 0), 10.5f, 0.001);
+    edge_params_destroy(ctx);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_params_roundtrip_through_store),
         cmocka_unit_test(test_null_float_keeps_declared_default),
         cmocka_unit_test(test_rejects_non_contiguous_ids),
         cmocka_unit_test(test_params_instances_are_isolated),
+        cmocka_unit_test(test_set_float_rejects_non_finite_and_off_step),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

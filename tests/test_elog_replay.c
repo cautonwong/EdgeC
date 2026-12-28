@@ -322,6 +322,71 @@ static void test_drop_accounting(void **state) {
     free(env.storage);
 }
 
+/* Long idle must not wrap the token-bucket refill: at a 70 MB/s quota
+ * elapsed_ns * quota_bps overflows uint64 after ~263 s. The bucket
+ * refills to its one-second cap and no further. */
+static void test_rate_refill_long_idle_no_overflow(void **state) {
+    (void)state;
+    elog_rate_t rate;
+    elog_rate_init(&rate, 100000000ULL); /* 100 MB/s link -> 70 MB/s quota */
+    assert_true(rate.quota_bps == 70000000ULL);
+    assert_true(elog_rate_allow(&rate, 70000000ULL, TEST_START_NS));
+    assert_false(elog_rate_allow(&rate, 1, TEST_START_NS));
+    /* 10,000 s idle: refill saturates at the cap, exactly one burst. */
+    uint64_t later = TEST_START_NS + 10000ULL * 1000000000ULL;
+    assert_true(elog_rate_allow(&rate, 1, later));
+    assert_true(elog_rate_allow(&rate, 69999999ULL, later));
+    assert_false(elog_rate_allow(&rate, 1, later));
+    /* Absurd idle (sec * quota itself overflows) still just refills. */
+    assert_true(elog_rate_allow(&rate, 70000000ULL, later + (1ULL << 62)));
+    assert_false(elog_rate_allow(&rate, 1, later + (1ULL << 62)));
+}
+
+/* Sink failure on swap is reported as -2, never swallowed as success;
+ * a quota-deferred sealed snapshot (swap rc 1) still stores the record
+ * in the new buffer and returns 0. */
+static void test_swap_failure_reported_quota_defer_stores(void **state) {
+    (void)state;
+    elog_env_t env;
+    elog_env_init(&env, 100000000ULL, 0); /* duration bound: 100ms */
+    stream_event_t event = make_event(TEST_START_NS, 5, 1.0);
+    assert_int_equal(elog_write_event(env.writer, &event, TEST_START_NS), 0);
+    env.sink.fail_next = 1;
+    event = make_event(TEST_START_NS + 200000000ULL, 5, 2.0);
+    assert_int_equal(elog_write_event(env.writer, &event, TEST_START_NS + 200000000ULL),
+                     -2);
+    assert_false(elog_writer_has_pending(env.writer));
+    assert_true(elog_writer_dropped_records(env.writer) >= 1);
+    /* The writer recovers: the next record stores and snapshots fine. */
+    assert_int_equal(elog_write_event(env.writer, &event, TEST_START_NS + 200000001ULL),
+                     0);
+    assert_int_equal(elog_snapshot(env.writer, TEST_START_NS + 200000002ULL), 0);
+    assert_true(env.sink.len > 0);
+    free(env.storage);
+
+    /* Quota deferral: first snapshot pushes the bucket into debt, the
+     * byte-bound swap then seals a snapshot that cannot go out yet;
+     * the triggering record must still be stored (rc 0, no drop). */
+    elog_env_init(&env, 0, 1000); /* 700 B/s quota */
+    for (uint32_t i = 0; i < 20; i++) {
+        event = make_event(TEST_START_NS + i, 6, (double)i);
+        assert_int_equal(elog_write_event(env.writer, &event, TEST_START_NS + i), 0);
+    }
+    assert_int_equal(elog_snapshot(env.writer, TEST_START_NS + 20), 0);
+    for (uint32_t i = 0; i < 60; i++) {
+        event = make_event(TEST_START_NS + 30 + i, 6, (double)i);
+        assert_int_equal(elog_write_event(env.writer, &event, TEST_START_NS + 30 + i), 0);
+    }
+    event = make_event(TEST_START_NS + 100, 6, 99.0);
+    assert_int_equal(elog_write_event(env.writer, &event, TEST_START_NS + 100), 0);
+    assert_true(elog_writer_has_pending(env.writer));
+    assert_int_equal(elog_writer_dropped_records(env.writer), 0);
+    size_t before = env.sink.len;
+    assert_int_equal(elog_flush_pending(env.writer, TEST_START_NS + 10000000000ULL), 0);
+    assert_true(env.sink.len > before);
+    free(env.storage);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_write_replay_deterministic),
@@ -329,6 +394,8 @@ int main(void) {
         cmocka_unit_test(test_double_bounded_snapshot),
         cmocka_unit_test(test_link_quota_70_percent),
         cmocka_unit_test(test_drop_accounting),
+        cmocka_unit_test(test_rate_refill_long_idle_no_overflow),
+        cmocka_unit_test(test_swap_failure_reported_quota_defer_stores),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
