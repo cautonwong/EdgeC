@@ -131,11 +131,11 @@ def check_doc(doc, where):
         if not isinstance(addr, dict):
             err("%s address 须为映射（每点必须有协议地址）" % at)
             continue
+        if protocol != "modbus":
+            continue
         for k in sorted(ADDR_KEYS - set(addr)):
             err("%s address 缺字段 %s" % (at, k))
         if ADDR_KEYS - set(addr):
-            continue
-        if protocol != "modbus":
             continue
         unit_id, fc, reg_addr = addr["unit_id"], addr["fc"], addr["addr"]
         reg_type, count = addr["reg_type"], addr["count"]
@@ -164,10 +164,15 @@ def check_doc(doc, where):
             spans.append((unit_id, fc, reg_addr, reg_addr + count, i))
 
     spans.sort()
-    for (u1, f1, s1, e1, i1), (u2, f2, s2, e2, i2) in zip(spans, spans[1:]):
-        if (u1, f1) == (u2, f2) and s2 < e1:
+    widest = {}  # (unit_id, fc) -> (max_end, start, point_index)
+    for unit_id, fc, start, end, i in spans:
+        prev = widest.get((unit_id, fc))
+        if prev is not None and start < prev[0]:
             err("points[%d] 与 points[%d] 地址重叠 (unit_id=%d fc=%d "
-                "[%d,%d) vs [%d,%d))" % (i1, i2, u1, f1, s1, e1, s2, e2))
+                "[%d,%d) vs [%d,%d))"
+                % (prev[2], i, unit_id, fc, prev[1], prev[0], start, end))
+        if prev is None or end > prev[0]:
+            widest[(unit_id, fc)] = (end, start, i)
     return errors, warnings
 
 
@@ -266,6 +271,25 @@ def self_test(root):
     errors, warnings = check_doc(doc, "fixture")
     expect("未见过的 value_type 只警告不报错",
            errors == [] and len(warnings) == 1)
+
+    doc = copy.deepcopy(VALID)
+    doc["protocol"] = "canopen"
+    for p in doc["points"]:
+        p["address"] = {"index": 0x6000, "subindex": 1}
+    errors, warnings = check_doc(doc, "fixture")
+    expect("非 Modbus 协议不查 Modbus 地址字段、只警告",
+           errors == [] and any("protocol" in w for w in warnings))
+
+    doc = copy.deepcopy(VALID)
+    doc["points"].append(copy.deepcopy(doc["points"][0]))
+    doc["points"][2].update(handle=3, name="DEMO_CURRENT")
+    doc["points"][0]["address"].update(reg_type="U64", count=4)  # [0,4)
+    doc["points"][1]["address"].update(
+        addr=1, reg_type="U16", count=1)  # [1,2)
+    doc["points"][2]["address"].update(addr=2)  # [2,3)
+    errors, _ = check_doc(doc, "fixture")
+    expect("宽区间与后续两区间重叠全部报告",
+           sum("地址重叠" in e for e in errors) == 2)
 
     with tempfile.TemporaryDirectory(prefix="profile-check-") as tmp:
         bad = os.path.join(tmp, "bad.yaml")
