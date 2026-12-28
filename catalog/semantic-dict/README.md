@@ -8,7 +8,7 @@
 |---|---|---|
 | dict.json | DL/T 698.45 对象（OI/接口类/中文名/单位/换算/ACL 读写/事件） | 514（ACL 广告 150） |
 | dict.json | DL/T 645-2007 数据标识（DI/倍率，中文名交叉引用 698） | 15 |
-| dlms-idl-unchecked.json | DLMS/COSEM OBIS（IDL 矩阵抽取，英文名，未核） | 8640 |
+| （不入库） | DLMS/COSEM OBIS 未核矩阵，`generate_dict.py --with-dlms-unchecked --out-dir <dir>` 按需生成 | 8640 |
 | index.json | 计数与按协议/接口类索引 | — |
 | schema.json | 条目 schema | — |
 
@@ -23,6 +23,7 @@
 ## 用法
 
     python3 catalog/semantic-dict/generate_dict.py     # 重新抽取（需 PyYAML）
+    python3 catalog/semantic-dict/generate_dict.py --root . --check  # 漂移检查（CI）
     python3 catalog/semantic-dict/validate_dict.py     # schema/必填/重复标识/计数校验
     python3 catalog/semantic-dict/validate_dict.py --self-test
     python3 catalog/semantic-dict/validate_dict.py --search 电压

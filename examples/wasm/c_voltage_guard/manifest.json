@@ -1,0 +1,22 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true
+ },
+ "entry": "voltage_guard.wasm",
+ "execution_profile": "wasm",
+ "id": "wasm-voltage-guard",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 10,
+  "cpuMsPerSec": 50,
+  "heapKb": 64,
+  "pidsMax": 4,
+  "publishPerSec": 5,
+  "storage_kb": 16
+ },
+ "products": [
+  "iems@1"
+ ],
+ "version": "1.0.0"
+}

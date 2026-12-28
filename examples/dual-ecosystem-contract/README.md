@@ -1,38 +1,32 @@
-# Dual-ecosystem contract example (Stage 3B)
+# Dual-ecosystem contract example (scheme B)
 
-EdgeC (Linux) and modular-001 (non-Linux firmware) share a point-table
-contract and pure-byte codec source. Design record and the full
-foundation codec extraction inventory:
+EdgeC (Linux) and modular-001 (non-Linux firmware) share object
+semantics and pure-byte codec source. Design record:
 `docs/architecture/14-dual-ecosystem-contract.md`.
+
+Scheme B (Stage 3 review decision): point tables have exactly one
+source -- hx (cautonwong/eureka) + `kind: edge_point_mapping`, the
+schema targets already consume. The Stage 3 gen_point_table.py（已删除）
+dialect and its zero-consumer artefacts were retired; do not revive
+a second point-table format. The semantic dict
+(`catalog/semantic-dict/`) is the object-semantics source
+(中文名/单位/量程); firmware aligns to dict IDs only.
 
 ## Layout
 
-- `points.yaml` — single source of truth (name / type / unit / range /
-  scale / access / protocol mapping: Modbus, DL/T 698 OAD, DL/T 645 DI,
-  IEC 104 IOA).
-- `generated/edgec_points.json` — EdgeC point table.
-- `generated/point_table_fw.h` — modular-001 style firmware header
-  (`static const` table, zero malloc, only stdint/stdbool/stddef).
-- `generated/acceptance_vectors.json` — per-point min/mid/max accept
-  and just-outside-range reject vectors.
-- `check_consistency.py` — independently parses source + 3 artefacts
-  and asserts count/order/type/unit/range/scale/access/addresses align.
-- `shared_codec/edge_crc16.h` — first shared component, extracted
-  verbatim from `foundation/include/edge_common_types.h`.
+- `fw_dict_ids.json` — dict IDs the firmware side aligns to.
+- `check_dict_ids.py` — CI gate: every declared ID must exist in
+  `catalog/semantic-dict/dict.json` (`--self-test` mutation check).
+- `foundation/include/edge_crc16.h` — first shared component, single
+  source of truth; production code reaches it via
+  `edge_common_types.h`, firmware includes the same file.
 - `shared_codec/test_edge_crc16.c` — host known-answer test
   (CRC catalogue check values).
 - `shared_codec/crc_probe_foundation.c` — same values via the
-  foundation original header; diffed against the shared header.
+  production header path; diffed against the direct include.
 - `shared_codec/fw_include_probe.c` — modular-001 style inclusion
-  probe (no OS headers, caller-owned buffers).
-- `run_checks.sh` — one-shot verification (all four gates).
-
-Generator: `tools/point_table/gen_point_table.py`
-(`points.yaml --out-dir generated`, `--check` for freshness).
-Validation rejects duplicate names, illegal types, bad ranges,
-Modbus quantity/width mismatch and register overlap, duplicate
-OAD/DI/IOA, unknown keys/protocols. Unit tests:
-`tools/point_table/test_gen_point_table.py`.
+  probe (no OS headers, caller-owned buffers, dict-ID table).
+- `run_checks.sh` — one-shot verification (also wired into CI).
 
 ## Verify
 
@@ -41,5 +35,5 @@ examples/dual-ecosystem-contract/run_checks.sh
 ```
 
 modular-001 itself is not modified in this stage; the probe only
-proves the artefacts can be included firmware-style
+proves the shared header can be included firmware-style
 (`-std=c11 -Wall -Wextra -Werror -pedantic`, `nm -u` empty).

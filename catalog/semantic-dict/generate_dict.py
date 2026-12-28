@@ -10,9 +10,13 @@
 - DLMS/COSEM: contracts/idl/dlms_cosem_objects.idl 与
   contracts/idl/dlms_bluebook_objects.idl 的 OBIS 矩阵。该矩阵为组合生成的
   英文条目、无中文名、未经设备验证，单独输出到 dlms-idl-unchecked.json，
-  verification=UNCHECKED，不与已核条目混计。
+  verification=UNCHECKED，不与已核条目混计。该 3.2MB 生成物不入库，
+  仅 --with-dlms-unchecked 时按需生成到 --out-dir。
 
 用法: python3 catalog/semantic-dict/generate_dict.py [--root .]
+      python3 catalog/semantic-dict/generate_dict.py --root . --check
+        # 漂移检查: dict.json/index.json 与 698/645 源码不一致即红
+      python3 catalog/semantic-dict/generate_dict.py --with-dlms-unchecked --out-dir /tmp/d
 依赖: PyYAML（requirements.txt 已声明）。
 """
 import argparse
@@ -170,6 +174,11 @@ def gen_dlms_unchecked(root):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=".")
+    ap.add_argument("--check", action="store_true",
+                    help="fail if checked-in dict.json/index.json drifted")
+    ap.add_argument("--with-dlms-unchecked", action="store_true",
+                    help="also generate the UNCHECKED DLMS matrix (not in git)")
+    ap.add_argument("--out-dir", default=None)
     args = ap.parse_args()
     here = os.path.dirname(os.path.abspath(__file__))
 
@@ -205,8 +214,10 @@ def main():
         "kind": "semantic_dict_index",
         "files": [
             {"file": "dict.json", "counts": main_doc["counts"]},
-            {"file": "dlms-idl-unchecked.json", "counts": dlms_doc["counts"]},
         ],
+        "dlms_unchecked": {"counts": dlms_doc["counts"],
+                           "note": "not checked in; generate on demand with "
+                                   "--with-dlms-unchecked --out-dir <dir>"},
         "by_protocol_class": {},
         "search_hint": "按 protocol+id 精确查；中文名检索用 "
                        "validate_dict.py --search <关键词> 或直接 grep dict.json",
@@ -216,14 +227,37 @@ def main():
         index["by_protocol_class"][key] = \
             index["by_protocol_class"].get(key, 0) + 1
 
-    for name, doc in (("dict.json", main_doc),
-                      ("dlms-idl-unchecked.json", dlms_doc),
-                      ("index.json", index)):
-        with open(os.path.join(here, name), "w", encoding="utf-8") as f:
-            json.dump(doc, f, ensure_ascii=False,
-                      indent=None if name.startswith("dlms") else 1)
-            f.write("\n")
-        print("%s: %s" % (name, doc.get("counts", "index"))) 
+    def render(doc):
+        return json.dumps(doc, ensure_ascii=False, indent=1) + "\n"
+
+    if args.check:
+        stale = []
+        for name, doc in (("dict.json", main_doc), ("index.json", index)):
+            try:
+                current = open(os.path.join(here, name), encoding="utf-8").read()
+            except OSError:
+                current = None
+            if current != render(doc):
+                stale.append(name)
+        if stale:
+            print("generate_dict --check: stale %s; rerun generate_dict.py" % ", ".join(stale))
+            return 1
+        print("generate_dict --check: dict.json/index.json in sync with 698/645 sources")
+        return 0
+
+    out_dir = args.out_dir or here
+    os.makedirs(out_dir, exist_ok=True)
+    docs = [("dict.json", main_doc), ("index.json", index)]
+    if args.with_dlms_unchecked:
+        docs.append(("dlms-idl-unchecked.json", dlms_doc))
+    for name, doc in docs:
+        with open(os.path.join(out_dir, name), "w", encoding="utf-8") as f:
+            if name.startswith("dlms"):
+                json.dump(doc, f, ensure_ascii=False, indent=None)
+                f.write("\n")
+            else:
+                f.write(render(doc))
+        print("%s: %s" % (name, doc.get("counts", "index")))
     return 0
 
 

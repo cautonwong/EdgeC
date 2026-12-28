@@ -1,36 +1,36 @@
-# 双生态契约：点表单一源与 foundation 纯字节 codec 同源（Stage 3B）
+# 双生态契约：语义字典 + hx 点表单一源与 foundation 纯字节 codec 同源
 
 EdgeC（Linux 生态）与 modular-001（非 Linux 固件生态）共享两样东西，
-其余各自演进：**点表契约**（同一份点定义生成双端表 + 验收向量）与
-**纯字节 codec 源码**（同一份 C 源双端编译）。本文件是同源抽取清单
-与验证方法的记录；可运行示例在 examples/dual-ecosystem-contract/
-（生成器在 `tools/point_table/gen_point_table.py`，一键验证为该示例
-目录下的 run_checks.sh）。modular-001 仓库本阶段不改动，只证明
-产物可被其风格包含。
+其余各自演进：**对象语义**（语义字典为源，固件对齐字典 ID）与
+**纯字节 codec 源码**（同一份 C 源双端编译）。点表本身不共享新格式：
+统一走既有 hx（cautonwong/eureka）+ `kind: edge_point_mapping`。
+本文件是同源抽取清单与验证方法的记录；可运行示例在
+examples/dual-ecosystem-contract/（一键验证 run_checks.sh，已接入 CI）。
+modular-001 仓库本阶段不改动，只证明共享头可被其风格包含。
 
-## 1. 点表单一源
+## 1. 方案 B：淘汰新生成器，hx 单一事实源
 
-单一源为 YAML：点名、类型、单位、量程、倍率、读写属性、协议映射
-（Modbus 寄存器/数量/字序、DL/T 698 OAD、DL/T 645 DI、IEC 104 IOA）。
-同一源生成三样产物，生成物带源文件 sha256：
+Stage 3 曾新增 gen_point_table.py（已删除） 及一套新 YAML
+方言（table/version/points + protocols 映射），生成 edgec_points.json /
+point_table_fw.h / acceptance_vectors.json。复审确认：项目此前已淘汰
+点表生成、确立 hx + edge_point_mapping 体系（targets/iems/mappings/
+iems_modbus_mapping.yaml 与 profiles/*.yaml 由 hx schema
+validate|gen|verify 消费），新方言产物在仓内零消费者，与单一事实源
+目标相悖。wong 拍板方案 B，据此删除生成器、新 YAML 方言与全部
+零消费者产物（固件表 double 字段问题随之消解）。
 
-| 产物 | 消费方 | 形态 |
+方案 B 分工：
+
+| 事实 | 单一源 | 消费方 |
 |---|---|---|
-| edgec_points.json | EdgeC | JSON 点表 |
-| point_table_fw.h | modular-001 | static const 表、零 malloc、仅 stdint/stdbool/stddef |
-| acceptance_vectors.json | 双端验收 | 每点 min/mid/max 接受、越界两侧拒绝向量 |
+| 点表（地址/类型/倍率/读写） | hx `edge_point_mapping` YAML | EdgeC targets（hx gen .rodata 表）；固件侧未来经 hx 导出后端 |
+| 对象语义（中文名/单位/量程/ACL） | catalog/semantic-dict/dict.json | 双端查阅；固件只对齐字典 ID |
+| 固件对齐清单 | examples/dual-ecosystem-contract/fw_dict_ids.json | check_dict_ids.py 在 CI 校验每个 ID 在字典中存在 |
 
-生成器校验（任一失败即拒绝生成）：点名重复、类型非法、量程
-lo≥hi 或超出类型位宽、倍率非正、未知键/未知协议、Modbus 数量与
-类型位宽不一致、Modbus 寄存器区间重叠、698 OAD / 645 DI 非 4 字节
-十六进制或重复、104 IOA 越界或重复。`--check` 模式重生成并与
-已入库产物逐字节比对，防手改与过期。示例的一致性脚本独立解析
-源与三样产物，断言点数、顺序、类型、单位、量程、倍率、读写与
-全部协议地址对齐。
-
-固件表用量程/倍率的 double 字段：const 表只读不运算，小 MCU 上
-不引入浮点运算代码；若目标连 double 常量池都敏感，后续可加
-定点（毫单位 int32）生成模式，契约字段不变。
+升级触发条件：出现**首个双端产品**（同一产品同时交付 EdgeC 目标与
+modular-001 固件、且点表需双端同源生成）时，再为 hx 增加固件导出
+后端/适配（输入仍是 edge_point_mapping，不新造格式；固件表用定点
+整数 + scale_exp，不用 double）。在此之前不预建导出器。
 
 ## 2. foundation 纯字节 codec 盘点
 
@@ -93,21 +93,22 @@ sparkplug_b 头内且与 net_buf 耦合（上表 T2）。
 选 CRC16 为首个最小共享组件：Modbus CRC 与 DLMS/HDLC FCS
 （CRC-CCITT X.25）双生态都要用、零依赖、且有独立规格校验值。
 
-- 抽取物：examples/dual-ecosystem-contract/shared_codec/edge_crc16.h，
-  两函数与 `foundation/include/edge_common_types.h` 原文逐字一致，
-  仅去掉状态码/事件等产品词汇。
+- 单一事实源：`foundation/include/edge_crc16.h` 是唯一一份实现。
+  EdgeC 生产代码经 `edge_common_types.h`（直接 #include 它）编译，
+  modular-001 固件包含同一文件；状态码/事件等产品词汇留在
+  edge_common_types.h，不进共享头。
 - host 测试：同目录 test_edge_crc16.c，期望值取 CRC 目录规格
   校验值（输入 "123456789"：Modbus 0x4B37、X.25 0x906E）与
   Modbus RTU 请求帧线缆 CRC（01 03 00 00 00 0A → 0xCDC5），
   非实现反推。
-- 防漂移：crc_probe_foundation.c 经 foundation 原头计算同一组
-  值，run_checks.sh 逐行 diff 两端输出；任一端改动未同步即红。
+- 防漂移：run_checks.sh 断言仓内 CRC16 实现只有一份（grep 计数
+  ==1），且生产路径与共享头路径输出逐行一致；校验已接入 CI。
 - 固件包含证明：fw_include_probe.c 以 modular-001 风格
-  （调用方缓冲、状态返回、无 IO）同时包含共享头与生成的固件
-  点表头，-std=c11 -Wall -Wextra -Werror -pedantic 编译通过，
+  （调用方缓冲、状态返回、无 IO）包含共享头与字典 ID 表，
+  -std=c11 -Wall -Wextra -Werror -pedantic 编译通过，
   nm -u 为空（零 malloc、零 OS/IO 未定义符号；host 默认栈保护
   注入的运行时符号以 -fno-stack-protector 对齐裸机工具链后
-  排除），且三份固件侧源文件无 stdio/stdlib/pthread/unistd
+  排除），且固件侧源文件无 stdio/stdlib/pthread/unistd
   包含（脚本 grep 断言）。
 
 ## 4. 双端编译验证方法（每抽一个组件照此四道门）
@@ -118,10 +119,11 @@ sparkplug_b 头内且与 net_buf 耦合（上表 T2）。
    编译包含探针，nm -u 为空，OS 头 grep 为空。本机无 ARM
    交叉编译器，当前证据为 host C11 严格模式；后续有交叉
    工具链时在此门追加目标架构编译，不改变前三道门。
-3. **防漂移门**：共享源与 foundation 原件输出 diff（或生成物
-   --check 逐字节比对），单边改动必红。
-4. **契约一致门**：点表三产物与单一源的对齐脚本
-   （点数/类型/量程/协议地址）。
+3. **防漂移门**：CRC16 实现仓内只有一份（grep 计数 ==1），
+   生产路径与共享头路径输出 diff 一致。
+4. **契约一致门**：fw_dict_ids.json 每个 ID 在语义字典中存在
+   （check_dict_ids.py，含变异自检）；hx schema validate 真实
+   edge_point_mapping 文件（iems 映射 + profiles）全过。
 
 四道门由 examples/dual-ecosystem-contract/run_checks.sh 一键执行，
 任一失败非零退出。

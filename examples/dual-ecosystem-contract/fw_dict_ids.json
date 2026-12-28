@@ -1,0 +1,35 @@
+{
+ "schema_version": 1,
+ "kind": "fw_dict_id_alignment",
+ "note": "modular-001 固件侧对齐的语义字典 ID 清单（方案 B）：固件只引用字典 ID，中文名/单位/量程以 catalog/semantic-dict/dict.json 为对象语义源；点表本身走 hx + edge_point_mapping，不在此另造格式。",
+ "ids": [
+  {
+   "protocol": "DLT698.45",
+   "id": "0x0010"
+  },
+  {
+   "protocol": "DLT698.45",
+   "id": "0x0011"
+  },
+  {
+   "protocol": "DLT698.45",
+   "id": "0x0012"
+  },
+  {
+   "protocol": "DLT698.45",
+   "id": "0x0013"
+  },
+  {
+   "protocol": "DLT645-2007",
+   "id": "0x02010100"
+  },
+  {
+   "protocol": "DLT645-2007",
+   "id": "0x02010200"
+  },
+  {
+   "protocol": "DLT645-2007",
+   "id": "0x02010300"
+  }
+ ]
+}

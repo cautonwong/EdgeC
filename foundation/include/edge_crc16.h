@@ -2,12 +2,13 @@
  * @file edge_crc16.h
  * @brief First dual-ecosystem shared component: CRC16 pure-byte helpers.
  *
- * Same-source extraction (Stage 3B): the two functions below are copied
- * verbatim from EdgeC foundation/include/edge_common_types.h
- * (edge_crc16_modbus / edge_crc16_ccitt). That header also carries
- * status codes, PHY parameters and event IDs, which are EdgeC product
- * vocabulary and must not leak into modular-001; only the pure codec
- * part is shared. This header depends on <stddef.h>/<stdint.h> only:
+ * Single source of truth (Stage 3 review fix): this header in
+ * foundation/include/ is the ONLY copy. EdgeC production code reaches
+ * it via edge_common_types.h (which #includes it), and modular-001
+ * firmware includes this same file. Status codes, PHY parameters and
+ * event IDs stay in edge_common_types.h -- EdgeC product vocabulary
+ * must not leak into modular-001; only the pure codec part is shared.
+ * This header depends on <stddef.h>/<stdint.h> only:
  * zero OS headers, zero malloc, no globals, no logging -- so the same
  * source compiles on the EdgeC host and inside modular-001 firmware
  * (-std=c11 -Wall -Wextra -Werror -pedantic, see fw_include_probe.c).

@@ -108,8 +108,12 @@ def main():
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     try:
-        docs = {n: load(args.dir, n)
-                for n in ("dict.json", "dlms-idl-unchecked.json", "index.json")}
+        docs = {n: load(args.dir, n) for n in ("dict.json", "index.json")}
+        # DLMS unchecked matrix is generated on demand, not checked in;
+        # validate it only when present next to dict.json.
+        if os.path.exists(os.path.join(args.dir, "dlms-idl-unchecked.json")):
+            docs["dlms-idl-unchecked.json"] = load(
+                args.dir, "dlms-idl-unchecked.json")
     except (OSError, ValueError) as ex:
         print("FAIL: 读取字典失败: %s" % ex)
         return 2
@@ -126,13 +130,13 @@ def main():
         return 0 if hits else 1
 
     errs = []
-    for name in ("dict.json", "dlms-idl-unchecked.json"):
-        errs += check_doc(docs[name], name)
+    for name in docs:
+        if name != "index.json":
+            errs += check_doc(docs[name], name)
     # 索引计数与字典一致
     idx_counts = {f["file"]: f["counts"] for f in docs["index.json"]["files"]}
-    for name in ("dict.json", "dlms-idl-unchecked.json"):
-        if idx_counts.get(name) != docs[name]["counts"]:
-            errs.append("index.json: %s 计数与字典不一致" % name)
+    if idx_counts.get("dict.json") != docs["dict.json"]["counts"]:
+        errs.append("index.json: dict.json 计数与字典不一致")
 
     if args.self_test:
         bad = copy.deepcopy(docs["dict.json"])
@@ -151,8 +155,9 @@ def main():
         print("校验失败 %d 处" % len(errs))
         return 1
     print("OK dict.json counts=%s" % docs["dict.json"]["counts"])
-    print("OK dlms-idl-unchecked.json counts=%s"
-          % docs["dlms-idl-unchecked.json"]["counts"])
+    if "dlms-idl-unchecked.json" in docs:
+        print("OK dlms-idl-unchecked.json counts=%s"
+              % docs["dlms-idl-unchecked.json"]["counts"])
     return 0
 
 

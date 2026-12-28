@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "edge_crc16.h"
+#include "edge_crc16.h"  /* foundation/include, via -I in run_checks.sh */
 
 static int failures;
 

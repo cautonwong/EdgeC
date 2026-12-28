@@ -1,7 +1,8 @@
 /* modular-001 style inclusion probe (compile-only, never linked into
- * EdgeC): proves the shared CRC header and the generated firmware
- * point table can be included by bare-metal-style C11 code -- no OS
- * headers (no stdio/stdlib/pthread), no malloc, const table only.
+ * EdgeC): proves the shared CRC header can be included by
+ * bare-metal-style C11 code -- no OS headers, no malloc, const data
+ * only. Firmware aligns to semantic-dict IDs (fw_dict_ids.json,
+ * existence-checked in CI); no generated point table is included.
  * run_checks.sh compiles this with
  *   gcc -std=c11 -Wall -Wextra -Werror -pedantic -c
  * and asserts `nm -u` is empty (no undefined symbols at all).
@@ -9,36 +10,24 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "../generated/point_table_fw.h"
-#include "edge_crc16.h"
+#include "edge_crc16.h"  /* foundation/include, via -I in run_checks.sh */
 
-/* Compile-time contract: table size matches the generated enum. */
-_Static_assert(sizeof(k_point_table) / sizeof(k_point_table[0]) == POINT_COUNT,
-               "point table size must equal POINT_COUNT");
-_Static_assert(POINT_COUNT > 0, "point table must not be empty");
+/* Dict IDs this firmware build aligns to (subset of fw_dict_ids.json). */
+static const uint32_t k_fw_dict_ids[] = {
+    0x0010u, 0x0011u, 0x0012u, 0x0013u,          /* DLT698.45 OI */
+    0x02010100u, 0x02010200u, 0x02010300u,      /* DLT645-2007 DI */
+};
 
-/* Firmware-style consumer: caller-owned buffers, status return, no IO.
- * Returns the CRC16 of all point names, or 0 on a bad argument. */
-uint16_t fw_point_table_fingerprint(const point_desc_t *table, size_t count) {
+uint16_t fw_dict_ids_fingerprint(void) {
     uint16_t crc = 0xFFFFu;
-    if (table == NULL || count == 0u) {
-        return 0u;
-    }
-    for (size_t i = 0; i < count; i++) {
-        const char *name = table[i].name;
-        size_t len = 0;
-        while (name[len] != '\0') {
-            len++;
-        }
-        /* Chain: feed the running CRC bytes plus the name through the
-         * shared codec; deterministic across both ecosystems. */
-        uint8_t seed[2] = {(uint8_t)(crc & 0xFFu), (uint8_t)(crc >> 8)};
-        crc = edge_crc16_modbus(seed, sizeof(seed));
-        crc = (uint16_t)(crc ^ edge_crc16_ccitt((const uint8_t *)name, len));
+    for (size_t i = 0; i < sizeof(k_fw_dict_ids) / sizeof(k_fw_dict_ids[0]);
+         i++) {
+        uint8_t bytes[4] = {(uint8_t)(k_fw_dict_ids[i] & 0xFFu),
+                            (uint8_t)((k_fw_dict_ids[i] >> 8) & 0xFFu),
+                            (uint8_t)((k_fw_dict_ids[i] >> 16) & 0xFFu),
+                            (uint8_t)((k_fw_dict_ids[i] >> 24) & 0xFFu)};
+        crc = (uint16_t)(crc ^ edge_crc16_modbus(bytes, sizeof(bytes)));
+        crc = (uint16_t)(crc ^ edge_crc16_ccitt(bytes, sizeof(bytes)));
     }
     return crc;
-}
-
-uint16_t fw_builtin_table_fingerprint(void) {
-    return fw_point_table_fingerprint(k_point_table, POINT_COUNT);
 }

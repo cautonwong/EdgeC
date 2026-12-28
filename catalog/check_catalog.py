@@ -4,7 +4,9 @@
 Checks:
 - index parses; 10-15 seeds; names unique; type/status in vocabulary
 - every non-planned seed path exists; planned seeds must have path null
-- at least 3 seeds are "runnable"
+- at least 3 seeds are "runnable"; runnable is a hard rule, not a
+  label: it requires a manifest-schema verify AND a real build/run
+  verify (gcc-run or clang-wasm). gcc-syntax alone is "validated".
 - runnable/validated seeds declare verify steps and every step passes:
   manifest-schema (ABI v1/v2 subset mirroring the rules exercised by
   tests/test_app_manifest_schema.c -- the canonical validator remains
@@ -173,6 +175,14 @@ def check(root, index):
             errors.append(f"{name}: {status} seed declares no verify")
         if status == "runnable":
             runnable += 1
+            kinds = {step.get("kind") for step in verify}
+            if "manifest-schema" not in kinds:
+                errors.append(f"{name}: runnable requires a "
+                              "manifest-schema verify")
+            if not kinds & {"gcc-run", "clang-wasm"}:
+                errors.append(f"{name}: runnable requires a build/run "
+                              "verify (gcc-run or clang-wasm), "
+                              f"got {sorted(k for k in kinds if k)}")
         for step in verify:
             err = run_verify(root, step)
             if err:
@@ -196,6 +206,7 @@ def selftest(root):
     errors = check(root, bad)
     joined = "\n".join(errors)
     assert "does not exist" in joined, joined
+    assert "runnable requires a build/run" in joined, joined
     assert "duplicate" not in joined  # names s0..s9 are unique
     print(f"selftest ok: doctored index rejected with "
           f"{len(errors)} errors")

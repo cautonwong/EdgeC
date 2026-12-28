@@ -3425,6 +3425,32 @@ def main():
         return 1
     print(f"  ✅ [DOC_REFS] {len(doc_refs)} AGENTS.md script reference(s) resolve")
 
+    # Stage 3 catalog/contract checks: wired here (live, always) and in
+    # ci.yml arch step + run_arch_gates.sh so they cannot rot silently.
+    for label, argv in (
+        ("validate_dict.py --self-test",
+         [sys.executable, os.path.join(REPO_ROOT, "catalog", "semantic-dict", "validate_dict.py"), "--self-test"]),
+        ("generate_dict.py --check",
+         [sys.executable, os.path.join(REPO_ROOT, "catalog", "semantic-dict", "generate_dict.py"), "--root", REPO_ROOT, "--check"]),
+        ("assemble.py --self-test",
+         [sys.executable, os.path.join(REPO_ROOT, "catalog", "assembly", "assemble.py"), "--self-test"]),
+        ("check_catalog.py --selftest",
+         [sys.executable, os.path.join(REPO_ROOT, "catalog", "check_catalog.py"), "--root", REPO_ROOT, "--selftest"]),
+        ("check_catalog.py",
+         [sys.executable, os.path.join(REPO_ROOT, "catalog", "check_catalog.py"), "--root", REPO_ROOT]),
+        ("check_dict_ids.py --self-test",
+         [sys.executable, os.path.join(REPO_ROOT, "examples", "dual-ecosystem-contract", "check_dict_ids.py"), "--root", REPO_ROOT, "--self-test"]),
+        ("dual-ecosystem run_checks.sh",
+         ["sh", os.path.join(REPO_ROOT, "examples", "dual-ecosystem-contract", "run_checks.sh")]),
+        ("rt_detect.py smoke",
+         [sys.executable, os.path.join(REPO_ROOT, "tools", "rt", "rt_detect.py")]),
+    ):
+        rc, out, err = run_cmd(argv)
+        if rc != 0:
+            print(f"❌ [STAGE3_CHECK_FAIL] {label} (rc={rc}):\n{out}{err}")
+            return 1
+        print(f"  ✅ [STAGE3_CHECK_PASS] {label}")
+
     print("\n🎉 All architecture guards, refutation tests, and live codebase checks PASSED successfully!")
     return 0
 

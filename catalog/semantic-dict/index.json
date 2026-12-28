@@ -10,14 +10,14 @@
     "DLT645-2007": 15,
     "total": 529
    }
-  },
-  {
-   "file": "dlms-idl-unchecked.json",
-   "counts": {
-    "DLMS/COSEM": 8640
-   }
   }
  ],
+ "dlms_unchecked": {
+  "counts": {
+   "DLMS/COSEM": 8640
+  },
+  "note": "not checked in; generate on demand with --with-dlms-unchecked --out-dir <dir>"
+ },
  "by_protocol_class": {
   "DLT698.45/class-1": 69,
   "DLT698.45/class-2": 82,

@@ -12,7 +12,10 @@
 TCP 监听端口不冲突、串口设备不重复占用、南北向各至少一条、
 OPCUA 通道须在 license-ledger.json 有 MPL-2.0 台账项。
 生成: 装配计划 JSON（注册函数、许可证义务、warning），供产品组合根照单接线；
-本工具不改 CMake、不下载依赖。
+本工具不改 CMake、不下载依赖。衔接方式: .plan.json 是组合根接线清单，
+channels[].register_fn 对应组合根中 driver_manager 注册调用、endpoint 对应
+产品 product.yaml/组合根配置；目前由人照单接线（tools/scaffold.py 生成
+组合根骨架后填入），尚无自动消费方，不声称已自动装配。
 
 用法: python3 catalog/assembly/assemble.py <config.json> [--out plan.json]
       python3 catalog/assembly/assemble.py --self-test
@@ -30,6 +33,51 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 def load(name):
     with open(os.path.join(HERE, name), encoding="utf-8") as f:
         return json.load(f)
+
+
+REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+
+
+def check_inventory(inventory, root=REPO_ROOT):
+    """inventory 的 source/register_fn 须与真实驱动源码对得上。"""
+    errs = []
+    for proto in inventory["protocols"]:
+        src = os.path.join(root, proto["source"])
+        if not os.path.isfile(src):
+            errs.append("inventory %s: source 不存在 %s"
+                        % (proto["name"], proto["source"]))
+            continue
+        fn = proto.get("register_fn")
+        if fn:
+            with open(src, encoding="utf-8", errors="ignore") as f:
+                if fn not in f.read():
+                    errs.append("inventory %s: register_fn %s 不在 %s 中"
+                                % (proto["name"], fn, proto["source"]))
+    return errs
+
+
+def endpoint_errors(where, proto, direction, transport, ep):
+    """按传输类型校验 endpoint 必填字段，空 endpoint 不得判绿。"""
+    errs = []
+    def need(*keys):
+        for k in keys:
+            if not ep.get(k):
+                errs.append("%s: %s/%s endpoint 缺必填 %s"
+                            % (where, proto, direction, k))
+    if transport.startswith("serial") and "/" not in transport:
+        need("serial", "baud")
+    elif transport == "tcp":
+        need("listen") if direction == "north" else need("host")
+    elif transport == "mqtt":
+        need("broker")
+    elif transport == "can":
+        need("interface")
+    elif "/" in transport:  # serial/tcp 双模: 二选一齐全
+        if not ((ep.get("serial") and ep.get("baud"))
+                or ep.get("listen") or ep.get("host")):
+            errs.append("%s: %s endpoint 须 serial+baud 或 listen/host"
+                        % (where, proto))
+    return errs
 
 
 def assemble(cfg, inventory, ledger):
@@ -63,6 +111,8 @@ def assemble(cfg, inventory, ledger):
             continue
         dirs.add(direction)
         ep = ch.get("endpoint") or {}
+        errs += endpoint_errors(where, proto, direction,
+                                inv.get("transport", ""), ep)
         if "listen" in ep:
             if ep["listen"] in listens:
                 errs.append("%s: listen %s 与 %s 冲突"
@@ -122,9 +172,15 @@ def main():
                                 "direction": "north", "endpoint": {}})
         bad["channels"].append({"id": "y", "protocol": "CAN",
                                 "direction": "north", "endpoint": {}})  # 方向不支持
+        bad["channels"].append({"id": "z", "protocol": "ModbusRTU",
+                                "direction": "south", "endpoint": {}})
+        bad["channels"].append({"id": "w", "protocol": "ModbusTCP",
+                                "direction": "north", "endpoint": {}})
         red, _, _ = assemble(bad, inventory, ledger)
-        print("self-test 正例 errs=%s 变异检出=%d %s" % (errs, len(red), red))
-        return 0 if not errs and len(red) >= 3 else 1
+        inv_errs = check_inventory(inventory)
+        print("self-test 正例 errs=%s 变异检出=%d inventory_errs=%s %s"
+              % (errs, len(red), inv_errs, red))
+        return 0 if not errs and len(red) >= 5 and not inv_errs else 1
 
     if not args.config:
         ap.print_usage()
@@ -136,6 +192,7 @@ def main():
         print("FAIL: 读取配置失败: %s" % ex)
         return 2
     errs, warns, plan = assemble(cfg, inventory, ledger)
+    errs = check_inventory(inventory) + errs
     for w in warns:
         print("WARN: %s" % w)
     if errs:
