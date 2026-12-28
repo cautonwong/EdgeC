@@ -79,6 +79,16 @@ def selftest():
     assert [p["name"] for p in ev["entries"][0]["properties"]] == \
         ["power", "energy"]
     assert ev["entries"][0]["attributes"]["params"] == ["host", "port"]
+    # OpenWrt += 拼接（样本 example_ap-y2 多行 +=）：不得覆盖已有值
+    with open(os.path.join(here, "samples", SAMPLES["openwrt"]),
+              encoding="utf-8") as f:
+        ow = import_text("openwrt", f.read(), True, "s")
+    ap = ow["entries"][1]["attributes"]
+    assert ap["device_packages"] == \
+        ["kmod-ath10k-ct", "ath10k-firmware-qca4019-ct"], ap
+    assert ap["supported_devices"] == \
+        ["example,ap-y2", "example,ap-y2-v2"], ap
+    print("  ok openwrt += append: packages/supported_devices 拼接不覆盖")
 
     # 负例 1：四种畸形输入必须报错，不得产出条目
     bad_inputs = {

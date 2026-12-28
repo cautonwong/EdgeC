@@ -2,6 +2,8 @@
 
 解析 `define Device/<name> ... endef` 块中的 DEVICE_VENDOR /
 DEVICE_MODEL / DEVICE_VARIANT / DEVICE_PACKAGES / SOC / IMAGE_SIZE。
+赋值操作符按 make 语义处理：`:=`/`=` 覆盖，`+=` 在已有值后空格
+拼接（多行 DEVICE_PACKAGES += / SUPPORTED_DEVICES += 不得互相覆盖）。
 只做文本解析，不执行 make、不展开变量（$(...) 原样保留在 attributes）。
 """
 import re
@@ -10,14 +12,19 @@ import common
 
 _BLOCK_RE = re.compile(r"^define Device/(\S+)\s*\n(.*?)^endef\s*$",
                        re.M | re.S)
-_FIELD_RE = re.compile(r"^\s*([A-Z0-9_]+)\s*[:+]?=\s*(.+?)\s*$", re.M)
+_FIELD_RE = re.compile(r"^\s*([A-Z0-9_]+)\s*(:=|\+=|=)\s*(.+?)\s*$", re.M)
 
 
 def parse(text):
     entries = []
     for m in _BLOCK_RE.finditer(text):
         dev, body = m.group(1), m.group(2)
-        fields = {k: v for k, v in _FIELD_RE.findall(body)}
+        fields = {}
+        for key, op, value in _FIELD_RE.findall(body):
+            if op == "+=" and fields.get(key):
+                fields[key] = fields[key] + " " + value
+            else:
+                fields[key] = value
         vendor = fields.get("DEVICE_VENDOR")
         model = fields.get("DEVICE_MODEL")
         variant = fields.get("DEVICE_VARIANT")
