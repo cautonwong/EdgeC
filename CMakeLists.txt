@@ -302,7 +302,7 @@ target_compile_options(edge_common_interface INTERFACE
     $<$<CONFIG:Release,RelWithDebInfo>:-fdata-sections>)
 # Stage 5 (iems waiver debt, shrink-only): production configs compile -Os
 # instead of the default Release -O3. Measured on iems x86_64 Release
-# stripped: 4,848 -> 4,308 KiB (-540 KiB) with no feature cut and no new
+# stripped: 4,848 -> 4,368 KiB (-480 KiB) with no feature cut and no new
 # warnings; the same flag on the vendored open62541 objects (which do not
 # link this interface) is in third-party/CMakeLists.txt. This is the -Os
 # decision the waiver reason anticipated; Debug is unchanged. Appended
