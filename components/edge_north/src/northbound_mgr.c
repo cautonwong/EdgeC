@@ -98,6 +98,45 @@ int northbound_mgr_publish_all(northbound_mgr_t* mgr, const char* address, const
     return rc;
 }
 
+/* ADR-0023 Retry Budget 与流式带宽配额（纯逻辑见 north_retry_budget.c） */
+static uint64_t _nb_mono_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+
+void northbound_mgr_retry_set_active(northbound_mgr_t* mgr, uint32_t active) {
+    if (mgr) mgr->retry_budget.active = active;
+}
+
+bool northbound_mgr_retry_try_acquire(northbound_mgr_t* mgr) {
+    return mgr && north_retry_budget_try_acquire(&mgr->retry_budget);
+}
+
+void northbound_mgr_retry_release(northbound_mgr_t* mgr) {
+    if (mgr) north_retry_budget_release(&mgr->retry_budget);
+}
+
+uint32_t northbound_mgr_retry_backoff_ms(uint32_t attempt, uint32_t base_ms, uint32_t cap_ms,
+                                         double rand01) {
+    return north_retry_backoff_ms(attempt, base_ms, cap_ms, rand01);
+}
+
+void northbound_mgr_set_link_rate(northbound_mgr_t* mgr, uint64_t link_bytes_per_sec) {
+    if (!mgr) return;
+    north_stream_bucket_init(&mgr->stream_bucket, link_bytes_per_sec,
+                             NORTH_STREAM_DEFAULT_PERCENT, _nb_mono_ms());
+}
+
+int northbound_mgr_publish_stream(northbound_mgr_t* mgr, const char* topic,
+                                  const uint8_t* payload, size_t len) {
+    if (!mgr || !topic) return -1;
+    if (!north_stream_bucket_try_consume(&mgr->stream_bucket, len, _nb_mono_ms())) {
+        return NB_ERR_RATE_LIMITED;
+    }
+    return northbound_mgr_publish_all(mgr, topic, payload, len);
+}
+
 /* ==============================================================================
  * 地址渲染（ADR-0011：地址归编排层，不归驱动）
  * ========================================================================== */
@@ -504,6 +543,8 @@ static void north_thread_entry(void* arg) {
 int northbound_mgr_init_ex(northbound_mgr_t* mgr, nb_source_ops_t source, const char* product_name,
                            const snf_store_port_t* store, nb_transport_ops_t transport) {
     memset(mgr, 0, sizeof(*mgr));
+    north_retry_budget_init(&mgr->retry_budget);
+    north_stream_bucket_init(&mgr->stream_bucket, 0, NORTH_STREAM_DEFAULT_PERCENT, 0);
     mgr->source = source;
     mgr->store = store;
     mgr->last_epoch = UINT32_MAX; /* 首次采样只记基线，不触发会话复位 */

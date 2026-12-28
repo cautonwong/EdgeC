@@ -5,6 +5,7 @@ add_library(edge_core STATIC
     src/shmring.c
     src/datahub.c
     src/arbiter.c
+    src/arbiter_outlier.c
     src/edge_params.c
     src/edge_service.c
     src/edge_mesh.c
