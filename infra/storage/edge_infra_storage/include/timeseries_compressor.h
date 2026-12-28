@@ -9,6 +9,11 @@
 extern "C" {
 #endif
 
+/**
+ * ADR-0026 TSDB v2: 时间戳 Delta-of-Delta+ZigZag Varint，浮点 ALP 十进制
+ * 缩放 + FFOR 位打包/RLE（择优），异常值走 Exception 侧表，逐位无损。
+ * 解码兼容 v1 存量 BLOB。工业仪表典型负载目标 <= 3.0 B/pt（门禁测试）。
+ */
 typedef struct {
     uint64_t timestamp_ms;
     double value;

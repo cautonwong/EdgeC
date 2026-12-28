@@ -15,8 +15,8 @@
 
 #include "sqlite_service.h"
 
-// 数据库架构版本 (V22: restore app_grant generation triggers after v20 rebuild)
-#define EDGE_DB_SCHEMA_VERSION 22
+// 数据库架构版本 (V23: ADR-0026 telemetry_chunks 列式 BLOB 批写)
+#define EDGE_DB_SCHEMA_VERSION 23
 
 typedef struct {
     PipeMsg *buffer;

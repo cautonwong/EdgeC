@@ -15,6 +15,7 @@ add_library(edge_linux_platform STATIC
     src/thread_port_uv.c
     src/edge_log_zlog.c
     src/edge_uds_security.c
+    src/edge_flash_health.c
 )
 
 target_include_directories(edge_linux_platform PUBLIC

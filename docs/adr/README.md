@@ -25,6 +25,7 @@
 | 0018 | 规格是期望值的唯一权威 | Accepted | `docs/adr/0018-spec-authority-over-legacy-trace.md` |
 | 0019 | DataHub 归 infra，组件只通过端口访问 | Accepted | `docs/adr/0019-datahub-ownership.md` |
 | 0020 | 统一扩展应用平台 `edgeos:app@2.0.0` | Accepted | `docs/adr/0020-unified-extension-app-platform.md` |
+| 0026 | 10 年 4 GB eMMC 闪存护盘——ALP-RLE 真压缩、列式 BLOB 批写与硬件磨损遥测 | Accepted | `docs/adr/0026-emmc-flash-protection-alp-columnar-chunks.md` |
 | 0031 | EdgeC 是标准嵌入式 Linux 用户态工业语义与扩展引擎 | Accepted | `docs/adr/0031-standard-linux-userspace-engine.md` |
 
 ## 编号历史
@@ -32,4 +33,4 @@
 - 0011 曾同时存在两份文件（DataHub 归属与北向两族）。2026-12-03 保留
   `0011-northbound-two-family-model.md`，DataHub 归属改为 0019，相关引用同步更新。
 - 0006 空缺：编号在历史迁移中被跳过，没有可恢复的决策记录。
-- 0021–0030 未在本目录使用；0031 按 #645 v2 / #647 v2 裁决编号落盘。
+- 0021–0025、0027–0030 尚未落盘（#645 第七部分草案，Stage 1 各 Sprint 逐项实施）；0026 已于 Stage 1 Sprint 1 落盘；0031 按 #645 v2 / #647 v2 裁决编号落盘。

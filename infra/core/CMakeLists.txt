@@ -22,6 +22,7 @@ if(CONFIG_EDGE_INFRA_SQLITE)
         ../storage/edge_infra_storage/sqlite_service.c
         ../storage/edge_infra_storage/sqlite_service_maint.c
         ../storage/edge_infra_storage/sqlite_storage_driver.c
+        ../storage/edge_infra_storage/telemetry_chunks.c
         src/edge_time_trust.c
     )
     list(APPEND INFRA_PRIVATE_LIBS SQLite::SQLite3)

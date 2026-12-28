@@ -480,6 +480,9 @@ set(TEST_DEPS edge_runtime)
 add_edge_test(test_timeseries_compressor test_timeseries_compressor.c)
 
 set(TEST_DEPS edge_runtime)
+add_edge_test(test_telemetry_chunks_flash test_telemetry_chunks_flash.c)
+
+set(TEST_DEPS edge_runtime)
 # Automated OMG IDL 4.2 compilation target for clean builds
 set(IDLC_BIN "${CMAKE_SOURCE_DIR}/.local/linux-x86_64/bin/idlc")
 set(IDL_GEN_DIR "${CMAKE_BINARY_DIR}/idl_generated")

@@ -173,6 +173,14 @@ static const db_migration_t k_migrations[] = {
      "CREATE TRIGGER IF NOT EXISTS app_grant_gen_delete AFTER DELETE ON app_grant BEGIN "
      "UPDATE registry_meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) "
      "WHERE key = 'generation'; END;"},
+    /* ADR-0026: 列式 BLOB 批写。按 tag 聚合 100-1000 点压缩成 1 个 BLOB，
+     * 过期按 end_ts_ms 整行删除，不再逐行删 telemetry。 */
+    {23, "telemetry_chunks",
+     "CREATE TABLE IF NOT EXISTS telemetry_chunks ("
+     "tag_id INT NOT NULL, start_ts_ms INT NOT NULL, end_ts_ms INT NOT NULL, "
+     "count INT NOT NULL, codec INT NOT NULL, payload BLOB NOT NULL, "
+     "PRIMARY KEY(tag_id, start_ts_ms)) WITHOUT ROWID;"
+     "CREATE INDEX IF NOT EXISTS idx_telemetry_chunks_end ON telemetry_chunks(end_ts_ms);"},
 };
 
 int sqlite_service_schema_version(void) {

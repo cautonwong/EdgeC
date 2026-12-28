@@ -119,7 +119,16 @@ static int _sqlite_driver_compact(storage_driver_t *drv) {
     if (!drv || !drv->priv_ctx) return -1;
     sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle((sqlite_svc_t *)drv->priv_ctx);
     if (!db) return -1;
-    return (sqlite3_exec(db, "VACUUM;", NULL, NULL, NULL) == SQLITE_OK) ? 0 : -1;
+    /* ADR-0026: 禁用全库 VACUUM（整库重写烧 eMMC 寿命）。只做增量回收
+     * 空闲页 + WAL passive checkpoint；auto_vacuum=INCREMENTAL 由
+     * sqlite_service 打开时保证。 */
+    if (sqlite3_exec(db, "PRAGMA incremental_vacuum;", NULL, NULL, NULL) != SQLITE_OK)
+        return -1;
+    int pnLog = 0, pnCkpt = 0;
+    return (sqlite3_wal_checkpoint_v2(db, NULL, SQLITE_CHECKPOINT_PASSIVE, &pnLog, &pnCkpt) ==
+            SQLITE_OK)
+               ? 0
+               : -1;
 }
 
 #include <sys/stat.h>
