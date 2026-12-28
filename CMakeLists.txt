@@ -288,15 +288,18 @@ target_link_options(edge_common_interface INTERFACE
     $<$<CONFIG:Release,RelWithDebInfo>:-Wl,-z,relro,-z,now>
     $<$<CONFIG:Release,RelWithDebInfo>:-Wl,-z,noexecstack>)
 
-# Dead-code elimination for production configs: per-function sections plus
-# --gc-sections so product binaries do not carry unreferenced code pulled
-# in from static archives (iems exceeded its shrink-only waiver ceiling
-# by 4 KiB in the coverage build; this reclaims well over 100 KiB without
-# cutting any feature). Function sections alone reclaim enough; data
-# sections are left off to keep the change minimal. Debug keeps
-# whole-object linking for sanitizers.
+# Dead-code elimination for production configs: per-function/data sections
+# plus --gc-sections so product binaries do not carry unreferenced code or
+# data pulled in from static archives (iems exceeded its shrink-only waiver
+# ceiling by 4 KiB in the coverage build; function sections reclaimed well
+# over 100 KiB without cutting any feature). Stage 2 tail: data sections
+# added on top (iems Release stripped 5,212 -> ~5,010 KiB together with the
+# same flags on the vendored open62541 objects, which do not link this
+# interface; see third-party/CMakeLists.txt). Debug keeps whole-object
+# linking for sanitizers.
 target_compile_options(edge_common_interface INTERFACE
-    $<$<CONFIG:Release,RelWithDebInfo>:-ffunction-sections>)
+    $<$<CONFIG:Release,RelWithDebInfo>:-ffunction-sections>
+    $<$<CONFIG:Release,RelWithDebInfo>:-fdata-sections>)
 target_link_options(edge_common_interface INTERFACE
     $<$<CONFIG:Release,RelWithDebInfo>:-Wl,--gc-sections>)
 

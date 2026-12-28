@@ -296,9 +296,13 @@ int edge_app_mgr_upgrade_async(edge_app_mgr_t *mgr, const app_manifest_t *manife
 /**
  * Roll back one upgrade: restore registry fields from prev_manifest_json, put
  * <wasm_path>.prev back when prev_wasm_path is set, clear prev_* and save.
- * Grant rows are intentionally NOT versioned, so grants approved after the
- * upgrade stay as they are. Fails with "no previous version" when prev_version
- * is empty. Runs off the loop.
+ * ADR-0024 reset path, symmetric with upgrade: a successful rollback clears
+ * the crash window (restart_count/last_fault_ms and the in-process crash
+ * ring) and returns a QUARANTINED/FAULTED snapshot state to RUNNING/STOPPED
+ * per desired_state, so the restored version is not re-quarantined by the
+ * rolled-back version's crashes. Grant rows are intentionally NOT versioned,
+ * so grants approved after the upgrade stay as they are. Fails with
+ * "no previous version" when prev_version is empty. Runs off the loop.
  */
 int edge_app_mgr_rollback_async(edge_app_mgr_t *mgr, const char *app_id,
                                 edge_app_job_cb_t cb, void *ctx);

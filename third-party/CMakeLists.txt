@@ -71,3 +71,14 @@ add_subdirectory(open62541)
 set(CMAKE_C_FLAGS "${_edgec_c_flags_saved}" CACHE STRING "" FORCE)
 target_compile_options(open62541-object PRIVATE -fno-strict-aliasing)
 target_compile_options(open62541-plugins PRIVATE -fno-strict-aliasing)
+# Stage 2 tail (iems waiver debt): open62541 is the largest single archive in
+# the iems binary (~1,508 KiB of ~5,212 KiB stripped) and does not link
+# edge_common_interface, so it missed the per-function/data sections that
+# let the product link's --gc-sections drop unreferenced OPC UA code/data.
+# Same production-only flags as the top-level interface; no feature change.
+target_compile_options(open62541-object PRIVATE
+    $<$<CONFIG:Release,RelWithDebInfo>:-ffunction-sections>
+    $<$<CONFIG:Release,RelWithDebInfo>:-fdata-sections>)
+target_compile_options(open62541-plugins PRIVATE
+    $<$<CONFIG:Release,RelWithDebInfo>:-ffunction-sections>
+    $<$<CONFIG:Release,RelWithDebInfo>:-fdata-sections>)
