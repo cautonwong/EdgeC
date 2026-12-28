@@ -593,10 +593,24 @@ int edge_app_mgr_rollback_impl(edge_app_mgr_t *mgr, const char *app_id,
     memset(restored.prev_version, 0, sizeof(restored.prev_version));
     memset(restored.prev_manifest_json, 0, sizeof(restored.prev_manifest_json));
     memset(restored.prev_wasm_path, 0, sizeof(restored.prev_wasm_path));
+    /* ADR-0024 复位路径（与 upgrade 对称）：回滚是运维把应用退回已知版本，
+     * 被回滚版本的崩溃滑窗不得记在恢复版本头上。快照里存的是升级前一刻的
+     * restart_count/last_fault_ms/state（可能正是 QUARANTINED），进程内
+     * crash_slots 里存的却是新版本升级后的崩溃环；若原样恢复注册表行又不清
+     * 环，下一次 report_fault 会用新版本的环重算计数，恢复版本首崩即可能
+     * 重新熔断。故回滚成功后与 upgrade 同口径：计数清零、QUARANTINED/FAULTED
+     * 按 desired_state 回到可拉起状态、清 crash_slots。清环放在 save 成功
+     * 之后，save 失败时滑窗与隔离态原样保留（与 upgrade 失败路径一致）。 */
+    restored.restart_count = 0;
+    restored.last_fault_ms = 0;
+    if (restored.state == APP_STATE_QUARANTINED || restored.state == APP_STATE_FAULTED) {
+        restored.state = restored.desired_state ? APP_STATE_RUNNING : APP_STATE_STOPPED;
+    }
     if (!mgr->repo.save_app || mgr->repo.save_app(mgr->repo.ctx, &restored) != 0) {
         _set_reason(reason, reason_cap, "registry save failed");
         return -1;
     }
+    _clear_crash_slot(mgr, app_id);
     return 0;
 }
 
@@ -644,9 +658,12 @@ int edge_app_mgr_report_fault(edge_app_mgr_t *mgr, const char *app_id, const cha
     } else {
         /* 滑窗槽满：退回间隔 streak 计数，不因容量问题丢故障记录。
          * last_fault_ms 大于单调 now 只可能来自重启前（单调时钟已重置）
-         * 或旧版 epoch 值，按已出窗处理，不做无符号下溢减法。 */
+         * 或旧版 epoch 值，按已出窗处理，不做无符号下溢减法。
+         * 窗口为半开区间 [now-window, now]：恰好 window_ms 前的崩溃已出窗，
+         * 与上面环路径的 `now_ms - ts < fault_window_ms` 同口径（此前此处
+         * 用 `>`，恰在边界上两条路径计数差 1）。 */
         window_count = (m.last_fault_ms == 0 || m.last_fault_ms > now_ms ||
-                        now_ms - m.last_fault_ms > mgr->fault_window_ms)
+                        now_ms - m.last_fault_ms >= mgr->fault_window_ms)
                            ? 1u
                            : m.restart_count + 1u;
     }

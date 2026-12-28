@@ -605,6 +605,77 @@ static void test_report_fault_marks_state(void **state) {
     free(mgr_mem);
 }
 
+/* ADR-0024 滑窗边界：QUARANTINED 升级复位、新版本熔断后回滚复位。
+ * 回滚前 crash_slots 里是新版本的崩溃环；若回滚不清环/不清计数，恢复
+ * 版本首崩就会被新版本的环重新熔断（Stage 2 尾项修复的回归锚）。 */
+static void test_quarantine_upgrade_rollback_window_reset(void **state) {
+    uv_loop_t *loop = (uv_loop_t *)*state;
+    mock_app_repo_ctx_t mock_ctx = {0};
+    edge_app_repo_t repo = _mock_repo(&mock_ctx);
+
+    size_t mgr_size = edge_app_mgr_storage_size();
+    void *mgr_mem = malloc(mgr_size);
+    edge_app_mgr_t *mgr = edge_app_mgr_create_with_repo_in(mgr_mem, mgr_size, loop, &repo, NULL);
+    assert_non_null(mgr);
+
+    app_manifest_t m;
+    assert_int_equal(edge_app_mgr_construct_default_manifest("window_app", &m), 0);
+    snprintf(m.wasm_path, sizeof(m.wasm_path), "/tmp/test_edgeos_apps/window_app/app.wasm");
+    const char dummy_wasm[] = "\x00\x61\x73\x6d\x01\x00\x00\x00";
+    assert_int_equal(edge_app_mgr_install(mgr, &m, dummy_wasm, sizeof(dummy_wasm) - 1), 0);
+    assert_int_equal(edge_app_mgr_start(mgr, "window_app"), 0);
+
+    app_manifest_t out;
+    for (uint32_t i = 0; i < EDGE_APP_CRASH_QUARANTINE_CAP + 1u; i++) {
+        assert_int_equal(edge_app_mgr_report_fault(mgr, "window_app", "crash"), 0);
+    }
+    assert_int_equal(edge_app_mgr_get_app(mgr, "window_app", &out), 0);
+    assert_int_equal(out.state, APP_STATE_QUARANTINED);
+    assert_int_equal(out.restart_count, (int)(EDGE_APP_CRASH_QUARANTINE_CAP + 1u));
+
+    /* QUARANTINED 升级：新版本不继承滑窗，按 desired_state 回 RUNNING。 */
+    app_manifest_t next = m;
+    snprintf(next.version, sizeof(next.version), "1.1.0");
+    char reason[160] = "";
+    assert_int_equal(edge_app_mgr_upgrade(mgr, &next, NULL, 0, NULL, 0, NULL, reason,
+                                          sizeof(reason)),
+                     0);
+    assert_int_equal(edge_app_mgr_get_app(mgr, "window_app", &out), 0);
+    assert_string_equal(out.version, "1.1.0");
+    assert_int_equal(out.state, APP_STATE_RUNNING);
+    assert_int_equal(out.restart_count, 0);
+    assert_int_equal((int)out.last_fault_ms, 0);
+
+    /* 新版本再次熔断后回滚：恢复版本同样拿到干净滑窗。 */
+    for (uint32_t i = 0; i < EDGE_APP_CRASH_QUARANTINE_CAP + 1u; i++) {
+        assert_int_equal(edge_app_mgr_report_fault(mgr, "window_app", "crash"), 0);
+    }
+    assert_int_equal(edge_app_mgr_get_app(mgr, "window_app", &out), 0);
+    assert_int_equal(out.state, APP_STATE_QUARANTINED);
+
+    job_wait_t w = {0};
+    w.loop_thread = uv_thread_self();
+    assert_int_equal(edge_app_mgr_rollback_async(mgr, "window_app", _wait_job_cb, &w), 0);
+    _wait_job(loop, &w);
+    assert_int_equal(w.rc, 0);
+
+    assert_int_equal(edge_app_mgr_get_app(mgr, "window_app", &out), 0);
+    assert_string_equal(out.version, "1.0.0");
+    assert_int_equal(out.state, APP_STATE_RUNNING);
+    assert_int_equal(out.restart_count, 0);
+    assert_int_equal((int)out.last_fault_ms, 0);
+
+    /* 首崩只记 1，不被新版本的崩溃环重新熔断。 */
+    assert_int_equal(edge_app_mgr_report_fault(mgr, "window_app", "first crash"), 0);
+    assert_int_equal(edge_app_mgr_get_app(mgr, "window_app", &out), 0);
+    assert_int_equal(out.state, APP_STATE_FAULTED);
+    assert_int_equal(out.restart_count, 1);
+
+    unlink(m.wasm_path);
+    edge_app_mgr_destroy(mgr);
+    free(mgr_mem);
+}
+
 static void test_uninstall_keep_and_audit(void **state) {
     uv_loop_t *loop = (uv_loop_t *)*state;
     mock_app_repo_ctx_t mock_ctx = {0};
@@ -1175,6 +1246,8 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_save_failure_is_reported, setup, teardown),
         cmocka_unit_test_setup_teardown(test_async_job_lifecycle, setup, teardown),
         cmocka_unit_test_setup_teardown(test_report_fault_marks_state, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_quarantine_upgrade_rollback_window_reset, setup,
+                                        teardown),
         cmocka_unit_test_setup_teardown(test_uninstall_keep_and_audit, setup, teardown),
         cmocka_unit_test_setup_teardown(test_uninstall_purge_and_export_registry_layer, setup, teardown),
         cmocka_unit_test(test_reconcile_converges_drift),
