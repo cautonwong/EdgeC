@@ -72,12 +72,19 @@ static void test_log_stream_terminal_component_structure(void **state) {
     assert_non_null(strstr(content, "amber"));
     assert_non_null(strstr(content, "monokai"));
 
-    // Search, Regex & ANSI parser
+    // Search, Regex & ANSI parser. The SGR parser/color table moved out of
+    // the component into the shared web/core/src/utils/ansi.ts (renderAnsi +
+    // ANSI_COLORS); the component only delegates with highlight options.
     assert_non_null(strstr(content, "searchQuery"));
     assert_non_null(strstr(content, "isRegexMode"));
-    assert_non_null(strstr(content, "parseAnsi"));
-    assert_non_null(strstr(content, "colorMap"));
+    assert_non_null(strstr(content, "import { renderAnsi } from '../../utils/ansi'"));
     assert_non_null(strstr(content, "renderAnsiWithHighlight"));
+
+    char ansi_content[16384];
+    read_file_content("web/core/src/utils/ansi.ts", ansi_content, sizeof(ansi_content));
+    assert_non_null(strstr(ansi_content, "export function renderAnsi"));
+    assert_non_null(strstr(ansi_content, "ANSI_COLORS"));
+    assert_non_null(strstr(ansi_content, "export function escapeHtml"));
 
     // Auto-scroll follow tail, clear & forensic export
     assert_non_null(strstr(content, "autoScroll"));
