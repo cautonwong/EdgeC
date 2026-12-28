@@ -6,6 +6,7 @@
  */
 #undef NDEBUG
 #include <assert.h>
+#include <math.h>
 #include <sqlite3.h>
 #include <stdio.h>
 #include <string.h>
@@ -76,7 +77,7 @@ static void insert_rows(sqlite_svc_t *svc, int normal_count) {
     sqlite3_bind_int64(stmt, 1, 1700000000000000LL);
     sqlite3_bind_int(stmt, 2, (int)POISON_TAG);
     sqlite3_bind_int64(stmt, 3, 0);
-    sqlite3_bind_double(stmt, 4, 0.0 / 0.0); /* NaN 毒丸 */
+    sqlite3_bind_double(stmt, 4, NAN); /* NaN 毒丸（勿用 0.0/0.0，UBSan 报除零） */
     assert(sqlite3_step(stmt) == SQLITE_DONE);
     sqlite3_reset(stmt);
     for (int i = 0; i < normal_count; i++) {

@@ -156,7 +156,28 @@ async def _read_frame(reader) -> bytes:
     return head + await reader.readexactly(6)
 
 
-def provision(slaves: set[int], protocol: str = "MODBUS") -> None:
+# 消防联锁输入：17 路南向轮询（台架寄存器恒 0）+ 3 路 health tick。
+FIRE_POLL_TAGS = (1005, 1006, 4001, 4002, 8001, 8003, 8004,
+                  7001, 7002, 7003, 7004, 7005, 7006, 7007, 7008, 7009, 7010)
+FIRE_INPUT_TAGS = list(FIRE_POLL_TAGS) + [9001, 9002, 9003]
+
+
+def _stage_site_config(launch_dir: Path) -> None:
+    """W2-03 写闸门：没有站点配置时 pcs_write_enable=false 且消防输入全
+    不可用，fail-closed 联锁关闸，北向写全被拒（transport/control/iec104
+    用例就是这么红的）。台架显式给一份合法站点配置：写使能开、20 路消防
+    输入齐（台架恒 0 = 无火警）。站点配置与 launch 配置同目录，产品在
+    无 EDGE_CONFIG_DIR 时从 IEMS_LAUNCH_CONFIG_DIR 读它。"""
+    _dump_json(launch_dir / "system_cfg.json", {
+        "schema_version": "1.0.0",
+        "pcs_write_enable": True,
+        "bess_cabinet_count": 1,
+        "fire_input_tags": FIRE_INPUT_TAGS,
+    })
+
+
+def provision(slaves: set[int], protocol: str = "MODBUS",
+              fire_inputs: bool = True) -> None:
     """iems 的轮询任务表。空库 = 不轮询，所以这不是可选步骤。
 
     每个从站一条 inventory;poll_tasks 按 bench.TAGS_BY_SLAVE 挂:
@@ -181,6 +202,14 @@ def provision(slaves: set[int], protocol: str = "MODBUS") -> None:
                      [(BUS_ID, slave, tag)
                       for slave in sorted(slaves)
                       for tag in TAGS_BY_SLAVE.get(slave, ())])
+    # W2-03 fail-closed 消防联锁要 20 路活输入（见 _stage_site_config 的
+    # fire_input_tags）：台架寄存器缺省 0 = 无火警。1004 故意不挂 ——
+    # 控制写路由负例靠它"没有 poll task 必须被拒"。9001-9003 是产品
+    # health tick 自己刷新的，不走南向轮询。
+    if fire_inputs and SLAVE_ID in slaves:
+        conn.executemany(
+            "INSERT INTO poll_tasks (bus_id, device_id, tag_id) VALUES (?, ?, ?)",
+            [(BUS_ID, SLAVE_ID, tag) for tag in FIRE_POLL_TAGS])
     conn.commit()
     conn.close()
 
@@ -697,7 +726,9 @@ def main() -> int:
             if args.transport == "mbap":
                 # 产品按 inventory.protocol 选驱动;ModbusTCP 驱动发 MBAP 帧。
                 bus_protocol = "ModbusTCP"
-    provision(slaves, bus_protocol)
+    # slow 故障任务的判据按"两条 1s 轮询"设计（见任务 yaml）：17 路消防
+    # 轮询压上慢总线会把时序假设冲掉，且故障用例不写北向、不需要写闸门。
+    provision(slaves, bus_protocol, fire_inputs=args.fault != "slow")
 
     if not args.expect_boot_fail:
         loop = asyncio.new_event_loop()
@@ -729,6 +760,7 @@ def main() -> int:
         "schema": "iems-g5-launch/v1",
         "capabilities": {"pcs_control": {"state": "new"}},
     })
+    _stage_site_config(launch_dir)
 
     # Go 的 unix dial 对 sun_path[108] 是硬限制（108 字节即 EINVAL）。
     # 深 worktree 下 RUN_DIR 里的 UDS 路径会顶到 108，所以缺省放短名 /tmp；

@@ -183,20 +183,20 @@ static int has_column(const char *cols, const char *name) {
     return 0;
 }
 
-static int detect_schema(sqlite3 *db, app_stream_schema_t requested,
-                         app_stream_schema_t *out, char *reason, size_t reason_size) {
+/* Column list of one table as "a,b,c" (empty when the table is absent). */
+static int table_columns(sqlite3 *db, const char *table, char *cols, size_t cap) {
+    char sql[96];
+    snprintf(sql, sizeof(sql), "PRAGMA table_info(%s);", table);
     sqlite3_stmt *stmt = NULL;
-    if (sqlite3_prepare_v2(db, "PRAGMA table_info(telemetry);", -1, &stmt, NULL) != SQLITE_OK) {
-        return fail(reason, reason_size, "not_found");
-    }
-    char cols[192] = "";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) return -1;
+    cols[0] = '\0';
     size_t used = 0;
     int rc;
     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
         const unsigned char *name = sqlite3_column_text(stmt, 1);
         if (!name) continue;
         size_t len = strlen((const char *)name);
-        if (used + len + 2 < sizeof(cols)) {
+        if (used + len + 2 < cap) {
             if (used) cols[used++] = ',';
             memcpy(cols + used, name, len);
             used += len;
@@ -204,39 +204,64 @@ static int detect_schema(sqlite3 *db, app_stream_schema_t requested,
         }
     }
     int fin = sqlite3_finalize(stmt);
-    if (rc != SQLITE_DONE || fin != SQLITE_OK) return fail(reason, reason_size, "internal");
+    return rc == SQLITE_DONE && fin == SQLITE_OK ? 0 : -1;
+}
+
+/* DCU history lives in dcu_telemetry_history; telemetry in the same DB file
+ * belongs to sqlite_service's SnF migrations. A legacy DCU-only DB may still
+ * carry the history in telemetry with the old columns, so DCU resolution
+ * falls back to that. AUTO prefers the DCU table: the DCU product DB
+ * contains both tables and its stream must read DCU history, not the SnF
+ * northbound queue. */
+static int detect_schema(sqlite3 *db, app_stream_schema_t requested,
+                         app_stream_schema_t *out, const char **table_out, char *reason,
+                         size_t reason_size) {
+    char cols[192] = "";
+    char dcu_cols[192] = "";
+    if (table_columns(db, "telemetry", cols, sizeof(cols)) != 0 ||
+        table_columns(db, "dcu_telemetry_history", dcu_cols, sizeof(dcu_cols)) != 0) {
+        return fail(reason, reason_size, "internal");
+    }
     int snf = has_column(cols, "wall_ts_us") && has_column(cols, "val") && has_column(cols, "q");
-    int dcu = has_column(cols, "timestamp") && has_column(cols, "value") &&
-              has_column(cols, "quality");
+    int dcu_legacy = has_column(cols, "timestamp") && has_column(cols, "value") &&
+                     has_column(cols, "quality");
+    int dcu = has_column(dcu_cols, "timestamp") && has_column(dcu_cols, "value") &&
+              has_column(dcu_cols, "quality");
     if (requested == APP_STREAM_SCHEMA_SNF) {
         if (!snf) return fail(reason, reason_size, "not_found");
         *out = APP_STREAM_SCHEMA_SNF;
+        *table_out = "telemetry";
         return 0;
     }
-    if (requested == APP_STREAM_SCHEMA_DCU) {
-        if (!dcu) return fail(reason, reason_size, "not_found");
+    if (requested == APP_STREAM_SCHEMA_DCU || dcu) {
+        if (!dcu && !dcu_legacy) return fail(reason, reason_size, "not_found");
         *out = APP_STREAM_SCHEMA_DCU;
+        *table_out = dcu ? "dcu_telemetry_history" : "telemetry";
         return 0;
     }
     if (snf) {
         *out = APP_STREAM_SCHEMA_SNF;
+        *table_out = "telemetry";
         return 0;
     }
-    if (dcu) {
+    if (dcu_legacy) {
         *out = APP_STREAM_SCHEMA_DCU;
+        *table_out = "telemetry";
         return 0;
     }
     return fail(reason, reason_size, "not_found");
 }
 
-static int build_pull_sql(sqlite3 *db, app_stream_schema_t schema, size_t allowed_count,
-                          int has_floor, char **sql_out, char *reason, size_t reason_size) {
+static int build_pull_sql(sqlite3 *db, app_stream_schema_t schema, const char *table,
+                          size_t allowed_count, int has_floor, char **sql_out, char *reason,
+                          size_t reason_size) {
     sqlite3_str *sql = sqlite3_str_new(db);
     if (!sql) return fail(reason, reason_size, "internal");
     if (schema == APP_STREAM_SCHEMA_DCU) {
-        sqlite3_str_appendall(
-            sql, "SELECT \"timestamp\", rowid, tag_id, value, quality FROM telemetry "
-                 "WHERE tag_id IN (");
+        sqlite3_str_appendf(sql,
+                            "SELECT \"timestamp\", rowid, tag_id, value, quality FROM %s "
+                            "WHERE tag_id IN (",
+                            table);
     } else {
         sqlite3_str_appendall(
             sql, "SELECT wall_ts_us, tag_id, tag_id, val, q FROM telemetry "
@@ -334,7 +359,8 @@ int app_stream_sqlite_pull(struct sqlite3 *db, app_stream_schema_t schema,
         return fail(reason, reason_size, "invalid");
     }
     app_stream_schema_t resolved = APP_STREAM_SCHEMA_AUTO;
-    if (detect_schema(db, schema, &resolved, reason, reason_size) != 0) return -1;
+    const char *table = "telemetry";
+    if (detect_schema(db, schema, &resolved, &table, reason, reason_size) != 0) return -1;
     if (ensure_schema(db) != 0 || ensure_state(db, app_id) != 0) {
         return fail(reason, reason_size, "internal");
     }
@@ -361,7 +387,8 @@ int app_stream_sqlite_pull(struct sqlite3 *db, app_stream_schema_t schema,
     }
 
     char *sql = NULL;
-    if (build_pull_sql(db, resolved, allowed_count, has_floor, &sql, reason, reason_size) != 0) {
+    if (build_pull_sql(db, resolved, table, allowed_count, has_floor, &sql, reason,
+                       reason_size) != 0) {
         return -1;
     }
     sqlite3_stmt *stmt = NULL;
@@ -512,10 +539,11 @@ static int history_source_query(void *ctx, const char *app_id, const char *contr
     }
     if (next_cursor && cursor_cap) next_cursor[0] = '\0';
     if (limit == 0) return 0;
-    app_stream_schema_t resolved = src->schema;
-    if (resolved == APP_STREAM_SCHEMA_AUTO) {
+    app_stream_schema_t resolved = APP_STREAM_SCHEMA_AUTO;
+    const char *table = "telemetry";
+    {
         char why[64] = "";
-        if (detect_schema(src->db, APP_STREAM_SCHEMA_AUTO, &resolved, why, sizeof(why)) != 0) {
+        if (detect_schema(src->db, src->schema, &resolved, &table, why, sizeof(why)) != 0) {
             return -1;
         }
     }
@@ -528,14 +556,21 @@ static int history_source_query(void *ctx, const char *app_id, const char *contr
         }
         sqlite3_finalize(probe);
     }
+    sqlite3_str *dcu_sql_str = sqlite3_str_new(src->db);
+    if (!dcu_sql_str) return -1;
+    sqlite3_str_appendf(dcu_sql_str,
+             "SELECT CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END, "
+             "rowid, value, quality FROM %s WHERE tag_id = ?1 "
+             "AND (CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) <= ?2 "
+             "AND (?3 = 0 OR (CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) < ?4 "
+             "OR ((CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) = ?4 AND rowid < ?5)) "
+             "ORDER BY 1 DESC, rowid DESC LIMIT ?6;",
+             table);
+    char *dcu_sql = sqlite3_str_finish(dcu_sql_str);
+    if (!dcu_sql) return -1;
     const char *sql =
         resolved == APP_STREAM_SCHEMA_DCU
-            ? "SELECT CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END, "
-              "rowid, value, quality FROM telemetry WHERE tag_id = ?1 "
-              "AND (CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) <= ?2 "
-              "AND (?3 = 0 OR (CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) < ?4 "
-              "OR ((CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) = ?4 AND rowid < ?5)) "
-              "ORDER BY 1 DESC, rowid DESC LIMIT ?6;"
+            ? dcu_sql
             : snf_rowid
                   ? "SELECT CASE WHEN wall_ts_us <= 0 THEN 0 ELSE wall_ts_us / 1000 END, rowid, "
                     "val, q FROM telemetry WHERE tag_id = ?1 "
@@ -550,7 +585,9 @@ static int history_source_query(void *ctx, const char *app_id, const char *contr
                     "OR ((CASE WHEN wall_ts_us <= 0 THEN 0 ELSE wall_ts_us / 1000 END) = ?4 AND wall_ts_us < ?5)) "
                     "ORDER BY 1 DESC, wall_ts_us DESC LIMIT ?6;";
     sqlite3_stmt *stmt = NULL;
-    if (sqlite3_prepare_v2(src->db, sql, -1, &stmt, NULL) != SQLITE_OK) return -1;
+    int prepare_rc = sqlite3_prepare_v2(src->db, sql, -1, &stmt, NULL);
+    sqlite3_free(dcu_sql);
+    if (prepare_rc != SQLITE_OK) return -1;
     sqlite3_bind_int64(stmt, 1, (sqlite3_int64)src->handle);
     sqlite3_bind_int64(stmt, 2,
                        end_ts > (uint64_t)INT64_MAX ? INT64_MAX : (sqlite3_int64)end_ts);
