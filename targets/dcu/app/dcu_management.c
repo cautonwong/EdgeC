@@ -20,6 +20,7 @@
 #include "rest_uds_server.h"
 #include "edge_uds_security.h"
 #include "config_load.h"
+#include "edge_points_latest.h"
 
 static char *dcu_devices_json(void *ctx) {
     dcu_node_t *node = (dcu_node_t *)ctx;
@@ -45,58 +46,7 @@ static char *dcu_devices_json(void *ctx) {
 
 static char *dcu_points_latest_json(void *ctx, const char *handles_csv) {
     dcu_node_t *node = (dcu_node_t *)ctx;
-    point_store_t *store = node ? dcu_node_get_point_store(node) : NULL;
-    if (!store || !handles_csv) return NULL;
-    cJSON *root = cJSON_CreateObject();
-    if (!root) return NULL;
-    cJSON *items = cJSON_AddArrayToObject(root, "items");
-    if (!items) {
-        cJSON_Delete(root);
-        return NULL;
-    }
-    uint64_t now_ns = uv_hrtime();
-    const char *p = handles_csv;
-    while (*p) {
-        char *end = NULL;
-        unsigned long handle = strtoul(p, &end, 10);
-        if (end == p) break;
-        p = *end == ',' ? end + 1 : end;
-        cJSON *item = cJSON_CreateObject();
-        if (!item) continue;
-        cJSON_AddNumberToObject(item, "handle", (double)handle);
-        point_slot_t slot;
-        bool stale = false;
-        int rc = point_store_read(store, (uint32_t)handle, &slot, &stale);
-        if (rc == 0) {
-            cJSON_AddBoolToObject(item, "found", 1);
-            cJSON_AddNumberToObject(item, "quality", slot.quality);
-            cJSON_AddNumberToObject(item, "flags", slot.flags);
-            cJSON_AddBoolToObject(item, "stale",
-                                  stale || point_store_is_stale(&slot, now_ns));
-            cJSON_AddNumberToObject(item, "server_ts_ns", (double)slot.server_ts_ns);
-            switch (slot.value_type) {
-                case EDGE_VAL_F64:
-                    cJSON_AddNumberToObject(item, "value", slot.val.f64);
-                    break;
-                case EDGE_VAL_BOOL:
-                    cJSON_AddBoolToObject(item, "value", slot.val.u64 != 0);
-                    break;
-                case EDGE_VAL_U64:
-                    cJSON_AddNumberToObject(item, "value", (double)slot.val.u64);
-                    break;
-                default:
-                    cJSON_AddNumberToObject(item, "value", (double)slot.val.i64);
-                    break;
-            }
-        } else {
-            cJSON_AddBoolToObject(item, "found", 0);
-        }
-        cJSON_AddItemToArray(items, item);
-        if (!*p) break;
-    }
-    char *json = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    return json;
+    return edge_points_latest_json(node ? dcu_node_get_point_store(node) : NULL, handles_csv);
 }
 
 static char *dcu_apps_json(void *ctx) {
