@@ -703,7 +703,8 @@ int edge_app_mgr_reconcile(edge_app_mgr_t *mgr, edge_app_control_fn is_running,
     int changes = 0;
     for (int i = 0; i < count; i++) {
         app_manifest_t *app = &apps[i];
-        if (app->state == APP_STATE_UNINSTALLED || app->state == APP_STATE_FAULTED) continue;
+        if (app->state == APP_STATE_UNINSTALLED || app->state == APP_STATE_FAULTED ||
+            app->state == APP_STATE_QUARANTINED) continue;
         int running = is_running ? is_running(ctx, app->id)
                                  : (app->state == APP_STATE_RUNNING);
         if (app->desired_state && app->state == APP_STATE_RUNNING && !running) {

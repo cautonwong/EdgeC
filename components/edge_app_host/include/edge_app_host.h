@@ -315,4 +315,8 @@ uint64_t app_host_server_now_ms(const app_host_server_t *srv);
 void app_host_server_tick_counters(const app_host_server_t *srv, uint64_t *enqueued,
                                    uint64_t *skipped);
 
+/** ADR-0024 CPU/I/O 分离计量累计：CPU 总量、I/O 等待总量、CPU 超预算次数。 */
+void app_host_server_cpu_counters(const app_host_server_t *srv, uint64_t *cpu_ns,
+                                  uint64_t *io_wait_ns, uint64_t *over_budget);
+
 #endif /* EDGE_APP_HOST_H */

@@ -26,6 +26,7 @@
 | 0019 | DataHub 归 infra，组件只通过端口访问 | Accepted | `docs/adr/0019-datahub-ownership.md` |
 | 0020 | 统一扩展应用平台 `edgeos:app@2.0.0` | Accepted | `docs/adr/0020-unified-extension-app-platform.md` |
 | 0023 | `edge_io` 被动从站异常驱逐（Outlier Detection）与北向 Retry Budget | Accepted | `docs/adr/0023-edge-io-outlier-detection-north-retry-budget.md` |
+| 0024 | `edgeos:app@2.1` WASM 批量 64B 定长切片 ABI、崩溃熔断与 CPU/I/O 分离配额 | Accepted | `docs/adr/0024-wasm-slice-abi-quarantine-cpu-io-quota.md` |
 | 0025 | `edge_north` Store-and-Forward 毒丸死信隔离区（Quarantine）与补传通道隔离 | Accepted | `docs/adr/0025-snf-poison-quarantine-archive-backfill.md` |
 | 0026 | 10 年 4 GB eMMC 闪存护盘——ALP-RLE 真压缩、列式 BLOB 批写与硬件磨损遥测 | Accepted | `docs/adr/0026-emmc-flash-protection-alp-columnar-chunks.md` |
 | 0031 | EdgeC 是标准嵌入式 Linux 用户态工业语义与扩展引擎 | Accepted | `docs/adr/0031-standard-linux-userspace-engine.md` |

@@ -36,6 +36,16 @@ int edge_app_mgr_start_impl(edge_app_mgr_t *mgr, const char *app_id, char *reaso
         return -1;
     }
 
+    if (m.state == APP_STATE_QUARANTINED) {
+        /* ADR-0024 人工复位：自动重启路径不会 start 熔断态应用，
+         * 能走到这里的 start 即运维复位，清滑窗与计数。 */
+        for (uint32_t i = 0; i < EDGE_APP_MGR_CRASH_SLOTS; i++) {
+            if (strcmp(mgr->crash_slots[i].app_id, app_id) == 0) {
+                memset(&mgr->crash_slots[i], 0, sizeof(mgr->crash_slots[i]));
+            }
+        }
+        m.restart_count = 0;
+    }
     m.state = APP_STATE_RUNNING;
     m.desired_state = true;
     m.last_active_ms = (uint64_t)uv_now(mgr->loop);
@@ -568,15 +578,48 @@ int edge_app_mgr_report_fault(edge_app_mgr_t *mgr, const char *app_id, const cha
     struct timespec now_ts;
     clock_gettime(CLOCK_REALTIME, &now_ts);
     uint64_t now_ms = (uint64_t)now_ts.tv_sec * 1000ULL + (uint64_t)(now_ts.tv_nsec / 1000000);
-    if (m.last_fault_ms == 0 || now_ms - m.last_fault_ms > mgr->fault_window_ms) {
-        m.restart_count = 1;
-    } else {
-        m.restart_count += 1;
+    /* ADR-0024 5 分钟滑动窗口计数：restart_count 为窗口内崩溃数，
+     * 超过 EDGE_APP_CRASH_QUARANTINE_CAP 转入熔断隔离态停止拉起。 */
+    edge_app_crash_slot_t *slot = NULL;
+    edge_app_crash_slot_t *free_slot = NULL;
+    for (uint32_t i = 0; i < EDGE_APP_MGR_CRASH_SLOTS; i++) {
+        if (mgr->crash_slots[i].app_id[0] == '\0') {
+            if (!free_slot) free_slot = &mgr->crash_slots[i];
+        } else if (strcmp(mgr->crash_slots[i].app_id, app_id) == 0) {
+            slot = &mgr->crash_slots[i];
+            break;
+        }
     }
+    if (!slot && free_slot) {
+        slot = free_slot;
+        snprintf(slot->app_id, sizeof(slot->app_id), "%s", app_id);
+    }
+    uint32_t window_count;
+    if (slot) {
+        slot->crash_ts_ms[slot->head] = now_ms;
+        slot->head = (slot->head + 1u) % EDGE_APP_MGR_CRASH_RING;
+        slot->total++;
+        uint32_t stored = slot->total < EDGE_APP_MGR_CRASH_RING ? slot->total
+                                                                : EDGE_APP_MGR_CRASH_RING;
+        window_count = 0;
+        for (uint32_t i = 0; i < stored; i++) {
+            uint64_t ts = slot->crash_ts_ms[i];
+            if (ts <= now_ms && now_ms - ts < mgr->fault_window_ms) window_count++;
+        }
+    } else {
+        /* 滑窗槽满：退回间隔 streak 计数，不因容量问题丢故障记录。 */
+        window_count = (m.last_fault_ms == 0 || now_ms - m.last_fault_ms > mgr->fault_window_ms)
+                           ? 1u
+                           : m.restart_count + 1u;
+    }
+    m.restart_count = window_count;
     m.last_fault_ms = now_ms;
-    m.state = APP_STATE_FAULTED;
+    m.state = window_count > EDGE_APP_CRASH_QUARANTINE_CAP ? APP_STATE_QUARANTINED
+                                                           : APP_STATE_FAULTED;
     if (!mgr->repo.save_app || mgr->repo.save_app(mgr->repo.ctx, &m) != 0) return -1;
-    edge_app_mgr_log(mgr, 3, "AppMgr: app %s faulted: %s", app_id, reason ? reason : "unknown");
+    edge_app_mgr_log(mgr, 3, "AppMgr: app %s %s (%u crashes in window): %s", app_id,
+                     m.state == APP_STATE_QUARANTINED ? "quarantined" : "faulted", window_count,
+                     reason ? reason : "unknown");
     return 0;
 }
 

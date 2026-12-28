@@ -5,10 +5,10 @@
 
 namespace edgeappsdk {
 
-inline constexpr const char* ABI_VERSION_V2 = "2.0.0";
+inline constexpr const char* ABI_VERSION_V2 = "2.1.0";
 
 inline constexpr const char* FN_POINT_PUBLISH_BATCH = "point_publish_batch";
-inline constexpr const char* WASM_POINT_PUBLISH_BATCH = nullptr;
+inline constexpr const char* WASM_POINT_PUBLISH_BATCH = "point_publish_slice";
 inline constexpr const char* FN_HEALTH_REPORT = "health_report";
 inline constexpr const char* WASM_HEALTH_REPORT = nullptr;
 inline constexpr const char* FN_COMMAND_ACK = "command_ack";
@@ -16,7 +16,7 @@ inline constexpr const char* WASM_COMMAND_ACK = nullptr;
 inline constexpr const char* FN_COMMAND_SUBMIT = "command_submit";
 inline constexpr const char* WASM_COMMAND_SUBMIT = nullptr;
 inline constexpr const char* FN_STREAM_PULL = "stream_pull";
-inline constexpr const char* WASM_STREAM_PULL = nullptr;
+inline constexpr const char* WASM_STREAM_PULL = "stream_pull_slice";
 inline constexpr const char* FN_STREAM_ACK = "stream_ack";
 inline constexpr const char* WASM_STREAM_ACK = nullptr;
 inline constexpr const char* FN_SECRET_GET = "secret_get";
@@ -30,7 +30,7 @@ inline constexpr const char* WASM_POINT_HISTORY_QUERY = nullptr;
 inline constexpr const char* FN_ACTION_ACK = "action_ack";
 inline constexpr const char* WASM_ACTION_ACK = nullptr;
 inline constexpr const char* FN_POINT_READ_BATCH = "point_read_batch";
-inline constexpr const char* WASM_POINT_READ_BATCH = nullptr;
+inline constexpr const char* WASM_POINT_READ_BATCH = "point_read_slice";
 inline constexpr const char* FN_POINT_LIST = "point_list";
 inline constexpr const char* WASM_POINT_LIST = nullptr;
 inline constexpr const char* FN_KV_GET = "kv_get";
@@ -48,18 +48,18 @@ struct ABIFunction {
 };
 
 inline constexpr ABIFunction ABIFunctions[] = {
-    {"point_publish_batch", "point-publish-batch", nullptr, true},
+    {"point_publish_batch", "point-publish-batch", "point_publish_slice", true},
     {"health_report", "health-report", nullptr, true},
     {"command_ack", "command-ack", nullptr, true},
     {"command_submit", "command-submit", nullptr, true},
-    {"stream_pull", "stream-pull", nullptr, true},
+    {"stream_pull", "stream-pull", "stream_pull_slice", true},
     {"stream_ack", "stream-ack", nullptr, true},
     {"secret_get", "secret-get", nullptr, true},
     {"alarm_raise", "alarm-raise", nullptr, true},
     {"alarm_clear", "alarm-clear", nullptr, true},
     {"point_history_query", "point-history-query", nullptr, true},
     {"action_ack", "action-ack", nullptr, true},
-    {"point_read_batch", "point-read-batch", nullptr, true},
+    {"point_read_batch", "point-read-batch", "point_read_slice", true},
     {"point_list", "point-list", nullptr, true},
     {"kv_get", "kv-get", "kv_get", true},
     {"kv_set", "kv-set", "kv_set", true},

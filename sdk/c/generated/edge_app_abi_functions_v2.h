@@ -5,10 +5,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define EDGE_APP_V2_ABI_VERSION "2.0.0"
+#define EDGE_APP_V2_ABI_VERSION "2.1.0"
 
 #define EDGE_APP_V2_FN_POINT_PUBLISH_BATCH "point_publish_batch"
-#define EDGE_APP_V2_WASM_POINT_PUBLISH_BATCH NULL
+#define EDGE_APP_V2_WASM_POINT_PUBLISH_BATCH "point_publish_slice"
 #define EDGE_APP_V2_FN_HEALTH_REPORT "health_report"
 #define EDGE_APP_V2_WASM_HEALTH_REPORT NULL
 #define EDGE_APP_V2_FN_COMMAND_ACK "command_ack"
@@ -16,7 +16,7 @@
 #define EDGE_APP_V2_FN_COMMAND_SUBMIT "command_submit"
 #define EDGE_APP_V2_WASM_COMMAND_SUBMIT NULL
 #define EDGE_APP_V2_FN_STREAM_PULL "stream_pull"
-#define EDGE_APP_V2_WASM_STREAM_PULL NULL
+#define EDGE_APP_V2_WASM_STREAM_PULL "stream_pull_slice"
 #define EDGE_APP_V2_FN_STREAM_ACK "stream_ack"
 #define EDGE_APP_V2_WASM_STREAM_ACK NULL
 #define EDGE_APP_V2_FN_SECRET_GET "secret_get"
@@ -30,7 +30,7 @@
 #define EDGE_APP_V2_FN_ACTION_ACK "action_ack"
 #define EDGE_APP_V2_WASM_ACTION_ACK NULL
 #define EDGE_APP_V2_FN_POINT_READ_BATCH "point_read_batch"
-#define EDGE_APP_V2_WASM_POINT_READ_BATCH NULL
+#define EDGE_APP_V2_WASM_POINT_READ_BATCH "point_read_slice"
 #define EDGE_APP_V2_FN_POINT_LIST "point_list"
 #define EDGE_APP_V2_WASM_POINT_LIST NULL
 #define EDGE_APP_V2_FN_KV_GET "kv_get"
@@ -48,18 +48,18 @@ typedef struct {
 } edge_app_v2_abi_function_t;
 
 static const edge_app_v2_abi_function_t edge_app_v2_abi_functions[] = {
-    {"point_publish_batch", "point-publish-batch", NULL, true},
+    {"point_publish_batch", "point-publish-batch", "point_publish_slice", true},
     {"health_report", "health-report", NULL, true},
     {"command_ack", "command-ack", NULL, true},
     {"command_submit", "command-submit", NULL, true},
-    {"stream_pull", "stream-pull", NULL, true},
+    {"stream_pull", "stream-pull", "stream_pull_slice", true},
     {"stream_ack", "stream-ack", NULL, true},
     {"secret_get", "secret-get", NULL, true},
     {"alarm_raise", "alarm-raise", NULL, true},
     {"alarm_clear", "alarm-clear", NULL, true},
     {"point_history_query", "point-history-query", NULL, true},
     {"action_ack", "action-ack", NULL, true},
-    {"point_read_batch", "point-read-batch", NULL, true},
+    {"point_read_batch", "point-read-batch", "point_read_slice", true},
     {"point_list", "point-list", NULL, true},
     {"kv_get", "kv-get", "kv_get", true},
     {"kv_set", "kv-set", "kv_set", true},

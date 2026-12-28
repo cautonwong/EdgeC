@@ -138,6 +138,10 @@ int app_host_runtime_send_command_write(app_host_runtime_t *rt, const char *app_
                                         uint64_t deadline_ms, app_host_command_done_cb_t cb,
                                         void *ctx);
 
+/** ADR-0024 CPU/I/O 分离计量累计（ns）；应用不存在返回 -1。 */
+int app_host_runtime_cpu_counters(app_host_runtime_t *rt, const char *app_id, uint64_t *cpu_ns,
+                                  uint64_t *io_wait_ns, uint64_t *over_budget);
+
 /** Tick events queued and periods skipped; counters are 0 when absent. */
 int app_host_runtime_tick_counters(app_host_runtime_t *rt, const char *app_id,
                                    uint64_t *enqueued, uint64_t *skipped);

@@ -39,6 +39,7 @@ typedef enum {
     APP_STATE_RUNNING     = 2,
     APP_STATE_STOPPED     = 3,
     APP_STATE_FAULTED     = 4,
+    APP_STATE_QUARANTINED = 5, /**< ADR-0024 崩溃熔断隔离：停止拉起，人工复位/升级才恢复 */
 } app_state_t;
 
 /**
@@ -107,7 +108,10 @@ typedef struct edge_app_mgr_s edge_app_mgr_t;
 #define EDGE_APP_MGR_UNSUPPORTED (-3)
 
 /** Faults closer together than this form one streak; the streak sizes the backoff. */
-#define EDGE_APP_FAULT_WINDOW_MS 600000ULL
+#define EDGE_APP_FAULT_WINDOW_MS 300000ULL /* ADR-0024: 5 分钟滑动窗口 */
+/* ADR-0024 熔断上限：窗口内崩溃超过此数转入 QUARANTINED。
+ * 与 app_host_runtime.h 的 APP_HOST_RESTART_CAP 保持一致（两组件不互引头）。 */
+#define EDGE_APP_CRASH_QUARANTINE_CAP 5u
 
 /** Override the fault window, for tests and diagnostics. */
 void edge_app_mgr_set_fault_window_ms(edge_app_mgr_t *mgr, uint64_t window_ms);

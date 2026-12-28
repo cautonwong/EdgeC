@@ -1,11 +1,11 @@
 {
-  "abi_version": "2.0.0",
+  "abi_version": "2.1.0",
   "base_abi": "edgeos:app@1.0.0",
   "functions": [
     {
       "name": "point_publish_batch",
       "wit": "point-publish-batch",
-      "wasm_symbol": null,
+      "wasm_symbol": "point_publish_slice",
       "status": "implemented"
     },
     {
@@ -29,7 +29,7 @@
     {
       "name": "stream_pull",
       "wit": "stream-pull",
-      "wasm_symbol": null,
+      "wasm_symbol": "stream_pull_slice",
       "status": "implemented"
     },
     {
@@ -71,7 +71,7 @@
     {
       "name": "point_read_batch",
       "wit": "point-read-batch",
-      "wasm_symbol": null,
+      "wasm_symbol": "point_read_slice",
       "status": "implemented"
     },
     {

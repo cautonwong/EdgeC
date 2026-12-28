@@ -136,6 +136,10 @@ struct app_host_server_s {
     uint32_t tick_ms;
     uint64_t ticks_enqueued;
     uint64_t ticks_skipped;
+    /* ADR-0024 CPU/I/O 分离计量累计（v2 处理器，loop 线程） */
+    uint64_t cpu_total_ns;
+    uint64_t io_wait_total_ns;
+    uint64_t cpu_over_budget_count;
     app_host_pending_command_t commands[APP_HOST_MAX_PENDING_COMMANDS];
     /* Reused loop-thread scratch for v2 batch/stream handlers (no hot-path heap). */
     app_host_batch_item_t v2_batch[64];

@@ -525,6 +525,13 @@ void app_host_server_tick_counters(const app_host_server_t *srv, uint64_t *enque
     if (skipped) *skipped = srv ? srv->ticks_skipped : 0;
 }
 
+void app_host_server_cpu_counters(const app_host_server_t *srv, uint64_t *cpu_ns,
+                                  uint64_t *io_wait_ns, uint64_t *over_budget) {
+    if (cpu_ns) *cpu_ns = srv ? srv->cpu_total_ns : 0;
+    if (io_wait_ns) *io_wait_ns = srv ? srv->io_wait_total_ns : 0;
+    if (over_budget) *over_budget = srv ? srv->cpu_over_budget_count : 0;
+}
+
 /* Sink handed to the product port; runs on the publisher's thread. */
 static void server_post_event(void *event_ctx, uint32_t handle,
                               const app_host_sample_t *sample) {

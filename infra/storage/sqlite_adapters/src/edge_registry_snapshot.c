@@ -29,6 +29,7 @@ static const char *state_name(int state) {
     case 2: return "running";
     case 3: return "stopped";
     case 4: return "faulted";
+    case 5: return "quarantined";
     default: return "unknown";
     }
 }

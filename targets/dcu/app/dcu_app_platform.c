@@ -794,7 +794,8 @@ int dcu_app_platform_restore(dcu_app_platform_t *platform) {
     if (repo && repo->list_apps) count = repo->list_apps(repo->ctx, apps, 64);
     int started = 0;
     for (int i = 0; i < count; i++) {
-        if (!apps[i].desired_state || apps[i].state == APP_STATE_UNINSTALLED) continue;
+        if (!apps[i].desired_state || apps[i].state == APP_STATE_UNINSTALLED ||
+            apps[i].state == APP_STATE_QUARANTINED) continue;
         if (start_app(platform, apps[i].id) == 0) started++;
     }
     return started;

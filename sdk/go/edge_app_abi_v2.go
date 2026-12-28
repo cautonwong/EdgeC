@@ -2,10 +2,10 @@
 
 package edgeappsdk
 
-const ABIVersionV2 = "2.0.0"
+const ABIVersionV2 = "2.1.0"
 
 const FnPointPublishBatch = "point_publish_batch"
-const WasmPointPublishBatch = ""
+const WasmPointPublishBatch = "point_publish_slice"
 const FnHealthReport = "health_report"
 const WasmHealthReport = ""
 const FnCommandAck = "command_ack"
@@ -13,7 +13,7 @@ const WasmCommandAck = ""
 const FnCommandSubmit = "command_submit"
 const WasmCommandSubmit = ""
 const FnStreamPull = "stream_pull"
-const WasmStreamPull = ""
+const WasmStreamPull = "stream_pull_slice"
 const FnStreamAck = "stream_ack"
 const WasmStreamAck = ""
 const FnSecretGet = "secret_get"
@@ -27,7 +27,7 @@ const WasmPointHistoryQuery = ""
 const FnActionAck = "action_ack"
 const WasmActionAck = ""
 const FnPointReadBatch = "point_read_batch"
-const WasmPointReadBatch = ""
+const WasmPointReadBatch = "point_read_slice"
 const FnPointList = "point_list"
 const WasmPointList = ""
 const FnKvGet = "kv_get"
@@ -45,18 +45,18 @@ type ABIFunctionV2 struct {
 }
 
 var ABIFunctionsV2 = []ABIFunctionV2{
-	{"point_publish_batch", "point-publish-batch", "", true},
+	{"point_publish_batch", "point-publish-batch", "point_publish_slice", true},
 	{"health_report", "health-report", "", true},
 	{"command_ack", "command-ack", "", true},
 	{"command_submit", "command-submit", "", true},
-	{"stream_pull", "stream-pull", "", true},
+	{"stream_pull", "stream-pull", "stream_pull_slice", true},
 	{"stream_ack", "stream-ack", "", true},
 	{"secret_get", "secret-get", "", true},
 	{"alarm_raise", "alarm-raise", "", true},
 	{"alarm_clear", "alarm-clear", "", true},
 	{"point_history_query", "point-history-query", "", true},
 	{"action_ack", "action-ack", "", true},
-	{"point_read_batch", "point-read-batch", "", true},
+	{"point_read_batch", "point-read-batch", "point_read_slice", true},
 	{"point_list", "point-list", "", true},
 	{"kv_get", "kv-get", "kv_get", true},
 	{"kv_set", "kv-set", "kv_set", true},
