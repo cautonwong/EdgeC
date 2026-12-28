@@ -3438,12 +3438,25 @@ def main():
          [sys.executable, os.path.join(REPO_ROOT, "catalog", "check_catalog.py"), "--root", REPO_ROOT, "--selftest"]),
         ("check_catalog.py",
          [sys.executable, os.path.join(REPO_ROOT, "catalog", "check_catalog.py"), "--root", REPO_ROOT]),
+        ("import_catalog.py --selftest",
+         [sys.executable, os.path.join(REPO_ROOT, "catalog", "importers", "import_catalog.py"), "--selftest"]),
         ("check_dict_ids.py --self-test",
          [sys.executable, os.path.join(REPO_ROOT, "examples", "dual-ecosystem-contract", "check_dict_ids.py"), "--root", REPO_ROOT, "--self-test"]),
         ("dual-ecosystem run_checks.sh",
          ["sh", os.path.join(REPO_ROOT, "examples", "dual-ecosystem-contract", "run_checks.sh")]),
         ("rt_detect.py smoke",
          [sys.executable, os.path.join(REPO_ROOT, "tools", "rt", "rt_detect.py")]),
+        # Stage 4 free tools + SoC pre-certification ledger.
+        ("dict_search.py --self-test",
+         [sys.executable, os.path.join(REPO_ROOT, "tools", "free", "dict_search.py"), "--self-test"]),
+        ("profile_check.py --self-test",
+         [sys.executable, os.path.join(REPO_ROOT, "tools", "free", "profile_check.py"), "--self-test"]),
+        ("profile_check.py (live profiles)",
+         [sys.executable, os.path.join(REPO_ROOT, "tools", "free", "profile_check.py")]),
+        ("check_soc.py --selftest",
+         [sys.executable, os.path.join(REPO_ROOT, "catalog", "soc", "check_soc.py"), "--root", REPO_ROOT, "--selftest"]),
+        ("check_soc.py",
+         [sys.executable, os.path.join(REPO_ROOT, "catalog", "soc", "check_soc.py"), "--root", REPO_ROOT]),
     ):
         rc, out, err = run_cmd(argv)
         if rc != 0:

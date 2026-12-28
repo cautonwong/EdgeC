@@ -11,7 +11,11 @@
   contracts/idl/dlms_bluebook_objects.idl 的 OBIS 矩阵。该矩阵为组合生成的
   英文条目、无中文名、未经设备验证，单独输出到 dlms-idl-unchecked.json，
   verification=UNCHECKED，不与已核条目混计。该 3.2MB 生成物不入库，
-  仅 --with-dlms-unchecked 时按需生成到 --out-dir。
+  仅 --with-dlms-unchecked 时按需生成到 --out-dir。例外：DLMS_VERIFIED
+  首批条目经仓内三源交叉核验（IDL 矩阵 ∩ scripts/parse_full_pdf_schemas.py
+  手列 obis_groups 英文名/单位 ∩ 698 字典中文名/单位）后迁入 dict.json，
+  status=CROSS_VERIFIED_IN_REPO；流程与排除账见 DLMS_VERIFICATION.md。
+  这是仓内一致性核验，不是标准原文或真机核验，不得夸大。
 
 用法: python3 catalog/semantic-dict/generate_dict.py [--root .]
       python3 catalog/semantic-dict/generate_dict.py --root . --check
@@ -31,6 +35,37 @@ RULES_C = "targets/dcu/app/dcu_698_rules.c"
 ROUTER_H = "targets/dcu/app/dcu_router.h"
 DLMS_IDLS = ("contracts/idl/dlms_cosem_objects.idl",
              "contracts/idl/dlms_bluebook_objects.idl")
+IEMS_ADAPTER = "targets/iems/app/iems_driver_adapter.c"
+OBIS_GROUPS_PY = "scripts/parse_full_pdf_schemas.py"
+
+# DLMS 首批核验映射 OBIS -> 698 OI（中文名/单位交叉引用源）。
+# 准入（机械可核，缺一即不入表，见 DLMS_VERIFICATION.md）：
+# 1) OBIS 在 IDL 未核矩阵内；2) OBIS 在 parse_full_pdf_schemas.py
+#    手列 obis_groups 内且英文名语义与 698 中文名精确对应；
+# 3) 单位可核：英文名括注单位优先，无括注时用 698 单位，
+#    两者仅差 SI 前缀（kW/W、kvar/var、kVA/VA）视为一致。
+# scale_exp 不抄 698（DLMS scaler 是设备属性，仓内无来源）恒为 null。
+DLMS_VERIFIED = {
+    "1.0.1.8.0.255": "0x0010",    # Active Energy Import Total 正向有功电能
+    "1.0.2.8.0.255": "0x0020",    # Active Energy Export Total 反向有功电能
+    "1.0.3.8.0.255": "0x0050",    # Reactive Energy Q1 第一象限无功电能
+    "1.0.4.8.0.255": "0x0060",    # Reactive Energy Q2 第二象限无功电能
+    "1.0.5.8.0.255": "0x0070",    # Reactive Energy Q3 第三象限无功电能
+    "1.0.6.8.0.255": "0x0080",    # Reactive Energy Q4 第四象限无功电能
+    "1.0.9.8.0.255": "0x0090",    # Apparent Energy Import 正向视在电能
+    "1.0.10.8.0.255": "0x00A0",   # Apparent Energy Export 反向视在电能
+    "1.0.32.7.0.255": "0x2000",   # Voltage L1 电压 (V)
+    "1.0.52.7.0.255": "0x2000",   # Voltage L2 电压 (V)
+    "1.0.72.7.0.255": "0x2000",   # Voltage L3 电压 (V)
+    "1.0.31.7.0.255": "0x2001",   # Current L1 电流 (A)
+    "1.0.51.7.0.255": "0x2001",   # Current L2 电流 (A)
+    "1.0.71.7.0.255": "0x2001",   # Current L3 电流 (A)
+    "1.0.1.7.0.255": "0x2004",    # Active Power Total 有功功率 (kW)
+    "1.0.3.7.0.255": "0x2005",    # Reactive Power Total 无功功率 (kvar)
+    "1.0.9.7.0.255": "0x2006",    # Apparent Power Total 视在功率 (kVA)
+    "1.0.13.7.0.255": "0x200A",   # Power Factor Total 功率因数
+    "1.0.14.7.0.255": "0x200F",   # Supply Frequency 电网频率 (Hz)
+}
 
 _LABEL_TAILS = {"电能量", "最大需量值", "数值"}
 _CUT_RE = re.compile(
@@ -145,6 +180,47 @@ def gen_645(root, by_oi):
                               ("0x%04X" % oi) if oi is not None else None)},
             doc_raw=None,
         ))
+    # 第二生产来源：iems 点表 s_dlt645_points。已在种子表的 DI 记
+    # also_in 佐证；新 DI 以 UNCHECKED 入表（无 698 交叉引用不标已核）。
+    # 注：0x02030000 两源 scaler 不一致（iems 0.1 vs 种子表 0.0001），
+    # 字典保留种子表值，冲突记录在 DLMS_VERIFICATION.md 同目录的
+    # README 645 节，不静默选边。测试夹具里的 mock DI 不扫描。
+    by_di = {e["id"]: e for e in out}
+    with open(os.path.join(root, IEMS_ADAPTER), encoding="utf-8") as f:
+        adapter = f.read()
+    # 只扫 s_dlt645_points 数组块：同文件还有 CAN/Modbus 点表，
+    # .key 是 CAN ID/寄存器号，不是 645 DI，全文件扫会污染字典。
+    m_block = re.search(r"s_dlt645_points\[\] = \{(.*?)\n\};",
+                        adapter, re.S)
+    if not m_block:
+        raise SystemExit("iems s_dlt645_points 数组未找到，645 第二来源失效")
+    adapter = m_block.group(1)
+    for m in re.finditer(
+            r"\{\.key = (0x[0-9A-Fa-f]+),\s*\.tag_id = (\w+),"
+            r"[^}]*\.scaler = ([0-9.]+)f,\s*\.length = (\d+)", adapter):
+        di = int(m.group(1), 16)
+        key = "0x%08X" % di
+        if key in by_di:
+            by_di[key]["source"].setdefault("also_in", []).append(
+                IEMS_ADAPTER)
+            continue
+        import math
+        scaler = float(m.group(3))
+        out.append(entry(
+            protocol="DLT645-2007", id=key, name_zh=None,
+            name_en=m.group(2), unit=None,
+            scale_exp=(int(round(math.log10(scaler)))
+                       if scaler > 0 else None),
+            data_type=None, is_event=False,
+            access={"read": True, "write": None, "acl_advertised": None,
+                    "acl_attrs": [], "acl_methods": [],
+                    "attr_mask": [], "method_mask": []},
+            status="IEMS_POINT", verification="UNCHECKED",
+            source={"file": IEMS_ADAPTER,
+                    "ref": "tag=%s len=%s no_698_cross_ref"
+                           % (m.group(2), m.group(4))},
+            doc_raw=None,
+        ))
     return out
 
 
@@ -171,6 +247,49 @@ def gen_dlms_unchecked(root):
     return [by_obis[k] for k in sorted(by_obis)]
 
 
+def gen_dlms_verified(root, by_oi, unchecked_ids):
+    """DLMS_VERIFIED 逐条机械核验；任一条件不满足直接报错（防映射表腐烂）。"""
+    with open(os.path.join(root, OBIS_GROUPS_PY), encoding="utf-8") as f:
+        groups = {m.group(1): (m.group(2), m.group(3)) for m in re.finditer(
+            r'\("([\d.]+)",\s*"(\w+)",\s*"([^"]+)"\)', f.read())}
+    out = []
+    for obis, oi in sorted(DLMS_VERIFIED.items()):
+        if obis not in unchecked_ids:
+            raise SystemExit("DLMS_VERIFIED %s 不在 IDL 未核矩阵内" % obis)
+        if obis not in groups:
+            raise SystemExit("DLMS_VERIFIED %s 不在 obis_groups 手列清单内"
+                             % obis)
+        ref = by_oi.get(oi)
+        if not ref or not ref.get("name_zh"):
+            raise SystemExit("DLMS_VERIFIED %s 的 698 交叉引用 %s 无中文名"
+                             % (obis, oi))
+        name_en, desc = groups[obis]
+        m = re.search(r"\(([^)]+)\)\s*$", desc)
+        unit_en = m.group(1) if m else None
+        unit_698 = ref.get("unit")
+        if unit_en and unit_698 and unit_en != unit_698 and \
+                unit_en.lstrip("k") != unit_698:
+            raise SystemExit("DLMS_VERIFIED %s 单位冲突: 英文 %s vs 698 %s"
+                             % (obis, unit_en, unit_698))
+        out.append(entry(
+            protocol="DLMS/COSEM", id=obis, name_zh=ref["name_zh"],
+            name_en=name_en, class_id=None,
+            unit=unit_en or unit_698, scale_exp=None, data_type=None,
+            is_event=False,
+            access={"read": None, "write": None, "acl_advertised": None,
+                    "acl_attrs": [], "acl_methods": [],
+                    "attr_mask": [], "method_mask": []},
+            status="CROSS_VERIFIED_IN_REPO",
+            verification="SOURCE_EXTRACTED",
+            source={"file": OBIS_GROUPS_PY,
+                    "ref": "obis_groups cross_ref_698_oi=%s idl_matrix=yes"
+                           % oi,
+                    "also_in": list(DLMS_IDLS)},
+            doc_raw=desc,
+        ))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=".")
@@ -185,7 +304,11 @@ def main():
     e698 = gen_698(args.root)
     by_oi = {e["id"]: e for e in e698}
     e645 = gen_645(args.root, by_oi)
-    dlms = gen_dlms_unchecked(args.root)
+    dlms_all = gen_dlms_unchecked(args.root)
+    edlms = gen_dlms_verified(args.root, by_oi,
+                              {e["id"] for e in dlms_all})
+    # 已核条目从未核矩阵中剔除，避免双计
+    dlms = [e for e in dlms_all if e["id"] not in DLMS_VERIFIED]
 
     main_doc = {
         "schema_version": SCHEMA_VERSION,
@@ -196,9 +319,10 @@ def main():
             "DLT698.45_acl_advertised": sum(
                 1 for e in e698 if e["access"]["acl_advertised"]),
             "DLT645-2007": len(e645),
-            "total": len(e698) + len(e645),
+            "DLMS/COSEM": len(edlms),
+            "total": len(e698) + len(e645) + len(edlms),
         },
-        "entries": e698 + e645,
+        "entries": e698 + e645 + edlms,
     }
     dlms_doc = {
         "schema_version": SCHEMA_VERSION,
@@ -222,7 +346,7 @@ def main():
         "search_hint": "按 protocol+id 精确查；中文名检索用 "
                        "validate_dict.py --search <关键词> 或直接 grep dict.json",
     }
-    for e in e698 + e645:
+    for e in e698 + e645 + edlms:
         key = "%s/class-%s" % (e["protocol"], e["class_id"])
         index["by_protocol_class"][key] = \
             index["by_protocol_class"].get(key, 0) + 1

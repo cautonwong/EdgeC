@@ -6,7 +6,8 @@
   "DLT698.45": 514,
   "DLT698.45_acl_advertised": 150,
   "DLT645-2007": 15,
-  "total": 529
+  "DLMS/COSEM": 19,
+  "total": 548
  },
  "entries": [
   {
@@ -18305,7 +18306,10 @@
    "verification": "SOURCE_EXTRACTED",
    "source": {
     "file": "targets/dcu/app/dcu_698_rules.c",
-    "ref": "tag=OAD_VOLTAGE len=2 cross_ref_698_oi=0x2000"
+    "ref": "tag=OAD_VOLTAGE len=2 cross_ref_698_oi=0x2000",
+    "also_in": [
+     "targets/iems/app/iems_driver_adapter.c"
+    ]
    },
    "doc_raw": null
   },
@@ -18389,7 +18393,10 @@
    "verification": "SOURCE_EXTRACTED",
    "source": {
     "file": "targets/dcu/app/dcu_698_rules.c",
-    "ref": "tag=OAD_CURRENT len=3 cross_ref_698_oi=0x2001"
+    "ref": "tag=OAD_CURRENT len=3 cross_ref_698_oi=0x2001",
+    "also_in": [
+     "targets/iems/app/iems_driver_adapter.c"
+    ]
    },
    "doc_raw": null
   },
@@ -18473,7 +18480,10 @@
    "verification": "SOURCE_EXTRACTED",
    "source": {
     "file": "targets/dcu/app/dcu_698_rules.c",
-    "ref": "tag=OAD_ACTIVE_ENERGY len=4 cross_ref_698_oi=0x0010"
+    "ref": "tag=OAD_ACTIVE_ENERGY len=4 cross_ref_698_oi=0x0010",
+    "also_in": [
+     "targets/iems/app/iems_driver_adapter.c"
+    ]
    },
    "doc_raw": null
   },
@@ -18529,7 +18539,10 @@
    "verification": "SOURCE_EXTRACTED",
    "source": {
     "file": "targets/dcu/app/dcu_698_rules.c",
-    "ref": "tag=OAD_ACTIVE_POWER_TOTAL len=3 cross_ref_698_oi=0x2004"
+    "ref": "tag=OAD_ACTIVE_POWER_TOTAL len=3 cross_ref_698_oi=0x2004",
+    "also_in": [
+     "targets/iems/app/iems_driver_adapter.c"
+    ]
    },
    "doc_raw": null
   },
@@ -18700,6 +18713,614 @@
     "ref": "tag=OAD_GRID_FREQUENCY len=2 cross_ref_698_oi=0x200F"
    },
    "doc_raw": null
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.1.7.0.255",
+   "name_zh": "有功功率",
+   "name_en": "OBIS_ACTIVE_POWER_TOTAL",
+   "class_id": null,
+   "unit": "kW",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x2004 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Instantaneous Active Power Total (kW)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.1.8.0.255",
+   "name_zh": "正向有功电能",
+   "name_en": "OBIS_ACTIVE_ENERGY_IMPORT_TOTAL",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x0010 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Active Energy Import (+A) Total"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.10.8.0.255",
+   "name_zh": "反向视在电能",
+   "name_en": "OBIS_APPARENT_ENERGY_EXPORT_TOTAL",
+   "class_id": null,
+   "unit": "kVAh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x00A0 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Apparent Energy Export Total"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.13.7.0.255",
+   "name_zh": "功率因数",
+   "name_en": "OBIS_POWER_FACTOR_TOTAL",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x200A idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Power Factor Total"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.14.7.0.255",
+   "name_zh": "电网频率",
+   "name_en": "OBIS_FREQUENCY",
+   "class_id": null,
+   "unit": "Hz",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x200F idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Supply Frequency (Hz)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.2.8.0.255",
+   "name_zh": "反向有功电能",
+   "name_en": "OBIS_ACTIVE_ENERGY_EXPORT_TOTAL",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x0020 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Active Energy Export (-A) Total"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.3.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "OBIS_REACTIVE_POWER_TOTAL",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x2005 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Instantaneous Reactive Power Total (kvar)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.3.8.0.255",
+   "name_zh": "第一象限无功电能",
+   "name_en": "OBIS_REACTIVE_ENERGY_Q1_TOTAL",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x0050 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive Energy Q1 Total"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.31.7.0.255",
+   "name_zh": "电流",
+   "name_en": "OBIS_CURRENT_L1",
+   "class_id": null,
+   "unit": "A",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x2001 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Instantaneous Current L1 (A)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.32.7.0.255",
+   "name_zh": "电压",
+   "name_en": "OBIS_VOLTAGE_L1",
+   "class_id": null,
+   "unit": "V",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x2000 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Instantaneous Voltage L1 (V)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.4.8.0.255",
+   "name_zh": "第二象限无功电能",
+   "name_en": "OBIS_REACTIVE_ENERGY_Q2_TOTAL",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x0060 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive Energy Q2 Total"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.5.8.0.255",
+   "name_zh": "第三象限无功电能",
+   "name_en": "OBIS_REACTIVE_ENERGY_Q3_TOTAL",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x0070 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive Energy Q3 Total"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.51.7.0.255",
+   "name_zh": "电流",
+   "name_en": "OBIS_CURRENT_L2",
+   "class_id": null,
+   "unit": "A",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x2001 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Instantaneous Current L2 (A)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.52.7.0.255",
+   "name_zh": "电压",
+   "name_en": "OBIS_VOLTAGE_L2",
+   "class_id": null,
+   "unit": "V",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x2000 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Instantaneous Voltage L2 (V)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.6.8.0.255",
+   "name_zh": "第四象限无功电能",
+   "name_en": "OBIS_REACTIVE_ENERGY_Q4_TOTAL",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x0080 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive Energy Q4 Total"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.71.7.0.255",
+   "name_zh": "电流",
+   "name_en": "OBIS_CURRENT_L3",
+   "class_id": null,
+   "unit": "A",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x2001 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Instantaneous Current L3 (A)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.72.7.0.255",
+   "name_zh": "电压",
+   "name_en": "OBIS_VOLTAGE_L3",
+   "class_id": null,
+   "unit": "V",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x2000 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Instantaneous Voltage L3 (V)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.9.7.0.255",
+   "name_zh": "视在功率",
+   "name_en": "OBIS_APPARENT_POWER_TOTAL",
+   "class_id": null,
+   "unit": "kVA",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x2006 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Instantaneous Apparent Power Total (kVA)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.9.8.0.255",
+   "name_zh": "正向视在电能",
+   "name_en": "OBIS_APPARENT_ENERGY_IMPORT_TOTAL",
+   "class_id": null,
+   "unit": "kVAh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x0090 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Apparent Energy Import Total"
   }
  ]
 }
