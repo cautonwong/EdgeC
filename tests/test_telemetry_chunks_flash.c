@@ -66,6 +66,36 @@ static void test_chunks(void) {
     assert(sqlite_svc_gc_telemetry_chunks(svc, in[499].timestamp_ms + 1) == 1);
     assert(sqlite_svc_read_telemetry_chunk(svc, 42, in[0].timestamp_ms, out, 500, &oc) == 1);
 
+    /* 最坏情况（PR #654 复审 #7）：全 NaN/无理数（全进异常侧表）+ 锯齿
+     * 时间戳（delta 在 1 与 2^52 间交替，DoD varint 拉满）。压缩缓冲按
+     * 32B/pt 预留时整块必须写得下并逐位读回（NaN 按位比较）。 */
+    enum { WORST_N = 200 };
+    static ts_sample_t worst[WORST_N];
+    static ts_sample_t worst_out[WORST_N];
+    const double unscalable[] = {NAN, 3.141592653589793, 2.718281828459045,
+                                 1.4142135623730951};
+    uint64_t wts = 1700000000000ULL;
+    for (int i = 0; i < WORST_N; i++) {
+        if (i > 0) wts += (i % 2) ? (1ULL << 52) : 1ULL;
+        worst[i].timestamp_ms = wts;
+        worst[i].value = unscalable[i % 4];
+    }
+    /* 先直测压缩长度确属近最坏（>16B/pt），避免用例退化成普通负载 */
+    static uint8_t payload[64 + WORST_N * 32];
+    size_t payload_len = 0;
+    assert(ts_compress_batch(worst, WORST_N, payload, sizeof(payload), &payload_len) == 0);
+    printf("worst-case chunk: %zu bytes, %.2f B/pt\n", payload_len,
+           (double)payload_len / WORST_N);
+    assert(payload_len > (size_t)WORST_N * 16);
+    assert(sqlite_svc_write_telemetry_chunk(svc, 43, worst, WORST_N) == 0);
+    assert(sqlite_svc_read_telemetry_chunk(svc, 43, worst[0].timestamp_ms, worst_out,
+                                           WORST_N, &oc) == 0);
+    assert(oc == WORST_N);
+    for (int i = 0; i < WORST_N; i++) {
+        assert(worst_out[i].timestamp_ms == worst[i].timestamp_ms);
+        assert(memcmp(&worst_out[i].value, &worst[i].value, sizeof(double)) == 0);
+    }
+
     sqlite_svc_destroy(svc);
     uv_loop_close(&loop);
     remove_db_files(path);

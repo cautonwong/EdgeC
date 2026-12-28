@@ -15,6 +15,46 @@ static ts_sample_t g_in[2000];
 static ts_sample_t g_out[2000];
 static uint8_t g_buf[65536];
 
+/* 手构 v2 BLOB 的小工具（畸形输入负例用，与编码器格式对齐）。 */
+typedef struct {
+    uint8_t buf[256];
+    size_t len;
+} blob_t;
+
+static void blob_u8(blob_t *b, uint8_t v) { b->buf[b->len++] = v; }
+static void blob_u64(blob_t *b, uint64_t v) {
+    memcpy(b->buf + b->len, &v, sizeof(v));
+    b->len += sizeof(v);
+}
+static void blob_varint(blob_t *b, uint64_t v) {
+    do {
+        uint8_t byte = (uint8_t)(v & 0x7Fu);
+        v >>= 7;
+        if (v) byte |= 0x80u;
+        blob_u8(b, byte);
+    } while (v);
+}
+static void blob_zigzag(blob_t *b, int64_t v) {
+    blob_varint(b, ((uint64_t)v << 1) ^ (uint64_t)(v >> 63));
+}
+static void blob_header(blob_t *b, uint32_t count) {
+    uint32_t magic = 0x54534443u; /* TSDB v2 */
+    memcpy(b->buf, &magic, 4);
+    memcpy(b->buf + 4, &count, 4);
+    b->len = 8;
+}
+/* count 点等距时间戳（first=1000, delta=1000, dod=0）+ 值区头。 */
+static void blob_ts_and_value_header(blob_t *b, uint32_t count, int8_t exponent, uint8_t mode,
+                                     int64_t frame_min, uint8_t bit_width) {
+    blob_varint(b, 1000);
+    if (count > 1) blob_zigzag(b, 1000);
+    for (uint32_t i = 2; i < count; i++) blob_zigzag(b, 0);
+    blob_u8(b, (uint8_t)exponent);
+    blob_u8(b, mode);
+    blob_zigzag(b, frame_min);
+    blob_u8(b, bit_width);
+}
+
 static size_t roundtrip(size_t n) {
     size_t cl = 0, oc = 0;
     assert(ts_compress_batch(g_in, n, g_buf, sizeof(g_buf), &cl) == 0);
@@ -112,6 +152,104 @@ int main(void) {
     assert(ts_decompress_batch(v1, sizeof(v1), g_out, 2000, &oc) != 0);
     assert(ts_compress_batch(g_in, 0, g_buf, sizeof(g_buf), &cl) != 0);
     assert(ts_compress_batch(g_in, 100, g_buf, 4, &cl) != 0);
+
+    /* 畸形 v2 BLOB 负例（PR #654 复审 #5）：溢出/回绕一律拒绝，不 UB 不静默损坏 */
+    blob_t bl;
+
+    /* 异常表 delta 近 SIZE_MAX：idx=1 后 delta=UINT64_MAX，旧 idx+=delta 回绕到 0
+     * 会绕过越界检查覆盖样本 0；新判界 delta >= count-idx 必须拒绝。 */
+    blob_header(&bl, 4);
+    blob_ts_and_value_header(&bl, 4, 2, 0, 0, 0); /* FFOR, bit_width=0 无值字节 */
+    blob_varint(&bl, 2);                          /* exception_count */
+    blob_varint(&bl, 1);                          /* 首异常 idx=1 */
+    blob_u64(&bl, 0x7FF8000000000000ULL);         /* NaN raw bits */
+    blob_varint(&bl, UINT64_MAX);                 /* 回绕 delta */
+    blob_u64(&bl, 0x3FF0000000000000ULL);
+    assert(ts_decompress_batch(bl.buf, bl.len, g_out, 2000, &oc) != 0);
+
+    /* 异常表 delta 恰达边界 count-idx（idx=3,count=4,delta=1）同样拒绝；
+     * 合法上界 delta=count-1-idx 应通过（正例对照）。 */
+    blob_header(&bl, 4);
+    blob_ts_and_value_header(&bl, 4, 2, 0, 0, 0);
+    blob_varint(&bl, 2);
+    blob_varint(&bl, 3);
+    blob_u64(&bl, 0x3FF0000000000000ULL);
+    blob_varint(&bl, 1);
+    blob_u64(&bl, 0x4000000000000000ULL);
+    assert(ts_decompress_batch(bl.buf, bl.len, g_out, 2000, &oc) != 0);
+    blob_header(&bl, 4);
+    blob_ts_and_value_header(&bl, 4, 2, 0, 0, 0);
+    blob_varint(&bl, 1);
+    blob_varint(&bl, 3); /* idx=3=count-1 合法 */
+    blob_u64(&bl, 0x3FF0000000000000ULL);
+    assert(ts_decompress_batch(bl.buf, bl.len, g_out, 2000, &oc) == 0 && oc == 4);
+    assert(g_out[3].value == 1.0);
+
+    /* 时间戳溢出：first_ts 近 UINT64_MAX + 正 delta；负 delta 使 ts<0；
+     * DoD 使 prev_delta 超 INT64_MAX。 */
+    blob_header(&bl, 2);
+    blob_varint(&bl, UINT64_MAX - 10);
+    blob_zigzag(&bl, 100);
+    blob_u8(&bl, 0);
+    blob_u8(&bl, 0);
+    blob_zigzag(&bl, 0);
+    blob_u8(&bl, 0);
+    blob_varint(&bl, 0);
+    assert(ts_decompress_batch(bl.buf, bl.len, g_out, 2000, &oc) != 0);
+    blob_header(&bl, 2);
+    blob_varint(&bl, 10);
+    blob_zigzag(&bl, -100);
+    blob_u8(&bl, 0);
+    blob_u8(&bl, 0);
+    blob_zigzag(&bl, 0);
+    blob_u8(&bl, 0);
+    blob_varint(&bl, 0);
+    assert(ts_decompress_batch(bl.buf, bl.len, g_out, 2000, &oc) != 0);
+    blob_header(&bl, 3);
+    blob_varint(&bl, 0);
+    blob_zigzag(&bl, INT64_MAX);
+    blob_zigzag(&bl, 1); /* prev_delta += dod 溢出 */
+    blob_u8(&bl, 0);
+    blob_u8(&bl, 0);
+    blob_zigzag(&bl, 0);
+    blob_u8(&bl, 0);
+    blob_varint(&bl, 0);
+    assert(ts_decompress_batch(bl.buf, bl.len, g_out, 2000, &oc) != 0);
+
+    /* frame 溢出 FFOR：frame_min=INT64_MAX-1, offset=0xFF；
+     * RLE：frame_min=INT64_MAX, offset=+1 与 frame_min=-1, offset=INT64_MIN。 */
+    blob_header(&bl, 2);
+    blob_ts_and_value_header(&bl, 2, 0, 0, INT64_MAX - 1, 8);
+    blob_u8(&bl, 0xFF);
+    blob_u8(&bl, 0x00);
+    blob_varint(&bl, 0);
+    assert(ts_decompress_batch(bl.buf, bl.len, g_out, 2000, &oc) != 0);
+    blob_header(&bl, 2);
+    blob_ts_and_value_header(&bl, 2, 0, 1, INT64_MAX, 0); /* RLE */
+    blob_zigzag(&bl, 1);
+    blob_varint(&bl, 2);
+    blob_varint(&bl, 0);
+    assert(ts_decompress_batch(bl.buf, bl.len, g_out, 2000, &oc) != 0);
+    blob_header(&bl, 2);
+    blob_ts_and_value_header(&bl, 2, 0, 1, -1, 0);
+    blob_zigzag(&bl, INT64_MIN);
+    blob_varint(&bl, 2);
+    blob_varint(&bl, 0);
+    assert(ts_decompress_batch(bl.buf, bl.len, g_out, 2000, &oc) != 0);
+
+    /* v1 同类溢出：ts 近 UINT64_MAX + delta=100 拒绝 */
+    uint8_t v1ovf[8 + 16 * 2];
+    uint32_t magic1 = 0x54534442u, count1 = 2;
+    memcpy(v1ovf, &magic1, 4);
+    memcpy(v1ovf + 4, &count1, 4);
+    uint64_t ts_max = UINT64_MAX - 10;
+    int64_t delta100 = 100;
+    uint64_t zero64 = 0;
+    memcpy(v1ovf + 8, &ts_max, 8);
+    memcpy(v1ovf + 16, &zero64, 8);
+    memcpy(v1ovf + 24, &delta100, 8);
+    memcpy(v1ovf + 32, &zero64, 8);
+    assert(ts_decompress_batch(v1ovf, sizeof(v1ovf), g_out, 2000, &oc) != 0);
 
     printf("=== Test Time-Series Compressor Passed ===\n");
     return 0;

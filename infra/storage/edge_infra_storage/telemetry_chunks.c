@@ -19,8 +19,9 @@ int sqlite_svc_write_telemetry_chunk(sqlite_svc_t *svc, uint32_t tag_id,
         if (samples[i].timestamp_ms < samples[i - 1].timestamp_ms) return -1;
     }
 
-    /* v2 最坏情况：每点 DoD varint(≤10) + 异常侧表(≤9) + 头；按 24B/pt 预留。 */
-    size_t cap = 64 + count * 24;
+    /* v2 最坏情况：每点 DoD varint(≤10) + FFOR 占位(≤8) + 异常侧表(≤9)
+     * ≈27B/pt（混合可缩放点时三者叠加）；按 32B/pt 预留留余量。 */
+    size_t cap = 64 + count * 32;
     uint8_t *payload = malloc(cap);
     if (!payload) return -1;
     size_t payload_len = 0;

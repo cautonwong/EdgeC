@@ -221,7 +221,7 @@ int ts_compress_batch(const ts_sample_t *samples, size_t count, uint8_t *out_buf
     if (!samples || !out_buf || !out_compressed_len || count == 0) return -1;
     if (count > UINT32_MAX) return -1;
 
-    ts_plan_t best;
+    ts_plan_t best = {0};
     bool have_best = false;
     for (int e = TS_ALP_EXP_MIN; e <= TS_ALP_EXP_MAX; e++) {
         ts_plan_t plan;
@@ -310,6 +310,37 @@ int ts_compress_batch(const ts_sample_t *samples, size_t count, uint8_t *out_buf
     return 0;
 }
 
+/* ---- 解码器溢出检查（BLOB 不可信，畸形输入拒绝而非有符号溢出 UB） ---- */
+
+static bool _checked_add_i64(int64_t a, int64_t b, int64_t *out) {
+    if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) return false;
+    *out = a + b;
+    return true;
+}
+
+/* ts + delta 须落在 [0, UINT64_MAX]，越界（溢出/负时间戳）拒绝。 */
+static bool _checked_add_ts(uint64_t ts, int64_t delta, uint64_t *out) {
+    if (delta >= 0) {
+        if (ts > UINT64_MAX - (uint64_t)delta) return false;
+        *out = ts + (uint64_t)delta;
+    } else {
+        uint64_t mag = (uint64_t)(-(delta + 1)) + 1u; /* |delta|，含 INT64_MIN */
+        if (ts < mag) return false;
+        *out = ts - mag;
+    }
+    return true;
+}
+
+/* frame_min + offset（FFOR 无符号 offset）须落在 int64 范围内。 */
+static bool _checked_frame_add_u64(int64_t frame_min, uint64_t offset, int64_t *out) {
+    /* 无符号减法回绕恰好给出 INT64_MAX - frame_min 的数学值（frame_min<0 时
+     * 结果为 INT64_MAX + |frame_min| ≤ UINT64_MAX，不回绕丢位）。 */
+    uint64_t limit = (uint64_t)INT64_MAX - (uint64_t)frame_min;
+    if (offset > limit) return false;
+    *out = (int64_t)((uint64_t)frame_min + offset);
+    return true;
+}
+
 static int _decompress_v1(const uint8_t *in_buf, size_t compressed_len, uint32_t count,
                           ts_sample_t *out_samples, size_t max_count, size_t *out_count) {
     size_t n = count < max_count ? count : max_count;
@@ -329,11 +360,12 @@ static int _decompress_v1(const uint8_t *in_buf, size_t compressed_len, uint32_t
             bits = b;
         } else if (i == 1) {
             prev_delta = (int64_t)a;
-            ts = (uint64_t)((int64_t)prev_ts + prev_delta);
+            if (!_checked_add_ts(prev_ts, prev_delta, &ts)) return -3;
             bits = prev_bits ^ b;
         } else {
-            int64_t delta = prev_delta + (int64_t)a;
-            ts = (uint64_t)((int64_t)prev_ts + delta);
+            int64_t delta;
+            if (!_checked_add_i64(prev_delta, (int64_t)a, &delta)) return -3;
+            if (!_checked_add_ts(prev_ts, delta, &ts)) return -3;
             bits = prev_bits ^ b;
             prev_delta = delta;
         }
@@ -359,12 +391,12 @@ static int _decompress_v2(const uint8_t *in_buf, size_t compressed_len, uint32_t
     for (uint32_t i = 0; i < count; i++) {
         if (i == 1) {
             if (!_r_zigzag(&r, &prev_delta)) return -2;
-            ts = (uint64_t)((int64_t)ts + prev_delta);
+            if (!_checked_add_ts(ts, prev_delta, &ts)) return -3;
         } else if (i > 1) {
             int64_t dod;
             if (!_r_zigzag(&r, &dod)) return -2;
-            prev_delta += dod;
-            ts = (uint64_t)((int64_t)ts + prev_delta);
+            if (!_checked_add_i64(prev_delta, dod, &prev_delta)) return -3;
+            if (!_checked_add_ts(ts, prev_delta, &ts)) return -3;
         }
         out_samples[i].timestamp_ms = ts;
     }
@@ -393,7 +425,8 @@ static int _decompress_v2(const uint8_t *in_buf, size_t compressed_len, uint32_t
             uint64_t offset = (uint64_t)(acc & mask);
             acc >>= bit_width;
             acc_bits -= bit_width;
-            int64_t scaled = frame_min + (int64_t)offset;
+            int64_t scaled;
+            if (!_checked_frame_add_u64(frame_min, offset, &scaled)) return -3;
             out_samples[i].value = (double)scaled / _pow10i(exponent);
         }
     } else {
@@ -403,7 +436,8 @@ static int _decompress_v2(const uint8_t *in_buf, size_t compressed_len, uint32_t
             uint64_t run;
             if (!_r_zigzag(&r, &offset) || !_r_varint(&r, &run)) return -2;
             if (run == 0 || run > count - filled) return -3;
-            int64_t scaled = frame_min + offset;
+            int64_t scaled;
+            if (!_checked_add_i64(frame_min, offset, &scaled)) return -3;
             double v = (double)scaled / _pow10i(exponent);
             for (uint64_t k = 0; k < run; k++) out_samples[filled++].value = v;
         }
@@ -416,8 +450,11 @@ static int _decompress_v2(const uint8_t *in_buf, size_t compressed_len, uint32_t
     for (uint64_t k = 0; k < exc_count; k++) {
         uint64_t delta;
         if (!_r_varint(&r, &delta)) return -2;
+        /* 先判界再相加：delta 近 SIZE_MAX 时 idx+delta 会回绕落回 [0,count)。
+         * 不变式 idx < count（首项 idx=0 且 count>0 时 exc_count>0 才进循环），
+         * 故 count-idx 不下溢；合法编码的 delta 恒 < count-idx。 */
+        if (delta >= (uint64_t)(count - idx)) return -3;
         idx += (size_t)delta;
-        if (idx >= count) return -3;
         if (r.len - r.pos < sizeof(uint64_t)) return -2;
         uint64_t bits;
         memcpy(&bits, r.buf + r.pos, sizeof(bits));
