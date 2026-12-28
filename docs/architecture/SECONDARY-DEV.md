@@ -70,7 +70,7 @@
 
 - **定位**：产品组合根与协议点表映射层；只做"选材 + 装配 + 映射"，不写领域算法。
 - **极简 4 件套**（零分叉、不改旧目标）：
-  1. `python3 tools/scaffold.py target <name> --out .` 生成 `products/<name>/product.yaml`（`runtime_profile`、`domains`、`components`、`infra`）、`targets/<name>/app/{main.c,config_load.c}`、`targets/<name>/mappings/<name>_point_mapping.yaml` 与 `targets/<name>/systemd/<name>.service`（非 root 用户）。
+  1. `python3 tools/nd.py new target <name>`（等价 `tools/scaffold.py target <name> --out .`）生成 `products/<name>/product.yaml`（完整 schema：`runtime_profile`、`domains`、`components`、`infra`、`features`、`budgets`；闭包与 dcu/iems 共享工业闭包一致）、`targets/<name>/CMakeLists.txt`、`targets/<name>/prj.conf`、`targets/<name>/app/{main.c,config_load.c,config_load.h}`、`targets/<name>/mappings/<name>_point_mapping.yaml` 与 `targets/<name>/systemd/edge-<name>.service`（非 root 用户）。生成后不改任何文件即可 `cmake -S . -B build-<name> -DEDGEC_PRODUCT=<name>` 配置并构建 `edge-<name>`（2026-12-28 以 `scaffold_demo` 实测：生成 0.6s、配置 46s、构建 3.1s，共享 CPU）。新产品名不再需要登记白名单：`tools/gen_product_cmake.py` 以 `products/<name>/product.yaml` 本身为注册，`tests/CMakeLists.txt` 对新产品只跑 core 套件。
   2. `targets/<p>/mappings/*.yaml`：由 `.local/linux-x86_64/bin/hx` 编译生成 `.rodata` 只读点表/对象表（所有协议 ID 严格锁死在 `targets/<p>/` 下）。
   3. `targets/<p>/app/`：
      - `main.c`（硬预算 `<= 100` 行，必须含 `setvbuf(stdout, NULL, _IOLBF, 0)`；`check_iems_stdout_line_buffered.py` 机检）。
@@ -126,6 +126,7 @@
   2. 构建期由 `hx` 自动校验（拦截地址冲突、量纲非法、未知点位名、位宽错配）并生成只读 `.rodata` C 表；`hx schema verify --strict-stale` 保证生成头与 YAML 字节级一致。
   3. **现场免重编热接入（运行时配置）**：对于标准 Modbus/IEC104/645 通用设备，通过运维台 / `inventory` SQLite + 经边界 Schema 校验的 JSON/YAML 点表加载，直接接入新设备无需重编固件。
 - **骨架生成**：`python3 tools/scaffold.py device-map <name> --out <dir>` 生成通过 `hx schema validate` 的 `targets/<name>/mappings/<name>_point_mapping.yaml`。
+- **厂商 Profile（BMS/PCS/电表）**：`python3 tools/nd.py new profile <vendor>_<device> --device bms|pcs|meter` 在 `targets/iems/mappings/profiles/` 生成厂商点表 YAML（地址/量纲为 UNCHECKED 占位，按厂商手册填写后 `hx schema validate|gen|verify`）。仓内示例：`targets/iems/mappings/profiles/feilton_pcs.yaml`、`targets/iems/mappings/profiles/xiankong_pcs.yaml`、`targets/iems/mappings/profiles/example_bms.yaml`；2026-12-28 实测每份生成+校验+生成头+编译检查约 0.8–1.0s，改配置后重新校验+生成约 0.01s——配置档出货是分钟级以内，瓶颈只在手册点表本身。
 - **已落地（W2-07 实测）**：
   - **DCU 已达标**：`W2-02` 把 514-OI 698 表全部迁到 `targets/dcu/mappings/dcu_698_registry.yaml` 由 `hx` 生成，新增 698 对象只改 YAML；`check_dcu_698_registry.py` 锁定。
   - **IEMS 已收敛**：`targets/iems/mappings/iems_modbus_mapping.yaml` 是 IEMS Modbus 家族点表的唯一来源（`handle` = tag id，`address` = 真实寄存器，`scale` = 量纲），`hx schema gen` 产出 `targets/iems/generated/iems_modbus_mapping_gen.h`，`targets/iems/app/iems_driver_adapter.c` 的点表由生成头驱动；`ci/scripts/check_iems_point_mapping.py` 同时校验 YAML→生成头字节一致，并把点模型/`s_iems_tag_metadata`/产品档 native→tag 翻译的 name/tag/dense 与 YAML 逐点对拍，任何一侧手改即红。
@@ -141,7 +142,8 @@
 
 1. **杠杆 1 — IEMS 点表 `hx` YAML 化（已落库）**：`targets/iems/mappings/iems_modbus_mapping.yaml` + `targets/iems/generated/` + `ci/scripts/check_iems_point_mapping.py`（LIVE + 反向夹具）。
 2. **杠杆 2 — 一键脚手架 `tools/scaffold.py`（已落库）**：`python3 tools/scaffold.py {domain,target,protocol,device-map,eapp} <name> --out <dir>`；`python3 tools/scaffold.py --selftest` 在临时树中跑 `hx schema validate`、`check_iems_stdout_line_buffered.py`、`check_protocol_id_isolation.py`、`check_component_metadata.py`，全部绿才算过；已接入 `run_guard_selftest.py`。
-3. **杠杆 3 — 向后兼容守卫 `ci/scripts/check_backward_compat.py`（已落库）**：
+3. **杠杆 3 — affected CI `ci/scripts/run_affected.py`（已落库）**：`python3 ci/scripts/run_affected.py --affected --base <ref> --build-dir build` 按真实构建图（Make 的 `link.txt`/`compiler_depend.make` 或 Ninja 的 `build.ninja`）做反向依赖闭包，只跑受影响的 ctest 与路径映射守卫；改动构建图本身（根 `CMakeLists.txt`、`cmake/`、`foundation/include/`、`product.yaml` 闭包、测试套件、CI workflow）时 fail-closed 跑全量。CI 的 PR fast tier 有一步只做选集审计（`--list-only`），全量仍是门禁，切换为只跑选集需另行决策。注意精度上限来自测试链接模型：`add_edge_test` 把共享库与 `iems_app_lib`/`dcu_app_lib` 链进每个测试，改核心库选集接近全量是图真相（实测 `domain/common` 162/171、`targets/iems/app/iems_node.c` 347/407）；叶子模块（如 `domain/dist_terminal`）选集为 1/407，厂商 Profile 改动选集为 0 个测试 + 1 个 `hx validate` 守卫。
+4. **杠杆 4 — 向后兼容守卫 `ci/scripts/check_backward_compat.py`（已落库）**：
    - 锁定 `sdk/wit/app.v1.wit` 的 `package edgeos:app@1.0.0` 与 9 个 v1 导出；
    - 锁定每个 `products/*/product.yaml` 的 `schema_version` 属于冻结合集；
    - 禁止 `foundation/`、`domain/`、`components/`、`infra/` 出现 `#ifdef CUSTOMER_*` / `#if defined(CUSTOMER_*)` / `#ifdef CUSTOM_*`，从根上保卫"单根主干、零分叉"；
@@ -152,7 +154,8 @@
 ## 8. 新增任何二开前的 30 秒自检
 
 ```bash
-python3 tools/scaffold.py --selftest                 # 脚手架模板本身可用
+python3 tools/nd.py --selftest                       # 脚手架模板本身可用（6 类）
+python3 ci/scripts/run_affected.py --affected --base origin/main --build-dir build --list-only  # 本次改动选集
 python3 ci/scripts/check_backward_compat.py --root . # 单根/冻结契约未被破坏
 python3 ci/scripts/check_iems_point_mapping.py --root .  # 点表 YAML 与生成头/产品表无漂移
 python3 ci/scripts/run_guard_selftest.py             # 全部架构守卫与反向夹具

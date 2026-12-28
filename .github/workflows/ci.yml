@@ -235,6 +235,18 @@ jobs:
             cd build && ctest --output-on-failure -j$(nproc) -E '^(app_platform_e2e|test_ci_architecture_guards)$'
           fi
 
+      # Selection audit only: proves run_affected.py can compute the
+      # reverse-dependency closure for this PR against the real build
+      # graph. The full suite above remains the gate until affected
+      # selection has a track record; flipping this to run the selected
+      # subset instead is a deliberate follow-up, not a silent change.
+      - name: Affected Selection Audit (PR fast tier)
+        if: matrix.config.target == 'x86_64' && needs.ci-plan.outputs.is_full != 'true'
+        run: |
+          python3 ci/scripts/run_affected.py --affected \
+            --base "origin/${{ github.base_ref || 'main' }}" \
+            --build-dir build --list-only
+
       - name: Non-root Notify Smoke (x86_64 only)
         if: matrix.config.target == 'x86_64'
         run: |
