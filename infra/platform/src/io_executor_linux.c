@@ -883,9 +883,13 @@ io_handle_t* io_executor_create(uv_loop_t* loop, const io_config_t* cfg, net_buf
                 return NULL;
             }
             impl->udp_dest.sin_port = htons(cfg->params.udp.remote_port);
-            if (uv_udp_init(loop, &impl->handle.udp) != 0 ||
-                uv_udp_connect(&impl->handle.udp, (const struct sockaddr*)&impl->udp_dest) != 0) {
+            if (uv_udp_init(loop, &impl->handle.udp) != 0) {
                 free(impl);
+                return NULL;
+            }
+            if (uv_udp_connect(&impl->handle.udp, (const struct sockaddr*)&impl->udp_dest) != 0) {
+                impl->handle.udp.data = impl;
+                uv_close((uv_handle_t*)&impl->handle.udp, _on_handle_close);
                 return NULL;
             }
             impl->handle.udp.data = impl;

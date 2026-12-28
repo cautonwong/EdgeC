@@ -2158,6 +2158,115 @@ def run_scan_surface_selftest():
     return 0
 
 
+def run_generate_sbom_selftest():
+    """generate_sbom.py: live ledgers yield valid SPDX + CycloneDX with an
+    Apache-2.0 root package; a corrupted ledger is rejected, not emitted."""
+    script = os.path.join(REPO_ROOT, "ci", "generate_sbom.py")
+    failures = []
+    with tempfile.TemporaryDirectory(prefix="generate-sbom-") as tmp:
+        out_dir = os.path.join(tmp, "out")
+        rc, out, err = run_cmd(
+            [sys.executable, script, "--root", REPO_ROOT, "--out", out_dir]
+        )
+        if rc != 0:
+            failures.append(
+                f"generate_sbom.py rejected the live ledgers:\n{out}{err}"
+            )
+        else:
+            try:
+                with open(os.path.join(out_dir, "sbom.spdx.json"),
+                          encoding="utf-8") as handle:
+                    spdx = json.load(handle)
+                with open(os.path.join(out_dir, "sbom.cyclonedx.json"),
+                          encoding="utf-8") as handle:
+                    cyclonedx = json.load(handle)
+            except (OSError, ValueError) as exc:
+                failures.append(f"generate_sbom.py output is not valid JSON: {exc}")
+            else:
+                root_pkg = next(
+                    (p for p in spdx.get("packages", []) if p.get("name") == "EdgeC"),
+                    {},
+                )
+                if (root_pkg.get("licenseConcluded") != "Apache-2.0"
+                        or root_pkg.get("licenseDeclared") != "Apache-2.0"):
+                    failures.append(
+                        "SPDX root package EdgeC license is not Apache-2.0 "
+                        f"(concluded={root_pkg.get('licenseConcluded')!r}, "
+                        f"declared={root_pkg.get('licenseDeclared')!r})"
+                    )
+                if len(spdx.get("packages", [])) <= 1:
+                    failures.append("SPDX SBOM lists no components beyond the root")
+                metadata = cyclonedx.get("metadata", {})
+                root_licenses = (
+                    metadata.get("component", {}).get("licenses", [])
+                )
+                if root_licenses != [{"license": {"id": "Apache-2.0"}}]:
+                    failures.append(
+                        "CycloneDX metadata.component licenses are not "
+                        f"Apache-2.0: {root_licenses!r}"
+                    )
+                tools = metadata.get("tools", {})
+                tool_components = (
+                    tools.get("components", []) if isinstance(tools, dict) else []
+                )
+                if not any(
+                    tool.get("type") == "application"
+                    and tool.get("name") == "ci/generate_sbom.py"
+                    for tool in tool_components
+                ):
+                    failures.append(
+                        "CycloneDX metadata.tools is not the 1.5 "
+                        f"{{components: [...]}} form: {tools!r}"
+                    )
+                if not cyclonedx.get("components"):
+                    failures.append("CycloneDX SBOM lists no components")
+
+        # Negative: corrupted ledgers must fail, never emit a partial SBOM.
+        bad_root = os.path.join(tmp, "bad-root")
+        os.makedirs(os.path.join(bad_root, "ci"))
+        ledgers = {
+            "dependencies.json": {"dependencies": []},
+            "third-party.json": {"components": []},
+            "local-components.json": {"components": []},
+        }
+        for label, mutate in (
+            ("ledger entry missing fields",
+             lambda data: data["dependencies.json"].update(
+                 {"dependencies": [{"name": "broken"}]})),
+            ("malformed ledger JSON", None),
+        ):
+            data = json.loads(json.dumps(ledgers))
+            if mutate is not None:
+                mutate(data)
+            for filename, payload in data.items():
+                path = os.path.join(bad_root, "ci", filename)
+                with open(path, "w", encoding="utf-8") as handle:
+                    if mutate is None and filename == "dependencies.json":
+                        handle.write("{not json")
+                    else:
+                        json.dump(payload, handle)
+            rc, out, err = run_cmd(
+                [sys.executable, script, "--root", bad_root,
+                 "--out", os.path.join(tmp, "bad-out")]
+            )
+            if rc == 0:
+                failures.append(
+                    f"generate_sbom.py accepted a corrupted ledger ({label})"
+                )
+            elif "SBOM_GENERATE" not in (out + err):
+                failures.append(
+                    f"generate_sbom.py rejected {label} without an explicit "
+                    f"SBOM_GENERATE report:\n{out}{err}"
+                )
+    if failures:
+        for message in failures:
+            print(f"❌ [SBOM_GENERATE_SELFTEST] {message}")
+        return 1
+    print("  ✅ [SBOM_GENERATE_SELFTEST] SPDX + CycloneDX valid, root "
+          "Apache-2.0, components listed; corrupted ledgers rejected")
+    return 0
+
+
 def check_live_check_coverage(matrix, live_scripts, exemptions):
     """Every TEST_MATRIX guard must also run against the live tree or be explicitly exempt."""
     failures = []
@@ -3203,6 +3312,14 @@ def main():
               f"rejected its own negative cases:\n{out}{err}")
         return 1
     print("  ✅ [LIVE_SELFTEST_PASS] check_product_budgets.py --selftest")
+
+    # SBOM generator (ci/, not a check_* guard): positive run on the live
+    # ledgers plus corrupted-ledger rejection, replayed here so a format
+    # regression (root license, CycloneDX 1.5 tools) cannot land silently.
+    if run_generate_sbom_selftest() != 0:
+        print("❌ [LIVE_SELFTEST_FAIL] generate_sbom.py selftest failed")
+        return 1
+    print("  ✅ [LIVE_SELFTEST_PASS] generate_sbom.py (SPDX + CycloneDX)")
 
     rc, out, err = run_cmd([
         sys.executable,

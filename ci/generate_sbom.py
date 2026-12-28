@@ -34,6 +34,9 @@ LICENSE_EXPRESSIONS = {
     "open62541": "MPL-2.0 AND CC0-1.0",
     "sqlite3": "LicenseRef-Public-Domain",
 }
+# Root package license: the repository LICENSE file (Apache License 2.0).
+# SPDX and CycloneDX root entries must agree on this, never NOASSERTION.
+ROOT_LICENSE = "Apache-2.0"
 EXTRACTED_LICENSES = [
     {
         "licenseId": "LicenseRef-Public-Domain",
@@ -149,7 +152,8 @@ def build_spdx(entries):
             "name": "EdgeC",
             "downloadLocation": "NOASSERTION",
             "filesAnalyzed": False,
-            "licenseConcluded": "NOASSERTION",
+            "licenseConcluded": ROOT_LICENSE,
+            "licenseDeclared": ROOT_LICENSE,
             "supplier": "NOASSERTION",
         }] + packages,
         "relationships": relationships,
@@ -202,14 +206,20 @@ def build_cyclonedx(entries):
         "version": 1,
         "metadata": {
             "timestamp": creation_time(),
-            "tools": [{
-                "vendor": "EdgeC",
-                "name": "ci/generate_sbom.py",
-            }],
+            # CycloneDX 1.5 tools choice: {components: [...]} (the legacy
+            # [{vendor, name}] array form is pre-1.5).
+            "tools": {
+                "components": [{
+                    "type": "application",
+                    "group": "EdgeC",
+                    "name": "ci/generate_sbom.py",
+                }],
+            },
             "component": {
                 "type": "application",
                 "bom-ref": "pkg:generic/EdgeC",
                 "name": "EdgeC",
+                "licenses": [{"license": {"id": ROOT_LICENSE}}],
             },
         },
         "components": components,
