@@ -11,9 +11,10 @@
   contracts/idl/dlms_bluebook_objects.idl 的 OBIS 矩阵。该矩阵为组合生成的
   英文条目、无中文名、未经设备验证，单独输出到 dlms-idl-unchecked.json，
   verification=UNCHECKED，不与已核条目混计。该 3.2MB 生成物不入库，
-  仅 --with-dlms-unchecked 时按需生成到 --out-dir。例外：DLMS_VERIFIED
-  首批条目经仓内三源交叉核验（IDL 矩阵 ∩ scripts/parse_full_pdf_schemas.py
-  手列 obis_groups 英文名/单位 ∩ 698 字典中文名/单位）后迁入 dict.json，
+  仅 --with-dlms-unchecked 时按需生成到 --out-dir。例外：DLMS_VERIFIED*
+  已核条目经仓内交叉核验（IDL 矩阵/手列清单 ∩ scripts/parse_full_pdf_schemas.py
+  手列 obis_groups 英文名/单位 ∩ 698 字典中文名/单位，费率名另据
+  docs/698_parsed.md）后迁入 dict.json，
   status=CROSS_VERIFIED_IN_REPO；流程与排除账见 DLMS_VERIFICATION.md。
   这是仓内一致性核验，不是标准原文或真机核验，不得夸大。
 
@@ -37,6 +38,10 @@ DLMS_IDLS = ("contracts/idl/dlms_cosem_objects.idl",
              "contracts/idl/dlms_bluebook_objects.idl")
 IEMS_ADAPTER = "targets/iems/app/iems_driver_adapter.c"
 OBIS_GROUPS_PY = "scripts/parse_full_pdf_schemas.py"
+# 698 标准解析文本（仓内）：电能量接口类「总及费率电能量数组…后面依次
+# 排列费率 1…n 电能量」，是费率中文名的来源（批次 2 前置条件）。
+DLT698_PARSED_MD = "docs/698_parsed.md"
+RATE_NAME_SOURCE = "费率 1…n 电能量"
 
 # DLMS 首批核验映射 OBIS -> 698 OI（中文名/单位交叉引用源）。
 # 准入（机械可核，缺一即不入表，见 DLMS_VERIFICATION.md）：
@@ -65,6 +70,35 @@ DLMS_VERIFIED = {
     "1.0.9.7.0.255": "0x2006",    # Apparent Power Total 视在功率 (kVA)
     "1.0.13.7.0.255": "0x200A",   # Power Factor Total 功率因数
     "1.0.14.7.0.255": "0x200F",   # Supply Frequency 电网频率 (Hz)
+}
+
+# 批次 2（费率电能，OBIS -> (698 OI, 费率号)）：在 IDL 矩阵内（E=1/2），
+# obis_groups 英文名含 Rate N，中文名 = 698 对象名 +「（费率 N）」，
+# 费率命名来源为 docs/698_parsed.md 电能量接口类属性说明（生成器逐条
+# 校验该原文仍在仓内、且英文 Rate 号与费率号一致）。698 侧费率是
+# 属性 2 数组元素而非独立 OI，故交叉引用指向总电能 OI 并在 ref 标注。
+DLMS_VERIFIED_RATE = {
+    "1.0.1.8.1.255": ("0x0010", 1),  # Active Energy Import Rate 1 正向有功电能（费率 1）
+    "1.0.1.8.2.255": ("0x0010", 2),  # Active Energy Import Rate 2 正向有功电能（费率 2）
+    "1.0.2.8.1.255": ("0x0020", 1),  # Active Energy Export Rate 1 反向有功电能（费率 1）
+    "1.0.2.8.2.255": ("0x0020", 2),  # Active Energy Export Rate 2 反向有功电能（费率 2）
+}
+
+# 批次 3（不在 IDL 矩阵的手列 OBIS，OBIS -> 698 OI）：不扩 IDL 矩阵，
+# 单独建已核区来源。准入同首批（obis_groups 手列 ∩ 698 精确中文名 ∩
+# 单位可核），另加生成器断言其确实不在 IDL 矩阵内（防与未核矩阵
+# 双计/口径漂移）。相别区分保留在 name_en（同首批电压/电流先例）。
+# 未入表（无精确 698 对应，不硬凑）：中性线电流（698 无零线电流对象）、
+# 编程次数/事件计数/负荷曲线/断路控制（698 为事件记录非计数对象）、
+# 费率 3/4（不在矩阵且 E 值域外，待矩阵口径裁决）。
+DLMS_VERIFIED_EXTRA = {
+    "1.0.1.6.0.255": "0x1010",    # Maximum Demand Active Import Total 正向有功最大需量
+    "1.0.2.6.0.255": "0x1020",    # Maximum Demand Active Export Total 反向有功最大需量
+    "1.0.21.7.0.255": "0x2004",   # Active Power L1 有功功率 (kW)
+    "1.0.41.7.0.255": "0x2004",   # Active Power L2 有功功率 (kW)
+    "1.0.61.7.0.255": "0x2004",   # Active Power L3 有功功率 (kW)
+    "0.0.96.1.0.255": "0x4002",   # Meter Serial Number 表号
+    "0.0.1.0.0.255": "0x4000",    # Real-Time Clock 日期时间（生产代码 clock_obis 佐证）
 }
 
 _LABEL_TAILS = {"电能量", "最大需量值", "数值"}
@@ -248,31 +282,65 @@ def gen_dlms_unchecked(root):
 
 
 def gen_dlms_verified(root, by_oi, unchecked_ids):
-    """DLMS_VERIFIED 逐条机械核验；任一条件不满足直接报错（防映射表腐烂）。"""
+    """已核映射表逐条机械核验；任一条件不满足直接报错（防映射表腐烂）。
+
+    三批共用准入：obis_groups 手列 ∩ 698 中文名 ∩ 单位可核（英文括注
+    优先，无括注用 698 单位，仅差 SI 前缀视为一致；两者皆无则 null）。
+    差异：首批/批次 2 须在 IDL 矩阵内，批次 3 须不在矩阵内；批次 2
+    另校验英文 Rate 号与费率号一致、且 698 费率命名原文仍在仓内。
+    """
     with open(os.path.join(root, OBIS_GROUPS_PY), encoding="utf-8") as f:
         groups = {m.group(1): (m.group(2), m.group(3)) for m in re.finditer(
             r'\("([\d.]+)",\s*"(\w+)",\s*"([^"]+)"\)', f.read())}
+    with open(os.path.join(root, DLT698_PARSED_MD), encoding="utf-8") as f:
+        if RATE_NAME_SOURCE not in f.read():
+            raise SystemExit("费率中文名来源 %r 不在 %s 内，批次 2 失效"
+                             % (RATE_NAME_SOURCE, DLT698_PARSED_MD))
+    # (obis, oi, rate 或 None, 须在矩阵内)
+    rows = [(o, oi, None, True) for o, oi in DLMS_VERIFIED.items()]
+    rows += [(o, oi, rate, True)
+             for o, (oi, rate) in DLMS_VERIFIED_RATE.items()]
+    rows += [(o, oi, None, False) for o, oi in DLMS_VERIFIED_EXTRA.items()]
     out = []
-    for obis, oi in sorted(DLMS_VERIFIED.items()):
-        if obis not in unchecked_ids:
-            raise SystemExit("DLMS_VERIFIED %s 不在 IDL 未核矩阵内" % obis)
+    for obis, oi, rate, in_matrix in sorted(rows):
+        if in_matrix and obis not in unchecked_ids:
+            raise SystemExit("DLMS 已核 %s 不在 IDL 未核矩阵内" % obis)
+        if not in_matrix and obis in unchecked_ids:
+            raise SystemExit("DLMS 批次 3 %s 已进入 IDL 矩阵，口径须重裁"
+                             % obis)
         if obis not in groups:
-            raise SystemExit("DLMS_VERIFIED %s 不在 obis_groups 手列清单内"
+            raise SystemExit("DLMS 已核 %s 不在 obis_groups 手列清单内"
                              % obis)
         ref = by_oi.get(oi)
         if not ref or not ref.get("name_zh"):
-            raise SystemExit("DLMS_VERIFIED %s 的 698 交叉引用 %s 无中文名"
+            raise SystemExit("DLMS 已核 %s 的 698 交叉引用 %s 无中文名"
                              % (obis, oi))
         name_en, desc = groups[obis]
+        if rate is not None:
+            m_rate = re.search(r"Rate (\d+)\s*$", desc)
+            if not m_rate or int(m_rate.group(1)) != rate:
+                raise SystemExit("DLMS 批次 2 %s 英文名费率号与映射不一致: %s"
+                                 % (obis, desc))
         m = re.search(r"\(([^)]+)\)\s*$", desc)
-        unit_en = m.group(1) if m else None
+        # 括注不全是单位（如 Real-Time Clock (RTC)）；只认已知单位串，
+        # 其余括注忽略、回落 698 单位（无则 null，不编造）。
+        unit_en = m.group(1) if m and m.group(1) in (
+            "V", "A", "W", "kW", "var", "kvar", "VA", "kVA", "Hz",
+            "Wh", "kWh", "varh", "kvarh", "VAh", "kVAh") else None
         unit_698 = ref.get("unit")
         if unit_en and unit_698 and unit_en != unit_698 and \
                 unit_en.lstrip("k") != unit_698:
-            raise SystemExit("DLMS_VERIFIED %s 单位冲突: 英文 %s vs 698 %s"
+            raise SystemExit("DLMS 已核 %s 单位冲突: 英文 %s vs 698 %s"
                              % (obis, unit_en, unit_698))
+        name_zh = ref["name_zh"]
+        ref_note = "obis_groups cross_ref_698_oi=%s idl_matrix=%s" % (
+            oi, "yes" if in_matrix else "no")
+        if rate is not None:
+            name_zh = "%s（费率 %d）" % (name_zh, rate)
+            ref_note += " rate=%d rate_name_src=%s" % (rate,
+                                                       DLT698_PARSED_MD)
         out.append(entry(
-            protocol="DLMS/COSEM", id=obis, name_zh=ref["name_zh"],
+            protocol="DLMS/COSEM", id=obis, name_zh=name_zh,
             name_en=name_en, class_id=None,
             unit=unit_en or unit_698, scale_exp=None, data_type=None,
             is_event=False,
@@ -281,10 +349,8 @@ def gen_dlms_verified(root, by_oi, unchecked_ids):
                     "attr_mask": [], "method_mask": []},
             status="CROSS_VERIFIED_IN_REPO",
             verification="SOURCE_EXTRACTED",
-            source={"file": OBIS_GROUPS_PY,
-                    "ref": "obis_groups cross_ref_698_oi=%s idl_matrix=yes"
-                           % oi,
-                    "also_in": list(DLMS_IDLS)},
+            source={"file": OBIS_GROUPS_PY, "ref": ref_note,
+                    "also_in": list(DLMS_IDLS) if in_matrix else []},
             doc_raw=desc,
         ))
     return out
@@ -308,7 +374,9 @@ def main():
     edlms = gen_dlms_verified(args.root, by_oi,
                               {e["id"] for e in dlms_all})
     # 已核条目从未核矩阵中剔除，避免双计
-    dlms = [e for e in dlms_all if e["id"] not in DLMS_VERIFIED]
+    dlms = [e for e in dlms_all
+            if e["id"] not in DLMS_VERIFIED
+            and e["id"] not in DLMS_VERIFIED_RATE]
 
     main_doc = {
         "schema_version": SCHEMA_VERSION,

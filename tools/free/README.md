@@ -18,17 +18,17 @@
     python3 tools/free/dict_search.py 电能 --protocol 698 --json
     python3 tools/free/dict_search.py --self-test
 
-实测输出（字典 548 条）：
+实测输出（字典 559 条）：
 
     $ python3 tools/free/dict_search.py 电压 --limit 3
     DLT698.45   0x2000     电压                       oi_2000                  单位=V      换算=x10^-1  类=3    REQUIRED_REAL/SOURCE_EXTRACTED
     DLT698.45   0x2002     电压相角                     oi_2002                  单位=度      换算=x10^-1  类=3    NOT_APPLICABLE_DAR5/SOURCE_EXTRACTED
     DLT698.45   0x2003     电压电流相角                   oi_2003                  单位=度      换算=x10^-1  类=3    NOT_APPLICABLE_DAR5/SOURCE_EXTRACTED
-    命中 22 条，显示前 3 条，--limit 0 看全部（字典共 548 条）
+    命中 22 条，显示前 3 条，--limit 0 看全部（字典共 559 条）
 
     $ python3 tools/free/dict_search.py 02010100
     DLT645-2007 0x02010100 电压                       OAD_VOLTAGE              单位=V      换算=x10^-1  类=-    SEED_RULE/SOURCE_EXTRACTED
-    命中 1 条（字典共 548 条）
+    命中 1 条（字典共 559 条）
 
 无命中退出码 1；完整标识（带 0x 或 4/8 位十六进制）按等值匹配，
 短片段按子串匹配。省前导零只在同位宽档内允许（2010100 = 0x02010100），

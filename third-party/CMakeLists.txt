@@ -82,3 +82,9 @@ target_compile_options(open62541-object PRIVATE
 target_compile_options(open62541-plugins PRIVATE
     $<$<CONFIG:Release,RelWithDebInfo>:-ffunction-sections>
     $<$<CONFIG:Release,RelWithDebInfo>:-fdata-sections>)
+# Stage 5 (iems waiver debt): same production -Os as edge_common_interface
+# (see top-level CMakeLists.txt for the measured iems delta).
+target_compile_options(open62541-object PRIVATE
+    $<$<CONFIG:Release,RelWithDebInfo>:-Os>)
+target_compile_options(open62541-plugins PRIVATE
+    $<$<CONFIG:Release,RelWithDebInfo>:-Os>)

@@ -8,14 +8,14 @@
     "DLT698.45": 514,
     "DLT698.45_acl_advertised": 150,
     "DLT645-2007": 15,
-    "DLMS/COSEM": 19,
-    "total": 548
+    "DLMS/COSEM": 30,
+    "total": 559
    }
   }
  ],
  "dlms_unchecked": {
   "counts": {
-   "DLMS/COSEM": 8621
+   "DLMS/COSEM": 8617
   },
   "note": "not checked in; generate on demand with --with-dlms-unchecked --out-dir <dir>"
  },
@@ -47,7 +47,7 @@
   "DLT698.45/class-22": 13,
   "DLT698.45/class-17": 2,
   "DLT645-2007/class-None": 15,
-  "DLMS/COSEM/class-None": 19
+  "DLMS/COSEM/class-None": 30
  },
  "search_hint": "按 protocol+id 精确查；中文名检索用 validate_dict.py --search <关键词> 或直接 grep dict.json"
 }

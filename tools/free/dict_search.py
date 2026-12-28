@@ -2,7 +2,7 @@
 """中文协议语义字典检索 CLI（免费工具，纯标准库，单文件）。
 
 检索 catalog/semantic-dict/dict.json（DL/T 698.45 OI / DL/T 645-2007 DI /
-DLMS/COSEM OBIS，字典共 548 条），按中文名子串、对象标识（OI/DI/OBIS）、
+DLMS/COSEM OBIS，字典共 559 条），按中文名子串、对象标识（OI/DI/OBIS）、
 英文名检索。只读，不改字典；
 字典的生成与校验见 catalog/semantic-dict/{generate,validate}_dict.py。
 

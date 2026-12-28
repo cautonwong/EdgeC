@@ -6,8 +6,8 @@
   "DLT698.45": 514,
   "DLT698.45_acl_advertised": 150,
   "DLT645-2007": 15,
-  "DLMS/COSEM": 19,
-  "total": 548
+  "DLMS/COSEM": 30,
+  "total": 559
  },
  "entries": [
   {
@@ -18716,6 +18716,93 @@
   },
   {
    "protocol": "DLMS/COSEM",
+   "id": "0.0.1.0.0.255",
+   "name_zh": "日期时间",
+   "name_en": "OBIS_CLOCK_RTC",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x4000 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Real-Time Clock (RTC)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "0.0.96.1.0.255",
+   "name_zh": "表号",
+   "name_en": "OBIS_METER_SERIAL_NUMBER",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x4002 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Meter Serial Number / Equipment ID"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.1.6.0.255",
+   "name_zh": "正向有功最大需量",
+   "name_en": "OBIS_MAX_DEMAND_ACTIVE_IMPORT_TOTAL",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x1010 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Maximum Demand Active Import Total"
+  },
+  {
+   "protocol": "DLMS/COSEM",
    "id": "1.0.1.7.0.255",
    "name_zh": "有功功率",
    "name_en": "OBIS_ACTIVE_POWER_TOTAL",
@@ -18777,6 +18864,70 @@
     ]
    },
    "doc_raw": "Active Energy Import (+A) Total"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.1.8.1.255",
+   "name_zh": "正向有功电能（费率 1）",
+   "name_en": "OBIS_ACTIVE_ENERGY_IMPORT_T1",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x0010 idl_matrix=yes rate=1 rate_name_src=docs/698_parsed.md",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Active Energy Import (+A) Rate 1"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.1.8.2.255",
+   "name_zh": "正向有功电能（费率 2）",
+   "name_en": "OBIS_ACTIVE_ENERGY_IMPORT_T2",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x0010 idl_matrix=yes rate=2 rate_name_src=docs/698_parsed.md",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Active Energy Import (+A) Rate 2"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -18876,6 +19027,35 @@
   },
   {
    "protocol": "DLMS/COSEM",
+   "id": "1.0.2.6.0.255",
+   "name_zh": "反向有功最大需量",
+   "name_en": "OBIS_MAX_DEMAND_ACTIVE_EXPORT_TOTAL",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x1020 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Maximum Demand Active Export Total"
+  },
+  {
+   "protocol": "DLMS/COSEM",
    "id": "1.0.2.8.0.255",
    "name_zh": "反向有功电能",
    "name_en": "OBIS_ACTIVE_ENERGY_EXPORT_TOTAL",
@@ -18905,6 +19085,99 @@
     ]
    },
    "doc_raw": "Active Energy Export (-A) Total"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.2.8.1.255",
+   "name_zh": "反向有功电能（费率 1）",
+   "name_en": "OBIS_ACTIVE_ENERGY_EXPORT_T1",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x0020 idl_matrix=yes rate=1 rate_name_src=docs/698_parsed.md",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Active Energy Export (-A) Rate 1"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.2.8.2.255",
+   "name_zh": "反向有功电能（费率 2）",
+   "name_en": "OBIS_ACTIVE_ENERGY_EXPORT_T2",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x0020 idl_matrix=yes rate=2 rate_name_src=docs/698_parsed.md",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Active Energy Export (-A) Rate 2"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.21.7.0.255",
+   "name_zh": "有功功率",
+   "name_en": "OBIS_ACTIVE_POWER_L1",
+   "class_id": null,
+   "unit": "kW",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x2004 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Instantaneous Active Power L1 (kW)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19068,6 +19341,35 @@
   },
   {
    "protocol": "DLMS/COSEM",
+   "id": "1.0.41.7.0.255",
+   "name_zh": "有功功率",
+   "name_en": "OBIS_ACTIVE_POWER_L2",
+   "class_id": null,
+   "unit": "kW",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x2004 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Instantaneous Active Power L2 (kW)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
    "id": "1.0.5.8.0.255",
    "name_zh": "第三象限无功电能",
    "name_en": "OBIS_REACTIVE_ENERGY_Q3_TOTAL",
@@ -19193,6 +19495,35 @@
     ]
    },
    "doc_raw": "Reactive Energy Q4 Total"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.61.7.0.255",
+   "name_zh": "有功功率",
+   "name_en": "OBIS_ACTIVE_POWER_L3",
+   "class_id": null,
+   "unit": "kW",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "CROSS_VERIFIED_IN_REPO",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "scripts/parse_full_pdf_schemas.py",
+    "ref": "obis_groups cross_ref_698_oi=0x2004 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Instantaneous Active Power L3 (kW)"
   },
   {
    "protocol": "DLMS/COSEM",
