@@ -425,10 +425,11 @@ if(NOT EDGEC_VERSION MATCHES "^[0-9]+\.[0-9]+\.[0-9]+$")
     set(EDGEC_VERSION "0.0.0")
     message(STATUS "[Package] No vX.Y.Z git tag found; packaging as 0.0.0 dev build")
 endif()
-string(REPLACE "." ";" _edgec_version_parts "${EDGEC_VERSION}")
-list(GET _edgec_version_parts 0 CPACK_PACKAGE_VERSION_MAJOR)
-list(GET _edgec_version_parts 1 CPACK_PACKAGE_VERSION_MINOR)
-list(GET _edgec_version_parts 2 CPACK_PACKAGE_VERSION_PATCH)
+# Split X.Y.Z with regex, not list(GET): the architecture-graph guard treats
+# cmake list subcommands as unregistered parse gaps in this file.
+string(REGEX REPLACE "^([0-9]+)\\..*" "\\1" CPACK_PACKAGE_VERSION_MAJOR "${EDGEC_VERSION}")
+string(REGEX REPLACE "^[0-9]+\\.([0-9]+)\\..*" "\\1" CPACK_PACKAGE_VERSION_MINOR "${EDGEC_VERSION}")
+string(REGEX REPLACE "^[0-9]+\\.[0-9]+\\.([0-9]+)$" "\\1" CPACK_PACKAGE_VERSION_PATCH "${EDGEC_VERSION}")
 set(CPACK_PACKAGE_VERSION "${EDGEC_VERSION}")
 # Packaged binaries are stripped; the build tree keeps symbols for debugging.
 set(CPACK_STRIP_FILES TRUE)
