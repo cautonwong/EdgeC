@@ -48,7 +48,7 @@
 | `DistributionArea`（`dcu_node_t`） | `transformer`、`dcu_inventory_t` | 计量档案与 698 对象模型一致 |
 | `TelecontrolUnit` | 遥控命令校验（原四遥/负荷控制死引擎已删除） | 遥控双确认与闭锁 |
 | `OutageDetector` / `SOERecord` | 事件类型、微秒时间戳、前后快照 | 停电捕获不丢；SOE 顺序与快照一致 |
-| `DLT698 对象模型与会话 ACL` | `dcu_698_object_t`（155 行）、Class 20 ACL（150 对象）、`dcu_value_t` | 从站请求先经 Class 20 ACL（未授权 DAR 3）再经对象掩码（DAR 4/5/6）；帧解码边界与 HCS/FCS 拒绝由 `formal/manifest/dcu.tsv` CBMC 证明 |
+| `DLT698 对象模型与会话 ACL` | `dcu_698_object_t`（514 行目录全覆盖，见 `docs/design/DCU_698_COVERAGE_AUDIT.md`）、Class 20 ACL（150 对象）、`dcu_value_t` | 从站请求先经 Class 20 ACL（未授权 DAR 3）再经对象掩码（DAR 4/5/6）；帧解码边界与 HCS/FCS 拒绝由 `formal/manifest/dcu.tsv` CBMC 证明 |
 
 ### SmartBox
 

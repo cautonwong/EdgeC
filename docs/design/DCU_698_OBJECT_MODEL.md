@@ -26,7 +26,7 @@
 | OI | 对象标识 | `uint16_t oi` |
 | OAD / OMD | 属性 / 方法描述符 | `uint32_t` |
 | DAR | 数据访问结果 | `uint8_t dar` |
-| ACL | Class 20 对象列表给出的访问权限 | `k_objects[]` + 驱动 `dlt698_acl_t` |
+| ACL | Class 20 对象列表给出的访问权限 | YAML 生成的 ACL 表 + 驱动 `dlt698_acl_t` |
 
 DAR 取值（标准 6.3.3.11 表34，`docs/698_parsed.md:1923-1925` 的完整枚举是 0–35 与 255；下表是产品相关取值子集，产品实际使用见 §5）：0 成功、1 硬件故障、2 暂时失效、3 拒绝读写、
 4 对象未定义、5 对象接口类不符合、6 对象不存在、7 类型不匹配、8 越界、15 密码错/未授权。
@@ -101,7 +101,7 @@ param 白名单与对象/ACL 行。
 ### 4.2 对象数与 ACL 数（当前）
 
 - 对象表：**514** 行（`dcu_698_object_count()`，目录全覆盖）。
-- Class 20 ACL：**150** 个对象（139 个手写行 + 11 个 `DCU_698_PARAM_OIS` 生成行）。
+- Class 20 ACL：**150** 个对象（YAML `acl.exclude=false` 生成，含 11 个参数白名单 OI；514/150 口径账见 `DCU_698_COVERAGE_AUDIT.md`）。
 - 每 ACL 对象：12 B（属性 id 1..18，2 bit/属性压 5 B；方法号每对象最多 12 个）。
   方法号放会话级 `method_ids[1024]` 池，累计超池整单拒绝（fail closed）。
 - 每会话存储：`DRIVER_PRIV_SIZE 4096`（D1-21，原 1024）；`EDGE_SLAVE_AXDR_MAX 10240`
