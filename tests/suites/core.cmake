@@ -238,6 +238,7 @@ if(TARGET edge_app_host_runtime AND TARGET edge_mgmt AND TARGET app-host AND
     add_edge_test(test_extension_app_e2e test_extension_app_e2e.c
                   ${CMAKE_SOURCE_DIR}/targets/iems/app/iems_device_io.c)
     target_link_libraries(test_extension_app_e2e PRIVATE edge_app_host_runtime
+                          edge_product_skeleton
                           edge_sqlite_adapters SQLite::SQLite3 cjson OpenSSL::Crypto)
     target_include_directories(test_extension_app_e2e PRIVATE
         ${CMAKE_SOURCE_DIR}/targets/iems/app)

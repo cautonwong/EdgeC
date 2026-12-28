@@ -40,22 +40,8 @@ static void snapshot_env(void) {
 }
 
 int dcu_config_load(int argc, char **argv, char *reason, size_t reason_size) {
-    memset(&g_dcu_config, 0, sizeof(g_dcu_config));
     snapshot_env();
-    if (argc == 0) {
-        return 0;
-    }
-    const char *config_path = NULL;
-    if (edge_product_config_parse_cli(argc, argv, &config_path, reason, reason_size) != 0) {
-        return -1;
-    }
-    if (config_path) {
-        snprintf(g_dcu_config.config_path, sizeof(g_dcu_config.config_path), "%s", config_path);
-        if (edge_product_config_load(config_path, &g_dcu_config.file, reason, reason_size) != 0) {
-            return -1;
-        }
-    }
-    return 0;
+    return edge_product_target_config_load(&g_dcu_config, argc, argv, reason, reason_size);
 }
 
 const char *dcu_config_get(const char *name) {

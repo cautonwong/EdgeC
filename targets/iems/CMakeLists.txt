@@ -155,6 +155,7 @@ target_link_libraries(iems_app_lib PUBLIC
     edge_mgmt
     edge_app_host_runtime
     edge_app_platform_common
+    edge_product_skeleton
     edge_sqlite_adapters
     edge_opcua_history_sqlite
     edge_linux_platform

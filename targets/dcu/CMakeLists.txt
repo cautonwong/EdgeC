@@ -111,6 +111,7 @@ target_link_libraries(dcu_app_lib PUBLIC
     edge_mgmt
     edge_app_host_runtime
     edge_app_platform_common
+    edge_product_skeleton
     edge_sqlite_adapters
     SQLite::SQLite3
     libuv::uv_a
