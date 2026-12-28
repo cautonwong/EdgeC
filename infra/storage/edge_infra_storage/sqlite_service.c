@@ -797,6 +797,11 @@ static void _on_svc_timer_close(uv_handle_t *handle) {
 
 void sqlite_svc_destroy(sqlite_svc_t *svc) {
     if (!svc) return;
+    /* Refuse new exec work first, then drain in-flight threadpool tasks
+     * below: their work callback dereferences svc->db on a pool thread, so
+     * freeing svc/db first is a use-after-free that only shows under load
+     * (teardown flaky, ASAN heap-use-after-free in _exec_work_cb). */
+    atomic_store(&svc->destroying, true);
 
     int pending_closes = 0;
 
@@ -813,7 +818,8 @@ void sqlite_svc_destroy(sqlite_svc_t *svc) {
         pending_closes++;
         uv_close((uv_handle_t *)&svc->flush_timer, _on_svc_timer_close);
     }
-    while ((svc->gc_busy || svc->is_flushing) && svc->loop) {
+    while ((svc->gc_busy || svc->is_flushing || atomic_load(&svc->exec_in_flight) > 0) &&
+           svc->loop) {
         uv_run(svc->loop, UV_RUN_ONCE);
     }
     if (svc->active_buf) {

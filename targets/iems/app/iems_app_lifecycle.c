@@ -360,6 +360,24 @@ void iems_app_destroy(iems_app_t *app) {
         app->hub = NULL;
     }
 
+    /* Threadpool requests (fs/getaddrinfo from north/MQTT/SQLite paths) are
+     * not handles: the walk can be empty while uv_loop_close still returns
+     * UV_EBUSY, and their completion callbacks carry pointers into the
+     * storage freed below. Under parallel load they finish after destroy
+     * would otherwise return — the teardown flaky (EBUSY assert, and a
+     * segfault if the caller then runs the loop). Drain bounded like the
+     * app_mgr wait above; if requests still pend, keep the storage. */
+    for (int attempt = 0; uv_loop_alive(app->loop) && attempt < 200; attempt++) {
+        uv_run(app->loop, UV_RUN_NOWAIT);
+        usleep(10000);
+    }
+    if (uv_loop_alive(app->loop)) {
+        LOG_ERROR(LOG_CAT_CORE,
+                  "IEMS destroy: loop still alive after 200 turns; app storage kept");
+        app->destroy_failed = true;
+        return;
+    }
+
     /* App storage holds the timers closed above; finish their close callbacks
      * before the block goes. If they do not finish, keep the block: freeing it
      * would be a use-after-free in the pending callbacks. */

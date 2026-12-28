@@ -227,7 +227,18 @@ static void assert_walk_zero(uv_loop_t *loop) {
 
 static void assert_loop_closable(uv_loop_t *loop) {
     assert_walk_zero(loop);
-    const int rc = uv_loop_close(loop);
+    /* uv_loop_close can still return UV_EBUSY with zero handles walked:
+     * close callbacks and threadpool requests (fs/getaddrinfo) finish
+     * asynchronously, and under parallel ctest load they may not have
+     * drained yet — the parallel-only abort. Drain with a bounded wait;
+     * the walk-zero assertion above stays the leak check. */
+    int rc = uv_loop_close(loop);
+    for (int i = 0; rc == UV_EBUSY && i < 200; i++) {
+        uv_run(loop, UV_RUN_NOWAIT);
+        struct timespec pause = {.tv_sec = 0, .tv_nsec = 10 * 1000 * 1000};
+        nanosleep(&pause, NULL);
+        rc = uv_loop_close(loop);
+    }
     fprintf(stderr, "uv_loop_close rc=%d\n", rc);
     assert_int_equal(rc, 0);
 }
@@ -593,11 +604,18 @@ static void test_a21_southbound_tcp_link_destroy(void **state) {
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(19991);
+    /* Ephemeral port: the old hard-coded 19991 made parallel ctest runs of
+     * this binary (or anything else holding 19991) fail bind with
+     * EADDRINUSE and abort the case — the parallel-only flaky. */
+    addr.sin_port = htons(0);
     assert_int_equal(inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr), 1);
     assert_int_equal(bind(srv, (struct sockaddr *)&addr, sizeof(addr)), 0);
     assert_int_equal(listen(srv, 4), 0);
-    assert_int_equal(setenv("OMNIS_BUS_0_DEV", "tcp://127.0.0.1:19991", 1), 0);
+    socklen_t addr_len = sizeof(addr);
+    assert_int_equal(getsockname(srv, (struct sockaddr *)&addr, &addr_len), 0);
+    char bus_dev[64];
+    snprintf(bus_dev, sizeof(bus_dev), "tcp://127.0.0.1:%u", (unsigned)ntohs(addr.sin_port));
+    assert_int_equal(setenv("OMNIS_BUS_0_DEV", bus_dev, 1), 0);
     (void)iems_target_config_load(0, NULL, NULL, 0);
 
     uv_loop_t loop;

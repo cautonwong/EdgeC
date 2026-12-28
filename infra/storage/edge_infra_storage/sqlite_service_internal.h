@@ -57,6 +57,8 @@ struct sqlite_svc_s {
     uint8_t *batch_block; /**< SERIES/SHARDING 的 PipeMsg+墙钟合并分配块 */
     char current_shard[64];
     bool crash_before_commit; /**< 测试注入：COMMIT 前自杀，验证事务整体回滚 */
+    _Atomic int exec_in_flight; /**< sqlite_svc_exec threadpool 任务在途数；destroy 须等其归零 */
+    atomic_bool destroying;     /**< destroy 已开始：拒绝新的 exec，避免排空后又入队 */
 };
 
 int edge_sqlite_migrate_schema(sqlite_svc_t *svc);
