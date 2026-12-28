@@ -111,6 +111,7 @@ python3 ci/scripts/check_backward_compat.py --root .
 python3 ci/scripts/check_protocol_id_isolation.py --root .
 python3 ci/scripts/check_sbom.py --out "$BUILD_DIR/sbom"
 python3 ci/scripts/check_component_budgets.py --root . --build "$BUILD_DIR"
+python3 ci/scripts/check_product_budgets.py --root . --build "$BUILD_DIR"
 python3 ci/scripts/check_resource_discipline.py --root .
 ./ci/scripts/check_component_targets.sh "$BUILD_DIR"
 ./scripts/check_no_old_src.sh

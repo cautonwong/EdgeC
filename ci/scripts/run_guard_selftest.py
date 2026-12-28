@@ -3195,6 +3195,17 @@ def main():
 
     rc, out, err = run_cmd([
         sys.executable,
+        os.path.join(SCRIPTS_DIR, "check_product_budgets.py"),
+        "--selftest",
+    ])
+    if rc != 0:
+        print(f"❌ [LIVE_SELFTEST_FAIL] check_product_budgets.py "
+              f"rejected its own negative cases:\n{out}{err}")
+        return 1
+    print("  ✅ [LIVE_SELFTEST_PASS] check_product_budgets.py --selftest")
+
+    rc, out, err = run_cmd([
+        sys.executable,
         os.path.join(SCRIPTS_DIR, "check_uds_bind_security.py"),
         "--root", REPO_ROOT,
         "--selftest",
