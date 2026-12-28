@@ -449,9 +449,11 @@ typedef struct {
 } udp_send_ctx_t;
 
 static void _on_udp_send_done(uv_udp_send_t* req, int status) {
-    (void)status;
     udp_send_ctx_t* ctx = (udp_send_ctx_t*)req;
-    ctx->impl->base.cb(&ctx->impl->base, IO_EVENT_TX_DONE, NULL, ctx->impl->base.user_data);
+    if (ctx->impl->base.cb) {
+        ctx->impl->base.cb(&ctx->impl->base, status == 0 ? IO_EVENT_TX_DONE : IO_EVENT_ERROR,
+                           NULL, ctx->impl->base.user_data);
+    }
     net_buf_unref(ctx->buf);
     free(ctx);
 }
@@ -469,8 +471,11 @@ static int _udp_write_async(io_handle_t* h, net_buf_t* buf) {
     req->impl = impl;
     req->buf = net_buf_ref(buf);
     uv_buf_t b = uv_buf_init((char*)buf->b.data, buf->b.len);
-    int rc = uv_udp_send(&req->req, &impl->handle.udp, &b, 1,
-                         (const struct sockaddr*)&impl->udp_dest, _on_udp_send_done);
+    /* 套接字在 create 时已 uv_udp_connect 到固定对端，发送走 connected
+     * 路径（NULL 地址）：部分沙箱/防火墙策略拒绝未连接 UDP 的 sendto
+     * (EPERM)，libuv 会把请求排队永不完成；connected send 不受影响，
+     * 且接收自动只认该对端。 */
+    int rc = uv_udp_send(&req->req, &impl->handle.udp, &b, 1, NULL, _on_udp_send_done);
     if (rc != 0) {
         net_buf_unref(req->buf);
         free(req);
@@ -725,6 +730,17 @@ static void _tcp_apply_keepalive(int fd, uint32_t idle_s, uint32_t intvl_s, uint
     }
 }
 
+/* 内核正常只会让 connect 对请求的四元组完成；对端不一致只可能来自透明
+ * 代理/网关拦截（连 192.0.2.1 却落在代理的 198.19.0.1:3128）。南向流量
+ * 打到错误对端比连接失败更糟，按连接失败处理。 */
+static bool _tcp_peer_matches(int fd, const struct sockaddr_in* want) {
+    struct sockaddr_in peer;
+    socklen_t len = sizeof(peer);
+    if (getpeername(fd, (struct sockaddr*)&peer, &len) != 0) return false;
+    return peer.sin_family == AF_INET && peer.sin_addr.s_addr == want->sin_addr.s_addr &&
+           peer.sin_port == want->sin_port;
+}
+
 /* 只接受数字 IPv4；非阻塞 connect 不等待。未在 poll(0) 内完成的对端必须
  * 改用 io_executor_tcp_connect_async，create 不再冻结事件循环。 */
 static int _tcp_connect_fd(const char* host, uint16_t port) {
@@ -771,6 +787,13 @@ static int _tcp_connect_fd(const char* host, uint16_t port) {
             errno = err;
             return -1;
         }
+    }
+    if (!_tcp_peer_matches(fd, &addr)) {
+        LOG_ERROR(LOG_CAT_IO, "io_executor: TCP peer for %s:%u was intercepted/rewritten", host,
+                  (unsigned)port);
+        close(fd);
+        errno = ECONNABORTED;
+        return -1;
     }
     /* TCP 半开探测：对端消失无 RST 时由内核 keepalive 触发断链 */
     _tcp_apply_keepalive(fd, 0, 0, 0);
@@ -852,11 +875,20 @@ io_handle_t* io_executor_create(uv_loop_t* loop, const io_config_t* cfg, net_buf
             break;
         }
         case IO_TYPE_UDP: {
-            uv_udp_init(loop, &impl->handle.udp);
-            impl->handle.udp.data = impl;
             impl->udp_dest.sin_family = AF_INET;
-            inet_pton(AF_INET, cfg->params.udp.remote_ip, &impl->udp_dest.sin_addr);
+            if (inet_pton(AF_INET, cfg->params.udp.remote_ip, &impl->udp_dest.sin_addr) != 1 ||
+                cfg->params.udp.remote_port == 0) {
+                free(impl);
+                errno = EINVAL;
+                return NULL;
+            }
             impl->udp_dest.sin_port = htons(cfg->params.udp.remote_port);
+            if (uv_udp_init(loop, &impl->handle.udp) != 0 ||
+                uv_udp_connect(&impl->handle.udp, (const struct sockaddr*)&impl->udp_dest) != 0) {
+                free(impl);
+                return NULL;
+            }
+            impl->handle.udp.data = impl;
             impl->base.ops = &udp_ops;
             break;
         }
@@ -994,6 +1026,7 @@ struct io_tcp_connect_s {
     uint32_t cnt;
     io_tcp_connect_cb_t cb;
     void* user_data;
+    struct sockaddr_in want_peer;
 };
 
 static void _on_connect_close(uv_handle_t* handle) {
@@ -1024,6 +1057,7 @@ static void _on_connect_poll(uv_poll_t* handle, int status, int events) {
     }
     if (err == 0 && status != 0) err = -status; /* libuv 负数状态按 errno 上报 */
     if (err == 0 && (events & UV_DISCONNECT)) err = ECONNABORTED;
+    if (err == 0 && !_tcp_peer_matches(fd, &op->want_peer)) err = ECONNABORTED;
 
     io_tcp_connect_cb_t cb = op->cb;
     void* user_data = op->user_data;
@@ -1075,6 +1109,7 @@ io_tcp_connect_t* io_executor_tcp_connect_async(uv_loop_t* loop, const io_tcp_co
     op->fd = fd;
     op->cb = cb;
     op->user_data = user_data;
+    op->want_peer = addr;
     op->idle_s = opts->keepalive_idle_s;
     op->intvl_s = opts->keepalive_intvl_s;
     op->cnt = opts->keepalive_cnt;
