@@ -6,7 +6,9 @@ ci/local-components.json (prebuilt .local artifacts and system libraries
 linked by the build) and every component in ci/third-party.json must declare
 a license. Every directory under third-party/ must be declared in
 ci/third-party.json. With --out the script also writes sbom.json and NOTICE
-for the release artifact.
+for the release artifact. sbom.json (edgec-sbom-v1) is DEPRECATED as an
+external format and kept only for internal compatibility; the published
+SBOMs are SPDX + CycloneDX from ci/generate_sbom.py.
 """
 
 import argparse
@@ -123,7 +125,9 @@ def main():
     if args.out:
         os.makedirs(args.out, exist_ok=True)
         with open(os.path.join(args.out, "sbom.json"), "w", encoding="utf-8") as handle:
-            json.dump({"format": "edgec-sbom-v1", "components": components}, handle, indent=2)
+            json.dump({"format": "edgec-sbom-v1", "deprecated": True,
+                       "replacedBy": ["sbom.spdx.json", "sbom.cyclonedx.json"],
+                       "components": components}, handle, indent=2)
             handle.write("\n")
         with open(os.path.join(args.out, "NOTICE"), "w", encoding="utf-8") as handle:
             handle.write("EdgeC Third-Party NOTICE\n\n")
