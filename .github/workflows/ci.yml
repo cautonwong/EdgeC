@@ -367,7 +367,9 @@ jobs:
           python3 ci/scripts/check_backward_compat.py --root .
           python3 ci/scripts/check_protocol_id_isolation.py --root .
           python3 ci/scripts/check_sbom.py --out build/sbom
+          python3 ci/generate_sbom.py --root . --out build/sbom
           python3 ci/scripts/check_component_budgets.py --root . --build build
+          python3 ci/scripts/check_product_budgets.py --root . --build build
           python3 ci/scripts/check_resource_discipline.py --root .
           ./ci/scripts/check_component_targets.sh build
           ./scripts/check_no_old_src.sh
@@ -801,7 +803,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="1.0.0"
+          version="${GITHUB_REF_NAME#v}"
           expected=(
             "EdgeOS-${version}-Linux-x86_64.tar.gz"
             "EdgeOS-${version}-Linux-x86_64.deb"

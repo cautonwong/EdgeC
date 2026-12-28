@@ -15,6 +15,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+/* The suite shells out to `go run ./cmd` in tools/edge-cli. CMake probes for
+ * the Go toolchain at configure time: with Go present EDGEC_GO_EXECUTABLE is
+ * its absolute path; without it EDGEC_GO_MISSING makes main() report a CTest
+ * skip (77) instead of four misleading "bytes_read > 0" failures. CI installs
+ * Go (setup-go), so the suite still runs there. */
+#ifndef EDGEC_GO_EXECUTABLE
+#define EDGEC_GO_EXECUTABLE "go"
+#endif
+
 static void find_edge_root(char *out, size_t max_len) {
     char cwd[512];
     if (!getcwd(cwd, sizeof(cwd))) {
@@ -40,7 +49,7 @@ static void test_edge_cli_dds_discovery(void **state) {
 
     // 1. 测试 Table 格式输出
     char cmd[2048];
-    snprintf(cmd, sizeof(cmd), "cd %s/tools/edge-cli && go run ./cmd dds discovery --format=table",
+    snprintf(cmd, sizeof(cmd), "cd %s/tools/edge-cli && " EDGEC_GO_EXECUTABLE " run ./cmd dds discovery --format=table",
              root);
     FILE *fp = popen(cmd, "r");
     assert_non_null(fp);
@@ -57,7 +66,7 @@ static void test_edge_cli_dds_discovery(void **state) {
     assert_non_null(strstr(buffer, "DCU_Feeder_Gateway"));
 
     // 2. 测试 JSON 格式输出
-    snprintf(cmd, sizeof(cmd), "cd %s/tools/edge-cli && go run ./cmd dds discovery --format=json",
+    snprintf(cmd, sizeof(cmd), "cd %s/tools/edge-cli && " EDGEC_GO_EXECUTABLE " run ./cmd dds discovery --format=json",
              root);
     fp = popen(cmd, "r");
     assert_non_null(fp);
@@ -79,7 +88,7 @@ static void test_edge_cli_dds_stats(void **state) {
     find_edge_root(root, sizeof(root));
 
     char cmd[2048];
-    snprintf(cmd, sizeof(cmd), "cd %s/tools/edge-cli && go run ./cmd dds stats", root);
+    snprintf(cmd, sizeof(cmd), "cd %s/tools/edge-cli && " EDGEC_GO_EXECUTABLE " run ./cmd dds stats", root);
     FILE *fp = popen(cmd, "r");
     assert_non_null(fp);
 
@@ -102,7 +111,7 @@ static void test_edge_cli_dds_dump(void **state) {
 
     char cmd[2048];
     snprintf(cmd, sizeof(cmd),
-             "cd %s/tools/edge-cli && go run ./cmd dds dump --topic=edgeos/telemetry/yc --count=3",
+             "cd %s/tools/edge-cli && " EDGEC_GO_EXECUTABLE " run ./cmd dds dump --topic=edgeos/telemetry/yc --count=3",
              root);
     FILE *fp = popen(cmd, "r");
     assert_non_null(fp);
@@ -128,7 +137,7 @@ static void test_edge_cli_dds_pcap(void **state) {
 
     char cmd[2048];
     snprintf(cmd, sizeof(cmd),
-             "cd %s/tools/edge-cli && go run ./cmd dds pcap --output=%s --count=10", root,
+             "cd %s/tools/edge-cli && " EDGEC_GO_EXECUTABLE " run ./cmd dds pcap --output=%s --count=10", root,
              pcap_path);
     int status = system(cmd);
     assert_int_equal(status, 0);
@@ -151,6 +160,11 @@ static void test_edge_cli_dds_pcap(void **state) {
 }
 
 int main(void) {
+#ifdef EDGEC_GO_MISSING
+    printf("SKIP: Go toolchain not found at configure time; "
+           "test_dds_cli_diagnostics needs `go run` in tools/edge-cli\n");
+    return 77; /* CTest SKIP_RETURN_CODE */
+#else
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_edge_cli_dds_discovery),
         cmocka_unit_test(test_edge_cli_dds_stats),
@@ -158,4 +172,5 @@ int main(void) {
         cmocka_unit_test(test_edge_cli_dds_pcap),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
+#endif
 }

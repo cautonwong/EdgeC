@@ -1,6 +1,14 @@
 cmake_minimum_required(VERSION 3.16)
 project(EdgeC C)
 
+# Distributable artifacts (Stage 0, ADR-0031): installed binaries must not
+# carry build-machine paths. Install RPATH is $ORIGIN-relative and link-path
+# directories are not appended; the build tree keeps its own RPATH so tests
+# still run in place.
+set(CMAKE_INSTALL_RPATH "$ORIGIN/../lib")
+set(CMAKE_INSTALL_RPATH_USE_LINK_PATH FALSE)
+set(CMAKE_BUILD_WITH_INSTALL_RPATH FALSE)
+
 # Single-product build: empty keeps the monorepo-wide target set. Valid values
 # are exactly the products that declare products/<product>/product.yaml.
 set(EDGEC_PRODUCT "" CACHE STRING "Build only one product (empty builds every product)")
@@ -397,10 +405,34 @@ endif()
 set(CPACK_PACKAGE_NAME "EdgeOS")
 set(CPACK_PACKAGE_VENDOR "EdgeOS Team")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "EdgeOS Industrial Edge Computing Platform")
-set(CPACK_PACKAGE_VERSION_MAJOR 1)
-set(CPACK_PACKAGE_VERSION_MINOR 0)
-set(CPACK_PACKAGE_VERSION_PATCH 0)
-set(CPACK_PACKAGE_VERSION "1.0.0")
+# Version is injected from the git tag (vX.Y.Z); -DEDGEC_VERSION overrides.
+# Without a tag the package is an explicit 0.0.0 dev build, never a fake
+# release version. Release CI derives the same version from the tag ref.
+set(EDGEC_VERSION "" CACHE STRING "Package version override (default: git describe)")
+if(NOT EDGEC_VERSION)
+    find_package(Git QUIET)
+    if(GIT_FOUND)
+        execute_process(
+            COMMAND "${GIT_EXECUTABLE}" describe --tags --match "v[0-9]*" --abbrev=0
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+            OUTPUT_VARIABLE _edgec_git_tag
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET)
+        string(REGEX REPLACE "^v" "" EDGEC_VERSION "${_edgec_git_tag}")
+    endif()
+endif()
+if(NOT EDGEC_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    set(EDGEC_VERSION "0.0.0")
+    message(STATUS "[Package] No vX.Y.Z git tag found; packaging as 0.0.0 dev build")
+endif()
+# Split X.Y.Z with regex, not list(GET): the architecture-graph guard treats
+# cmake list subcommands as unregistered parse gaps in this file.
+string(REGEX REPLACE "^([0-9]+)\\..*" "\\1" CPACK_PACKAGE_VERSION_MAJOR "${EDGEC_VERSION}")
+string(REGEX REPLACE "^[0-9]+\\.([0-9]+)\\..*" "\\1" CPACK_PACKAGE_VERSION_MINOR "${EDGEC_VERSION}")
+string(REGEX REPLACE "^[0-9]+\\.[0-9]+\\.([0-9]+)$" "\\1" CPACK_PACKAGE_VERSION_PATCH "${EDGEC_VERSION}")
+set(CPACK_PACKAGE_VERSION "${EDGEC_VERSION}")
+# Packaged binaries are stripped; the build tree keeps symbols for debugging.
+set(CPACK_STRIP_FILES TRUE)
 # Architecture-specific names keep x86_64 and arm64 artifacts from colliding.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
     set(EDGEC_PACKAGE_ARCH "aarch64")
