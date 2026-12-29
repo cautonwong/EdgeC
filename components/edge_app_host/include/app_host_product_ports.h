@@ -16,6 +16,7 @@
 
 #include "acl_resolver.h"
 #include "app_grant_cache.h"
+#include "app_point_shm.h"
 #include "edge_app_host.h"
 #include "edgeos/app_manifest.h"
 #include "point_store.h"
@@ -135,10 +136,26 @@ typedef struct {
     uint64_t health_last_ms;
     uint32_t health_timeout_ms;
     int health_expired;
+    /** Borrowed per-app shm hot-path channel (#627); NULL = JSON only.
+     * The runtime owns it and must detach() before freeing either. */
+    app_point_shm_t *point_shm;
+    int point_shm_dirty_token; /**< point_store subscription, 0 = none */
 } app_host_product_ctx_t;
 
 /** Wire the Host ABI callbacks. ctx must outlive the server. */
 void app_host_product_ports_init(app_host_ports_t *ports, app_host_product_ctx_t *ctx);
+
+/** Release the point_store dirty subscription taken by init. Idempotent. */
+void app_host_product_ports_detach(app_host_product_ctx_t *ctx);
+
+/**
+ * Drain queued shm publishes through the same authorization as the JSON
+ * publish path. debit(calls, publishes) charges the server rate budget;
+ * a refused debit drops the entry. No-op without a channel.
+ */
+void app_host_product_ports_service_point_shm(
+    app_host_product_ctx_t *ctx, int (*debit)(void *debit_ctx, uint32_t calls, uint32_t publishes),
+    void *debit_ctx);
 
 /** CLOCK_MONOTONIC milliseconds; apps must not see wall-clock jumps. */
 uint64_t app_host_product_now_ms(void);

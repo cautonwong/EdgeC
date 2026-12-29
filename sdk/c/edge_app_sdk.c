@@ -2,6 +2,7 @@
 
 #include "edge_app_sdk_v2.h"
 #include "edge_app_sdk_internal.h"
+#include "edge_app_point_shm.h"
 #include "generated/edge_app_abi_functions.h"
 
 #include <arpa/inet.h>
@@ -11,8 +12,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+
+#ifndef F_GET_SEALS
+#define F_GET_SEALS 1034
+#endif
+#ifndef F_SEAL_SHRINK
+#define F_SEAL_SHRINK 0x0002
+#endif
+#ifndef F_SEAL_GROW
+#define F_SEAL_GROW 0x0004
+#endif
 
 #define EDGE_APP_SDK_EVENT_QUEUE_CAP 8
 #define EDGE_APP_SDK_FRAME_BUF 16384u
@@ -43,6 +56,14 @@ struct edge_app_sdk {
     char error[64];
     edge_app_sdk_stop_check_fn stop_check;
     void *stop_ctx;
+    /* Shared-memory point hot path; all NULL/-1 when on JSON/UDS only. */
+    void *shm_read_map;
+    size_t shm_read_size;
+    void *shm_publish_map;
+    size_t shm_publish_size;
+    int shm_read_fd;
+    int shm_publish_fd;
+    int shm_wake_fd;
 };
 
 static const char *set_error(edge_app_sdk_t *sdk, const char *code) {
@@ -519,16 +540,235 @@ static int parse_value(const char *json, edge_app_value_t *value) {
     return -1;
 }
 
+/* ---- shared-memory point hot path (ext ABI, #627) ----
+ * Every check here fails closed to the JSON/UDS call below: the channel is
+ * an optimization, never a second authorization path. */
+
+static uint64_t shm_mono_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+
+static const edge_app_point_shm_read_header_t *shm_read_header(const edge_app_sdk_t *sdk) {
+    return (const edge_app_point_shm_read_header_t *)sdk->shm_read_map;
+}
+
+static const edge_app_point_shm_slot_t *shm_slots(const edge_app_sdk_t *sdk) {
+    return (const edge_app_point_shm_slot_t *)((const char *)sdk->shm_read_map +
+                                               sizeof(edge_app_point_shm_read_header_t));
+}
+
+static int shm_segment_ok(int fd, size_t expect_size) {
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) != 0 || st.st_size < 0 ||
+        (uint64_t)st.st_size != (uint64_t)expect_size) {
+        return 0;
+    }
+    int seals = fcntl(fd, F_GET_SEALS);
+    return seals >= 0 && (seals & (F_SEAL_SHRINK | F_SEAL_GROW)) == (F_SEAL_SHRINK | F_SEAL_GROW);
+}
+
+int edge_app_sdk_attach_point_shm(edge_app_sdk_t *sdk, int read_fd, int publish_fd, int wake_fd) {
+    if (sdk == NULL || sdk->shm_read_map != NULL || wake_fd < 0) return -1;
+    if (read_fd == publish_fd || read_fd == wake_fd || publish_fd == wake_fd) return -1;
+    size_t read_size = edge_app_point_shm_read_size(EDGE_APP_POINT_SHM_SLOT_CAP);
+    size_t publish_size = edge_app_point_shm_publish_size(EDGE_APP_POINT_SHM_RING_CAP);
+    if (!shm_segment_ok(read_fd, read_size) || !shm_segment_ok(publish_fd, publish_size)) {
+        return -1;
+    }
+    /* Read segment PROT_READ: the app physically cannot forge a capability
+     * or a projected value; only the host writes it. */
+    void *read_map = mmap(NULL, read_size, PROT_READ, MAP_SHARED, read_fd, 0);
+    if (read_map == MAP_FAILED) return -1;
+    void *publish_map = mmap(NULL, publish_size, PROT_READ | PROT_WRITE, MAP_SHARED, publish_fd, 0);
+    if (publish_map == MAP_FAILED) {
+        munmap(read_map, read_size);
+        return -1;
+    }
+    const edge_app_point_shm_read_header_t *rh = read_map;
+    const edge_app_point_shm_publish_header_t *ph = publish_map;
+    if (rh->magic != EDGE_APP_POINT_SHM_MAGIC ||
+        rh->layout_version != EDGE_APP_POINT_SHM_LAYOUT_VERSION ||
+        rh->slot_cap != EDGE_APP_POINT_SHM_SLOT_CAP ||
+        rh->ring_cap != EDGE_APP_POINT_SHM_RING_CAP || ph->magic != EDGE_APP_POINT_SHM_MAGIC ||
+        ph->layout_version != EDGE_APP_POINT_SHM_LAYOUT_VERSION ||
+        ph->ring_cap != EDGE_APP_POINT_SHM_RING_CAP) {
+        munmap(read_map, read_size);
+        munmap(publish_map, publish_size);
+        return -1;
+    }
+    sdk->shm_read_map = read_map;
+    sdk->shm_read_size = read_size;
+    sdk->shm_publish_map = publish_map;
+    sdk->shm_publish_size = publish_size;
+    sdk->shm_read_fd = read_fd;
+    sdk->shm_publish_fd = publish_fd;
+    sdk->shm_wake_fd = wake_fd;
+    return 0;
+}
+
+int edge_app_sdk_point_shm_active(const edge_app_sdk_t *sdk) {
+    return sdk != NULL && sdk->shm_read_map != NULL;
+}
+
+static int shm_env_fd(const char *name, int *fd_out) {
+    const char *text = getenv(name);
+    if (text == NULL || text[0] == '\0') return -1;
+    char *end = NULL;
+    errno = 0;
+    long value = strtol(text, &end, 10);
+    if (errno != 0 || end == text || *end != '\0' || value < 0 || value > 65535) return -1;
+    *fd_out = (int)value;
+    return 0;
+}
+
+/* Host-inherited segment fds (runtime sets the env). All three must be
+ * present and parse; a partial set is not an offer, so nothing is closed
+ * (those fd numbers may belong to something else entirely) and JSON/UDS
+ * stays in charge. A complete set that fails validation was offered as
+ * the channel, so it is closed rather than leaked. */
+static void shm_attach_from_env(edge_app_sdk_t *sdk) {
+    int read_fd = -1;
+    int publish_fd = -1;
+    int wake_fd = -1;
+    if (shm_env_fd(EDGE_APP_POINT_SHM_READ_FD_ENV, &read_fd) != 0 ||
+        shm_env_fd(EDGE_APP_POINT_SHM_PUBLISH_FD_ENV, &publish_fd) != 0 ||
+        shm_env_fd(EDGE_APP_POINT_SHM_WAKE_FD_ENV, &wake_fd) != 0) {
+        return; /* not offered */
+    }
+    if (edge_app_sdk_attach_point_shm(sdk, read_fd, publish_fd, wake_fd) != 0) {
+        close(read_fd);
+        close(publish_fd);
+        close(wake_fd);
+    }
+}
+
+/* Copy the host slot for handle when it is provably current. Returns 0 and
+ * fills *out, or -1 to take the JSON path. */
+static int shm_slot_copy(edge_app_sdk_t *sdk, uint32_t handle, edge_app_point_shm_slot_t *out) {
+    if (!edge_app_sdk_point_shm_active(sdk)) return -1;
+    uint64_t generation =
+        atomic_load_explicit(&shm_read_header(sdk)->grant_generation, memory_order_acquire);
+    const edge_app_point_shm_slot_t *slots = shm_slots(sdk);
+    for (uint32_t i = 0; i < EDGE_APP_POINT_SHM_SLOT_CAP; i++) {
+        const edge_app_point_shm_slot_t *slot = &slots[i];
+        if (!(slot->flags & EDGE_APP_POINT_SHM_SLOT_USED) || slot->handle != handle) continue;
+        for (int attempt = 0; attempt < 8; attempt++) {
+            uint64_t seq = atomic_load_explicit(&slot->seq, memory_order_acquire);
+            if (seq & 1u) continue;
+            memcpy(out, slot, sizeof(*out));
+            atomic_thread_fence(memory_order_acquire);
+            if (atomic_load_explicit(&slot->seq, memory_order_acquire) != seq) continue;
+            /* Re-check the grant generation after the copy: a revocation
+             * that landed mid-copy must not serve the old generation. */
+            if (atomic_load_explicit(&shm_read_header(sdk)->grant_generation,
+                                     memory_order_acquire) != generation) {
+                return -1;
+            }
+            if (out->handle != handle || out->generation != generation ||
+                out->checksum != edge_app_point_shm_slot_checksum(out)) {
+                return -1;
+            }
+            return 0;
+        }
+        return -1;
+    }
+    return -1;
+}
+
+static int shm_point_read(edge_app_sdk_t *sdk, uint32_t handle, edge_app_sample_t *sample) {
+    edge_app_point_shm_slot_t slot;
+    if (shm_slot_copy(sdk, handle, &slot) != 0) return -1;
+    if (!(slot.flags & EDGE_APP_POINT_SHM_SLOT_VALUE_VALID)) return -1;
+    if (slot.access != EDGE_APP_ACCESS_READ) return -1;
+    uint64_t now = shm_mono_ms();
+    if (now == 0 || slot.refresh_mono_ms == 0 || now < slot.refresh_mono_ms ||
+        now - slot.refresh_mono_ms > EDGE_APP_POINT_SHM_READ_TTL_MS) {
+        return -1;
+    }
+    memset(&sample->value, 0, sizeof(sample->value));
+    sample->value.kind = (edge_app_value_kind_t)slot.kind;
+    if (slot.kind == EDGE_APP_VALUE_INTEGER) {
+        sample->value.integer = slot.val.i64;
+        sample->value.number = (double)slot.val.i64;
+    } else if (slot.kind == EDGE_APP_VALUE_BOOLEAN) {
+        sample->value.boolean = slot.val.i64 != 0;
+    } else if (slot.kind == EDGE_APP_VALUE_FLOAT) {
+        sample->value.number = slot.val.f64;
+    } else {
+        return -1;
+    }
+    snprintf(sdk->quality, sizeof sdk->quality, "%s",
+             slot.quality == EDGE_APP_QUALITY_BAD
+                 ? "bad"
+                 : (slot.quality == EDGE_APP_QUALITY_UNCERTAIN ? "uncertain" : "good"));
+    sample->quality = sdk->quality;
+    sample->source_ts = slot.source_ts_ms;
+    return 0;
+}
+
+static int shm_point_publish(edge_app_sdk_t *sdk, uint32_t handle,
+                             const edge_app_sample_t *sample) {
+    if (sample->value.kind == EDGE_APP_VALUE_TEXT) return -1;
+    edge_app_point_shm_slot_t slot;
+    if (shm_slot_copy(sdk, handle, &slot) != 0) return -1;
+    if (!(slot.flags & EDGE_APP_POINT_SHM_SLOT_PUBLISH_READY)) return -1;
+    edge_app_point_shm_publish_header_t *ph =
+        (edge_app_point_shm_publish_header_t *)sdk->shm_publish_map;
+    edge_app_point_shm_publish_entry_t *ring =
+        (edge_app_point_shm_publish_entry_t *)((char *)sdk->shm_publish_map +
+                                               sizeof(edge_app_point_shm_publish_header_t));
+    uint64_t head = atomic_load_explicit(&ph->head, memory_order_relaxed);
+    uint64_t tail = atomic_load_explicit(&ph->tail, memory_order_acquire);
+    if (head - tail >= EDGE_APP_POINT_SHM_RING_CAP) return -1; /* full: JSON backpressure */
+    edge_app_point_shm_publish_entry_t *entry = &ring[head % EDGE_APP_POINT_SHM_RING_CAP];
+    entry->handle = handle;
+    entry->_reserved = 0;
+    entry->generation = slot.generation;
+    entry->source_ts_ms = sample->source_ts;
+    if (sample->value.kind == EDGE_APP_VALUE_INTEGER) {
+        entry->val.i64 = sample->value.integer;
+    } else if (sample->value.kind == EDGE_APP_VALUE_BOOLEAN) {
+        entry->val.i64 = sample->value.boolean ? 1 : 0;
+    } else {
+        entry->val.f64 = sample->value.number;
+    }
+    entry->kind = (uint8_t)sample->value.kind;
+    entry->quality = sample->quality != NULL && strcmp(sample->quality, "bad") == 0
+                         ? EDGE_APP_QUALITY_BAD
+                         : (sample->quality != NULL && strcmp(sample->quality, "uncertain") == 0
+                                ? EDGE_APP_QUALITY_UNCERTAIN
+                                : EDGE_APP_QUALITY_GOOD);
+    memset(entry->_pad, 0, sizeof(entry->_pad));
+    entry->checksum = edge_app_point_shm_entry_checksum(entry);
+    atomic_store_explicit(&entry->commit, head + 1u, memory_order_release);
+    atomic_store_explicit(&ph->head, head + 1u, memory_order_release);
+    uint64_t one = 1;
+    ssize_t written = write(sdk->shm_wake_fd, &one, sizeof(one));
+    (void)written; /* a full eventfd already means the host will drain */
+    return 0;
+}
+
 edge_app_sdk_t *edge_app_sdk_create(int fd) {
     edge_app_sdk_t *sdk = calloc(1, sizeof *sdk);
     if (sdk == NULL) return NULL;
     sdk->fd = fd;
     sdk->next_id = 1;
+    sdk->shm_read_fd = -1;
+    sdk->shm_publish_fd = -1;
+    sdk->shm_wake_fd = -1;
+    shm_attach_from_env(sdk);
     return sdk;
 }
 
 void edge_app_sdk_destroy(edge_app_sdk_t *sdk) {
     if (sdk == NULL) return;
+    if (sdk->shm_read_map != NULL) munmap(sdk->shm_read_map, sdk->shm_read_size);
+    if (sdk->shm_publish_map != NULL) munmap(sdk->shm_publish_map, sdk->shm_publish_size);
+    if (sdk->shm_read_fd >= 0) close(sdk->shm_read_fd);
+    if (sdk->shm_publish_fd >= 0) close(sdk->shm_publish_fd);
+    if (sdk->shm_wake_fd >= 0) close(sdk->shm_wake_fd);
     free(sdk->rx_buf);
     close(sdk->fd);
     free(sdk);
@@ -886,6 +1126,7 @@ const char *edge_app_point_resolve(edge_app_sdk_t *sdk, const char *name,
 
 const char *edge_app_point_read(edge_app_sdk_t *sdk, uint32_t handle,
                                 edge_app_sample_t *sample) {
+    if (shm_point_read(sdk, handle, sample) == 0) return NULL;
     int n = snprintf(sdk->args, sizeof sdk->args, "{\"handle\":%u}", handle);
     if (n < 0 || (size_t)n >= sizeof sdk->args) return set_error(sdk, "protocol");
 
@@ -930,6 +1171,7 @@ const char *edge_app_point_subscribe(edge_app_sdk_t *sdk, uint32_t handle,
 
 const char *edge_app_point_publish(edge_app_sdk_t *sdk, uint32_t handle,
                                    const edge_app_sample_t *sample) {
+    if (shm_point_publish(sdk, handle, sample) == 0) return NULL;
     char sample_json[512];
     if (format_sample(sample, sample_json, sizeof sample_json) != 0) {
         return set_error(sdk, "protocol");

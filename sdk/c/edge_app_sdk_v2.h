@@ -22,6 +22,21 @@ const char *edge_app_kv_set(edge_app_sdk_t *sdk, const char *key,
                             const char *value);
 const char *edge_app_kv_delete(edge_app_sdk_t *sdk, const char *key);
 
+/*
+ * Shared-memory point hot path (ext ABI, #627). When the host inherits the
+ * segment fds named by EDGEC_POINT_SHM_READ_FD / EDGEC_POINT_SHM_PUBLISH_FD /
+ * EDGEC_POINT_SHM_WAKE_FD, edge_app_sdk_create() attaches automatically;
+ * any validation failure leaves the JSON/UDS path in charge (fail-closed).
+ * point_read then serves host-authorized slots locally within the layout
+ * TTL, and point_publish queues onto the host-validated ring after one
+ * successful synchronous publish. Every other case uses JSON unchanged.
+ *
+ * Explicit attach for embedders/tests: takes ownership of the three fds on
+ * success only. Returns 0 when attached, -1 when rejected (fds untouched).
+ */
+int edge_app_sdk_attach_point_shm(edge_app_sdk_t *sdk, int read_fd, int publish_fd, int wake_fd);
+int edge_app_sdk_point_shm_active(const edge_app_sdk_t *sdk);
+
 /* Non-blocking reactor surface over the inherited ABI fd. */
 typedef struct uv_loop_s uv_loop_t;
 

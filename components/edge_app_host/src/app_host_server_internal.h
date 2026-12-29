@@ -58,6 +58,7 @@ enum {
     APP_HOST_HANDLE_TIMER = 1u << 2,
     APP_HOST_HANDLE_TICK = 1u << 3,
     APP_HOST_HANDLE_SCHEDULE = 1u << 4,
+    APP_HOST_HANDLE_SHM_WAKE = 1u << 5,
 };
 
 enum {
@@ -101,6 +102,10 @@ struct app_host_server_s {
     uv_timer_t keepalive;
     uv_timer_t tick;
     uv_timer_t schedule;
+    uv_poll_t shm_wake;
+    int shm_wake_fd;
+    app_host_point_shm_service_fn shm_service;
+    void *shm_service_ctx;
     uv_thread_t loop_thread;
     const app_host_ports_t *ports;
     uint8_t *buffer;
