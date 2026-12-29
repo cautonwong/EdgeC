@@ -79,10 +79,11 @@ static void _pipeline_process(pipeline_t *p, pipe_msg_t *msg) {
 static bool _is_pipeline_triggered(pipeline_t *p, uint32_t tag_id) {
     if (!p) return false;
     if (p->trigger_tag == 0 || p->trigger_tag == tag_id) return true;
-    if (p->extra_triggers) {
-        for (uint32_t i = 0; i < p->extra_trigger_count; i++) {
-            if (p->extra_triggers[i] == tag_id) return true;
-        }
+    /* extra_triggers is a fixed array (stream_engine_priv.h), never
+     * NULL; LTO's -Waddress flagged the dead check that used to wrap
+     * this loop. extra_trigger_count alone bounds the scan. */
+    for (uint32_t i = 0; i < p->extra_trigger_count; i++) {
+        if (p->extra_triggers[i] == tag_id) return true;
     }
     return false;
 }

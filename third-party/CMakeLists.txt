@@ -68,6 +68,15 @@ set(UA_BUILD_OSS_FUZZ OFF CACHE BOOL "" FORCE)
 set(UA_BUILD_INTEROP_TESTS OFF CACHE BOOL "" FORCE)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
 add_subdirectory(open62541)
+# Stage 8: keep open62541 out of LTO even though the top level enables
+# config-specific IPO (CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE),
+# which would otherwise override the directory OFF above. The measured
+# iems LTO delta is first-party only; LTO over the generated
+# namespace-zero TU is unmeasured build-time/memory risk in CI.
+set_target_properties(open62541-object open62541-plugins PROPERTIES
+    INTERPROCEDURAL_OPTIMIZATION OFF
+    INTERPROCEDURAL_OPTIMIZATION_RELEASE OFF
+    INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO OFF)
 set(CMAKE_C_FLAGS "${_edgec_c_flags_saved}" CACHE STRING "" FORCE)
 target_compile_options(open62541-object PRIVATE -fno-strict-aliasing)
 target_compile_options(open62541-plugins PRIVATE -fno-strict-aliasing)

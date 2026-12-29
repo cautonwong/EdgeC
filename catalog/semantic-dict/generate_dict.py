@@ -17,8 +17,9 @@
   docs/698_parsed.md）后迁入 dict.json，
   status=CROSS_VERIFIED_IN_REPO；批次 4 另对照仓内 Blue Book Ed.14
   原文（docs/Blue-Book-Ed14-V1.0.pdf Table 65/66/67）核验，
-  status=BLUEBOOK_ED14_VERIFIED（批次 5 扩分相/需量/参量，见
-  DLMS_VERIFICATION.md 批次 5 账）。流程与排除账见 DLMS_VERIFICATION.md。
+  status=BLUEBOOK_ED14_VERIFIED（批次 5 扩分相/需量/参量、批次 6
+  扩组合有功/铜铁损/安时/零线电流/当前需量/分相 THD/需量周期，
+  见 DLMS_VERIFICATION.md 批次 5/6 账）。流程与排除账见 DLMS_VERIFICATION.md。
   前者是仓内一致性核验，后者是标准原文核验，均非真机核验，不得夸大。
 
 用法: python3 catalog/semantic-dict/generate_dict.py [--root .]
@@ -48,6 +49,14 @@ RATE_NAME_SOURCE = "费率 1…n 电能量"
 # 最大需量费率中文名来源（批次 5）：docs/698_parsed.md 最大需量
 # 接口类「总及费率最大需量数组…后面依次排列费率 1…n 最大需量」。
 DEMAND_RATE_NAME_SOURCE = "费率 1…n 最大需量"
+# 批次 6 语义桥来源（docs/698_parsed.md）：零线电流是 698 电流对象
+# 0x2001 的属性 4（非独立 OI）；安时值 0x2029 相安时值包总、A、B、C
+# 相且单位 Ah；组合有功 0x0000 由有功组合方式特征字 0x4112 决定
+# （默认正向+反向，改特征字后与 C=15 绝对值和不等价，同批次 4
+# 组合无功前提）。生成器校验三处原文仍在仓内，漂移即报错重裁。
+NEUTRAL_CURRENT_SOURCE = "属性  4零线电流"
+AMPERE_HOUR_SOURCE = "相安时值包总、A、B、C 相"
+ACTIVE_COMBO_SOURCE = "有功组合方式特征字"
 # DLMS Blue Book 原文（仓内，DLMS UA 1000-1 Ed.14, 2020-08-31）：
 # 批次 4 的等级 2 核验来源（Table 65 C 值 / Table 66 D 值 /
 # Table 67 E 费率）。生成器只断言原文在仓内，逐条语义对照记录在
@@ -136,6 +145,9 @@ BLUEBOOK_C = {  # Table 65 行（p.530-531，本批用到的 C 值）
     10: "Apparent power-", 11: "Current: any phase",
     12: "Voltage: any phase", 13: "Power factor",
     14: "Supply frequency",
+    15: "Active power (abs(QI+QIV)+abs(QII+QIII))",
+    31: "L1 Current", 51: "L2 Current", 71: "L3 Current",
+    90: "Sum of phase currents", 91: "L0 current (neutral)",
     17: "Active power QI", 18: "Active power QII",
     19: "Active power QIII", 20: "Active power QIV",
     # 分相列：L1 = 总量 C+20，L2 = +40，L3 = +60（Table 65 矩阵列）
@@ -163,6 +175,7 @@ BLUEBOOK_C = {  # Table 65 行（p.530-531，本批用到的 C 值）
     126: "L3-L1 line voltage",
 }
 BLUEBOOK_D = {  # Table 66 行（p.532）
+    4: "Current average 1",
     6: "Maximum 1", 7: "Instantaneous value", 8: "Time integral 1",
 }
 DLMS_VERIFIED_BLUEBOOK = {
@@ -382,6 +395,37 @@ DLMS_VERIFIED_BLUEBOOK = {
     "1.0.124.7.0.255": ("0x2000", "Line Voltage L1-L2", "V", False),
     "1.0.125.7.0.255": ("0x2000", "Line Voltage L2-L3", "V", False),
     "1.0.126.7.0.255": ("0x2000", "Line Voltage L3-L1", "V", False),
+    # 批次 6A：组合有功电能（Table 65 C=15 绝对值和，D=8，E=0..4
+    # Table 67；不在 IDL 矩阵）。698 0x0000 由有功组合方式特征字
+    # 0x4112 决定，仅默认正向+反向配置下等价于 C=15（同批次 4
+    # 组合无功前提，生成器校验特征字原文在仓内）。分相组合有功
+    # 698 无 OI，不入表；C=16 绝对值差 698 无净电能对象，不入表。
+    "1.0.15.8.0.255": ("0x0000", "Active Energy Absolute Sum Total", "kWh", False),
+    "1.0.15.8.1.255": ("0x0000", "Active Energy Absolute Sum Rate 1", "kWh", False),
+    "1.0.15.8.2.255": ("0x0000", "Active Energy Absolute Sum Rate 2", "kWh", False),
+    "1.0.15.8.3.255": ("0x0000", "Active Energy Absolute Sum Rate 3", "kWh", False),
+    "1.0.15.8.4.255": ("0x0000", "Active Energy Absolute Sum Rate 4", "kWh", False),
+    # 批次 6C：安时值（电流 D=8 Time integral 1；698 0x2029 相安时
+    # 值包总、A、B、C 相，单位 Ah，生成器校验原文在仓内）。总量走
+    # C=90 Σ 电流积分（C=11 任一相积分不是总量，不冒充）；分相
+    # C=31/51/71 在 IDL 矩阵内，总量 C=90 不在。
+    "1.0.90.8.0.255": ("0x2029", "Ampere-Hours Total", "Ah", False),
+    "1.0.31.8.0.255": ("0x2029", "Ampere-Hours L1", "Ah", True),
+    "1.0.51.8.0.255": ("0x2029", "Ampere-Hours L2", "Ah", True),
+    "1.0.71.8.0.255": ("0x2029", "Ampere-Hours L3", "Ah", True),
+    # 批次 6D：零线电流（Table 65 C=91 L0 current，D=7；698 无独立
+    # OI，是电流 0x2001 属性 4 零线电流，生成器校验原文在仓内；
+    # 中文名取 0x2001 对象名、零线区分保留在 name_en，同相别先例）。
+    # 零线电压 C=92 在 698 电压对象无对应属性，不入表。
+    "1.0.91.7.0.255": ("0x2001", "Neutral Current", "A", False),
+    # 批次 6E：当前需量（Table 66 D=4 Current average 1，与批次 5
+    # 最大需量 D=6 同属 averaging scheme 1 / measurement period 1；
+    # D=27 Current average 5 走 recording interval 1，不是需量周期
+    # 口径，明确不用）。698 当前有功/无功/视在需量 0x2017/18/19。
+    # 滑差窗口实现差异属真机对账（等级 3），不在本批断言内。
+    "1.0.1.4.0.255": ("0x2017", "Current Demand Active Import", "kW", False),
+    "1.0.3.4.0.255": ("0x2018", "Current Demand Reactive Import (QI+QII)", "kvar", False),
+    "1.0.9.4.0.255": ("0x2019", "Current Demand Apparent Import", "kVA", False),
 }
 # 批次 5G 特殊参量（OBIS -> (698 OI, name_en, unit, Blue Book 出处)）：
 # 不走 Table 65/66/67 组合口径的条目——谐波畸变率走 Table 68
@@ -407,6 +451,51 @@ DLMS_VERIFIED_BLUEBOOK_SPECIAL = {
                       "Table 72 Nominal values"),
     "1.0.0.6.3.255": ("0x4106", "Maximum Current", None,
                       "Table 72 Nominal values"),
+    # 批次 6B：铜损/铁损有功电能补偿量（Table 70 C=83，D=8 时间
+    # 积分；E=3/6 总量、E=33/36 L1、53/56 L2、73/76 L3，L2/L3 按
+    # Table 70「53…70 见 33…48」「73…90 见 33…48」偏移逐条对照）。
+    # 铜损=line losses（RCu 公式）、铁损=transformer losses（RFe
+    # 公式），与 698 0x0300/0400 系精确对应。Table 70 明示无费率
+    # 分类（no tariffication），不扩费率；无功损耗 698 无对象。
+    "1.0.83.8.3.255": ("0x0300", "Active Line Losses (Copper) Total",
+                       "kWh", "Table 65 C=83, Table 66 D=8, "
+                              "Table 70 E=3"),
+    "1.0.83.8.33.255": ("0x0301", "Active Line Losses (Copper) L1",
+                        "kWh", "Table 70 E=33"),
+    "1.0.83.8.53.255": ("0x0302", "Active Line Losses (Copper) L2",
+                        "kWh", "Table 70 E=53 (see E=33)"),
+    "1.0.83.8.73.255": ("0x0303", "Active Line Losses (Copper) L3",
+                        "kWh", "Table 70 E=73 (see E=33)"),
+    "1.0.83.8.6.255": ("0x0400", "Active Transformer Losses (Iron) Total",
+                       "kWh", "Table 65 C=83, Table 66 D=8, "
+                              "Table 70 E=6"),
+    "1.0.83.8.36.255": ("0x0401", "Active Transformer Losses (Iron) L1",
+                        "kWh", "Table 70 E=36"),
+    "1.0.83.8.56.255": ("0x0402", "Active Transformer Losses (Iron) L2",
+                        "kWh", "Table 70 E=56 (see E=36)"),
+    "1.0.83.8.76.255": ("0x0403", "Active Transformer Losses (Iron) L3",
+                        "kWh", "Table 70 E=76 (see E=36)"),
+    # 批次 6F：分相波形失真度 THD（Table 68 E=124，C=分相电压/
+    # 电流；698 0x200B/200C 为分相变量类 IC3，分相数值组按
+    # A/B/C 相，docs/698_parsed.md 7.3.3）。总量 THD 批次 5 已入。
+    "1.0.32.7.124.255": ("0x200B", "Voltage THD L1", "%",
+                         "Table 65 C=32, Table 68 E=124 THD"),
+    "1.0.52.7.124.255": ("0x200B", "Voltage THD L2", "%",
+                         "Table 65 C=52, Table 68 E=124 THD"),
+    "1.0.72.7.124.255": ("0x200B", "Voltage THD L3", "%",
+                         "Table 65 C=72, Table 68 E=124 THD"),
+    "1.0.31.7.124.255": ("0x200C", "Current THD L1", "%",
+                         "Table 65 C=31, Table 68 E=124 THD"),
+    "1.0.51.7.124.255": ("0x200C", "Current THD L2", "%",
+                         "Table 65 C=51, Table 68 E=124 THD"),
+    "1.0.71.7.124.255": ("0x200C", "Current THD L3", "%",
+                         "Table 65 C=71, Table 68 E=124 THD"),
+    # 批次 6G：最大需量周期（Table 72 Measurement period 1，
+    # averaging scheme 1，与 D=4/D=6 同口径）。unit=False 表示
+    # 强制 null：698 侧单位分钟、DLMS 侧周期单位由 scaler_unit
+    # 决定（通常秒），不把 698 分钟冒充 DLMS 单位。
+    "1.0.0.8.0.255": ("0x4100", "Measurement Period 1 (Demand Period)",
+                      False, "Table 72 Measurement period 1"),
 }
 
 _LABEL_TAILS = {"电能量", "最大需量值", "数值"}
@@ -623,9 +712,12 @@ def gen_dlms_verified(root, by_oi, unchecked_ids):
     with open(os.path.join(root, DLT698_PARSED_MD), encoding="utf-8") as f:
         parsed_698 = f.read()
     for src, batch in ((RATE_NAME_SOURCE, "批次 2"),
-                       (DEMAND_RATE_NAME_SOURCE, "批次 5 需量费率")):
+                       (DEMAND_RATE_NAME_SOURCE, "批次 5 需量费率"),
+                       (NEUTRAL_CURRENT_SOURCE, "批次 6 零线电流"),
+                       (AMPERE_HOUR_SOURCE, "批次 6 安时值"),
+                       (ACTIVE_COMBO_SOURCE, "批次 6 组合有功")):
         if src not in parsed_698:
-            raise SystemExit("费率中文名来源 %r 不在 %s 内，%s 失效"
+            raise SystemExit("中文名来源 %r 不在 %s 内，%s 失效"
                              % (src, DLT698_PARSED_MD, batch))
     # (obis, oi, rate 或 None, 须在矩阵内)
     rows = [(o, oi, None, True) for o, oi in DLMS_VERIFIED.items()]
@@ -740,25 +832,29 @@ def gen_dlms_verified(root, by_oi, unchecked_ids):
                     "Table 67 E=%d)"
                     % (BLUEBOOK_C[c], c, d, BLUEBOOK_D[d], e),
         ))
-    # 批次 5G 特殊参量：Table 68 THD / Table 72 参量，不走组合口径。
+    # 批次 5G/6 特殊参量：Table 68 THD / Table 70 损耗 / Table 72
+    # 参量，不走组合口径。
     for obis, (oi, name_en, unit, table_ref) in sorted(
             DLMS_VERIFIED_BLUEBOOK_SPECIAL.items()):
         if obis in unchecked_ids:
-            raise SystemExit("DLMS 批次 5G %s 已进入 IDL 矩阵，口径须重裁"
+            raise SystemExit("DLMS 批次 5G/6 %s 已进入 IDL 矩阵，口径须重裁"
                              % obis)
         ref = by_oi.get(oi)
         if not ref or not ref.get("name_zh"):
-            raise SystemExit("DLMS 批次 5G %s 的 698 交叉引用 %s 无中文名"
+            raise SystemExit("DLMS 批次 5G/6 %s 的 698 交叉引用 %s 无中文名"
                              % (obis, oi))
         unit_698 = ref.get("unit")
         if unit and unit_698 and unit != unit_698 and \
                 unit.lstrip("k") != unit_698:
-            raise SystemExit("DLMS 批次 5G %s 单位冲突: %s vs 698 %s"
+            raise SystemExit("DLMS 批次 5G/6 %s 单位冲突: %s vs 698 %s"
                              % (obis, unit, unit_698))
         out.append(entry(
             protocol="DLMS/COSEM", id=obis, name_zh=ref["name_zh"],
             name_en=name_en, class_id=None,
-            unit=unit or unit_698, scale_exp=None, data_type=None,
+            # unit=False 强制 null（698 单位与 DLMS 单位口径不同，
+            # 不回落冒充，见批次 6G 最大需量周期注释）。
+            unit=None if unit is False else (unit or unit_698),
+            scale_exp=None, data_type=None,
             is_event=False,
             access={"read": None, "write": None, "acl_advertised": None,
                     "acl_attrs": [], "acl_methods": [],
