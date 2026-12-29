@@ -326,13 +326,19 @@ if(NOT ENABLE_ASAN AND NOT ENABLE_TSAN AND NOT ENABLE_UBSAN)
         $<$<CONFIG:Release,RelWithDebInfo>:-fno-unwind-tables>)
 endif()
 
-# Stage 8 (iems waiver debt, shrink-only): three measured, portable
+# Stage 8 (iems waiver debt, shrink-only): measured, portable
 # size reductions for production configs. Sanitizer builds keep the
 # Stage 7 behavior (unwind tables, no LTO) for usable diagnostics.
 # 1) LTO/IPO on first-party targets (open62541 stays non-LTO, see
 #    third-party/CMakeLists.txt): iems x86_64 coverage caliber
-#    4,749 -> 4,692 KiB stripped. Guarded by check_ipo_supported so
-#    toolchains/cross builds without IPO simply skip it. LTO exposed
+#    4,749 -> 4,692 KiB stripped locally (gcc 13, all targets build).
+#    Default OFF (opt-in -DEDGEC_LTO=ON): with LTO on by default the
+#    CI ci:full non-sanitizer jobs (ubuntu-22.04 gcc 11 + ccache +
+#    Ninja, full target set) failed Configure & Build while the
+#    sanitizer jobs and the WebUI Release product build passed;
+#    flipping only this default back off turned release/arm64/
+#    trimmed green again (PR #671 bisect). Root-cause target not yet
+#    isolated; do not re-enable by default until it is. LTO exposed
 #    one dead NULL check on a fixed array (stream_engine.c), removed
 #    in the same change; no new warnings otherwise.
 # 2) Discard .eh_frame/.eh_frame_hdr arriving via prebuilt .local
