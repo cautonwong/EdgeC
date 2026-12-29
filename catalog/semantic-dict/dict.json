@@ -6,8 +6,8 @@
   "DLT698.45": 514,
   "DLT698.45_acl_advertised": 150,
   "DLT645-2007": 15,
-  "DLMS/COSEM": 236,
-  "total": 765
+  "DLMS/COSEM": 264,
+  "total": 793
  },
  "entries": [
   {
@@ -19469,6 +19469,35 @@
   },
   {
    "protocol": "DLMS/COSEM",
+   "id": "1.0.1.4.0.255",
+   "name_zh": "当前有功需量",
+   "name_en": "Current Demand Active Import",
+   "class_id": null,
+   "unit": "kW",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=1 table66_d=4 cross_ref_698_oi=0x2017 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Active power+ (Table 65 C=1, Table 66 D=4 Current average 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
    "id": "1.0.1.6.0.255",
    "name_zh": "正向有功最大需量",
    "name_en": "Maximum Demand Active Import Total",
@@ -20119,6 +20148,151 @@
     "also_in": []
    },
    "doc_raw": "L3-L1 line voltage (Table 65 C=126, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.15.8.0.255",
+   "name_zh": "组合有功电能",
+   "name_en": "Active Energy Absolute Sum Total",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=15 table66_d=8 cross_ref_698_oi=0x0000 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Active power (abs(QI+QIV)+abs(QII+QIII)) (Table 65 C=15, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.15.8.1.255",
+   "name_zh": "组合有功电能（费率 1）",
+   "name_en": "Active Energy Absolute Sum Rate 1",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=15 table66_d=8 cross_ref_698_oi=0x0000 idl_matrix=no table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Active power (abs(QI+QIV)+abs(QII+QIII)) (Table 65 C=15, Table 66 D=8 Time integral 1, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.15.8.2.255",
+   "name_zh": "组合有功电能（费率 2）",
+   "name_en": "Active Energy Absolute Sum Rate 2",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=15 table66_d=8 cross_ref_698_oi=0x0000 idl_matrix=no table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Active power (abs(QI+QIV)+abs(QII+QIII)) (Table 65 C=15, Table 66 D=8 Time integral 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.15.8.3.255",
+   "name_zh": "组合有功电能（费率 3）",
+   "name_en": "Active Energy Absolute Sum Rate 3",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=15 table66_d=8 cross_ref_698_oi=0x0000 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Active power (abs(QI+QIV)+abs(QII+QIII)) (Table 65 C=15, Table 66 D=8 Time integral 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.15.8.4.255",
+   "name_zh": "组合有功电能（费率 4）",
+   "name_en": "Active Energy Absolute Sum Rate 4",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=15 table66_d=8 cross_ref_698_oi=0x0000 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Active power (abs(QI+QIV)+abs(QII+QIII)) (Table 65 C=15, Table 66 D=8 Time integral 1, Table 67 E=4)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -21227,6 +21401,35 @@
   },
   {
    "protocol": "DLMS/COSEM",
+   "id": "1.0.3.4.0.255",
+   "name_zh": "当前无功需量",
+   "name_en": "Current Demand Reactive Import (QI+QII)",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=3 table66_d=4 cross_ref_698_oi=0x2018 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power+ (Table 65 C=3, Table 66 D=4 Current average 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
    "id": "1.0.3.6.0.255",
    "name_zh": "组合无功 1 最大需量",
    "name_en": "Maximum Demand Reactive Import (QI+QII) Total",
@@ -21610,6 +21813,38 @@
     "also_in": []
    },
    "doc_raw": "L1 Apparent power- (Table 65 C=30, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.31.8.0.255",
+   "name_zh": "安时值",
+   "name_en": "Ampere-Hours L1",
+   "class_id": null,
+   "unit": "Ah",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=31 table66_d=8 cross_ref_698_oi=0x2029 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "L1 Current (Table 65 C=31, Table 66 D=8 Time integral 1, Table 67 E=0)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -23174,6 +23409,38 @@
   },
   {
    "protocol": "DLMS/COSEM",
+   "id": "1.0.51.8.0.255",
+   "name_zh": "安时值",
+   "name_en": "Ampere-Hours L2",
+   "class_id": null,
+   "unit": "Ah",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=51 table66_d=8 cross_ref_698_oi=0x2029 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "L2 Current (Table 65 C=51, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
    "id": "1.0.53.7.0.255",
    "name_zh": "功率因数",
    "name_en": "Power Factor L2",
@@ -24723,6 +24990,38 @@
   },
   {
    "protocol": "DLMS/COSEM",
+   "id": "1.0.71.8.0.255",
+   "name_zh": "安时值",
+   "name_en": "Ampere-Hours L3",
+   "class_id": null,
+   "unit": "Ah",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=71 table66_d=8 cross_ref_698_oi=0x2029 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "L3 Current (Table 65 C=71, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
    "id": "1.0.73.7.0.255",
    "name_zh": "功率因数",
    "name_en": "Power Factor L3",
@@ -25216,6 +25515,35 @@
   },
   {
    "protocol": "DLMS/COSEM",
+   "id": "1.0.9.4.0.255",
+   "name_zh": "当前视在需量",
+   "name_en": "Current Demand Apparent Import",
+   "class_id": null,
+   "unit": "kVA",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=9 table66_d=4 cross_ref_698_oi=0x2019 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Apparent power+ (Table 65 C=9, Table 66 D=4 Current average 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
    "id": "1.0.9.6.0.255",
    "name_zh": "正向视在最大需量",
    "name_en": "Maximum Demand Apparent Import Total",
@@ -25483,6 +25811,64 @@
   },
   {
    "protocol": "DLMS/COSEM",
+   "id": "1.0.90.8.0.255",
+   "name_zh": "安时值",
+   "name_en": "Ampere-Hours Total",
+   "class_id": null,
+   "unit": "Ah",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=90 table66_d=8 cross_ref_698_oi=0x2029 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Sum of phase currents (Table 65 C=90, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.91.7.0.255",
+   "name_zh": "电流",
+   "name_en": "Neutral Current",
+   "class_id": null,
+   "unit": "A",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=91 table66_d=7 cross_ref_698_oi=0x2001 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L0 current (neutral) (Table 65 C=91, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
    "id": "1.0.0.4.2.255",
    "name_zh": "电流互感器变比",
    "name_en": "Transformer Ratio Current Numerator",
@@ -25628,6 +26014,35 @@
   },
   {
    "protocol": "DLMS/COSEM",
+   "id": "1.0.0.8.0.255",
+   "name_zh": "最大需量周期",
+   "name_en": "Measurement Period 1 (Demand Period)",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 72 Measurement period 1 cross_ref_698_oi=0x4100 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Measurement Period 1 (Demand Period) (Table 72 Measurement period 1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
    "id": "1.0.11.7.124.255",
    "name_zh": "电流波形失真度",
    "name_en": "Current Total Harmonic Distortion",
@@ -25683,6 +26098,412 @@
     "also_in": []
    },
    "doc_raw": "Voltage Total Harmonic Distortion (Table 65 C=12, Table 66 D=7, Table 68 E=124 THD)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.31.7.124.255",
+   "name_zh": "电流波形失真度",
+   "name_en": "Current THD L1",
+   "class_id": null,
+   "unit": "%",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 65 C=31, Table 68 E=124 THD cross_ref_698_oi=0x200C idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Current THD L1 (Table 65 C=31, Table 68 E=124 THD)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.32.7.124.255",
+   "name_zh": "电压波形失真度",
+   "name_en": "Voltage THD L1",
+   "class_id": null,
+   "unit": "%",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 65 C=32, Table 68 E=124 THD cross_ref_698_oi=0x200B idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Voltage THD L1 (Table 65 C=32, Table 68 E=124 THD)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.51.7.124.255",
+   "name_zh": "电流波形失真度",
+   "name_en": "Current THD L2",
+   "class_id": null,
+   "unit": "%",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 65 C=51, Table 68 E=124 THD cross_ref_698_oi=0x200C idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Current THD L2 (Table 65 C=51, Table 68 E=124 THD)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.52.7.124.255",
+   "name_zh": "电压波形失真度",
+   "name_en": "Voltage THD L2",
+   "class_id": null,
+   "unit": "%",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 65 C=52, Table 68 E=124 THD cross_ref_698_oi=0x200B idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Voltage THD L2 (Table 65 C=52, Table 68 E=124 THD)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.71.7.124.255",
+   "name_zh": "电流波形失真度",
+   "name_en": "Current THD L3",
+   "class_id": null,
+   "unit": "%",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 65 C=71, Table 68 E=124 THD cross_ref_698_oi=0x200C idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Current THD L3 (Table 65 C=71, Table 68 E=124 THD)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.72.7.124.255",
+   "name_zh": "电压波形失真度",
+   "name_en": "Voltage THD L3",
+   "class_id": null,
+   "unit": "%",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 65 C=72, Table 68 E=124 THD cross_ref_698_oi=0x200B idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Voltage THD L3 (Table 65 C=72, Table 68 E=124 THD)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.83.8.3.255",
+   "name_zh": "铜损有功总电能补偿量",
+   "name_en": "Active Line Losses (Copper) Total",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 65 C=83, Table 66 D=8, Table 70 E=3 cross_ref_698_oi=0x0300 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Active Line Losses (Copper) Total (Table 65 C=83, Table 66 D=8, Table 70 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.83.8.33.255",
+   "name_zh": "A 相铜损有功电能补偿量",
+   "name_en": "Active Line Losses (Copper) L1",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 70 E=33 cross_ref_698_oi=0x0301 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Active Line Losses (Copper) L1 (Table 70 E=33)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.83.8.36.255",
+   "name_zh": "A 相铁损有功电能补偿量",
+   "name_en": "Active Transformer Losses (Iron) L1",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 70 E=36 cross_ref_698_oi=0x0401 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Active Transformer Losses (Iron) L1 (Table 70 E=36)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.83.8.53.255",
+   "name_zh": "B 相铜损有功电能补偿量",
+   "name_en": "Active Line Losses (Copper) L2",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 70 E=53 (see E=33) cross_ref_698_oi=0x0302 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Active Line Losses (Copper) L2 (Table 70 E=53 (see E=33))"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.83.8.56.255",
+   "name_zh": "B 相铁损有功电能补偿量",
+   "name_en": "Active Transformer Losses (Iron) L2",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 70 E=56 (see E=36) cross_ref_698_oi=0x0402 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Active Transformer Losses (Iron) L2 (Table 70 E=56 (see E=36))"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.83.8.6.255",
+   "name_zh": "铁损有功总电能补偿量",
+   "name_en": "Active Transformer Losses (Iron) Total",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 65 C=83, Table 66 D=8, Table 70 E=6 cross_ref_698_oi=0x0400 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Active Transformer Losses (Iron) Total (Table 65 C=83, Table 66 D=8, Table 70 E=6)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.83.8.73.255",
+   "name_zh": "C 相铜损有功电能补偿量",
+   "name_en": "Active Line Losses (Copper) L3",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 70 E=73 (see E=33) cross_ref_698_oi=0x0303 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Active Line Losses (Copper) L3 (Table 70 E=73 (see E=33))"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.83.8.76.255",
+   "name_zh": "C 相铁损有功电能补偿量",
+   "name_en": "Active Transformer Losses (Iron) L3",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 70 E=76 (see E=36) cross_ref_698_oi=0x0403 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Active Transformer Losses (Iron) L3 (Table 70 E=76 (see E=36))"
   }
  ]
 }
