@@ -354,10 +354,10 @@ jobs:
         run: |
           set -euo pipefail
           # hx = cautonwong/eureka (package manager + schema compiler).
-          # Pinned to eureka PR #5 head (hx build + cbb resolve);
-          # repin to eureka main once that PR merges.
+          # Pinned to eureka main merge commit of PR #5
+          # (hx build + cbb resolve).
           git clone --quiet https://github.com/cautonwong/eureka.git "${RUNNER_TEMP}/eureka"
-          git -C "${RUNNER_TEMP}/eureka" checkout --quiet 987c6ba
+          git -C "${RUNNER_TEMP}/eureka" checkout --quiet bf83586b267122bbcd44a12e6b2084cb216667d2
           cargo build --release --manifest-path "${RUNNER_TEMP}/eureka/rust/app/Cargo.toml"
           echo "EDGEC_HX=${RUNNER_TEMP}/eureka/rust/app/target/release/hx" >> "$GITHUB_ENV"
           echo "EDGEC_REQUIRE_HX=1" >> "$GITHUB_ENV"

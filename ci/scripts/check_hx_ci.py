@@ -10,11 +10,14 @@ This gate proves, with a real hx binary:
      this repo (file:// URL, HEAD revision) syncs and writes hx.lock
      with the resolved 40-char commit;
   4. `hx build` drives a real (minimal) EdgeC build in that workspace
-     and writes a success build record with artifact sha256.
+     (cmake configure + build of one small target) and writes a
+     success build record with artifact sha256.
 
 hx discovery: $EDGEC_HX, then <root>/.local/linux-x86_64/bin/hx, then
 PATH. Missing hx is a loud warning locally and a hard failure when
-EDGEC_REQUIRE_HX=1 (CI sets it after building hx from eureka).
+EDGEC_REQUIRE_HX=1 (CI sets it after building hx from eureka). When
+EDGEC_REQUIRE_HX=1, only $EDGEC_HX is accepted: no silent fallback to
+a possibly stale .local/PATH binary.
 """
 import argparse
 import os
@@ -28,6 +31,10 @@ def find_hx(root):
     cand = os.environ.get("EDGEC_HX")
     if cand and os.access(cand, os.X_OK):
         return cand
+    if os.environ.get("EDGEC_REQUIRE_HX") == "1":
+        # CI built a pinned hx and pointed EDGEC_HX at it; falling back
+        # to .local/PATH here would silently test a stale binary.
+        return None
     local = os.path.join(root, ".local", "linux-x86_64", "bin", "hx")
     if os.access(local, os.X_OK):
         return local
@@ -59,6 +66,30 @@ def main():
                            text=True)
         assert r.returncode != 0, "missing hx with REQUIRE must fail"
         print("check_hx_ci selftest: missing-hx fail-closed ok")
+        # Negative: REQUIRE must not silently fall back to .local hx.
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = os.path.join(tmp, ".local", "linux-x86_64", "bin", "hx")
+            os.makedirs(os.path.dirname(fake))
+            with open(fake, "w") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+            os.chmod(fake, 0o755)
+            saved = {k: os.environ.get(k)
+                     for k in ("EDGEC_HX", "EDGEC_REQUIRE_HX")}
+            try:
+                os.environ.pop("EDGEC_HX", None)
+                os.environ["EDGEC_REQUIRE_HX"] = "1"
+                assert find_hx(tmp) is None, \
+                    "REQUIRE must not fall back to .local hx"
+                os.environ.pop("EDGEC_REQUIRE_HX", None)
+                assert find_hx(tmp) == fake, \
+                    "without REQUIRE, .local hx is the local fallback"
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+        print("check_hx_ci selftest: REQUIRE no-.local-fallback ok")
         return 0
 
     hx = find_hx(root)
@@ -122,8 +153,10 @@ def main():
         # Minimal real build: configure + build one small target.
         if run([hx, "build", "--project", "EdgeC",
                 "--artifact", "build-hx/CMakeCache.txt", "--",
-                "cmake", "-S", ".", "-B", "build-hx",
-                "-DCMAKE_BUILD_TYPE=Release"], cwd=ws):
+                "sh", "-c",
+                "cmake -S . -B build-hx -DCMAKE_BUILD_TYPE=Release"
+                " && cmake --build build-hx --target edge_foundation"],
+               cwd=ws):
             return 1
         record = open(os.path.join(ws, "hx-build-record.yaml")).read()
         assert "status: success" in record, record
