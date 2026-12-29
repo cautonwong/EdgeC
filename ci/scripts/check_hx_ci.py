@@ -7,8 +7,9 @@ This gate proves, with a real hx binary:
   2. `hx schema gen` output is byte-identical to the in-repo generated
      header, and `hx schema verify` agrees;
   3. manifest sync: a throwaway west/hx workspace whose manifest pins
-     this repo (file:// URL, HEAD revision) syncs and writes hx.lock
-     with the resolved 40-char commit;
+     this repo at HEAD (served from a throwaway bare repo, so shallow
+     detached CI checkouts work) syncs and writes hx.lock with the
+     resolved 40-char commit;
   4. `hx build` drives a real (minimal) EdgeC build in that workspace
      (cmake configure + build of one small target) and writes a
      success build record with artifact sha256.
@@ -130,6 +131,17 @@ def main():
         # Manifest sync + hx build minimal closed loop.
         head = subprocess.check_output(
             ["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
+        # Serve HEAD from a throwaway bare repo: in CI the workspace
+        # is a shallow detached checkout (PR merge commit), and
+        # fetching that unadvertised SHA from file://<root> fails.
+        # Fetching HEAD into a bare repo advertises it as a branch
+        # tip; --depth=1 because the source may itself be shallow.
+        src = os.path.join(tmp, "src.git")
+        if run(["git", "init", "--quiet", "--bare", src]):
+            return 1
+        if run(["git", "-C", src, "fetch", "--quiet", "--depth=1",
+                root, "HEAD:refs/heads/hx-gate"]):
+            return 1
         ws = os.path.join(tmp, "ws")
         manifest_dir = os.path.join(ws, "manifest")
         os.makedirs(manifest_dir)
@@ -138,7 +150,7 @@ def main():
                 "manifest:\n"
                 "  projects:\n"
                 "    - name: EdgeC\n"
-                f"      url: file://{root}\n"
+                f"      url: file://{src}\n"
                 f"      revision: {head}\n"
                 "      path: EdgeC\n"
                 "  self:\n"
