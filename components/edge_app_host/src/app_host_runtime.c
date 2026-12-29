@@ -705,7 +705,7 @@ static int ensure_launcher_target(app_host_runtime_t *rt, app_runtime_t *app) {
         FILE *in = (lstat(src, &st) == 0 && S_ISREG(st.st_mode)) ? fopen(src, "rb") : NULL;
         FILE *out = (in && lstat(target, &st) != 0) ? fopen(target, "wbx") : NULL;
         if (in && out) {
-            char buf[8192];
+            char buf[512];
             size_t got;
             while ((got = fread(buf, 1, sizeof(buf), in)) > 0) {
                 if (fwrite(buf, 1, got, out) != got) break;
