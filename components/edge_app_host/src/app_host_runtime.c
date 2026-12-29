@@ -921,6 +921,144 @@ static int direct_device_io_denied(const app_host_runtime_t *rt, const char *app
     return denied;
 }
 
+/* Direct-spawn a sidecar app: ABI socket on fd 3, shm segment fds on 4/5/6. */
+static int start_sidecar_direct(app_host_runtime_t *rt, app_runtime_t *app, int slot,
+                                int child_fd) {
+    char *args[] = {"sidecar", "--fd", "3", NULL};
+    uv_stdio_container_t stdio[7];
+    memset(stdio, 0, sizeof(stdio));
+    stdio[0].flags = UV_IGNORE;
+    stdio[1].flags = UV_IGNORE;
+    stdio[2].flags = UV_INHERIT_FD;
+    stdio[2].data.fd = STDERR_FILENO;
+    stdio[3].flags = UV_INHERIT_FD;
+    stdio[3].data.fd = child_fd;
+    int stdio_count = 4;
+    char shm_bufs[3][64];
+    char *shm_entries[3] = {NULL, NULL, NULL};
+    size_t shm_entry_count = 0;
+    if (app->point_shm) {
+        /* fd 4/5/6: read segment, publish ring, wake eventfd. */
+        stdio[4].flags = UV_INHERIT_FD;
+        stdio[4].data.fd = app_point_shm_read_fd(app->point_shm);
+        stdio[5].flags = UV_INHERIT_FD;
+        stdio[5].data.fd = app_point_shm_publish_fd(app->point_shm);
+        stdio[6].flags = UV_INHERIT_FD;
+        stdio[6].data.fd = app_point_shm_wake_fd(app->point_shm);
+        stdio_count = 7;
+        shm_entry_count = shm_env_entries(shm_bufs, shm_entries, 4, 5, 6);
+    }
+
+    uv_process_options_t options;
+    memset(&options, 0, sizeof(options));
+    options.exit_cb = on_process_exit;
+    options.file = app->wasm_path;
+    options.args = args;
+    options.stdio = stdio;
+    options.stdio_count = stdio_count;
+    char env_entry[320];
+    char *spawn_env[SPAWN_ENV_MAX];
+    if (!build_spawn_env(rt->apps_root, env_entry, sizeof(env_entry), spawn_env, SPAWN_ENV_MAX,
+                         shm_entries, shm_entry_count)) {
+        close(child_fd);
+        app->process_closed = 1;
+        destroy_server(app);
+        maybe_free_app(app);
+        return -1;
+    }
+    options.env = spawn_env;
+
+    app->process.data = app;
+    int rc = uv_spawn(rt->loop, &app->process, &options);
+    close(child_fd);
+    if (rc != 0) {
+        app_host_log("warn", "AppHost: spawn sidecar %s failed: %s", app->wasm_path,
+                     uv_strerror(rc));
+        app->process_closed = 1;
+        destroy_server(app);
+        maybe_free_app(app);
+        return -1;
+    }
+    rt->apps[slot] = app;
+    apply_contributes(rt, app);
+    return 0;
+}
+
+/* Direct-spawn the app-host wasm runner, inheriting raw fd numbers. */
+static int start_wasm_direct(app_host_runtime_t *rt, app_runtime_t *app, int slot, int server_fd,
+                             int child_fd, uint32_t heap_kb, uint32_t stack_kb) {
+    char fd_text[16];
+    char server_fd_text[16];
+    char heap_text[16];
+    char stack_text[16];
+    snprintf(fd_text, sizeof(fd_text), "%d", child_fd);
+    snprintf(server_fd_text, sizeof(server_fd_text), "%d", server_fd);
+    snprintf(heap_text, sizeof(heap_text), "%u", heap_kb ? heap_kb : 64);
+    snprintf(stack_text, sizeof(stack_text), "%u", stack_kb ? stack_kb : 64);
+    char *args[] = {"app-host",    "--fd",       fd_text,     "--wasm", app->wasm_path,
+                    "--close-fd",  server_fd_text, "--heap-kb", heap_text, "--stack-kb",
+                    stack_text,    NULL};
+
+    uv_stdio_container_t stdio[3];
+    memset(stdio, 0, sizeof(stdio));
+    stdio[0].flags = UV_IGNORE;
+    stdio[1].flags = UV_IGNORE;
+    stdio[2].flags = UV_INHERIT_FD;
+    stdio[2].data.fd = STDERR_FILENO;
+
+    uv_process_options_t options;
+    memset(&options, 0, sizeof(options));
+    options.exit_cb = on_process_exit;
+    options.file = rt->app_host_path;
+    options.args = args;
+    options.stdio = stdio;
+    options.stdio_count = 3;
+    /* app-host inherits raw fd numbers (like --fd above); dup the segment
+     * fds without CLOEXEC for the child and close the dups after spawn. */
+    int shm_dups[3] = {-1, -1, -1};
+    char shm_bufs[3][64];
+    char *shm_entries[3] = {NULL, NULL, NULL};
+    size_t shm_entry_count = 0;
+    if (app->point_shm) {
+        shm_dups[0] = dup(app_point_shm_read_fd(app->point_shm));
+        shm_dups[1] = dup(app_point_shm_publish_fd(app->point_shm));
+        shm_dups[2] = dup(app_point_shm_wake_fd(app->point_shm));
+        shm_entry_count =
+            shm_env_entries(shm_bufs, shm_entries, shm_dups[0], shm_dups[1], shm_dups[2]);
+    }
+    char env_entry[320];
+    char *spawn_env[SPAWN_ENV_MAX];
+    if (!build_spawn_env(rt->apps_root, env_entry, sizeof(env_entry), spawn_env, SPAWN_ENV_MAX,
+                         shm_entries, shm_entry_count)) {
+        for (int i = 0; i < 3; i++) {
+            if (shm_dups[i] >= 0) close(shm_dups[i]);
+        }
+        close(child_fd);
+        app->process_closed = 1;
+        destroy_server(app);
+        maybe_free_app(app);
+        return -1;
+    }
+    options.env = spawn_env;
+
+    app->process.data = app;
+    int rc = uv_spawn(rt->loop, &app->process, &options);
+    for (int i = 0; i < 3; i++) {
+        if (shm_dups[i] >= 0) close(shm_dups[i]);
+    }
+    close(child_fd);
+    if (rc != 0) {
+        app_host_log("warn", "AppHost: spawn %s failed: %s", rt->app_host_path, uv_strerror(rc));
+        app->process_closed = 1;
+        destroy_server(app);
+        maybe_free_app(app);
+        return -1;
+    }
+    rt->apps[slot] = app;
+    apply_contributes(rt, app);
+    return 0;
+}
+
 int app_host_runtime_start(app_host_runtime_t *rt, const char *app_id, const char *wasm_path,
                            uint32_t heap_kb, uint32_t stack_kb) {
     return app_host_runtime_start_ex(rt, app_id, wasm_path, heap_kb, stack_kb, 0, 0, 0, 0, 0,
@@ -1048,137 +1186,9 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
     }
 
     if (profile == APP_EXECUTION_PROFILE_SIDECAR) {
-        char *args[] = {"sidecar", "--fd", "3", NULL};
-        uv_stdio_container_t stdio[7];
-        memset(stdio, 0, sizeof(stdio));
-        stdio[0].flags = UV_IGNORE;
-        stdio[1].flags = UV_IGNORE;
-        stdio[2].flags = UV_INHERIT_FD;
-        stdio[2].data.fd = STDERR_FILENO;
-        stdio[3].flags = UV_INHERIT_FD;
-        stdio[3].data.fd = fds[1];
-        int stdio_count = 4;
-        char shm_bufs[3][64];
-        char *shm_entries[3] = {NULL, NULL, NULL};
-        size_t shm_entry_count = 0;
-        if (app->point_shm) {
-            /* fd 4/5/6: read segment, publish ring, wake eventfd. */
-            stdio[4].flags = UV_INHERIT_FD;
-            stdio[4].data.fd = app_point_shm_read_fd(app->point_shm);
-            stdio[5].flags = UV_INHERIT_FD;
-            stdio[5].data.fd = app_point_shm_publish_fd(app->point_shm);
-            stdio[6].flags = UV_INHERIT_FD;
-            stdio[6].data.fd = app_point_shm_wake_fd(app->point_shm);
-            stdio_count = 7;
-            shm_entry_count = shm_env_entries(shm_bufs, shm_entries, 4, 5, 6);
-        }
-
-        uv_process_options_t options;
-        memset(&options, 0, sizeof(options));
-        options.exit_cb = on_process_exit;
-        options.file = app->wasm_path;
-        options.args = args;
-        options.stdio = stdio;
-        options.stdio_count = stdio_count;
-        char env_entry[320];
-        char *spawn_env[SPAWN_ENV_MAX];
-        if (!build_spawn_env(rt->apps_root, env_entry, sizeof(env_entry), spawn_env,
-                             SPAWN_ENV_MAX, shm_entries, shm_entry_count)) {
-            close(fds[1]);
-            app->process_closed = 1;
-            destroy_server(app);
-            maybe_free_app(app);
-            return -1;
-        }
-        options.env = spawn_env;
-
-        app->process.data = app;
-        int rc = uv_spawn(rt->loop, &app->process, &options);
-        close(fds[1]);
-        if (rc != 0) {
-            app_host_log("warn", "AppHost: spawn sidecar %s failed: %s", app->wasm_path,
-                     uv_strerror(rc));
-            app->process_closed = 1;
-            destroy_server(app);
-            maybe_free_app(app);
-            return -1;
-        }
-        rt->apps[slot] = app;
-        apply_contributes(rt, app);
-        return 0;
+        return start_sidecar_direct(rt, app, slot, fds[1]);
     }
-
-    char fd_text[16];
-    char server_fd_text[16];
-    char heap_text[16];
-    char stack_text[16];
-    snprintf(fd_text, sizeof(fd_text), "%d", fds[1]);
-    snprintf(server_fd_text, sizeof(server_fd_text), "%d", fds[0]);
-    snprintf(heap_text, sizeof(heap_text), "%u", heap_kb ? heap_kb : 64);
-    snprintf(stack_text, sizeof(stack_text), "%u", stack_kb ? stack_kb : 64);
-    char *args[] = {"app-host",    "--fd",       fd_text,     "--wasm", app->wasm_path,
-                    "--close-fd",  server_fd_text, "--heap-kb", heap_text, "--stack-kb",
-                    stack_text,    NULL};
-
-    uv_stdio_container_t stdio[3];
-    memset(stdio, 0, sizeof(stdio));
-    stdio[0].flags = UV_IGNORE;
-    stdio[1].flags = UV_IGNORE;
-    stdio[2].flags = UV_INHERIT_FD;
-    stdio[2].data.fd = STDERR_FILENO;
-
-    uv_process_options_t options;
-    memset(&options, 0, sizeof(options));
-    options.exit_cb = on_process_exit;
-    options.file = rt->app_host_path;
-    options.args = args;
-    options.stdio = stdio;
-    options.stdio_count = 3;
-    /* app-host inherits raw fd numbers (like --fd above); dup the segment
-     * fds without CLOEXEC for the child and close the dups after spawn. */
-    int shm_dups[3] = {-1, -1, -1};
-    char shm_bufs[3][64];
-    char *shm_entries[3] = {NULL, NULL, NULL};
-    size_t shm_entry_count = 0;
-    if (app->point_shm) {
-        shm_dups[0] = dup(app_point_shm_read_fd(app->point_shm));
-        shm_dups[1] = dup(app_point_shm_publish_fd(app->point_shm));
-        shm_dups[2] = dup(app_point_shm_wake_fd(app->point_shm));
-        shm_entry_count =
-            shm_env_entries(shm_bufs, shm_entries, shm_dups[0], shm_dups[1], shm_dups[2]);
-    }
-    char env_entry[320];
-    char *spawn_env[SPAWN_ENV_MAX];
-    if (!build_spawn_env(rt->apps_root, env_entry, sizeof(env_entry), spawn_env,
-                         SPAWN_ENV_MAX, shm_entries, shm_entry_count)) {
-        for (int i = 0; i < 3; i++) {
-            if (shm_dups[i] >= 0) close(shm_dups[i]);
-        }
-        close(fds[1]);
-        app->process_closed = 1;
-        destroy_server(app);
-        maybe_free_app(app);
-        return -1;
-    }
-    options.env = spawn_env;
-
-    app->process.data = app;
-    int rc = uv_spawn(rt->loop, &app->process, &options);
-    for (int i = 0; i < 3; i++) {
-        if (shm_dups[i] >= 0) close(shm_dups[i]);
-    }
-    close(fds[1]);
-    if (rc != 0) {
-        app_host_log("warn", "AppHost: spawn %s failed: %s", rt->app_host_path,
-                 uv_strerror(rc));
-        app->process_closed = 1;
-        destroy_server(app);
-        maybe_free_app(app);
-        return -1;
-    }
-    rt->apps[slot] = app;
-    apply_contributes(rt, app);
-    return 0;
+    return start_wasm_direct(rt, app, slot, fds[0], fds[1], heap_kb, stack_kb);
 }
 
 int app_host_runtime_register_contributes(app_host_runtime_t *rt, const char *app_id,
