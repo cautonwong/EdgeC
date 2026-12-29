@@ -15,8 +15,10 @@
   已核条目经仓内交叉核验（IDL 矩阵/手列清单 ∩ scripts/parse_full_pdf_schemas.py
   手列 obis_groups 英文名/单位 ∩ 698 字典中文名/单位，费率名另据
   docs/698_parsed.md）后迁入 dict.json，
-  status=CROSS_VERIFIED_IN_REPO；流程与排除账见 DLMS_VERIFICATION.md。
-  这是仓内一致性核验，不是标准原文或真机核验，不得夸大。
+  status=CROSS_VERIFIED_IN_REPO；批次 4 另对照仓内 Blue Book Ed.14
+  原文（docs/Blue-Book-Ed14-V1.0.pdf Table 65/66/67）核验，
+  status=BLUEBOOK_ED14_VERIFIED。流程与排除账见 DLMS_VERIFICATION.md。
+  前者是仓内一致性核验，后者是标准原文核验，均非真机核验，不得夸大。
 
 用法: python3 catalog/semantic-dict/generate_dict.py [--root .]
       python3 catalog/semantic-dict/generate_dict.py --root . --check
@@ -42,6 +44,11 @@ OBIS_GROUPS_PY = "scripts/parse_full_pdf_schemas.py"
 # 排列费率 1…n 电能量」，是费率中文名的来源（批次 2 前置条件）。
 DLT698_PARSED_MD = "docs/698_parsed.md"
 RATE_NAME_SOURCE = "费率 1…n 电能量"
+# DLMS Blue Book 原文（仓内，DLMS UA 1000-1 Ed.14, 2020-08-31）：
+# 批次 4 的等级 2 核验来源（Table 65 C 值 / Table 66 D 值 /
+# Table 67 E 费率）。生成器只断言原文在仓内，逐条语义对照记录在
+# DLMS_VERIFIED_BLUEBOOK 注释与 DLMS_VERIFICATION.md。
+BLUEBOOK_PDF = "docs/Blue-Book-Ed14-V1.0.pdf"
 
 # DLMS 首批核验映射 OBIS -> 698 OI（中文名/单位交叉引用源）。
 # 准入（机械可核，缺一即不入表，见 DLMS_VERIFICATION.md）：
@@ -53,10 +60,9 @@ RATE_NAME_SOURCE = "费率 1…n 电能量"
 DLMS_VERIFIED = {
     "1.0.1.8.0.255": "0x0010",    # Active Energy Import Total 正向有功电能
     "1.0.2.8.0.255": "0x0020",    # Active Energy Export Total 反向有功电能
-    "1.0.3.8.0.255": "0x0050",    # Reactive Energy Q1 第一象限无功电能
-    "1.0.4.8.0.255": "0x0060",    # Reactive Energy Q2 第二象限无功电能
-    "1.0.5.8.0.255": "0x0070",    # Reactive Energy Q3 第三象限无功电能
-    "1.0.6.8.0.255": "0x0080",    # Reactive Energy Q4 第四象限无功电能
+    # 1.0.3/4/5/6.8.0.255 已移入 DLMS_VERIFIED_BLUEBOOK：obis_groups
+    # 把 C=3..6 标成 Q1..Q4，与 Blue Book Table 65 冲突（C=3 无功+、
+    # 4 无功-、5 QI、6 QII、7 QIII、8 QIV），批次 4 按原文更正。
     "1.0.9.8.0.255": "0x0090",    # Apparent Energy Import 正向视在电能
     "1.0.10.8.0.255": "0x00A0",   # Apparent Energy Export 反向视在电能
     "1.0.32.7.0.255": "0x2000",   # Voltage L1 电压 (V)
@@ -99,6 +105,61 @@ DLMS_VERIFIED_EXTRA = {
     "1.0.61.7.0.255": "0x2004",   # Active Power L3 有功功率 (kW)
     "0.0.96.1.0.255": "0x4002",   # Meter Serial Number 表号
     "0.0.1.0.0.255": "0x4000",    # Real-Time Clock 日期时间（生产代码 clock_obis 佐证）
+}
+
+# 批次 4（Blue Book Ed.14 原文核验，等级 2；OBIS -> (698 OI, name_en,
+# unit, 须在 IDL 矩阵内)）：C/D/E 语义逐条对照仓内原文
+# docs/Blue-Book-Ed14-V1.0.pdf Table 65（C 值，p.530）/ Table 66
+# （D=7 Instantaneous、D=8 Time integral 1，p.532）/ Table 67
+# （E=0 Total、E=n Rate n，p.535），中文名/单位交叉引用 698 字典
+# （单位仅差 SI 前缀视为一致，同首批规则）。方向/象限区分保留在
+# name_en（同首批相别先例）。生成器机械校验：A=1/B=0/F=255、C 在
+# 下表 BLUEBOOK_C 内、D/E 与费率标注一致、矩阵成员关系、698 中文名
+# 与单位、Blue Book 原文在仓内。
+# scale_exp 仍 null 且有原文依据：Blue Book 4.3.2 Register IC 的
+# scaler_unit 是逐对象属性（Table 5 示例 scaler 随对象而异），
+# 标准不给固定换算指数，不抄 698。
+# 更正（4 条，原首批误标）：C=3/4 是无功+/无功-（QI+QII / QIII+QIV，
+# 对应 698 组合无功 1/2），C=5/6 是 QI/QII；QIII/QIV 为 C=7/8，
+# 不在 IDL 矩阵 C 值域内，未入表。
+BLUEBOOK_C = {  # Table 65 行（本批用到的 C 值）
+    1: "Active power+", 2: "Active power-", 3: "Reactive power+",
+    4: "Reactive power-", 5: "Reactive power QI",
+    6: "Reactive power QII", 9: "Apparent power+",
+    10: "Apparent power-", 11: "Current: any phase",
+    12: "Voltage: any phase",
+}
+DLMS_VERIFIED_BLUEBOOK = {
+    # 更正后四象限/组合无功电能（D=8, E=0）
+    "1.0.3.8.0.255": ("0x0030", "Reactive Energy Import (QI+QII) Total", "kvarh", True),
+    "1.0.4.8.0.255": ("0x0040", "Reactive Energy Export (QIII+QIV) Total", "kvarh", True),
+    "1.0.5.8.0.255": ("0x0050", "Reactive Energy QI Total", "kvarh", True),
+    "1.0.6.8.0.255": ("0x0060", "Reactive Energy QII Total", "kvarh", True),
+    # 瞬时量（D=7, E=0）
+    "1.0.2.7.0.255": ("0x2004", "Active Power Export Total", "kW", True),
+    "1.0.4.7.0.255": ("0x2005", "Reactive Power Export Total", "kvar", True),
+    "1.0.5.7.0.255": ("0x2005", "Reactive Power QI", "kvar", True),
+    "1.0.6.7.0.255": ("0x2005", "Reactive Power QII", "kvar", True),
+    "1.0.10.7.0.255": ("0x2006", "Apparent Power Export Total", "kVA", True),
+    "1.0.11.7.0.255": ("0x2001", "Current Any Phase", "A", True),
+    "1.0.12.7.0.255": ("0x2000", "Voltage Any Phase", "V", True),
+    # 费率电能（D=8, E=1/2，Table 67；中文名同批次 2 规则）
+    "1.0.3.8.1.255": ("0x0030", "Reactive Energy Import Rate 1", "kvarh", True),
+    "1.0.3.8.2.255": ("0x0030", "Reactive Energy Import Rate 2", "kvarh", True),
+    "1.0.4.8.1.255": ("0x0040", "Reactive Energy Export Rate 1", "kvarh", True),
+    "1.0.4.8.2.255": ("0x0040", "Reactive Energy Export Rate 2", "kvarh", True),
+    "1.0.5.8.1.255": ("0x0050", "Reactive Energy QI Rate 1", "kvarh", True),
+    "1.0.5.8.2.255": ("0x0050", "Reactive Energy QI Rate 2", "kvarh", True),
+    "1.0.6.8.1.255": ("0x0060", "Reactive Energy QII Rate 1", "kvarh", True),
+    "1.0.6.8.2.255": ("0x0060", "Reactive Energy QII Rate 2", "kvarh", True),
+    "1.0.9.8.1.255": ("0x0090", "Apparent Energy Import Rate 1", "kVAh", True),
+    "1.0.9.8.2.255": ("0x0090", "Apparent Energy Import Rate 2", "kVAh", True),
+    "1.0.10.8.1.255": ("0x00A0", "Apparent Energy Export Rate 1", "kVAh", True),
+    "1.0.10.8.2.255": ("0x00A0", "Apparent Energy Export Rate 2", "kVAh", True),
+    # 费率 3/4（E=3/4，Table 67；矩阵 E 值域 0-2 故不在矩阵内，
+    # 同批次 3 口径单独入已核区）
+    "1.0.1.8.3.255": ("0x0010", "Active Energy Import Rate 3", "kWh", False),
+    "1.0.1.8.4.255": ("0x0010", "Active Energy Import Rate 4", "kWh", False),
 }
 
 _LABEL_TAILS = {"电能量", "最大需量值", "数值"}
@@ -353,6 +414,61 @@ def gen_dlms_verified(root, by_oi, unchecked_ids):
                     "also_in": list(DLMS_IDLS) if in_matrix else []},
             doc_raw=desc,
         ))
+    # 批次 4：Blue Book Ed.14 原文核验（等级 2）。
+    if not os.path.isfile(os.path.join(root, BLUEBOOK_PDF)):
+        raise SystemExit("Blue Book 原文 %s 不在仓内，批次 4 失效"
+                         % BLUEBOOK_PDF)
+    for obis, (oi, name_en, unit, in_matrix) in sorted(
+            DLMS_VERIFIED_BLUEBOOK.items()):
+        a, b, c, d, e, f = (int(x) for x in obis.split("."))
+        if (a, b, f) != (1, 0, 255) or c not in BLUEBOOK_C \
+                or d not in (7, 8):
+            raise SystemExit("DLMS 批次 4 %s 的 C/D 不在 Blue Book "
+                             "Table 65/66 本批行内" % obis)
+        rate = e if e else None
+        if rate is not None and d != 8:
+            raise SystemExit("DLMS 批次 4 %s 费率标注只用于电能 "
+                             "(D=8)" % obis)
+        if rate is not None and not name_en.endswith("Rate %d" % rate):
+            raise SystemExit("DLMS 批次 4 %s 英文名费率号不一致: %s"
+                             % (obis, name_en))
+        if in_matrix and obis not in unchecked_ids:
+            raise SystemExit("DLMS 批次 4 %s 不在 IDL 未核矩阵内" % obis)
+        if not in_matrix and obis in unchecked_ids:
+            raise SystemExit("DLMS 批次 4 %s 已进入 IDL 矩阵，口径须重裁"
+                             % obis)
+        ref = by_oi.get(oi)
+        if not ref or not ref.get("name_zh"):
+            raise SystemExit("DLMS 批次 4 %s 的 698 交叉引用 %s 无中文名"
+                             % (obis, oi))
+        unit_698 = ref.get("unit")
+        if unit and unit_698 and unit != unit_698 and \
+                unit.lstrip("k") != unit_698:
+            raise SystemExit("DLMS 批次 4 %s 单位冲突: %s vs 698 %s"
+                             % (obis, unit, unit_698))
+        name_zh = ref["name_zh"]
+        ref_note = ("bluebook_ed14 table65_c=%d table66_d=%d "
+                    "cross_ref_698_oi=%s idl_matrix=%s"
+                    % (c, d, oi, "yes" if in_matrix else "no"))
+        if rate is not None:
+            name_zh = "%s（费率 %d）" % (name_zh, rate)
+            ref_note += " table67_e=%d rate_name_src=%s" % (
+                rate, DLT698_PARSED_MD)
+        out.append(entry(
+            protocol="DLMS/COSEM", id=obis, name_zh=name_zh,
+            name_en=name_en, class_id=None,
+            unit=unit or unit_698, scale_exp=None, data_type=None,
+            is_event=False,
+            access={"read": None, "write": None, "acl_advertised": None,
+                    "acl_attrs": [], "acl_methods": [],
+                    "attr_mask": [], "method_mask": []},
+            status="BLUEBOOK_ED14_VERIFIED",
+            verification="SOURCE_EXTRACTED",
+            source={"file": BLUEBOOK_PDF, "ref": ref_note,
+                    "also_in": list(DLMS_IDLS) if in_matrix else []},
+            doc_raw="%s (Table 65 C=%d, Table 66 D=%d, Table 67 E=%d)"
+                    % (BLUEBOOK_C[c], c, d, e),
+        ))
     return out
 
 
@@ -376,7 +492,8 @@ def main():
     # 已核条目从未核矩阵中剔除，避免双计
     dlms = [e for e in dlms_all
             if e["id"] not in DLMS_VERIFIED
-            and e["id"] not in DLMS_VERIFIED_RATE]
+            and e["id"] not in DLMS_VERIFIED_RATE
+            and e["id"] not in DLMS_VERIFIED_BLUEBOOK]
 
     main_doc = {
         "schema_version": SCHEMA_VERSION,

@@ -6,8 +6,8 @@
   "DLT698.45": 514,
   "DLT698.45_acl_advertised": 150,
   "DLT645-2007": 15,
-  "DLMS/COSEM": 30,
-  "total": 559
+  "DLMS/COSEM": 51,
+  "total": 580
  },
  "entries": [
   {
@@ -19213,38 +19213,6 @@
   },
   {
    "protocol": "DLMS/COSEM",
-   "id": "1.0.3.8.0.255",
-   "name_zh": "第一象限无功电能",
-   "name_en": "OBIS_REACTIVE_ENERGY_Q1_TOTAL",
-   "class_id": null,
-   "unit": "kvarh",
-   "scale_exp": null,
-   "data_type": null,
-   "range": null,
-   "is_event": false,
-   "access": {
-    "read": null,
-    "write": null,
-    "acl_advertised": null,
-    "acl_attrs": [],
-    "acl_methods": [],
-    "attr_mask": [],
-    "method_mask": []
-   },
-   "status": "CROSS_VERIFIED_IN_REPO",
-   "verification": "SOURCE_EXTRACTED",
-   "source": {
-    "file": "scripts/parse_full_pdf_schemas.py",
-    "ref": "obis_groups cross_ref_698_oi=0x0050 idl_matrix=yes",
-    "also_in": [
-     "contracts/idl/dlms_cosem_objects.idl",
-     "contracts/idl/dlms_bluebook_objects.idl"
-    ]
-   },
-   "doc_raw": "Reactive Energy Q1 Total"
-  },
-  {
-   "protocol": "DLMS/COSEM",
    "id": "1.0.31.7.0.255",
    "name_zh": "电流",
    "name_en": "OBIS_CURRENT_L1",
@@ -19309,38 +19277,6 @@
   },
   {
    "protocol": "DLMS/COSEM",
-   "id": "1.0.4.8.0.255",
-   "name_zh": "第二象限无功电能",
-   "name_en": "OBIS_REACTIVE_ENERGY_Q2_TOTAL",
-   "class_id": null,
-   "unit": "kvarh",
-   "scale_exp": null,
-   "data_type": null,
-   "range": null,
-   "is_event": false,
-   "access": {
-    "read": null,
-    "write": null,
-    "acl_advertised": null,
-    "acl_attrs": [],
-    "acl_methods": [],
-    "attr_mask": [],
-    "method_mask": []
-   },
-   "status": "CROSS_VERIFIED_IN_REPO",
-   "verification": "SOURCE_EXTRACTED",
-   "source": {
-    "file": "scripts/parse_full_pdf_schemas.py",
-    "ref": "obis_groups cross_ref_698_oi=0x0060 idl_matrix=yes",
-    "also_in": [
-     "contracts/idl/dlms_cosem_objects.idl",
-     "contracts/idl/dlms_bluebook_objects.idl"
-    ]
-   },
-   "doc_raw": "Reactive Energy Q2 Total"
-  },
-  {
-   "protocol": "DLMS/COSEM",
    "id": "1.0.41.7.0.255",
    "name_zh": "有功功率",
    "name_en": "OBIS_ACTIVE_POWER_L2",
@@ -19367,38 +19303,6 @@
     "also_in": []
    },
    "doc_raw": "Instantaneous Active Power L2 (kW)"
-  },
-  {
-   "protocol": "DLMS/COSEM",
-   "id": "1.0.5.8.0.255",
-   "name_zh": "第三象限无功电能",
-   "name_en": "OBIS_REACTIVE_ENERGY_Q3_TOTAL",
-   "class_id": null,
-   "unit": "kvarh",
-   "scale_exp": null,
-   "data_type": null,
-   "range": null,
-   "is_event": false,
-   "access": {
-    "read": null,
-    "write": null,
-    "acl_advertised": null,
-    "acl_attrs": [],
-    "acl_methods": [],
-    "attr_mask": [],
-    "method_mask": []
-   },
-   "status": "CROSS_VERIFIED_IN_REPO",
-   "verification": "SOURCE_EXTRACTED",
-   "source": {
-    "file": "scripts/parse_full_pdf_schemas.py",
-    "ref": "obis_groups cross_ref_698_oi=0x0070 idl_matrix=yes",
-    "also_in": [
-     "contracts/idl/dlms_cosem_objects.idl",
-     "contracts/idl/dlms_bluebook_objects.idl"
-    ]
-   },
-   "doc_raw": "Reactive Energy Q3 Total"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19463,38 +19367,6 @@
     ]
    },
    "doc_raw": "Instantaneous Voltage L2 (V)"
-  },
-  {
-   "protocol": "DLMS/COSEM",
-   "id": "1.0.6.8.0.255",
-   "name_zh": "第四象限无功电能",
-   "name_en": "OBIS_REACTIVE_ENERGY_Q4_TOTAL",
-   "class_id": null,
-   "unit": "kvarh",
-   "scale_exp": null,
-   "data_type": null,
-   "range": null,
-   "is_event": false,
-   "access": {
-    "read": null,
-    "write": null,
-    "acl_advertised": null,
-    "acl_attrs": [],
-    "acl_methods": [],
-    "attr_mask": [],
-    "method_mask": []
-   },
-   "status": "CROSS_VERIFIED_IN_REPO",
-   "verification": "SOURCE_EXTRACTED",
-   "source": {
-    "file": "scripts/parse_full_pdf_schemas.py",
-    "ref": "obis_groups cross_ref_698_oi=0x0080 idl_matrix=yes",
-    "also_in": [
-     "contracts/idl/dlms_cosem_objects.idl",
-     "contracts/idl/dlms_bluebook_objects.idl"
-    ]
-   },
-   "doc_raw": "Reactive Energy Q4 Total"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19652,6 +19524,800 @@
     ]
    },
    "doc_raw": "Apparent Energy Import Total"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.1.8.3.255",
+   "name_zh": "正向有功电能（费率 3）",
+   "name_en": "Active Energy Import Rate 3",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=1 table66_d=8 cross_ref_698_oi=0x0010 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Active power+ (Table 65 C=1, Table 66 D=8, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.1.8.4.255",
+   "name_zh": "正向有功电能（费率 4）",
+   "name_en": "Active Energy Import Rate 4",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=1 table66_d=8 cross_ref_698_oi=0x0010 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Active power+ (Table 65 C=1, Table 66 D=8, Table 67 E=4)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.10.7.0.255",
+   "name_zh": "视在功率",
+   "name_en": "Apparent Power Export Total",
+   "class_id": null,
+   "unit": "kVA",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=10 table66_d=7 cross_ref_698_oi=0x2006 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Apparent power- (Table 65 C=10, Table 66 D=7, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.10.8.1.255",
+   "name_zh": "反向视在电能（费率 1）",
+   "name_en": "Apparent Energy Export Rate 1",
+   "class_id": null,
+   "unit": "kVAh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=10 table66_d=8 cross_ref_698_oi=0x00A0 idl_matrix=yes table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Apparent power- (Table 65 C=10, Table 66 D=8, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.10.8.2.255",
+   "name_zh": "反向视在电能（费率 2）",
+   "name_en": "Apparent Energy Export Rate 2",
+   "class_id": null,
+   "unit": "kVAh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=10 table66_d=8 cross_ref_698_oi=0x00A0 idl_matrix=yes table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Apparent power- (Table 65 C=10, Table 66 D=8, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.11.7.0.255",
+   "name_zh": "电流",
+   "name_en": "Current Any Phase",
+   "class_id": null,
+   "unit": "A",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=11 table66_d=7 cross_ref_698_oi=0x2001 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Current: any phase (Table 65 C=11, Table 66 D=7, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.12.7.0.255",
+   "name_zh": "电压",
+   "name_en": "Voltage Any Phase",
+   "class_id": null,
+   "unit": "V",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=12 table66_d=7 cross_ref_698_oi=0x2000 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Voltage: any phase (Table 65 C=12, Table 66 D=7, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.2.7.0.255",
+   "name_zh": "有功功率",
+   "name_en": "Active Power Export Total",
+   "class_id": null,
+   "unit": "kW",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=2 table66_d=7 cross_ref_698_oi=0x2004 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Active power- (Table 65 C=2, Table 66 D=7, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.3.8.0.255",
+   "name_zh": "组合无功 1 电能",
+   "name_en": "Reactive Energy Import (QI+QII) Total",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=3 table66_d=8 cross_ref_698_oi=0x0030 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive power+ (Table 65 C=3, Table 66 D=8, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.3.8.1.255",
+   "name_zh": "组合无功 1 电能（费率 1）",
+   "name_en": "Reactive Energy Import Rate 1",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=3 table66_d=8 cross_ref_698_oi=0x0030 idl_matrix=yes table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive power+ (Table 65 C=3, Table 66 D=8, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.3.8.2.255",
+   "name_zh": "组合无功 1 电能（费率 2）",
+   "name_en": "Reactive Energy Import Rate 2",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=3 table66_d=8 cross_ref_698_oi=0x0030 idl_matrix=yes table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive power+ (Table 65 C=3, Table 66 D=8, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.4.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power Export Total",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=4 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=7, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.4.8.0.255",
+   "name_zh": "组合无功 2 电能",
+   "name_en": "Reactive Energy Export (QIII+QIV) Total",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=4 table66_d=8 cross_ref_698_oi=0x0040 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=8, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.4.8.1.255",
+   "name_zh": "组合无功 2 电能（费率 1）",
+   "name_en": "Reactive Energy Export Rate 1",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=4 table66_d=8 cross_ref_698_oi=0x0040 idl_matrix=yes table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=8, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.4.8.2.255",
+   "name_zh": "组合无功 2 电能（费率 2）",
+   "name_en": "Reactive Energy Export Rate 2",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=4 table66_d=8 cross_ref_698_oi=0x0040 idl_matrix=yes table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=8, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.5.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power QI",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=5 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=7, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.5.8.0.255",
+   "name_zh": "第一象限无功电能",
+   "name_en": "Reactive Energy QI Total",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=5 table66_d=8 cross_ref_698_oi=0x0050 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=8, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.5.8.1.255",
+   "name_zh": "第一象限无功电能（费率 1）",
+   "name_en": "Reactive Energy QI Rate 1",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=5 table66_d=8 cross_ref_698_oi=0x0050 idl_matrix=yes table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=8, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.5.8.2.255",
+   "name_zh": "第一象限无功电能（费率 2）",
+   "name_en": "Reactive Energy QI Rate 2",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=5 table66_d=8 cross_ref_698_oi=0x0050 idl_matrix=yes table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=8, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.6.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power QII",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=6 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=7, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.6.8.0.255",
+   "name_zh": "第二象限无功电能",
+   "name_en": "Reactive Energy QII Total",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=6 table66_d=8 cross_ref_698_oi=0x0060 idl_matrix=yes",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=8, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.6.8.1.255",
+   "name_zh": "第二象限无功电能（费率 1）",
+   "name_en": "Reactive Energy QII Rate 1",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=6 table66_d=8 cross_ref_698_oi=0x0060 idl_matrix=yes table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=8, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.6.8.2.255",
+   "name_zh": "第二象限无功电能（费率 2）",
+   "name_en": "Reactive Energy QII Rate 2",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=6 table66_d=8 cross_ref_698_oi=0x0060 idl_matrix=yes table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=8, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.9.8.1.255",
+   "name_zh": "正向视在电能（费率 1）",
+   "name_en": "Apparent Energy Import Rate 1",
+   "class_id": null,
+   "unit": "kVAh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=9 table66_d=8 cross_ref_698_oi=0x0090 idl_matrix=yes table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Apparent power+ (Table 65 C=9, Table 66 D=8, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.9.8.2.255",
+   "name_zh": "正向视在电能（费率 2）",
+   "name_en": "Apparent Energy Import Rate 2",
+   "class_id": null,
+   "unit": "kVAh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=9 table66_d=8 cross_ref_698_oi=0x0090 idl_matrix=yes table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": [
+     "contracts/idl/dlms_cosem_objects.idl",
+     "contracts/idl/dlms_bluebook_objects.idl"
+    ]
+   },
+   "doc_raw": "Apparent power+ (Table 65 C=9, Table 66 D=8, Table 67 E=2)"
   }
  ]
 }
