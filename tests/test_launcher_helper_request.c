@@ -15,12 +15,12 @@ int main(void) {
     strcpy(r.app_id, "a/b"); assert(helper_request_validate(&r) < 0);
     strcpy(r.app_id, "-lead"); assert(helper_request_validate(&r) < 0);
     memset(r.app_id, 'a', sizeof(r.app_id)); assert(helper_request_validate(&r) < 0);
-    char out[128];
-    assert(helper_app_dir("/var/edgeos/apps", "iems-1", out, sizeof(out)) == 0);
-    assert(strcmp(out, "/var/edgeos/apps/iems-1") == 0);
-    assert(helper_app_dir("/var/../etc", "iems-1", out, sizeof(out)) < 0);
-    assert(helper_app_dir("relative", "iems-1", out, sizeof(out)) < 0);
-    assert(helper_app_dir("/var/edgeos/apps", "..", out, sizeof(out)) < 0);
+    char out[128] = {0};
+    if (helper_app_dir("/var/edgeos/apps", "iems-1", out, sizeof(out)) != 0) return 1;
+    if (strcmp(out, "/var/edgeos/apps/iems-1") != 0) return 1;
+    if (helper_app_dir("/var/../etc", "iems-1", out, sizeof(out)) >= 0) return 1;
+    if (helper_app_dir("relative", "iems-1", out, sizeof(out)) >= 0) return 1;
+    if (helper_app_dir("/var/edgeos/apps", "..", out, sizeof(out)) >= 0) return 1;
     printf("test_launcher_helper_request: all ok\n");
     return 0;
 }

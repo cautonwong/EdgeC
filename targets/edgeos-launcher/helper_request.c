@@ -19,7 +19,7 @@ int helper_request_validate(const helper_request_t *r) {
         r->op != HELPER_OP_SPAWN_APP) return -EINVAL;
     if (r->uid < HELPER_UID_MIN || r->uid > HELPER_UID_MAX) return -EPERM;
     if (r->gid < HELPER_UID_MIN || r->gid > HELPER_UID_MAX) return -EPERM;
-    if (r->flags & ~HELPER_FLAGS_ALLOWED) return -EINVAL;
+    if (r->flags & ~(uint32_t)HELPER_FLAGS_ALLOWED) return -EINVAL;
     if ((r->flags & HELPER_FLAG_SECCOMP_MINIMAL) && (r->flags & HELPER_FLAG_SECCOMP_NATIVE))
         return -EINVAL;
     if (!app_id_ok(r->app_id)) return -EINVAL;
