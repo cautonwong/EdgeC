@@ -24,17 +24,17 @@ int main(int argc, char **argv) {
     edge_app_sdk_t *sdk = edge_app_sdk_create(fd);
     if (!sdk) return fail("create", NULL);
 
-    char frame[4096];
+    static char frame[1024];
     if (edge_app_sdk_next_frame(sdk, frame, sizeof(frame)) != 0) {
         return fail("hello recv", NULL);
     }
-    char reply[4096];
+    static char reply[1024];
     if (edge_app_sdk_dispatch(sdk, frame, reply, sizeof(reply)) != 0 ||
         edge_app_sdk_send_frame(sdk, reply) != 0) {
         return fail("hello ack", NULL);
     }
 
-    char result[1024];
+    static char result[512];
     const char *err = edge_app_sdk_call(
         sdk, "point_resolve", "{\"name\":\"app.lang-c.value\"}",
         result, sizeof(result));
