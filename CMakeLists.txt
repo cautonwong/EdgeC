@@ -326,6 +326,68 @@ if(NOT ENABLE_ASAN AND NOT ENABLE_TSAN AND NOT ENABLE_UBSAN)
         $<$<CONFIG:Release,RelWithDebInfo>:-fno-unwind-tables>)
 endif()
 
+# Stage 8 (iems waiver debt, shrink-only): three measured, portable
+# size reductions for production configs. Sanitizer builds keep the
+# Stage 7 behavior (unwind tables, no LTO) for usable diagnostics.
+# 1) LTO/IPO on first-party targets (open62541 stays non-LTO, see
+#    third-party/CMakeLists.txt): iems x86_64 coverage caliber
+#    4,749 -> 4,692 KiB stripped. Guarded by check_ipo_supported so
+#    toolchains/cross builds without IPO simply skip it. LTO exposed
+#    one dead NULL check on a fixed array (stream_engine.c), removed
+#    in the same change; no new warnings otherwise.
+# 2) Discard .eh_frame/.eh_frame_hdr arriving via prebuilt .local
+#    archives (sqlite3/curl/paho/quickjs/libuv/cjson), which cannot
+#    be recompiled with the Stage 7 flags: -225 KiB coverage caliber
+#    (cmake/discard-eh-frame.ld). Linker support is probed; linkers
+#    without supplementary-script /DISCARD/ skip it.
+# 3) RELR packed relative relocations (-z pack-relative-relocs):
+#    .rela.dyn is ~407 KiB in the coverage caliber and RELR measured
+#    -401 KiB, but DT_RELR needs glibc >= 2.36 at load time (the CI
+#    ubuntu-22.04 / glibc 2.35 runner cannot execute such a binary),
+#    so it is enabled only when the target sysroot glibc is >= 2.36
+#    and the linker accepts it. On older-glibc targets the binary is
+#    unchanged; the waiver ceiling therefore tracks the CI caliber
+#    without RELR. ICF (--icf=safe) was measured at -3 KiB and needs
+#    lld, which CI does not install: not adopted.
+option(EDGEC_LTO "Enable LTO/IPO for production configs" ON)
+if(NOT ENABLE_ASAN AND NOT ENABLE_TSAN AND NOT ENABLE_UBSAN)
+    if(EDGEC_LTO)
+        include(CheckIPOSupported)
+        check_ipo_supported(RESULT _edgec_ipo_ok OUTPUT _edgec_ipo_msg)
+        if(_edgec_ipo_ok)
+            set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+            set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO ON)
+        else()
+            message(STATUS "LTO/IPO not supported, skipping: ${_edgec_ipo_msg}")
+        endif()
+    endif()
+    include(CheckCSourceCompiles)
+    set(_edgec_saved_required_link_options "${CMAKE_REQUIRED_LINK_OPTIONS}")
+    set(CMAKE_REQUIRED_LINK_OPTIONS
+        "-Wl,-T,${CMAKE_CURRENT_SOURCE_DIR}/cmake/discard-eh-frame.ld")
+    check_c_source_compiles("int main(void) { return 0; }"
+        EDGEC_LINKER_DISCARD_EH_FRAME)
+    set(CMAKE_REQUIRED_LINK_OPTIONS "-Wl,-z,pack-relative-relocs")
+    check_c_source_compiles("
+        #include <features.h>
+        #if !defined(__GLIBC__) || (__GLIBC__ < 2) || \
+            (__GLIBC__ == 2 && __GLIBC_MINOR__ < 36)
+        #error DT_RELR needs glibc >= 2.36
+        #endif
+        int main(void) { return 0; }"
+        EDGEC_LINKER_RELR_GLIBC236)
+    set(CMAKE_REQUIRED_LINK_OPTIONS "${_edgec_saved_required_link_options}")
+    unset(_edgec_saved_required_link_options)
+    if(EDGEC_LINKER_DISCARD_EH_FRAME)
+        target_link_options(edge_common_interface INTERFACE
+            "$<$<CONFIG:Release,RelWithDebInfo>:-Wl,-T,${CMAKE_CURRENT_SOURCE_DIR}/cmake/discard-eh-frame.ld>")
+    endif()
+    if(EDGEC_LINKER_RELR_GLIBC236)
+        target_link_options(edge_common_interface INTERFACE
+            $<$<CONFIG:Release,RelWithDebInfo>:-Wl,-z,pack-relative-relocs>)
+    endif()
+endif()
+
 
 # ==============================================================================
 # 5. Modular Packages
