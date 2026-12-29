@@ -28,10 +28,13 @@ add_library(edge_app_host_runtime STATIC
     src/app_host_runtime.c
     src/app_host_product_ports.c
     src/app_host_mcp.c
+    src/app_point_shm.c
 )
 
 target_include_directories(edge_app_host_runtime PUBLIC
     include
+    # The shm layout contract is shared with the app SDK (sdk/c), one definition.
+    ${CMAKE_SOURCE_DIR}/sdk/c
     ${CMAKE_SOURCE_DIR}/components/data_plane/point_store/include
     ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include
     ${CMAKE_SOURCE_DIR}/domain/app_governance/include

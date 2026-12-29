@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "point_store.h"
 
@@ -123,6 +124,50 @@ static void refresh_tags(app_host_product_ctx_t *ctx) {
     }
 }
 
+/* ---- shm hot path (#627): projection refresh, fail-closed to JSON ---- */
+
+static uint64_t shm_sync_generation(app_host_product_ctx_t *ctx) {
+    uint64_t generation = app_grant_cache_generation(ctx->grants);
+    if (ctx->point_shm && app_point_shm_generation(ctx->point_shm) != generation) {
+        /* Grant change: every slot stamped with the old generation stops
+         * serving locally; the next JSON call re-authorizes. */
+        app_point_shm_set_generation(ctx->point_shm, generation);
+    }
+    return generation;
+}
+
+static int shm_dense(app_host_product_ctx_t *ctx, uint32_t handle, uint32_t *dense) {
+    const app_host_product_ports_t *product = ctx->product;
+    if (handle >= product->app_base &&
+        (uint64_t)(handle - product->app_base) < APP_HOST_APP_SLOT_TOTAL) {
+        *dense = handle;
+        return 0;
+    }
+    if (product->tag_map && product->tag_map(product->ctx, handle, dense) == 0) return 0;
+    /* Unmapped product handle: keep the slot keyed by handle with dense ==
+     * handle; the dirty mirror simply never matches it. */
+    *dense = handle;
+    return 0;
+}
+
+static void shm_note_resolved(app_host_product_ctx_t *ctx, uint32_t handle, uint8_t access) {
+    if (!ctx->point_shm) return;
+    uint64_t generation = shm_sync_generation(ctx);
+    uint32_t dense = handle;
+    (void)shm_dense(ctx, handle, &dense);
+    app_point_shm_note_resolved(ctx->point_shm, handle, dense, access, generation);
+}
+
+static void shm_refresh(app_host_product_ctx_t *ctx, uint32_t handle,
+                        const app_host_sample_t *sample, int publish_ready) {
+    if (!ctx->point_shm) return;
+    uint64_t generation = shm_sync_generation(ctx);
+    uint32_t dense = handle;
+    (void)shm_dense(ctx, handle, &dense);
+    app_point_shm_refresh(ctx->point_shm, handle, dense, sample, generation,
+                          app_host_product_now_ms(), publish_ready);
+}
+
 static int authz_check_capability(app_host_product_ctx_t *ctx, const char *capability, char *reason,
                                   size_t cap) {
     if (app_grant_cache_has_capability(ctx->grants, ctx->app_id, capability)) return 0;
@@ -165,6 +210,7 @@ static int host_resolve(void *ctx_v, const char *name, uint32_t *handle, uint8_t
         }
         *handle = resolved.handle;
         record_resolved(ctx, *handle);
+        shm_note_resolved(ctx, *handle, *access);
         return 0;
     }
 
@@ -173,6 +219,7 @@ static int host_resolve(void *ctx_v, const char *name, uint32_t *handle, uint8_t
         *handle = tag->id;
         *access = APP_HOST_ACCESS_READ;
         record_resolved(ctx, *handle);
+        shm_note_resolved(ctx, *handle, *access);
         return 0;
     }
     uint32_t id = 0;
@@ -181,6 +228,7 @@ static int host_resolve(void *ctx_v, const char *name, uint32_t *handle, uint8_t
         *handle = id;
         *access = APP_HOST_ACCESS_READ;
         record_resolved(ctx, *handle);
+        shm_note_resolved(ctx, *handle, *access);
         return 0;
     }
     return fail(reason, reason_size, "not_found");
@@ -259,6 +307,8 @@ static int host_read(void *ctx_v, uint32_t handle, app_host_sample_t *out, char 
                        : (slot.quality == (uint8_t)EDGE_QUAL_UNCERTAIN ? APP_HOST_QUALITY_UNCERTAIN
                                                                       : APP_HOST_QUALITY_GOOD);
     out->source_ts = slot.source_ts_ns / 1000000ULL;
+    /* Authorized exact read: warm the shm projection for local reads. */
+    shm_refresh(ctx, handle, out, 0);
     return 0;
 }
 
@@ -370,7 +420,12 @@ static int host_publish(void *ctx_v, uint32_t handle, const app_host_sample_t *s
         return -1;
     }
     int rc = ctx->product->publish(ctx->product->ctx, handle, sample, reason, reason_size);
-    if (rc == 0) write_history(ctx, slot, sample, name);
+    if (rc == 0) {
+        write_history(ctx, slot, sample, name);
+        /* One synchronous publish proved authorization; later publishes of
+         * this handle may queue on the shm ring (host re-validates). */
+        shm_refresh(ctx, handle, sample, 1);
+    }
     return rc;
 }
 
@@ -400,6 +455,8 @@ static int host_publish_batch(void *ctx_v, const app_host_batch_item_t *items, s
             return -1;
         }
         write_history(ctx, slot, &items[i].sample, name);
+        /* Same publish-ready proof as the single synchronous publish. */
+        shm_refresh(ctx, items[i].handle, &items[i].sample, 1);
         done++;
     }
     if (accepted) *accepted = done;
@@ -837,6 +894,107 @@ static int app_point_snapshot(void *vctx, const char *app_id, const char *point_
     return 0;
 }
 
+/* Dirty-drain mirror: a product write landed in point_store; refresh any
+ * projected read slot for that dense handle. Runs on the drain caller's
+ * thread (the product persist tick), so it re-authorizes against the
+ * current grant generation and never touches the loop-owned resolved[]. */
+typedef struct {
+    app_host_product_ctx_t *ctx;
+    uint32_t dense;
+} shm_mirror_ctx_t;
+
+static void shm_mirror_slot(void *ctx_v, uint32_t handle, uint32_t dense, uint8_t access) {
+    shm_mirror_ctx_t *mirror = (shm_mirror_ctx_t *)ctx_v;
+    app_host_product_ctx_t *ctx = mirror->ctx;
+    if (access != APP_HOST_ACCESS_READ || dense != mirror->dense) return;
+    char scope[APP_SPEC_POINT_FULL_SIZE];
+    char reason[APP_HOST_REASON_SIZE] = "";
+    if (read_scope(ctx, handle, scope, sizeof(scope), reason, sizeof(reason)) != 0) return;
+    uint64_t generation = shm_sync_generation(ctx);
+    if (authz_check(ctx, "tags.read", scope, generation, reason, sizeof(reason)) != 0) return;
+    point_slot_t slot;
+    bool stale = false;
+    if (point_store_read(ctx->product->store, dense, &slot, &stale) != 0 || stale ||
+        slot.value_type != (uint8_t)EDGE_VAL_F64) {
+        return;
+    }
+    app_host_sample_t sample;
+    memset(&sample, 0, sizeof(sample));
+    sample.kind = APP_HOST_VALUE_FLOAT;
+    sample.number = slot.val.f64;
+    sample.quality = slot.quality == (uint8_t)EDGE_QUAL_BAD
+                         ? APP_HOST_QUALITY_BAD
+                         : (slot.quality == (uint8_t)EDGE_QUAL_UNCERTAIN
+                                ? APP_HOST_QUALITY_UNCERTAIN
+                                : APP_HOST_QUALITY_GOOD);
+    sample.source_ts = slot.source_ts_ns / 1000000ULL;
+    app_point_shm_refresh(ctx->point_shm, handle, dense, &sample, generation,
+                          app_host_product_now_ms(), 0);
+}
+
+static void shm_dirty_handler(void *ctx_v, uint32_t handle, const point_slot_t *slot) {
+    (void)slot;
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->point_shm || !ctx->product || !ctx->product->store) return;
+    shm_mirror_ctx_t mirror = {.ctx = ctx, .dense = handle};
+    app_point_shm_foreach_slot(ctx->point_shm, shm_mirror_slot, &mirror);
+}
+
+void app_host_product_ports_detach(app_host_product_ctx_t *ctx) {
+    if (!ctx) return;
+    if (ctx->point_shm_dirty_token > 0 && ctx->product && ctx->product->store) {
+        (void)point_store_unsubscribe(ctx->product->store, ctx->point_shm_dirty_token);
+    }
+    ctx->point_shm_dirty_token = 0;
+}
+
+typedef struct {
+    app_host_product_ctx_t *ctx;
+    int (*debit)(void *debit_ctx, uint32_t calls, uint32_t publishes);
+    void *debit_ctx;
+} shm_service_ctx_t;
+
+static int shm_apply_publish(void *ctx_v, uint32_t handle, const app_host_sample_t *sample) {
+    shm_service_ctx_t *service = (shm_service_ctx_t *)ctx_v;
+    if (service->debit && service->debit(service->debit_ctx, 1, 1) != 0) return -1;
+    char reason[APP_HOST_REASON_SIZE] = "";
+    /* Same authorization + history path as the JSON publish. */
+    return host_publish(service->ctx, handle, sample, reason, sizeof(reason));
+}
+
+void app_host_product_ports_service_point_shm(
+    app_host_product_ctx_t *ctx, int (*debit)(void *debit_ctx, uint32_t calls, uint32_t publishes),
+    void *debit_ctx) {
+    if (!ctx || !ctx->point_shm) return;
+    (void)shm_sync_generation(ctx);
+    shm_service_ctx_t service = {.ctx = ctx, .debit = debit, .debit_ctx = debit_ctx};
+    /* One drain pass is bounded (64) so a flooding app cannot starve the
+     * loop; loop a bounded number of passes so a legitimate burst larger
+     * than one pass still lands, then re-wake ourselves if entries remain
+     * (the poll read already consumed the eventfd counter, so without
+     * this the remainder would wait for the next publish or JSON frame). */
+    int progressed = 0;
+    for (int pass = 0; pass < 16; pass++) {
+        uint64_t applied_before = 0;
+        uint64_t dropped_before = 0;
+        app_point_shm_stats(ctx->point_shm, &applied_before, &dropped_before, NULL);
+        (void)app_point_shm_drain_publish(ctx->point_shm, shm_apply_publish, &service);
+        uint64_t applied_after = 0;
+        uint64_t dropped_after = 0;
+        app_point_shm_stats(ctx->point_shm, &applied_after, &dropped_after, NULL);
+        progressed = applied_after != applied_before || dropped_after != dropped_before;
+        if (!progressed) break;
+        if (app_point_shm_publish_pending(ctx->point_shm) == 0) break;
+    }
+    /* Only re-wake after progress: a forged head with no commit pending
+     * must not spin the loop; it waits for the next real wake/JSON frame. */
+    if (progressed && app_point_shm_publish_pending(ctx->point_shm) > 0) {
+        uint64_t one = 1;
+        ssize_t written = write(app_point_shm_wake_fd(ctx->point_shm), &one, sizeof(one));
+        (void)written; /* a full eventfd already means another service pass */
+    }
+}
+
 void app_host_product_ports_init(app_host_ports_t *ports, app_host_product_ctx_t *ctx) {
     if (!ports || !ctx || !ctx->product) return;
     (void)acl_resolver_init(&ctx->resolver, ctx->product->profile, 1, ctx->product->app_base,
@@ -871,4 +1029,9 @@ void app_host_product_ports_init(app_host_ports_t *ports, app_host_product_ctx_t
     ports->schedule_cron = host_schedule_cron;
     ports->wall_ms = host_wall_ms;
     if (ctx->health_timeout_ms == 0) ctx->health_timeout_ms = 5000u;
+    if (ctx->point_shm && ctx->product->store && ctx->point_shm_dirty_token == 0) {
+        (void)shm_sync_generation(ctx);
+        int token = point_store_subscribe(ctx->product->store, shm_dirty_handler, ctx);
+        ctx->point_shm_dirty_token = token > 0 ? token : 0;
+    }
 }

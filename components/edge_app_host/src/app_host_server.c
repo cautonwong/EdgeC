@@ -29,6 +29,7 @@ _Static_assert(APP_HOST_EVENT_QUEUE_CAP >= APP_HOST_MAX_SUBSCRIPTIONS,
 
 static void server_drain(app_host_server_t *srv);
 static void keepalive_rearm(app_host_server_t *srv);
+static void on_close(uv_handle_t *handle);
 bool app_host_rate_debit(app_host_server_t *srv, uint32_t calls, uint32_t publishes);
 
 static uint32_t read_be32(const uint8_t *p) {
@@ -1081,8 +1082,47 @@ static bool rate_allow(app_host_server_t *srv, const char *fn) {
     return app_host_rate_debit(srv, 1, publish ? 1 : 0);
 }
 
+static int shm_debit(void *ctx, uint32_t calls, uint32_t publishes) {
+    return app_host_rate_debit((app_host_server_t *)ctx, calls, publishes) ? 0 : -1;
+}
+
+static void shm_service_now(app_host_server_t *srv) {
+    if (srv->shm_service && !srv->closing) srv->shm_service(srv->shm_service_ctx, shm_debit, srv);
+}
+
+static void on_shm_wake(uv_poll_t *handle, int status, int events) {
+    app_host_server_t *srv = (app_host_server_t *)handle->data;
+    if (!srv || status < 0 || !(events & UV_READABLE)) return;
+    uint64_t drained = 0;
+    ssize_t n = read(srv->shm_wake_fd, &drained, sizeof(drained));
+    (void)n;
+    shm_service_now(srv);
+}
+
+int app_host_server_set_point_shm_wake(app_host_server_t *srv, int wake_fd,
+                                       app_host_point_shm_service_fn service, void *ctx) {
+    if (!srv || wake_fd < 0 || !service || srv->shm_service || srv->closing) return -1;
+    if (uv_poll_init(srv->loop, &srv->shm_wake, wake_fd) != 0) return -1;
+    srv->shm_wake.data = srv;
+    srv->shm_wake_fd = wake_fd;
+    srv->shm_service = service;
+    srv->shm_service_ctx = ctx;
+    srv->handles_open |= APP_HOST_HANDLE_SHM_WAKE;
+    srv->closes_outstanding++;
+    if (uv_poll_start(&srv->shm_wake, UV_READABLE, on_shm_wake) != 0) {
+        srv->shm_service = NULL;
+        uv_close((uv_handle_t *)&srv->shm_wake, on_close);
+        srv->handles_open &= (uint8_t)~APP_HOST_HANDLE_SHM_WAKE;
+        return -1;
+    }
+    return 0;
+}
+
 static void handle_frame(app_host_server_t *srv, const char *json, size_t len) {
     if (srv->closing) return;
+    /* Queued shm publishes land before the next JSON call observes state,
+     * even if a wake was coalesced away. */
+    shm_service_now(srv);
     if (srv->ports->health_tick) srv->ports->health_tick(srv->ports->ctx);
     if (srv->closing) return;
     expire_commands(srv);
@@ -1213,6 +1253,11 @@ static void close_initialized_handles(app_host_server_t *srv) {
         srv->handles_open &= (uint8_t)~APP_HOST_HANDLE_SCHEDULE;
         uv_close((uv_handle_t *)&srv->schedule, on_close);
     }
+    if (srv->handles_open & APP_HOST_HANDLE_SHM_WAKE) {
+        srv->handles_open &= (uint8_t)~APP_HOST_HANDLE_SHM_WAKE;
+        uv_poll_stop(&srv->shm_wake);
+        uv_close((uv_handle_t *)&srv->shm_wake, on_close);
+    }
 }
 
 static void server_shutdown(app_host_server_t *srv) {
@@ -1312,6 +1357,7 @@ app_host_server_t *app_host_server_create_ex(uv_loop_t *loop, int fd,
     srv->loop = loop;
     srv->loop_thread = uv_thread_self();
     srv->next_event_id = 1;
+    srv->shm_wake_fd = -1;
     if (uv_mutex_init(&srv->queue_lock) != 0) {
         close(fd);
         free(srv);

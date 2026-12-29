@@ -65,14 +65,30 @@ def _wait_voltage() -> float | None:
     return got
 
 
+def _wait_first_frame() -> dict:
+    """等台架收到首帧,至多 WAIT_S。
+
+    用例可能在产品发出第一轮轮询之前就跑到这里(启动竞态):直接断言
+    requests > 0 会把"还没发"误判成"没走这个传输"。等满 WAIT_S 还没有
+    首帧,才是真的没走。
+    """
+    deadline = time.time() + WAIT_S
+    seen = bus_seen()
+    while seen["requests"] == 0 and time.time() < deadline:
+        time.sleep(0.2)
+        seen = bus_seen()
+    return seen
+
+
 def _assert_polls_over_the_transport() -> None:
     """台架只在这条传输上服务,所以 bus.json 的帧就是产品真的走了它。
 
     帧数必须还在增加:文件里有帧可能只是启动那一帧,周期轮询才是采集。
     """
-    seen = bus_seen()
+    seen = _wait_first_frame()
     assert seen["requests"] > 0, (
-        "台架在这条传输上一帧请求都没收到 —— 产品没走这个传输,或者启动选路失败"
+        f"等了 {WAIT_S:.0f} 秒台架在这条传输上一帧请求都没收到 —— "
+        "产品没走这个传输,或者启动选路失败"
         "(看 product.out 的 PHYSICS-SUCCESS / NOT connected 行)"
     )
     deadline = time.time() + WAIT_S
@@ -242,7 +258,7 @@ def _assert_mbap_framing() -> None:
     MBAP 头:事务号 2 | 协议号 2(=0)| 长度 2(= 单元号 + PDU)| 单元号 1。
     长度字段与整帧对不上,或协议号不是 0,就说明线上不是 Modbus TCP。
     """
-    raw = bus_seen().get("first_request_hex")
+    raw = _wait_first_frame().get("first_request_hex")
     assert raw, f"台架一帧请求都没记到: {bus_seen()}"
     frame = bytes.fromhex(raw)
     assert len(frame) >= 9, f"首帧 {len(frame)} 字节,短于 MBAP 头 + PDU: {raw}"

@@ -217,6 +217,20 @@ app_host_server_t *app_host_server_create_ex(uv_loop_t *loop, int fd,
 /** create_ex without a close notification. */
 app_host_server_t *app_host_server_create(uv_loop_t *loop, int fd, const app_host_ports_t *ports);
 
+/**
+ * Attach the shm publish-ring wake eventfd (#627). The server polls it on
+ * the loop and calls service(ctx, debit, debit_ctx) to drain queued
+ * publishes; debit charges the same per-second call/publish budget as
+ * JSON frames. Call once, on the loop thread, before the app starts.
+ * The fd stays borrowed (the channel owner closes it after server close).
+ * Returns 0 on success.
+ */
+typedef int (*app_host_rate_debit_fn)(void *debit_ctx, uint32_t calls, uint32_t publishes);
+typedef void (*app_host_point_shm_service_fn)(void *ctx, app_host_rate_debit_fn debit,
+                                              void *debit_ctx);
+int app_host_server_set_point_shm_wake(app_host_server_t *srv, int wake_fd,
+                                       app_host_point_shm_service_fn service, void *ctx);
+
 /** Stop reading, close fd and release the server. Safe after a natural close;
  * call it exactly once. */
 void app_host_server_destroy(app_host_server_t *srv);
