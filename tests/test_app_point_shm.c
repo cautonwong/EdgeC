@@ -348,7 +348,8 @@ static void stack_begin(int child_fd) {
     memset(&g_stack, 0, sizeof(g_stack));
     assert_int_equal(uv_loop_init(&g_stack.loop), 0);
     uint32_t total = TEST_APP_BASE + APP_HOST_APP_SLOT_TOTAL;
-    g_stack.slots = calloc(total, sizeof(point_slot_t));
+    /* point_slot_t is 64-byte aligned; calloc only guarantees 16. */
+    g_stack.slots = aligned_alloc(64, (size_t)total * sizeof(point_slot_t));
     assert_non_null(g_stack.slots);
     assert_int_equal(point_store_init(&g_stack.store, g_stack.slots, TEST_APP_BASE,
                                       APP_HOST_APP_SLOT_TOTAL, NULL, NULL),

@@ -172,7 +172,8 @@ static double bench_publish(edge_app_sdk_t *sdk, uint32_t handle, int iters) {
 
 int main(void) {
     uint32_t total = BENCH_APP_BASE + APP_HOST_APP_SLOT_TOTAL;
-    g_slots = calloc(total, sizeof(point_slot_t));
+    /* point_slot_t is 64-byte aligned; calloc only guarantees 16. */
+    g_slots = aligned_alloc(64, (size_t)total * sizeof(point_slot_t));
     point_store_init(&g_store, g_slots, BENCH_APP_BASE, APP_HOST_APP_SLOT_TOTAL, NULL, NULL);
     point_slot_t slot;
     memset(&slot, 0, sizeof(slot));
