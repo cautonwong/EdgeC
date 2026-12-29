@@ -61,7 +61,7 @@ EdgeC 不替代发行版（它跑在发行版之上），不替代云平台（�
 | 首个产品线 | **DCU**（配电终端 / 集中器方向），DL/T 698.45 适用对象覆盖 **96.8%**（150/155），39 条验收向量索引到源码测试符号 |
 | 语义字典 | **765 条**已核验条目（DL/T 698.45、DL/T 645、DLMS/COSEM），DLMS 条目按 Blue Book Ed.14 原文逐批核验 |
 | 产品线 | DCU、IEMS（储能 / 能源管理，Release 二进制 4,048 KiB，预算 4,096 KiB） |
-| 架构决策 | 27 份 ADR（`docs/adr/`），含 ADR-0031「标准嵌入式 Linux 用户态引擎」定位 |
+| 架构决策 | 26 份 ADR（`docs/adr/`），含 ADR-0031「标准嵌入式 Linux 用户态引擎」定位 |
 | 质量门禁 | 86 个 `check_*.py` 守卫脚本（正反夹具 + 活树检查）、CTest 全量、ASan/TSan/UBSan、arm64、形式化验证、WebUI 验收 |
 | 双生态工具链 | [hx](https://github.com/cautonwong/eureka)（包管理器 + schema 工具）已接入 CI；[module-registry](https://github.com/cautonwong/module-registry) 登记 7 个 CBB 并以联合 BOM + `hx cbb resolve` 做真账本求解验证 |
 | 许可 | Apache-2.0（商标单独保留，见 [NOTICE](NOTICE)；贡献需签署 [CLA](CLA.md)） |
