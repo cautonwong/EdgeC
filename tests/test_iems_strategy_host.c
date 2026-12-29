@@ -66,7 +66,7 @@
 /* One cfg carries the SOC, PF and EV families (ev_chain A5 / c8 five-slot). */
 static iems_strategy_config_t chain_cfg(void) {
     iems_strategy_config_t cfg;
-    memset(&cfg, 0, sizeof cfg);
+    { volatile unsigned char *p=(volatile unsigned char*)&cfg; for(size_t i=0;i<sizeof cfg;i++) p[i]=0; }
     cfg.u.soc_keep.enable = true;
     cfg.u.soc_keep.active_soc = SOC_ACTIVE_PCT;
     cfg.u.soc_keep.inactive_soc = SOC_INACTIVE_PCT;
@@ -493,8 +493,8 @@ static void test_a4_cfg_copy(void **state) {
     iems_strategy_host_tick_t tick = tick_at(1000, &unit, &pf_out);
     assert_int_equal(iems_strategy_host_step(host, &tick, &out), 0);
 
-    memset(&cfg, 0, sizeof cfg);
-    memset(periods, 0, sizeof periods);
+    { volatile unsigned char *p=(volatile unsigned char*)&cfg; for(size_t i=0;i<sizeof cfg;i++) p[i]=0; }
+    { volatile unsigned char *p=(volatile unsigned char*)periods; for(size_t i=0;i<sizeof periods;i++) p[i]=0; }
     memset(&ev_phase, 0, sizeof ev_phase);
 
     tick = tick_at(3000, &unit, &pf_out);
@@ -512,7 +512,7 @@ static void test_a4_cfg_copy(void **state) {
 static void test_a5_result_visible(void **state) {
     (void)state;
     iems_strategy_config_t cfg;
-    memset(&cfg, 0, sizeof cfg);
+    { volatile unsigned char *p=(volatile unsigned char*)&cfg; for(size_t i=0;i<sizeof cfg;i++) p[i]=0; }
     iems_strategy_host_config_t hc = {
         .coord = NULL,
         .cfg = cfg,

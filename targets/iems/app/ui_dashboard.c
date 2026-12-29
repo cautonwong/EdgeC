@@ -108,10 +108,10 @@ static void render_category_page(ui_hal_t* hal, const edge_latest_value_port_t* 
         // 注意：这里需要确保 contracts.h 中这些函数被导出
         const modbus_map_t* mb = edge_get_map_modbus_by_tag(meta->id);
         if (mb) {
-            snprintf(binding_info, sizeof(binding_info), "MB:0x%04X", mb->key);
+            snprintf(binding_info, sizeof(binding_info), "MB:0x%04llX", (unsigned long long)mb->key);
         } else {
             const dlt645_map_t* dlt = edge_get_map_dlt645_by_tag(meta->id);
-            if (dlt) snprintf(binding_info, sizeof(binding_info), "DLT:%08X", dlt->key);
+            if (dlt) snprintf(binding_info, sizeof(binding_info), "DLT:%08llX", (unsigned long long)dlt->key);
         }
 
         char line[128];

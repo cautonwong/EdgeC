@@ -168,14 +168,18 @@ static int restore_one(const char *dir, const char *name) {
         reject_symlink(noprev) != 0) {
         return -1;
     }
-    if (access(prev, F_OK) == 0) {
-        if (rename(prev, target) != 0) return -1;
+    /* No access()-then-act window: attempt the rename directly and use
+     * ENOENT to distinguish "no backup" from a real failure. Symlinks were
+     * already rejected above; dir is app-private. */
+    if (rename(prev, target) == 0) {
         (void)unlink(noprev);
         return 0;
     }
-    if (access(noprev, F_OK) == 0) {
+    if (errno != ENOENT) return -1;
+    if (unlink(noprev) == 0) {
         if (unlink(target) != 0 && errno != ENOENT) return -1;
-        if (unlink(noprev) != 0 && errno != ENOENT) return -1;
+    } else if (errno != ENOENT) {
+        return -1;
     }
     return 0;
 }

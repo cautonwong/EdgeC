@@ -356,7 +356,7 @@ function newIdempotencyKey(prefix: string): string {
   const uuid =
     typeof globalThis.crypto?.randomUUID === 'function'
       ? globalThis.crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      : `${Date.now()}-${bytesToHex(globalThis.crypto.getRandomValues(new Uint8Array(16)))}`;
   return `${prefix}-${uuid}`;
 }
 

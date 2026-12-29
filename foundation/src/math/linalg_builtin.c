@@ -29,11 +29,11 @@ edge_matrix_t *edge_matrix_init(edge_matrix_storage_t *storage, uint32_t rows, u
     m->rows = rows;
     m->cols = cols;
     m->is_allocated = false;
-    if (rows * cols <= EDGE_MATRIX_STATIC_CAPACITY) {
+    if ((size_t)rows * cols <= EDGE_MATRIX_STATIC_CAPACITY) {
         m->data = m->inline_data;
-        memset(m->data, 0, rows * cols * sizeof(double));
+        memset(m->data, 0, (size_t)rows * cols * sizeof(double));
     } else {
-        m->data = calloc(rows * cols, sizeof(double));
+        m->data = calloc((size_t)rows * cols, sizeof(double));
         if (!m->data) return NULL;
     }
     return m;
@@ -45,11 +45,11 @@ edge_matrix_t* edge_matrix_alloc(uint32_t rows, uint32_t cols) {
     m->rows = rows;
     m->cols = cols;
     m->is_allocated = true;
-    if (rows * cols <= EDGE_MATRIX_STATIC_CAPACITY) {
+    if ((size_t)rows * cols <= EDGE_MATRIX_STATIC_CAPACITY) {
         m->data = m->inline_data;
-        memset(m->data, 0, rows * cols * sizeof(double));
+        memset(m->data, 0, (size_t)rows * cols * sizeof(double));
     } else {
-        m->data = calloc(rows * cols, sizeof(double));
+        m->data = calloc((size_t)rows * cols, sizeof(double));
         if (!m->data) {
             free(m);
             return NULL;
@@ -130,7 +130,7 @@ int edge_matrix_mul_vec(const edge_matrix_t *a, const edge_matrix_t *v, edge_mat
 
 int edge_matrix_identity(edge_matrix_t *m) {
     if (!_matrix_ok(m) || m->rows != m->cols) return -1;
-    memset(m->data, 0, m->rows * m->cols * sizeof(double));
+    memset(m->data, 0, (size_t)m->rows * m->cols * sizeof(double));
     for (uint32_t i = 0; i < m->rows; i++) {
         m->data[i * m->cols + i] = 1.0;
     }
@@ -140,7 +140,7 @@ int edge_matrix_identity(edge_matrix_t *m) {
 int edge_matrix_copy(edge_matrix_t *dst, const edge_matrix_t *src) {
     if (!_matrix_ok(dst) || !_matrix_ok(src) || dst->rows != src->rows || dst->cols != src->cols)
         return -1;
-    memcpy(dst->data, src->data, src->rows * src->cols * sizeof(double));
+    memcpy(dst->data, src->data, (size_t)src->rows * src->cols * sizeof(double));
     return 0;
 }
 
@@ -160,9 +160,9 @@ int edge_matrix_inv(const edge_matrix_t *m, edge_matrix_t *res) {
     if (m->rows != m->cols || m->rows != res->rows || m->cols != res->cols) return -1;
     uint32_t n = m->rows;
     double stack_a[64]; /* 8x8 doubles = 512 B; larger systems use the malloc fallback */
-    double *a = (n <= 8) ? stack_a : malloc(n * n * sizeof(double));
+    double *a = (n <= 8) ? stack_a : malloc((size_t)n * n * sizeof(double));
     if (!a) return -1;
-    memcpy(a, m->data, n * n * sizeof(double));
+    memcpy(a, m->data, (size_t)n * n * sizeof(double));
     edge_matrix_identity(res);
     for (uint32_t i = 0; i < n; i++) {
         uint32_t pivot = i;
@@ -211,7 +211,7 @@ int edge_matrix_qr(const edge_matrix_t *a, edge_matrix_t *q, edge_matrix_t *r) {
     if (q->rows != m || q->cols != n || r->rows != n || r->cols != n) return -1;
 
     edge_matrix_identity(q); // Q starts as zero or identity
-    memset(r->data, 0, n * n * sizeof(double));
+    memset(r->data, 0, (size_t)n * n * sizeof(double));
 
     for (uint32_t j = 0; j < n; j++) {
         // v_j = a_j
@@ -335,7 +335,7 @@ int edge_matrix_svd(const edge_matrix_t *a, edge_matrix_t *u, edge_matrix_t *s, 
 
 int edge_matrix_scale(edge_matrix_t *m, double scale) {
     if (!_matrix_ok(m)) return -1;
-    for (uint32_t i = 0; i < m->rows * m->cols; i++) {
+    for (uint32_t i = 0; i < (size_t)m->rows * m->cols; i++) {
         m->data[i] *= scale;
     }
     return 0;
@@ -346,7 +346,7 @@ int edge_matrix_cholesky(const edge_matrix_t *a, edge_matrix_t *l) {
         l->cols != a->cols)
         return -1;
     uint32_t n = a->rows;
-    memset(l->data, 0, l->rows * l->cols * sizeof(double));
+    memset(l->data, 0, (size_t)l->rows * l->cols * sizeof(double));
     for (uint32_t i = 0; i < n; i++) {
         for (uint32_t j = 0; j <= i; j++) {
             double sum = 0.0;
