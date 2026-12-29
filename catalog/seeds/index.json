@@ -3,7 +3,7 @@
  "seeds": [
   {
    "name": "hello-telemetry",
-   "notes": "新建种子;宿主接线待作者按 sdk/wit 补齐,不声称已集成",
+   "notes": "宿主接线待作者按 sdk/wit 补齐,不声称已集成",
    "path": "catalog/seeds/hello-telemetry",
    "purpose": "最小 .eapp 入门种子:相电压滑动平均,逻辑与宿主解耦可冒烟运行",
    "status": "runnable",
@@ -30,10 +30,10 @@
   },
   {
    "name": "ref-driver",
-   "notes": "复用现有参考应用;完整 .eapp 打包/签名/启动由 tests/test_extension_app_e2e.c 覆盖;仅 gcc-syntax 校验,按硬规则记 validated 非 runnable",
+   "notes": "eapp-host-run 真构建并对 fake host 运行断言(batch 10 条+command_ack);完整 .eapp 打包/签名/启动由 tests/test_extension_app_e2e.c 覆盖",
    "path": "examples/extension_apps/driver",
    "purpose": "南向驱动参考应用:hello 握手、点位发布、命令应答(ABI v2 native)",
-   "status": "validated",
+   "status": "runnable",
    "type": "eapp-native",
    "verify": [
     {
@@ -41,25 +41,17 @@
      "manifest": "examples/extension_apps/driver/app.yaml"
     },
     {
-     "includes": [
-      ".local/linux-x86_64/include",
-      "sdk/c",
-      "examples/extension_apps/common"
-     ],
-     "kind": "gcc-syntax",
-     "sources": [
-      "examples/extension_apps/driver/driver_app.c",
-      "examples/extension_apps/common/ref_app_common.c"
-     ]
+     "kind": "eapp-host-run",
+     "scenario": "ref-driver"
     }
    ]
   },
   {
    "name": "ref-connector",
-   "notes": "复用现有参考应用;entry_sha256 为占位,打包时填充;仅 gcc-syntax 校验,按硬规则记 validated 非 runnable",
+   "notes": "eapp-host-run 真构建并对 fake host 运行断言(secret/stream/command+DB 落盘);entry_sha256 为占位,打包时填充",
    "path": "examples/extension_apps/connector",
    "purpose": "北向连接器参考应用:私有 DB、沙箱隔离探针、secret 与流拉取(ABI v2 native)",
-   "status": "validated",
+   "status": "runnable",
    "type": "eapp-native",
    "verify": [
     {
@@ -67,22 +59,14 @@
      "manifest": "examples/extension_apps/connector/app.yaml"
     },
     {
-     "includes": [
-      ".local/linux-x86_64/include",
-      "sdk/c",
-      "examples/extension_apps/common"
-     ],
-     "kind": "gcc-syntax",
-     "sources": [
-      "examples/extension_apps/connector/connector_app.c",
-      "examples/extension_apps/common/ref_app_common.c"
-     ]
+     "kind": "eapp-host-run",
+     "scenario": "ref-connector"
     }
    ]
   },
   {
    "name": "wasm-moving-average",
-   "notes": "复用现有示例;已补 ABI v2 manifest,clang-wasm 构建校验",
+   "notes": "ABI v2 manifest + clang-wasm 真构建校验",
    "path": "examples/wasm/c_moving_average",
    "purpose": "WASM 算法种子:4 点滑动平均与越限预警",
    "status": "runnable",
@@ -100,7 +84,7 @@
   },
   {
    "name": "wasm-voltage-guard",
-   "notes": "已补 ABI v2 manifest,clang-wasm 构建校验",
+   "notes": "ABI v2 manifest + clang-wasm 真构建校验",
    "path": "examples/wasm/c_voltage_guard",
    "purpose": "WASM 保护逻辑种子:电压越限守护",
    "status": "runnable",
@@ -118,134 +102,225 @@
   },
   {
    "name": "sidecar-python",
-   "notes": "语法校验通过;运行需宿主 sidecar 环境",
+   "notes": "已补 ABI v1 sidecar manifest;eapp-host-run 对 fake host 真运行 tick 断言",
    "path": "examples/sidecar/python",
    "purpose": "Python sidecar 种子:fd3 ABI v1 帧、hello 与 tick 回调",
-   "status": "validated",
+   "status": "runnable",
    "type": "sidecar",
    "verify": [
     {
-     "kind": "python-compile",
-     "source": "examples/sidecar/python/app.py"
+     "kind": "manifest-schema",
+     "manifest": "examples/sidecar/python/manifest.json"
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "sidecar-python"
     }
    ]
   },
   {
    "name": "sidecar-go",
-   "notes": "本机无 Go 工具链,未构建;文件存在性由 checker 核对",
+   "notes": "已补 ABI v1 sidecar manifest;eapp-host-run 真构建(需 Go 工具链)并对 fake host 运行断言",
    "path": "examples/sidecar/go",
-   "purpose": "Go sidecar 种子",
-   "status": "manifest-only",
+   "purpose": "Go sidecar 种子:ABI v1 帧、hello 与 tick 回调",
+   "status": "runnable",
    "type": "sidecar",
-   "verify": []
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "examples/sidecar/go/manifest.json"
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "sidecar-go"
+    }
+   ]
   },
   {
    "name": "custom-soc-filter",
-   "notes": "依赖主工程 CMake 目标 edge_common_interface,目录校验器不单独构建",
+   "notes": "profile-run 校验 CMake 库目标/源文件/include 闭包;gcc-run 冒烟真运行滤波+port 写回断言",
    "path": "examples/custom_algo",
    "purpose": "自定义算法库种子:SOC 滤波静态库",
-   "status": "manifest-only",
+   "status": "runnable",
    "type": "algo-lib",
-   "verify": []
+   "verify": [
+    {
+     "file": "examples/custom_algo/CMakeLists.txt",
+     "kind": "profile-run",
+     "profile_kind": "cmake-lib"
+    },
+    {
+     "includes": [
+      "examples/custom_algo/include",
+      "sdk/c/include",
+      "components/edge_io/include",
+      "components/edge_session/include",
+      "components/edge_core/include",
+      "infra/drivers/io_drivers/include",
+      "infra/core/include",
+      "foundation/include",
+      ".local/linux-x86_64/include"
+     ],
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "examples/custom_algo/src/custom_soc_filter.c",
+      "examples/custom_algo/smoke_main.c"
+     ]
+    }
+   ]
   },
   {
    "name": "custom-inverter-driver",
-   "notes": "绑定 YAML 可解析;驱动本体随主工程构建",
+   "notes": "profile-run 校验绑定 YAML 语义;gcc-run 冒烟真运行生命周期+模拟 poll 断言(模拟,非真机 Modbus)",
    "path": "examples/custom_driver",
    "purpose": "自定义驱动种子:光伏逆变器 Modbus 映射与驱动骨架",
-   "status": "manifest-only",
+   "status": "runnable",
    "type": "driver-lib",
    "verify": [
     {
      "file": "examples/custom_driver/binding/custom_inverter.yaml",
-     "kind": "yaml-parse"
+     "kind": "profile-run",
+     "profile_kind": "driver-binding"
+    },
+    {
+     "includes": [
+      "examples/custom_driver/include",
+      "sdk/c/include",
+      "components/edge_io/include",
+      "components/edge_session/include",
+      "components/edge_core/include",
+      "infra/drivers/io_drivers/include",
+      "infra/core/include",
+      "foundation/include",
+      ".local/linux-x86_64/include"
+     ],
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "examples/custom_driver/src/custom_inverter_driver.c",
+      "examples/custom_driver/smoke_main.c"
+     ]
     }
    ]
   },
   {
    "name": "iems-product-profile",
-   "notes": "复用现有产品定义",
+   "notes": "profile-run 真运行语义校验:组件/infra 闭包唯一、预算为正、app_platform 须 app_governance 域",
    "path": "products/iems/product.yaml",
    "purpose": "产品 Profile 种子:IEMS 工业档组件/预算闭包",
-   "status": "validated",
+   "status": "runnable",
    "type": "product-profile",
    "verify": [
     {
      "file": "products/iems/product.yaml",
-     "kind": "yaml-parse"
+     "kind": "profile-run",
+     "profile_kind": "product"
     }
    ]
   },
   {
    "name": "dcu-product-profile",
-   "notes": "复用现有产品定义",
+   "notes": "profile-run 真运行语义校验:组件/infra 闭包唯一、预算为正、app_platform 须 app_governance 域",
    "path": "products/dcu/product.yaml",
    "purpose": "产品 Profile 种子:DCU 配电终端档",
-   "status": "validated",
+   "status": "runnable",
    "type": "product-profile",
    "verify": [
     {
      "file": "products/dcu/product.yaml",
-     "kind": "yaml-parse"
+     "kind": "profile-run",
+     "profile_kind": "product"
     }
    ]
   },
   {
    "name": "example-bms-mapping",
-   "notes": "地址/scale 为未核占位,上架前须按厂商手册填写并跑 hx schema validate",
+   "notes": "profile-run 真运行语义校验:handle/name 唯一、scale 非零、min<max、reg_type/count 宽度一致;地址/scale 为未核占位,上架前须按厂商手册填写",
    "path": "targets/iems/mappings/profiles/example_bms.yaml",
    "purpose": "设备映射 Profile 种子:BMS 点表声明式映射(零 C 代码)",
-   "status": "validated",
+   "status": "runnable",
    "type": "device-profile",
    "verify": [
     {
      "file": "targets/iems/mappings/profiles/example_bms.yaml",
-     "kind": "yaml-parse"
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
     }
    ]
   },
   {
    "name": "vpp-demo",
-   "notes": "演示工程,随主工程构建",
+   "notes": "profile-run 校验 extension 语义(含 include 存在性);python-run 冒烟真运行配置交叉校验+调度决策断言;演示主程序随主工程构建",
    "path": "examples/vpp_demo",
    "purpose": "虚拟电厂演示产品种子:扩展 YAML + 演示主程序",
-   "status": "manifest-only",
+   "status": "runnable",
    "type": "product-example",
    "verify": [
     {
      "file": "examples/vpp_demo/extension.yaml",
-     "kind": "yaml-parse"
+     "kind": "profile-run",
+     "profile_kind": "extension"
+    },
+    {
+     "expect_stdout_contains": "vpp-demo smoke PASS",
+     "kind": "python-run",
+     "source": "examples/vpp_demo/smoke.py"
     }
    ]
   },
   {
    "name": "bess-archetype-manifest",
-   "notes": "样例 manifest;entry_point 指向的 cmd/ 需脚手架生成",
+   "notes": "profile-run 校验 archetype 语义;python-run 冒烟真生成脚手架 main.c 并 gcc 编译运行断言",
    "path": "manifests/sample_archetype_bess.manifest.yaml",
    "purpose": "储能产品原型 manifest 种子:二开产品脚手架样例",
-   "status": "manifest-only",
+   "status": "runnable",
    "type": "product-profile",
    "verify": [
     {
      "file": "manifests/sample_archetype_bess.manifest.yaml",
-     "kind": "yaml-parse"
+     "kind": "profile-run",
+     "profile_kind": "archetype"
+    },
+    {
+     "expect_stdout_contains": "bess-archetype smoke PASS",
+     "kind": "python-run",
+     "source": "manifests/sample_archetype_bess_smoke.py"
     }
    ]
   },
   {
    "name": "rt-control-loop",
-   "notes": "待目标机 E1/E2 证据链(docs/rt/RT_CHECKLIST.md)建立后再施工,不预先声称实时能力",
-   "path": null,
-   "purpose": "RT 控制环种子:PREEMPT_RT 上 500Hz-1kHz 确定性控制环骨架",
-   "status": "planned",
+   "notes": "逻辑骨架真构建运行断言;不声称实时能力,PREEMPT_RT/目标机延迟证据仍待 docs/rt/RT_CHECKLIST.md E1/E2",
+   "path": "catalog/seeds/rt-control-loop",
+   "purpose": "RT 控制环种子:确定性控制环骨架(周期/抖动/deadline 记账)",
+   "status": "runnable",
    "type": "eapp-native",
-   "verify": []
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/rt-control-loop/manifest.json"
+    },
+    {
+     "defines": [
+      "RT_CONTROL_LOOP_HOST_TEST"
+     ],
+     "kind": "gcc-run",
+     "sources": [
+      "catalog/seeds/rt-control-loop/rt_control_loop.c"
+     ]
+    }
+   ]
   }
  ],
  "status_legend": {
-  "manifest-only": "files exist in repo; not built by the catalog checker",
-  "planned": "no files yet; listed to reserve the slot honestly",
-  "runnable": "manifest-schema verify passes AND a real build/run verify (gcc-run or clang-wasm) passes; enforced by check_catalog.py",
-  "validated": "declared verifies pass but no manifest+build/run pair (e.g. gcc-syntax only, or yaml-parse)"
+  "manifest-only": "legacy status, no longer accepted by check_catalog.py",
+  "planned": "legacy status, no longer accepted by check_catalog.py",
+  "runnable": "declaration evidence (manifest-schema for .eapp/sidecar, profile-run for profile/library) AND real build/run evidence (gcc-run, clang-wasm, python-run, eapp-host-run or profile-run) pass; enforced by check_catalog.py; all 15 seeds must be runnable",
+  "validated": "legacy status, no longer accepted by check_catalog.py"
  }
 }

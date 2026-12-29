@@ -4,15 +4,17 @@
 Checks:
 - index parses; 10-15 seeds; names unique; type/status in vocabulary
 - every non-planned seed path exists; planned seeds must have path null
-- at least 3 seeds are "runnable"; runnable is a hard rule, not a
-  label: it requires a manifest-schema verify AND a real build/run
-  verify (gcc-run or clang-wasm). gcc-syntax alone is "validated".
-- runnable/validated seeds declare verify steps and every step passes:
-  manifest-schema (ABI v1/v2 subset mirroring the rules exercised by
-  tests/test_app_manifest_schema.c -- the canonical validator remains
-  the C one), gcc-syntax, gcc-run, clang-wasm, python-compile,
-  yaml-parse
-- manifest-only seeds' declared verify steps (if any) also pass
+- every seed is "runnable"; runnable is a hard rule, not a label: it
+  requires declaration evidence (manifest-schema for .eapp/sidecar
+  seeds, profile-run semantic validation for profile/library seeds)
+  AND real build/run evidence (gcc-run, clang-wasm, python-run, or
+  eapp-host-run against the fake host in catalog/eapp_harness.py).
+  Profile seeds additionally execute profile-run cross-checks against
+  the repo tree; yaml-parse/gcc-syntax alone never counts as runnable.
+- every declared verify step passes: manifest-schema (ABI v1/v2 subset
+  mirroring tests/test_app_manifest_schema.c -- the canonical
+  validator remains the C one), gcc-syntax, gcc-run, clang-wasm,
+  python-compile, python-run, yaml-parse, profile-run, eapp-host-run
 
 A missing prerequisite (compiler, header dir, PyYAML) is a failure
 with a named reason, never a silent skip: a seed that cannot be
@@ -28,6 +30,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 TYPES = {"eapp-native", "eapp-wasm", "sidecar", "algo-lib",
          "driver-lib", "product-profile", "device-profile",
@@ -70,6 +74,147 @@ def manifest_schema_errors(path):
     return errors
 
 
+def _load_yaml(path):
+    try:
+        import yaml
+    except ImportError:
+        return None, "PyYAML not installed (prerequisite missing)"
+    try:
+        with open(path, encoding="utf-8") as f:
+            return yaml.safe_load(f), None
+    except Exception as exc:
+        return None, f"yaml parse failed: {exc}"
+
+
+def profile_run_errors(root, step):
+    """Semantic execution of a profile/library seed declaration.
+
+    This is the non-.eapp analogue of manifest+run: the declaration is
+    parsed, its fields are validated, and references are cross-checked
+    against the repo tree.  A profile that only parses as YAML fails
+    here if its semantics are broken.
+    """
+    kind = step.get("profile_kind")
+    rel = step.get("file", "")
+    path = os.path.join(root, rel)
+    if not os.path.exists(path):
+        return [f"profile file missing: {rel}"]
+    if kind == "cmake-lib":
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        errors = []
+        m = re.search(r"add_library\((\w+)\s+STATIC\s+([^)]+)\)", text)
+        if not m:
+            return ["no add_library(<name> STATIC ...) in CMakeLists"]
+        base = os.path.dirname(path)
+        for src in m.group(2).split():
+            if not os.path.exists(os.path.join(base, src)):
+                errors.append(f"library source missing: {src}")
+        for inc in re.findall(r"\$\{CMAKE_SOURCE_DIR\}/([\w/.-]+)", text):
+            if not os.path.isdir(os.path.join(root, inc)):
+                errors.append(f"include dir missing: {inc}")
+        return errors
+    data, err = _load_yaml(path)
+    if err:
+        return [err]
+    if not isinstance(data, dict):
+        return ["profile is not a mapping"]
+    errors = []
+    if kind == "product":
+        if data.get("schema_version") != 1:
+            errors.append("product schema_version must be 1")
+        product = data.get("product")
+        if product != os.path.basename(os.path.dirname(rel)):
+            errors.append(f"product {product!r} != directory name")
+        for field in ("domains", "components", "infra"):
+            values = data.get(field)
+            if not isinstance(values, list) or not values:
+                errors.append(f"{field} must be a non-empty list")
+            elif len(values) != len(set(values)):
+                errors.append(f"{field} has duplicates")
+        budgets = data.get("budgets") or {}
+        for key in ("main_c_max_lines", "rss_max_mib", "binary_max_kib"):
+            if not isinstance(budgets.get(key), int) or budgets[key] <= 0:
+                errors.append(f"budgets.{key} must be a positive int")
+        features = data.get("features") or {}
+        if features.get("app_platform") and \
+                "app_governance" not in (data.get("domains") or []):
+            errors.append("app_platform feature requires app_governance domain")
+        if not data.get("runtime_profile"):
+            errors.append("runtime_profile missing")
+    elif kind == "device-mapping":
+        if data.get("kind") != "edge_point_mapping":
+            errors.append("kind must be edge_point_mapping")
+        if data.get("schema_version") != 1:
+            errors.append("schema_version must be 1")
+        points = data.get("points") or []
+        if not points:
+            errors.append("points must be non-empty")
+        handles, names = set(), set()
+        widths = {"U16": 1, "I16": 1, "U32": 2, "I32": 2, "F32": 2,
+                  "U64": 4, "I64": 4, "F64": 4}
+        for point in points:
+            if point.get("handle") in handles:
+                errors.append(f"duplicate handle {point.get('handle')}")
+            handles.add(point.get("handle"))
+            if point.get("name") in names:
+                errors.append(f"duplicate point name {point.get('name')}")
+            names.add(point.get("name"))
+            if point.get("access") not in ("RO", "RW", "WO"):
+                errors.append(f"{point.get('name')}: bad access")
+            if not point.get("scale"):
+                errors.append(f"{point.get('name')}: scale must be non-zero")
+            lo, hi = point.get("min"), point.get("max")
+            if lo is not None and hi is not None and not lo < hi:
+                errors.append(f"{point.get('name')}: min must be < max")
+            addr = point.get("address") or {}
+            if widths.get(addr.get("reg_type")) != addr.get("count"):
+                errors.append(
+                    f"{point.get('name')}: reg_type/count width mismatch")
+            if not isinstance(addr.get("addr"), int) or addr["addr"] < 0:
+                errors.append(f"{point.get('name')}: bad register addr")
+    elif kind == "archetype":
+        product = data.get("product") or {}
+        if data.get("schema_version") != "2.0.0":
+            errors.append("archetype schema_version must be 2.0.0")
+        if not product.get("name") or not str(
+                product.get("entry_point", "")).endswith("main.c"):
+            errors.append("archetype product name/entry_point invalid")
+        runtime = data.get("runtime") or {}
+        for key in ("watchdog_sec", "memory_limit_mb"):
+            if not isinstance(runtime.get(key), (int, float)) \
+                    or runtime[key] <= 0:
+                errors.append(f"runtime.{key} must be positive")
+    elif kind == "extension":
+        if not data.get("product"):
+            errors.append("extension product missing")
+        enabled = data.get("enabled_tags") or []
+        if not enabled or len(enabled) != len(set(enabled)):
+            errors.append("enabled_tags must be non-empty and unique")
+        for tag in (data.get("overrides") or {}):
+            if tag not in enabled:
+                errors.append(f"override {tag} not in enabled_tags")
+        for include in data.get("includes") or []:
+            if not os.path.exists(os.path.join(root, include)):
+                errors.append(f"include missing: {include}")
+    elif kind == "driver-binding":
+        if not data.get("driver") or data.get("protocol") != "modbus":
+            errors.append("binding driver/protocol invalid")
+        registers = data.get("registers") or []
+        if not registers:
+            errors.append("registers must be non-empty")
+        seen = set()
+        for reg in registers:
+            if reg.get("tag_id") in seen:
+                errors.append(f"duplicate tag_id {reg.get('tag_id')}")
+            seen.add(reg.get("tag_id"))
+            if not reg.get("scale"):
+                errors.append(f"tag {reg.get('tag_id')}: scale non-zero req")
+    else:
+        return [f"unknown profile_kind {kind!r}"]
+    return errors
+
+
 def run_verify(root, step):
     """Return error string or None."""
     kind = step.get("kind")
@@ -94,6 +239,31 @@ def run_verify(root, step):
             [sys.executable, "-m", "py_compile", full(step["source"])],
             capture_output=True, text=True)
         return None if proc.returncode == 0 else proc.stderr.strip()
+    if kind == "profile-run":
+        errs = profile_run_errors(root, step)
+        return "; ".join(errs) if errs else None
+    if kind == "python-run":
+        proc = subprocess.run(
+            [sys.executable, full(step["source"])] + step.get("args", []),
+            capture_output=True, text=True, cwd=root, timeout=120)
+        if proc.returncode != 0:
+            return (f"python-run rc={proc.returncode}: "
+                    f"{proc.stdout.strip()} {proc.stderr.strip()}")
+        want = step.get("expect_stdout_contains")
+        if want and want not in proc.stdout:
+            return f"python-run stdout missing {want!r}: {proc.stdout!r}"
+        return None
+    if kind == "eapp-host-run":
+        try:
+            import eapp_harness
+        except ImportError as exc:
+            return f"eapp_harness unavailable: {exc}"
+        try:
+            eapp_harness.run_scenario(os.path.abspath(root),
+                                      step["scenario"])
+        except Exception as exc:
+            return f"eapp-host-run {step.get('scenario')}: {exc}"
+        return None
     if kind in ("gcc-syntax", "gcc-run"):
         gcc = shutil.which("gcc")
         if not gcc:
@@ -105,6 +275,7 @@ def run_verify(root, step):
         cmd += [f"-I{full(i)}" for i in step.get("includes", [])]
         cmd += [f"-D{d}" for d in step.get("defines", [])]
         cmd += [full(s) for s in step["sources"]]
+        cmd += step.get("libs", [])
         if kind == "gcc-syntax":
             cmd.append("-fsyntax-only")
             proc = subprocess.run(cmd, capture_output=True, text=True)
@@ -173,16 +344,29 @@ def check(root, index):
         verify = seed.get("verify") or []
         if status in ("runnable", "validated") and not verify:
             errors.append(f"{name}: {status} seed declares no verify")
+        if status != "runnable":
+            errors.append(f"{name}: status must be runnable, "
+                          f"got {status!r} (all seeds runnable)")
         if status == "runnable":
             runnable += 1
             kinds = {step.get("kind") for step in verify}
-            if "manifest-schema" not in kinds:
-                errors.append(f"{name}: runnable requires a "
-                              "manifest-schema verify")
-            if not kinds & {"gcc-run", "clang-wasm"}:
+            if seed.get("type") in ("eapp-native", "eapp-wasm", "sidecar"):
+                if "manifest-schema" not in kinds:
+                    errors.append(f"{name}: runnable .eapp/sidecar seed "
+                                  "requires a manifest-schema verify")
+            elif not kinds & {"manifest-schema", "profile-run"}:
+                errors.append(f"{name}: runnable requires declaration "
+                              "evidence (manifest-schema or profile-run)")
+            if not kinds & {"gcc-run", "clang-wasm", "python-run",
+                            "eapp-host-run", "profile-run"}:
                 errors.append(f"{name}: runnable requires a build/run "
-                              "verify (gcc-run or clang-wasm), "
+                              "verify (gcc-run, clang-wasm, python-run, "
+                              "eapp-host-run or profile-run), "
                               f"got {sorted(k for k in kinds if k)}")
+            if seed.get("type") in ("product-profile", "device-profile") \
+                    and "profile-run" not in kinds:
+                errors.append(f"{name}: profile seed requires a "
+                              "profile-run verify (real run validation)")
         for step in verify:
             err = run_verify(root, step)
             if err:
@@ -190,16 +374,19 @@ def check(root, index):
                               f"failed: {err}")
             else:
                 print(f"  ok {name}: {step.get('kind')}")
-    if runnable < 3:
-        errors.append(f"only {runnable} runnable seeds, need >= 3")
+    if runnable != len(seeds):
+        errors.append(f"only {runnable}/{len(seeds)} seeds runnable; "
+                      "all seeds must be runnable")
     return errors
 
 
 def selftest(root):
     """Negative control: a doctored index must be rejected."""
     bad = {"seeds": [{"name": f"s{i}", "purpose": "x",
-                      "type": "eapp-wasm", "status": "runnable",
-                      "path": "catalog/seeds/does-not-exist",
+                      "type": "eapp-wasm",
+                      "status": "planned" if i == 0 else "runnable",
+                      "path": None if i == 0
+                      else "catalog/seeds/does-not-exist",
                       "verify": [{"kind": "manifest-schema",
                                   "manifest": "nope.json"}]}
                      for i in range(10)]}
@@ -207,6 +394,7 @@ def selftest(root):
     joined = "\n".join(errors)
     assert "does not exist" in joined, joined
     assert "runnable requires a build/run" in joined, joined
+    assert "all seeds must be runnable" in joined, joined
     assert "duplicate" not in joined  # names s0..s9 are unique
     print(f"selftest ok: doctored index rejected with "
           f"{len(errors)} errors")

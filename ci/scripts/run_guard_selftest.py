@@ -3448,6 +3448,11 @@ def main():
          [sys.executable, os.path.join(REPO_ROOT, "catalog", "check_catalog.py"), "--root", REPO_ROOT, "--selftest"]),
         ("check_catalog.py",
          [sys.executable, os.path.join(REPO_ROOT, "catalog", "check_catalog.py"), "--root", REPO_ROOT]),
+        # Six-language conformance + .eapp samples: only the selftest
+        # replays here (this runner also executes inside CTest); the
+        # live gate runs in the ci.yml arch step + run_arch_gates.sh.
+        ("check_eapp_ci.py --selftest",
+         [sys.executable, os.path.join(SCRIPTS_DIR, "check_eapp_ci.py"), "--root", REPO_ROOT, "--selftest"]),
         ("import_catalog.py --selftest",
          [sys.executable, os.path.join(REPO_ROOT, "catalog", "importers", "import_catalog.py"), "--selftest"]),
         ("check_dict_ids.py --self-test",

@@ -150,8 +150,12 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
-      - name: Setup Go Environment (full tier)
-        if: needs.ci-plan.outputs.is_full == 'true'
+      # Go is needed in every tier: x86_64 arch gates run the
+      # six-language SDK conformance + .eapp samples (check_eapp_ci.py)
+      # and catalog seeds (check_catalog.py, sidecar-go); the sanitizer
+      # jobs' ctest guard test runs check_catalog.py live too.
+      - name: Setup Go Environment
+        if: needs.ci-plan.outputs.is_full == 'true' || matrix.config.target == 'x86_64'
         uses: actions/setup-go@v7
         with:
           go-version: '1.25'
@@ -389,6 +393,8 @@ jobs:
           python3 catalog/assembly/assemble.py --self-test
           python3 catalog/check_catalog.py --root . --selftest
           python3 catalog/check_catalog.py --root .
+          python3 ci/scripts/check_eapp_ci.py --root . --selftest
+          python3 ci/scripts/check_eapp_ci.py --root .
           python3 catalog/importers/import_catalog.py --selftest
           python3 examples/dual-ecosystem-contract/check_dict_ids.py --root . --self-test
           sh examples/dual-ecosystem-contract/run_checks.sh

@@ -1,0 +1,9 @@
+[package]
+name = "lang-rust"
+version = "1.0.0"
+edition = "2021"
+description = "Minimal Rust .eapp sample over the EdgeC app SDK"
+license = "MIT"
+
+[dependencies]
+edgeos-app-sdk = { path = "../../../../sdk/rust" }

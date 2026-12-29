@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Six-language SDK conformance + .eapp samples gate (x86_64 CI).
+
+One command proves, on every CI run:
+  1. SDK conformance for all six languages (c/cpp/go/js/python/rust)
+     replaying the shared vectors (v1 where the language has a v1
+     runner, v2 for all six);
+  2. one .eapp sample per language (examples/extension_apps/lang/<lang>)
+     with a schema-valid manifest, built and run against the fake host
+     in catalog/eapp_harness.py with publish assertions;
+  3. northbound MQTT and DL/T 698.45 master-station .eapp samples run
+     against loopback fake peers (explicitly not real hardware/broker).
+
+A missing toolchain is a named failure, never a silent skip: this gate
+exists because JS/Rust v2 conformance sat red on main (ABI 2.1.0 bump
+without updating the tests) while nothing in CI ran them.
+
+Usage: python3 ci/scripts/check_eapp_ci.py [--root .] [--selftest]
+"""
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "..", "..", "catalog"))
+
+
+def _tool(name):
+    path = shutil.which(name)
+    if not path:
+        raise RuntimeError(f"{name} not found (prerequisite missing)")
+    return path
+
+
+def _run(label, cmd, root, cwd=None, env_extra=None):
+    env = dict(os.environ, EDGEC_SOURCE_DIR=root)
+    if env_extra:
+        env.update(env_extra)
+    proc = subprocess.run(cmd, cwd=cwd or root, env=env,
+                          capture_output=True, text=True, timeout=600)
+    tail = (proc.stdout + proc.stderr).strip().splitlines()
+    summary = tail[-1] if tail else ""
+    if proc.returncode != 0:
+        print(f"❌ [EAPP_CI] {label} failed rc={proc.returncode}")
+        print(proc.stdout)
+        print(proc.stderr, file=sys.stderr)
+        return False
+    print(f"  ok {label}: {summary}")
+    return True
+
+
+def conformance(root):
+    """Replay shared vectors through every language SDK."""
+    ok = True
+    with tempfile.TemporaryDirectory() as tmp:
+        c_exe = os.path.join(tmp, "test_sdk_conformance")
+        ok &= _run("conformance c build", [
+            _tool("gcc"), "-Wall", "-Wextra",
+            f"-I{root}/sdk/c", f"-I{root}/.local/linux-x86_64/include",
+            f"{root}/tests/test_sdk_conformance.c",
+            f"{root}/sdk/c/edge_app_sdk.c",
+            f"{root}/.local/linux-x86_64/lib/libcjson.a",
+            "-lpthread", "-lm", "-o", c_exe], root)
+        if ok:
+            ok &= _run("conformance c (v1+v2)", [c_exe], root)
+        cpp_exe = os.path.join(tmp, "test_sdk_conformance_cpp")
+        built = _run("conformance cpp build", [
+            _tool("g++"), "-std=c++17", "-pthread",
+            f"-I{root}/sdk/cpp", f"-I{root}/.local/linux-x86_64/include",
+            f"{root}/sdk/cpp/test_conformance_v2.cpp",
+            f"{root}/.local/linux-x86_64/lib/libcjson.a",
+            "-o", cpp_exe], root)
+        ok &= built
+        if built:
+            ok &= _run("conformance cpp (v2)", [cpp_exe], root)
+    ok &= _run("conformance go (v1+v2+events)", [
+        _tool("go"), "test", "-count=1", "./..."], root,
+        cwd=os.path.join(root, "sdk/go"),
+        env_extra={"GOFLAGS": "-mod=mod", "GOPROXY": "off"})
+    for script in ("test_conformance.mjs", "test_conformance_v2.mjs",
+                   "test_events.mjs"):
+        ok &= _run(f"conformance js {script}", [
+            _tool("node"), os.path.join(root, "sdk/js", script)], root)
+    for script in ("test_conformance.py", "test_conformance_v2.py",
+                   "test_events.py"):
+        ok &= _run(f"conformance python {script}", [
+            sys.executable, os.path.join(root, "sdk/python", script)], root)
+    cargo_cache = os.path.join(tempfile.gettempdir(),
+                               "edgec-eapp-cache", "cargo-sdk")
+    os.makedirs(cargo_cache, exist_ok=True)
+    ok &= _run("conformance rust (v2)", [
+        _tool("cargo"), "test", "--offline",
+        "--manifest-path", os.path.join(root, "sdk/rust/Cargo.toml")],
+        root, env_extra={"CARGO_TARGET_DIR": cargo_cache})
+    return ok
+
+
+def samples(root):
+    """Build+run the six language .eapp samples and northbound samples."""
+    import check_catalog
+    import eapp_harness
+
+    ok = True
+    manifests = [
+        f"examples/extension_apps/lang/{lang}/manifest.json"
+        for lang in ("c", "cpp", "go", "js", "python", "rust")
+    ] + [
+        "examples/extension_apps/northbound-mqtt/manifest.json",
+        "examples/extension_apps/northbound-698/manifest.json",
+    ]
+    for manifest in manifests:
+        errors = check_catalog.manifest_schema_errors(
+            os.path.join(root, manifest))
+        if errors:
+            print(f"❌ [EAPP_CI] manifest {manifest}: {'; '.join(errors)}")
+            ok = False
+        else:
+            print(f"  ok manifest {manifest}")
+    for name in ("lang-c", "lang-cpp", "lang-go", "lang-js",
+                 "lang-python", "lang-rust",
+                 "northbound-mqtt", "northbound-698"):
+        try:
+            detail = eapp_harness.run_scenario(root, name)
+            print(f"  ok {name}: {detail}")
+        except Exception as exc:
+            print(f"❌ [EAPP_CI] {name}: {exc}")
+            ok = False
+    return ok
+
+
+def selftest(root):
+    """Negative controls: broken manifest / frame / scenario must fail."""
+    import check_catalog
+    import eapp_harness
+
+    with tempfile.TemporaryDirectory() as tmp:
+        bad = os.path.join(tmp, "manifest.json")
+        with open(bad, "w", encoding="utf-8") as f:
+            f.write('{"abi": 2, "id": "x"}')
+        assert check_catalog.manifest_schema_errors(bad), \
+            "incomplete manifest must be rejected"
+    frame = eapp_harness.dlt698_frame(
+        0x43, bytes([1, 2, 3, 4, 5, 6]), b"\x05\x01\x01\x20\x00\x02\x00\x00")
+    parsed = eapp_harness.dlt698_parse(frame)
+    assert parsed["ctrl"] == 0x43
+    corrupted = bytearray(frame)
+    corrupted[-4] ^= 0xFF
+    try:
+        eapp_harness.dlt698_parse(bytes(corrupted))
+        raise AssertionError("corrupted 698 frame must be rejected")
+    except eapp_harness.HarnessError:
+        pass
+    try:
+        eapp_harness.run_scenario(root, "no-such-scenario")
+        raise AssertionError("unknown scenario must be rejected")
+    except eapp_harness.HarnessError:
+        pass
+    print("selftest ok: bad manifest, corrupted 698 frame and unknown "
+          "scenario are rejected")
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", default=".")
+    parser.add_argument("--selftest", action="store_true")
+    args = parser.parse_args()
+    root = os.path.abspath(args.root)
+    if args.selftest:
+        return 0 if selftest(root) else 1
+    ok = conformance(root)
+    ok = samples(root) and ok
+    if not ok:
+        print("❌ [EAPP_CI] six-language conformance / .eapp samples failed")
+        return 1
+    print("✅ [EAPP_CI] 6/6 language conformance green; 6 language .eapp "
+          "samples + MQTT/698 northbound samples built, ran, asserted")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,6 +1,8 @@
 product: "EdgeOS_VPP_Demo"
 includes:
-  - "contracts/bindings/modbus/acrel_p80.yaml"
+  # Was contracts/bindings/modbus/acrel_p80.yaml, which does not exist in
+  # the repo; point at the existing Modbus binding example instead.
+  - "examples/custom_driver/binding/custom_inverter.yaml"
 
 enabled_tags:
   - GRID_POWER_TOTAL

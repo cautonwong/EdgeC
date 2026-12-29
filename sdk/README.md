@@ -176,6 +176,16 @@ Each runner starts a fake host, replays every vector's steps through the SDK,
 and checks the request framing, the `fn` and `args` the host received, the value
 or error the SDK returned, and the log lines.
 
+All six languages plus the language/northbound .eapp samples run in CI
+(x86_64 arch gates) via one gate; a missing toolchain fails by name:
+
+```sh
+python3 ci/scripts/check_eapp_ci.py --root . --selftest
+python3 ci/scripts/check_eapp_ci.py --root .
+```
+
+Individual runners:
+
 ```sh
 ./build/tests/test_sdk_conformance
 python3 sdk/python/test_conformance.py

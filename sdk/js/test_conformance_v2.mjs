@@ -179,7 +179,7 @@ async function runVector(vector, socketPath) {
 }
 
 async function main() {
-  if (ABI_VERSION !== "2.0.0") throw new Error(`unexpected ABI ${ABI_VERSION}`);
+  if (ABI_VERSION !== "2.1.0") throw new Error(`unexpected ABI ${ABI_VERSION}`);
   const vectors = loadVectors().vectors;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "edge-sdk-v2-"));
   fs.chmodSync(dir, 0o700);

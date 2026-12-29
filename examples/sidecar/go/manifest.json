@@ -1,0 +1,26 @@
+{
+ "abi": 1,
+ "capabilities": {
+  "log": true,
+  "tags": {
+   "read": [
+    "voltage"
+   ],
+   "reason": "reads voltage",
+   "write": []
+  }
+ },
+ "entry": "bin/sidecar-go",
+ "execution_profile": "sidecar",
+ "id": "sidecar-go",
+ "language": "go",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 16,
+  "publishPerSec": 10,
+  "storageKb": 64
+ },
+ "version": "1.0.0"
+}
