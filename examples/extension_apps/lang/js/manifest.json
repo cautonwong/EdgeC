@@ -1,0 +1,33 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true,
+  "points": {
+   "publish": [
+    "app.lang-js.value"
+   ],
+   "reason": "publishes sample value"
+  },
+  "tags": {
+   "read": [
+    "U_A"
+   ],
+   "reason": "reads phase voltage",
+   "write": []
+  }
+ },
+ "entry": "main.mjs",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "lang-js",
+ "language": "js",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 16,
+  "publishPerSec": 10,
+  "storage_kb": 64
+ },
+ "version": "1.0.0"
+}

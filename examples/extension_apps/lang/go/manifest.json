@@ -1,0 +1,33 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true,
+  "points": {
+   "publish": [
+    "app.lang-go.value"
+   ],
+   "reason": "publishes sample value"
+  },
+  "tags": {
+   "read": [
+    "U_A"
+   ],
+   "reason": "reads phase voltage",
+   "write": []
+  }
+ },
+ "entry": "bin/lang-go",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "lang-go",
+ "language": "go",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 16,
+  "publishPerSec": 10,
+  "storage_kb": 64
+ },
+ "version": "1.0.0"
+}

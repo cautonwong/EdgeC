@@ -1,0 +1,39 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "egress": {
+   "hosts": [
+    "localhost"
+   ],
+   "reason": "loopback terminal simulator in CI; real deployment allowlists the terminal host"
+  },
+  "log": true,
+  "points": {
+   "publish": [
+    "app.northbound-698.value"
+   ],
+   "reason": "publishes sample value"
+  },
+  "tags": {
+   "read": [
+    "U_A"
+   ],
+   "reason": "reads phase voltage",
+   "write": []
+  }
+ },
+ "entry": "dlt698_master_app.py",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "northbound-698",
+ "language": "python",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 16,
+  "publishPerSec": 10,
+  "storage_kb": 64
+ },
+ "version": "1.0.0"
+}

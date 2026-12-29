@@ -18,3 +18,27 @@ builds and signs real `.eapp` bundles, launches them through the real
 `edgeos-launcher` + `edge_app_mgr`/`app_host_runtime` product host ports, and
 verifies hot-deploy, durable `data_dir` across upgrade, isolation, secrets, and
 autonomous crash isolation.
+
+## Language samples (lang/)
+
+One minimal one-shot .eapp per SDK language — `lang/c`, `lang/cpp`,
+`lang/go`, `lang/js`, `lang/python`, `lang/rust` — each with a
+schema-valid `manifest.json` (ABI v2, `entry_sha256` placeholder filled
+at packaging) and an entry that answers hello on the inherited ABI fd,
+resolves/reads its point, publishes read+1.0, logs and exits.
+`ci/scripts/check_eapp_ci.py` builds and runs all six against the fake
+host in `catalog/eapp_harness.py` and asserts every call, alongside the
+six-language SDK conformance vectors.
+
+## Northbound samples
+
+- `northbound-mqtt/mqtt_app.py`: reads its point via the host SDK, then
+  publishes to an MQTT broker (CONNECT/PUBLISH/PINGREQ/DISCONNECT,
+  MQTT 3.1.1, no third-party dependency). Broker from
+  `EDGEC_MQTT_HOST`/`EDGEC_MQTT_PORT`, allowlisted in the manifest
+  egress. CI runs it against a loopback fake broker — not a real broker.
+- `northbound-698/dlt698_master_app.py`: DL/T 698.45 master station —
+  builds a GET-Request.Normal frame, verifies the GET-Response
+  (HCS/FCS/OAD/A-XDR data) and publishes the decoded voltage via the
+  host SDK. Peer from `EDGEC_698_HOST`/`EDGEC_698_PORT`. CI runs it
+  against a loopback terminal simulator — not real hardware.

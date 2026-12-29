@@ -1,0 +1,632 @@
+#!/usr/bin/env python3
+"""Fake-host harness that really builds and runs .eapp samples.
+
+Shared by catalog/check_catalog.py (seed ``eapp-host-run`` verifies) and
+ci/scripts/check_eapp_ci.py (six-language samples + northbound samples).
+
+Every scenario spawns the sample as a child process with an inherited
+socketpair fd (``--fd N``, defaulting to fd 3 in the samples, matching the
+launcher convention), plays the host side of the SDK wire protocol
+(4-byte big-endian length + UTF-8 JSON), answers the app's host calls,
+and asserts the exact calls/values the app made.  A scenario passes only
+when the child exits 0 *and* every assertion held; a missing toolchain is
+a named failure, never a silent skip.
+
+Northbound scenarios additionally run a loopback fake peer in-process:
+an MQTT fake broker and a DL/T 698.45 terminal simulator.  They are
+explicitly not real hardware and make no claim about a real broker,
+meter, or master station.
+"""
+
+import json
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+
+LOCAL_INCLUDE = ".local/linux-x86_64/include"
+LOCAL_LIB = ".local/linux-x86_64/lib"
+
+
+class HarnessError(Exception):
+    pass
+
+
+def _read_exact(sock, size):
+    chunks = []
+    while size:
+        chunk = sock.recv(size)
+        if not chunk:
+            raise HarnessError("peer closed the connection")
+        chunks.append(chunk)
+        size -= len(chunk)
+    return b"".join(chunks)
+
+
+def read_frame(sock):
+    size = struct.unpack(">I", _read_exact(sock, 4))[0]
+    if size == 0 or size > (1 << 20):
+        raise HarnessError(f"bad frame size {size}")
+    return json.loads(_read_exact(sock, size).decode("utf-8"))
+
+
+def write_frame(sock, message):
+    payload = json.dumps(message, separators=(",", ":")).encode("utf-8")
+    sock.sendall(struct.pack(">I", len(payload)) + payload)
+
+
+class Host:
+    """Host side of one app connection; records every app call."""
+
+    def __init__(self, sock):
+        self.sock = sock
+        self.calls = []
+
+    def send(self, message):
+        write_frame(self.sock, message)
+
+    def recv(self):
+        return read_frame(self.sock)
+
+    def hello(self):
+        self.send({"id": 9001, "fn": "hello", "args": {}})
+        ack = self.recv()
+        if ack.get("id") != 9001 or ack.get("ok") is not True:
+            raise HarnessError(f"hello ack mismatch: {ack!r}")
+        abi = (ack.get("result") or {}).get("abi")
+        if not abi:
+            raise HarnessError(f"hello ack missing abi: {ack!r}")
+        return abi
+
+    def expect_call(self, fn, result=None, code=None):
+        request = self.recv()
+        got = request.get("fn")
+        if got != fn:
+            raise HarnessError(f"expected call {fn}, got {got}: {request!r}")
+        self.calls.append(request)
+        if code is not None:
+            self.send({"id": request.get("id"), "ok": False, "code": code})
+        else:
+            self.send({"id": request.get("id"), "ok": True,
+                       "result": result if result is not None else {}})
+        return request.get("args") or {}
+
+    def app_stop(self):
+        self.send({"id": 9002, "fn": "app_stop", "args": {}})
+        ack = self.recv()
+        if ack.get("id") != 9002 or ack.get("ok") is not True:
+            raise HarnessError(f"app_stop ack mismatch: {ack!r}")
+
+
+def _cache_dir(name):
+    """Shared build cache across scenarios/runs in one CI job.
+
+    Cold Go/Rust builds dominate this gate; per-scenario temp caches
+    would repay that cost for every sample.
+    """
+    path = os.path.join(tempfile.gettempdir(), "edgec-eapp-cache", name)
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def _tool(name):
+    path = shutil.which(name)
+    if not path:
+        raise HarnessError(f"{name} not found (prerequisite missing)")
+    return path
+
+
+def _run_build(cmd, cwd=None, env=None):
+    proc = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True,
+                          text=True, timeout=300)
+    if proc.returncode != 0:
+        raise HarnessError(
+            f"build failed ({' '.join(cmd)}):\n{proc.stdout}{proc.stderr}")
+    return proc
+
+
+def run_app(root, argv, scenario, env_extra=None, timeout=20):
+    """Spawn argv with a socketpair fd; scenario(host) drives/asserts."""
+    host_sock, app_sock = socket.socketpair()
+    host_sock.settimeout(timeout)
+    env = dict(os.environ)
+    env.setdefault("EDGEC_SOURCE_DIR", root)
+    if env_extra:
+        env.update(env_extra)
+    full_argv = [a.replace("{fd}", str(app_sock.fileno())) for a in argv]
+    proc = subprocess.Popen(
+        full_argv, cwd=root, env=env, pass_fds=(app_sock.fileno(),),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    app_sock.close()
+    host = Host(host_sock)
+    error = None
+    try:
+        scenario(host)
+    except Exception as exc:  # assertion or transport failure
+        error = exc
+    finally:
+        host_sock.close()
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        out, err = proc.communicate()
+        raise HarnessError(
+            f"app did not exit within {timeout}s: {full_argv}\n{out}{err}")
+    if error is not None:
+        raise HarnessError(f"{error}\napp stdout: {out}\napp stderr: {err}")
+    if proc.returncode != 0:
+        raise HarnessError(
+            f"app exited rc={proc.returncode}: {full_argv}\n{out}{err}")
+    return out
+
+
+def _gcc_build(root, tmp, name, sources, includes, libs=(), defines=(),
+               compiler="gcc", std=None):
+    exe = os.path.join(tmp, name)
+    cmd = [_tool(compiler), "-Wall", "-Wextra"]
+    if std:
+        cmd.append(std)
+    cmd += [f"-I{os.path.join(root, i)}" for i in includes]
+    cmd += [f"-D{d}" for d in defines]
+    cmd += [os.path.join(root, s) for s in sources]
+    cmd += [os.path.join(root, lib) for lib in libs]
+    cmd += ["-o", exe]
+    _run_build(cmd)
+    return exe
+
+
+# --------------------------------------------------------------------------
+# Language .eapp samples: hello -> resolve -> read -> publish(+1.0) -> log
+# --------------------------------------------------------------------------
+
+def _lang_scenario(lang):
+    def scenario(host):
+        host.hello()
+        args = host.expect_call(
+            "point_resolve", {"handle": 7, "access": "rw"})
+        want_name = f"app.lang-{lang}.value"
+        if args.get("name") != want_name:
+            raise HarnessError(f"resolve name {args.get('name')!r} != {want_name!r}")
+        args = host.expect_call("point_read", {
+            "value": {"float": 220.5}, "quality": "good",
+            "source_ts": 1720000000000})
+        if args.get("handle") != 7:
+            raise HarnessError(f"read handle {args.get('handle')!r} != 7")
+        args = host.expect_call("point_publish", {})
+        sample = args.get("sample") or {}
+        value = (sample.get("value") or {}).get("float")
+        if args.get("handle") != 7 or value != 221.5:
+            raise HarnessError(f"publish mismatch: {args!r} (want float 221.5)")
+        if sample.get("quality") != "good":
+            raise HarnessError(f"publish quality mismatch: {sample!r}")
+        args = host.expect_call("log", {})
+        if f"lang-{lang}" not in str(args.get("message", "")):
+            raise HarnessError(f"log message mismatch: {args!r}")
+    return scenario
+
+
+def _build_lang(root, lang, tmp):
+    base = f"examples/extension_apps/lang/{lang}"
+    if lang == "c":
+        exe = _gcc_build(
+            root, tmp, "lang-c",
+            [f"{base}/main.c", "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a"])
+        return [exe, "--fd", "{fd}"], {}
+    if lang == "cpp":
+        exe = _gcc_build(
+            root, tmp, "lang-cpp", [f"{base}/main.cpp"],
+            ["sdk/cpp", LOCAL_INCLUDE], compiler="g++", std="-std=c++17")
+        return [exe, "--fd", "{fd}"], {}
+    if lang == "go":
+        exe = os.path.join(tmp, "lang-go")
+        env = dict(os.environ, GOFLAGS="-mod=mod", GOPROXY="off",
+                   GOCACHE=_cache_dir("gocache"))
+        _run_build([_tool("go"), "build", "-o", exe, "."],
+                   cwd=os.path.join(root, base), env=env)
+        return [exe, "--fd", "{fd}"], {}
+    if lang == "js":
+        return [_tool("node"), os.path.join(root, base, "main.mjs"),
+                "--fd", "{fd}"], {}
+    if lang == "python":
+        env = {"PYTHONPATH": os.path.join(root, "sdk/python")}
+        return [sys.executable, os.path.join(root, base, "main.py"),
+                "--fd", "{fd}"], env
+    if lang == "rust":
+        env = dict(os.environ, CARGO_TARGET_DIR=_cache_dir("cargo-lang"))
+        _run_build([_tool("cargo"), "build", "--offline",
+                    "--manifest-path", os.path.join(root, base, "Cargo.toml")],
+                   env=env)
+        exe = os.path.join(_cache_dir("cargo-lang"), "debug", "lang-rust")
+        return [exe, "--fd", "{fd}"], {}
+    raise HarnessError(f"unknown language {lang!r}")
+
+
+def run_lang_sample(root, lang):
+    with tempfile.TemporaryDirectory() as tmp:
+        argv, env = _build_lang(root, lang, tmp)
+        run_app(root, argv, _lang_scenario(lang), env_extra=env)
+    return f"lang-{lang} .eapp built, ran, publish asserted"
+
+
+# --------------------------------------------------------------------------
+# Reference apps and sidecars (catalog seeds)
+# --------------------------------------------------------------------------
+
+def run_ref_driver(root):
+    def scenario(host):
+        host.hello()
+        host.expect_call("health_report", {})
+        args = host.expect_call("point_resolve", {"handle": 7, "access": "rw"})
+        if args.get("name") != "app.ref-driver.value":
+            raise HarnessError(f"resolve mismatch: {args!r}")
+        args = host.expect_call("point_publish_batch", {"count": 10})
+        items = args.get("items") or []
+        if len(items) != 10 or items[0].get("handle") != 7:
+            raise HarnessError(f"publish_batch mismatch: {args!r}")
+        values = [((i.get("sample") or {}).get("value") or {}).get("float")
+                  for i in items]
+        if values != [float(i + 1) for i in range(10)]:
+            raise HarnessError(f"publish_batch values mismatch: {values!r}")
+        host.expect_call("log", {})
+        host.send({"id": 9003, "fn": "app_on_event", "args": {
+            "kind": "command_write",
+            "payload": json.dumps({"req_id": "cmd-1"})}})
+        args = host.expect_call("command_ack", {})
+        ack = args.get("ack") or {}
+        if ack.get("req_id") != "cmd-1" or ack.get("ok") is not True:
+            raise HarnessError(f"command_ack mismatch: {args!r}")
+        event_ack = host.recv()
+        if event_ack.get("id") != 9003:
+            raise HarnessError(f"event ack mismatch: {event_ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "ref-driver",
+            ["examples/extension_apps/driver/driver_app.c",
+             "examples/extension_apps/common/ref_app_common.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "examples/extension_apps/common", LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return "ref-driver built, ran, batch+command_ack asserted"
+
+
+def run_ref_connector(root):
+    def scenario(host):
+        host.hello()
+        host.expect_call("health_report", {})
+        args = host.expect_call("secret_get", {"value": "loopback-secret"})
+        if args.get("key") != "cloud.token":
+            raise HarnessError(f"secret_get mismatch: {args!r}")
+        host.expect_call("secret_get", code="denied_scope")
+        host.expect_call("stream_pull", {"records": [
+            {"cursor": 1, "body": "record-1"}]})
+        args = host.expect_call("command_submit", {"req_id": "connector-req-1"})
+        if args.get("req_id") != "connector-req-1":
+            raise HarnessError(f"command_submit mismatch: {args!r}")
+        args = host.expect_call("log", {})
+        if "runs=1" not in str(args.get("message", "")):
+            raise HarnessError(f"connector log mismatch: {args!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "ref-connector",
+            ["examples/extension_apps/connector/connector_app.c",
+             "examples/extension_apps/common/ref_app_common.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "examples/extension_apps/common", LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", f"{LOCAL_LIB}/libsqlite3.a"])
+        home = os.path.join(tmp, "home")
+        os.makedirs(home)
+        run_app(root, [exe, "--fd", "{fd}"], scenario,
+                env_extra={"HOME": home})
+        if not os.path.exists(os.path.join(home, "connector.db")):
+            raise HarnessError("connector.db was not created in data_dir")
+    return "ref-connector built, ran, secret/stream/command asserted"
+
+
+def _sidecar_scenario(lang):
+    def scenario(host):
+        host.hello()
+        host.send({"id": 9003, "fn": "app_on_event",
+                   "args": {"kind": "tick"}})
+        args = host.expect_call("point_resolve", {"handle": 7, "access": "ro"})
+        if args.get("name") != "voltage":
+            raise HarnessError(f"resolve mismatch: {args!r}")
+        host.expect_call("point_read", {
+            "value": {"float": 220.5}, "quality": "good",
+            "source_ts": 1720000000000})
+        args = host.expect_call("log", {})
+        if "220.5" not in str(args.get("message", "")):
+            raise HarnessError(f"sidecar log mismatch: {args!r}")
+        host.expect_call("now", {"now_ms": 1720000000000})
+        host.expect_call("log", {})
+        ack = host.recv()
+        if ack.get("id") != 9003:
+            raise HarnessError(f"tick ack mismatch: {ack!r}")
+        host.send({"id": 9004, "fn": "app_on_event",
+                   "args": {"kind": "app_will_stop"}})
+        host.expect_call("log", {})
+        ack = host.recv()
+        if ack.get("id") != 9004:
+            raise HarnessError(f"stop ack mismatch: {ack!r}")
+    return scenario
+
+
+def run_sidecar_python(root):
+    argv = [sys.executable,
+            os.path.join(root, "examples/sidecar/python/app.py"),
+            "--fd", "{fd}"]
+    run_app(root, argv, _sidecar_scenario("python"))
+    return "sidecar-python ran, tick resolve/read/log asserted"
+
+
+def run_sidecar_go(root):
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = os.path.join(tmp, "sidecar-go")
+        env = dict(os.environ, GOFLAGS="-mod=mod", GOPROXY="off",
+                   GOCACHE=_cache_dir("gocache"))
+        _run_build([_tool("go"), "build", "-o", exe, "."],
+                   cwd=os.path.join(root, "examples/sidecar/go"), env=env)
+        run_app(root, [exe, "--fd", "{fd}"], _sidecar_scenario("go"))
+    return "sidecar-go built, ran, tick resolve/read/log asserted"
+
+
+# --------------------------------------------------------------------------
+# Northbound samples: MQTT fake broker + DL/T 698.45 terminal simulator
+# --------------------------------------------------------------------------
+
+def _mqtt_read_packet(conn):
+    first = _read_exact(conn, 1)[0]
+    multiplier = 1
+    remaining = 0
+    while True:
+        digit = _read_exact(conn, 1)[0]
+        remaining += (digit & 0x7F) * multiplier
+        multiplier *= 128
+        if not digit & 0x80:
+            break
+    body = _read_exact(conn, remaining) if remaining else b""
+    return first, body
+
+
+def _mqtt_string(body, offset):
+    length = struct.unpack(">H", body[offset:offset + 2])[0]
+    start = offset + 2
+    return body[start:start + length].decode("utf-8"), start + length
+
+
+class FakeBroker(threading.Thread):
+    """Minimal MQTT 3.1.1 loopback broker: CONNECT/PUBLISH/PING/DISCONNECT."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.listener = socket.socket()
+        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(1)
+        self.port = self.listener.getsockname()[1]
+        self.observed = {}
+        self.error = None
+
+    def run(self):
+        try:
+            conn, _ = self.listener.accept()
+            conn.settimeout(15)
+            with conn:
+                first, body = _mqtt_read_packet(conn)
+                if first >> 4 != 1:
+                    raise HarnessError(f"expected CONNECT, got type {first >> 4}")
+                proto, off = _mqtt_string(body, 0)
+                level = body[off]
+                client_id, _ = _mqtt_string(body, off + 4)
+                self.observed.update(proto=proto, level=level,
+                                     client_id=client_id)
+                conn.sendall(b"\x20\x02\x00\x00")  # CONNACK accepted
+                first, body = _mqtt_read_packet(conn)
+                if first >> 4 != 3:
+                    raise HarnessError(f"expected PUBLISH, got type {first >> 4}")
+                topic, off = _mqtt_string(body, 0)
+                self.observed.update(
+                    topic=topic,
+                    payload=json.loads(body[off:].decode("utf-8")))
+                first, _ = _mqtt_read_packet(conn)
+                if first >> 4 != 12:
+                    raise HarnessError(f"expected PINGREQ, got type {first >> 4}")
+                conn.sendall(b"\xd0\x00")  # PINGRESP
+                first, _ = _mqtt_read_packet(conn)
+                if first >> 4 != 14:
+                    raise HarnessError(
+                        f"expected DISCONNECT, got type {first >> 4}")
+        except Exception as exc:
+            self.error = exc
+        finally:
+            self.listener.close()
+
+
+def run_northbound_mqtt(root):
+    broker = FakeBroker()
+    broker.start()
+
+    def scenario(host):
+        host.hello()
+        host.expect_call("point_resolve", {"handle": 7, "access": "ro"})
+        host.expect_call("point_read", {
+            "value": {"float": 220.5}, "quality": "good",
+            "source_ts": 1720000000000})
+        args = host.expect_call("log", {})
+        if "northbound-mqtt" not in str(args.get("message", "")):
+            raise HarnessError(f"log mismatch: {args!r}")
+
+    argv = [sys.executable, os.path.join(
+        root, "examples/extension_apps/northbound-mqtt/mqtt_app.py"),
+        "--fd", "{fd}"]
+    env = {"PYTHONPATH": os.path.join(root, "sdk/python"),
+           "EDGEC_MQTT_HOST": "127.0.0.1",
+           "EDGEC_MQTT_PORT": str(broker.port)}
+    run_app(root, argv, scenario, env_extra=env)
+    broker.join(timeout=15)
+    if broker.error is not None:
+        raise HarnessError(f"fake broker: {broker.error}")
+    obs = broker.observed
+    if obs.get("proto") != "MQTT" or obs.get("level") != 4:
+        raise HarnessError(f"CONNECT mismatch: {obs!r}")
+    if obs.get("client_id") != "edgec-northbound-mqtt":
+        raise HarnessError(f"client_id mismatch: {obs!r}")
+    if obs.get("topic") != "edgec/northbound/telemetry":
+        raise HarnessError(f"topic mismatch: {obs!r}")
+    if (obs.get("payload") or {}).get("value") != 220.5:
+        raise HarnessError(f"payload mismatch: {obs!r}")
+    return "northbound-mqtt .eapp ran against loopback fake broker, " \
+           "CONNECT/PUBLISH/PING asserted (not a real broker)"
+
+
+def dlt698_fcs(data):
+    """DL/T 698.45 FCS16 (reflected CRC-16, poly 0x8408, init/xor 0xFFFF)."""
+    fcs = 0xFFFF
+    for byte in data:
+        fcs ^= byte
+        for _ in range(8):
+            fcs = (fcs >> 1) ^ 0x8408 if fcs & 1 else fcs >> 1
+    return fcs ^ 0xFFFF
+
+
+def dlt698_frame(ctrl, addr, apdu):
+    body = struct.pack("<H", 0) + bytes([ctrl, (len(addr) - 1) & 0x3F])
+    body += addr + b"\x10"  # CA
+    header_len = len(body) + 2
+    total = 1 + header_len + len(apdu) + 2 + 1
+    body = struct.pack("<H", (total - 2) & 0x3FFF) + body[2:]
+    body += struct.pack("<H", dlt698_fcs(body)) + apdu
+    return b"\x68" + body + struct.pack("<H", dlt698_fcs(body)) + b"\x16"
+
+
+def dlt698_parse(frame):
+    if len(frame) < 12 or frame[0] != 0x68 or frame[-1] != 0x16:
+        raise HarnessError(f"698 frame head/tail mismatch: {frame.hex()}")
+    length = struct.unpack("<H", frame[1:3])[0] & 0x3FFF
+    if length != len(frame) - 2:
+        raise HarnessError(f"698 length {length} != {len(frame) - 2}")
+    addr_len = (frame[4] & 0x3F) + 1
+    hcs_off = 5 + addr_len + 1
+    hcs = struct.unpack("<H", frame[hcs_off:hcs_off + 2])[0]
+    if hcs != dlt698_fcs(frame[1:hcs_off]):
+        raise HarnessError("698 HCS mismatch")
+    fcs = struct.unpack("<H", frame[-3:-1])[0]
+    if fcs != dlt698_fcs(frame[1:-3]):
+        raise HarnessError("698 FCS mismatch")
+    return {
+        "ctrl": frame[3],
+        "addr": frame[5:5 + addr_len],
+        "apdu": frame[hcs_off + 2:-3],
+    }
+
+
+class FakeTerminal698(threading.Thread):
+    """DL/T 698.45 terminal simulator answering one GET-Request.Normal."""
+
+    ADDR = bytes([0x01, 0x02, 0x03, 0x04, 0x05, 0x06])
+    OAD = 0x20000200
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.listener = socket.socket()
+        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(1)
+        self.port = self.listener.getsockname()[1]
+        self.observed = {}
+        self.error = None
+
+    def run(self):
+        try:
+            conn, _ = self.listener.accept()
+            conn.settimeout(15)
+            with conn:
+                buf = b""
+                while len(buf) < 3 or len(buf) < (
+                        (struct.unpack("<H", buf[1:3])[0] & 0x3FFF) + 2):
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        raise HarnessError("698 peer closed early")
+                    buf += chunk
+                parsed = dlt698_parse(buf)
+                apdu = parsed["apdu"]
+                self.observed = parsed
+                if parsed["ctrl"] != 0x43:
+                    raise HarnessError(f"698 ctrl {parsed['ctrl']:#x} != 0x43")
+                if parsed["addr"] != self.ADDR:
+                    raise HarnessError(f"698 addr mismatch: {parsed['addr'].hex()}")
+                want = b"\x05\x01" + apdu[2:3] + struct.pack(">I", self.OAD) \
+                    + b"\x00"
+                if apdu != want:
+                    raise HarnessError(
+                        f"698 GET APDU mismatch: {apdu.hex()} != {want.hex()}")
+                # GET-Response.Normal: 85 01 PIID OAD 01 Data 00 00
+                # Data = A-XDR long-unsigned 2205 (220.5 V x10).
+                resp_apdu = b"\x85\x01" + apdu[2:3] \
+                    + struct.pack(">I", self.OAD) \
+                    + b"\x01\x12\x08\x9d\x00\x00"
+                conn.sendall(dlt698_frame(0xC3, self.ADDR, resp_apdu))
+        except Exception as exc:
+            self.error = exc
+        finally:
+            self.listener.close()
+
+
+def run_northbound_698(root):
+    terminal = FakeTerminal698()
+    terminal.start()
+
+    def scenario(host):
+        host.hello()
+        host.expect_call("point_resolve", {"handle": 7, "access": "rw"})
+        args = host.expect_call("point_publish", {})
+        value = ((args.get("sample") or {}).get("value") or {}).get("float")
+        if args.get("handle") != 7 or value != 220.5:
+            raise HarnessError(f"698 publish mismatch: {args!r}")
+        args = host.expect_call("log", {})
+        if "northbound-698" not in str(args.get("message", "")):
+            raise HarnessError(f"log mismatch: {args!r}")
+
+    argv = [sys.executable, os.path.join(
+        root, "examples/extension_apps/northbound-698/dlt698_master_app.py"),
+        "--fd", "{fd}"]
+    env = {"PYTHONPATH": os.path.join(root, "sdk/python"),
+           "EDGEC_698_HOST": "127.0.0.1",
+           "EDGEC_698_PORT": str(terminal.port)}
+    run_app(root, argv, scenario, env_extra=env)
+    terminal.join(timeout=15)
+    if terminal.error is not None:
+        raise HarnessError(f"fake 698 terminal: {terminal.error}")
+    return "northbound-698 .eapp ran against loopback terminal simulator, " \
+           "GET frame HCS/FCS/APDU and publish asserted (not real hardware)"
+
+
+SCENARIOS = {
+    "ref-driver": run_ref_driver,
+    "ref-connector": run_ref_connector,
+    "sidecar-python": run_sidecar_python,
+    "sidecar-go": run_sidecar_go,
+    "northbound-mqtt": run_northbound_mqtt,
+    "northbound-698": run_northbound_698,
+    **{f"lang-{lang}": (lambda lang: lambda root:
+                         run_lang_sample(root, lang))(lang)
+       for lang in ("c", "cpp", "go", "js", "python", "rust")},
+}
+
+
+def run_scenario(root, name):
+    fn = SCENARIOS.get(name)
+    if fn is None:
+        raise HarnessError(f"unknown eapp scenario {name!r}")
+    return fn(root)

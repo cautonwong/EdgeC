@@ -106,6 +106,8 @@ python3 catalog/semantic-dict/generate_dict.py --root . --check
 python3 catalog/assembly/assemble.py --self-test
 python3 catalog/check_catalog.py --root . --selftest
 python3 catalog/check_catalog.py --root .
+python3 ci/scripts/check_eapp_ci.py --root . --selftest
+python3 ci/scripts/check_eapp_ci.py --root .
 python3 catalog/importers/import_catalog.py --selftest
 python3 examples/dual-ecosystem-contract/check_dict_ids.py --root . --self-test
 sh examples/dual-ecosystem-contract/run_checks.sh

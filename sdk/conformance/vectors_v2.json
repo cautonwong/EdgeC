@@ -1,6 +1,6 @@
 {
-  "abi_version": "2.0.0",
-  "sdk_version": "2.0.0",
+  "abi_version": "2.1.0",
+  "sdk_version": "2.1.0",
   "framing": {
     "length_prefix_bytes": 4,
     "byte_order": "big-endian",

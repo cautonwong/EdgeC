@@ -320,7 +320,7 @@ fn poll_step_and_call_share_incremental_rx_buffer() {
 
 #[test]
 fn replays_v2_conformance_vectors() {
-    assert_eq!(edgeos_app_sdk::abi_v2::ABI_VERSION, "2.0.0");
+    assert_eq!(edgeos_app_sdk::abi_v2::ABI_VERSION, "2.1.0");
     let text = std::fs::read_to_string(vectors_path()).expect("read vectors_v2.json");
     let root = parse(&text).expect("parse vectors_v2.json");
     let vectors = root.get("vectors").and_then(Json::as_arr).expect("vectors array");
