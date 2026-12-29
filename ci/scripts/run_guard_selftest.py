@@ -3475,6 +3475,12 @@ def main():
         # EDGEC_REQUIRE_HX=1.
         ("check_hx_ci.py --selftest",
          [sys.executable, os.path.join(SCRIPTS_DIR, "check_hx_ci.py"), "--root", REPO_ROOT, "--selftest"]),
+        # Blue Book Table 65 reactive labels: C=3..6 are +R/-R/QI/QII,
+        # not Q1..Q4 (mislabel fixed 2026-12-29).
+        ("check_obis_reactive_labels.py --selftest",
+         [sys.executable, os.path.join(SCRIPTS_DIR, "check_obis_reactive_labels.py"), "--root", REPO_ROOT, "--selftest"]),
+        ("check_obis_reactive_labels.py",
+         [sys.executable, os.path.join(SCRIPTS_DIR, "check_obis_reactive_labels.py"), "--root", REPO_ROOT]),
     ):
         rc, out, err = run_cmd(argv)
         if rc != 0:
