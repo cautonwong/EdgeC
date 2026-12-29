@@ -6,8 +6,8 @@
   "DLT698.45": 514,
   "DLT698.45_acl_advertised": 150,
   "DLT645-2007": 15,
-  "DLMS/COSEM": 51,
-  "total": 580
+  "DLMS/COSEM": 236,
+  "total": 765
  },
  "entries": [
   {
@@ -18522,7 +18522,7 @@
    "name_en": "OAD_ACTIVE_POWER_TOTAL",
    "class_id": null,
    "unit": "W",
-   "scale_exp": -4,
+   "scale_exp": -1,
    "data_type": null,
    "range": null,
    "is_event": false,
@@ -18539,7 +18539,7 @@
    "verification": "SOURCE_EXTRACTED",
    "source": {
     "file": "targets/dcu/app/dcu_698_rules.c",
-    "ref": "tag=OAD_ACTIVE_POWER_TOTAL len=3 cross_ref_698_oi=0x2004",
+    "ref": "tag=OAD_ACTIVE_POWER_TOTAL len=3 cross_ref_698_oi=0x2004 scaler_basis=W/var(seed kW/kvar x1000)",
     "also_in": [
      "targets/iems/app/iems_driver_adapter.c"
     ]
@@ -18553,7 +18553,7 @@
    "name_en": "TAG_ACTIVE_POWER_A",
    "class_id": null,
    "unit": "W",
-   "scale_exp": -4,
+   "scale_exp": -1,
    "data_type": null,
    "range": null,
    "is_event": false,
@@ -18570,7 +18570,7 @@
    "verification": "SOURCE_EXTRACTED",
    "source": {
     "file": "targets/dcu/app/dcu_698_rules.c",
-    "ref": "tag=TAG_ACTIVE_POWER_A len=3 cross_ref_698_oi=0x2004"
+    "ref": "tag=TAG_ACTIVE_POWER_A len=3 cross_ref_698_oi=0x2004 scaler_basis=W/var(seed kW/kvar x1000)"
    },
    "doc_raw": null
   },
@@ -18581,7 +18581,7 @@
    "name_en": "TAG_ACTIVE_POWER_B",
    "class_id": null,
    "unit": "W",
-   "scale_exp": -4,
+   "scale_exp": -1,
    "data_type": null,
    "range": null,
    "is_event": false,
@@ -18598,7 +18598,7 @@
    "verification": "SOURCE_EXTRACTED",
    "source": {
     "file": "targets/dcu/app/dcu_698_rules.c",
-    "ref": "tag=TAG_ACTIVE_POWER_B len=3 cross_ref_698_oi=0x2004"
+    "ref": "tag=TAG_ACTIVE_POWER_B len=3 cross_ref_698_oi=0x2004 scaler_basis=W/var(seed kW/kvar x1000)"
    },
    "doc_raw": null
   },
@@ -18609,7 +18609,7 @@
    "name_en": "TAG_ACTIVE_POWER_C",
    "class_id": null,
    "unit": "W",
-   "scale_exp": -4,
+   "scale_exp": -1,
    "data_type": null,
    "range": null,
    "is_event": false,
@@ -18626,7 +18626,7 @@
    "verification": "SOURCE_EXTRACTED",
    "source": {
     "file": "targets/dcu/app/dcu_698_rules.c",
-    "ref": "tag=TAG_ACTIVE_POWER_C len=3 cross_ref_698_oi=0x2004"
+    "ref": "tag=TAG_ACTIVE_POWER_C len=3 cross_ref_698_oi=0x2004 scaler_basis=W/var(seed kW/kvar x1000)"
    },
    "doc_raw": null
   },
@@ -18637,7 +18637,7 @@
    "name_en": "OAD_REACTIVE_POWER_TOTAL",
    "class_id": null,
    "unit": "var",
-   "scale_exp": -4,
+   "scale_exp": -1,
    "data_type": null,
    "range": null,
    "is_event": false,
@@ -18654,7 +18654,7 @@
    "verification": "SOURCE_EXTRACTED",
    "source": {
     "file": "targets/dcu/app/dcu_698_rules.c",
-    "ref": "tag=OAD_REACTIVE_POWER_TOTAL len=3 cross_ref_698_oi=0x2005"
+    "ref": "tag=OAD_REACTIVE_POWER_TOTAL len=3 cross_ref_698_oi=0x2005 scaler_basis=W/var(seed kW/kvar x1000)"
    },
    "doc_raw": null
   },
@@ -18771,35 +18771,6 @@
     "also_in": []
    },
    "doc_raw": "Meter Serial Number / Equipment ID"
-  },
-  {
-   "protocol": "DLMS/COSEM",
-   "id": "1.0.1.6.0.255",
-   "name_zh": "正向有功最大需量",
-   "name_en": "OBIS_MAX_DEMAND_ACTIVE_IMPORT_TOTAL",
-   "class_id": null,
-   "unit": null,
-   "scale_exp": null,
-   "data_type": null,
-   "range": null,
-   "is_event": false,
-   "access": {
-    "read": null,
-    "write": null,
-    "acl_advertised": null,
-    "acl_attrs": [],
-    "acl_methods": [],
-    "attr_mask": [],
-    "method_mask": []
-   },
-   "status": "CROSS_VERIFIED_IN_REPO",
-   "verification": "SOURCE_EXTRACTED",
-   "source": {
-    "file": "scripts/parse_full_pdf_schemas.py",
-    "ref": "obis_groups cross_ref_698_oi=0x1010 idl_matrix=no",
-    "also_in": []
-   },
-   "doc_raw": "Maximum Demand Active Import Total"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19024,35 +18995,6 @@
     ]
    },
    "doc_raw": "Supply Frequency (Hz)"
-  },
-  {
-   "protocol": "DLMS/COSEM",
-   "id": "1.0.2.6.0.255",
-   "name_zh": "反向有功最大需量",
-   "name_en": "OBIS_MAX_DEMAND_ACTIVE_EXPORT_TOTAL",
-   "class_id": null,
-   "unit": null,
-   "scale_exp": null,
-   "data_type": null,
-   "range": null,
-   "is_event": false,
-   "access": {
-    "read": null,
-    "write": null,
-    "acl_advertised": null,
-    "acl_attrs": [],
-    "acl_methods": [],
-    "attr_mask": [],
-    "method_mask": []
-   },
-   "status": "CROSS_VERIFIED_IN_REPO",
-   "verification": "SOURCE_EXTRACTED",
-   "source": {
-    "file": "scripts/parse_full_pdf_schemas.py",
-    "ref": "obis_groups cross_ref_698_oi=0x1020 idl_matrix=no",
-    "also_in": []
-   },
-   "doc_raw": "Maximum Demand Active Export Total"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19527,6 +19469,151 @@
   },
   {
    "protocol": "DLMS/COSEM",
+   "id": "1.0.1.6.0.255",
+   "name_zh": "正向有功最大需量",
+   "name_en": "Maximum Demand Active Import Total",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=1 table66_d=6 cross_ref_698_oi=0x1010 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Active power+ (Table 65 C=1, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.1.6.1.255",
+   "name_zh": "正向有功最大需量（费率 1）",
+   "name_en": "Maximum Demand Active Import Rate 1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=1 table66_d=6 cross_ref_698_oi=0x1010 idl_matrix=no table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Active power+ (Table 65 C=1, Table 66 D=6 Maximum 1, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.1.6.2.255",
+   "name_zh": "正向有功最大需量（费率 2）",
+   "name_en": "Maximum Demand Active Import Rate 2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=1 table66_d=6 cross_ref_698_oi=0x1010 idl_matrix=no table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Active power+ (Table 65 C=1, Table 66 D=6 Maximum 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.1.6.3.255",
+   "name_zh": "正向有功最大需量（费率 3）",
+   "name_en": "Maximum Demand Active Import Rate 3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=1 table66_d=6 cross_ref_698_oi=0x1010 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Active power+ (Table 65 C=1, Table 66 D=6 Maximum 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.1.6.4.255",
+   "name_zh": "正向有功最大需量（费率 4）",
+   "name_en": "Maximum Demand Active Import Rate 4",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=1 table66_d=6 cross_ref_698_oi=0x1010 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Active power+ (Table 65 C=1, Table 66 D=6 Maximum 1, Table 67 E=4)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
    "id": "1.0.1.8.3.255",
    "name_zh": "正向有功电能（费率 3）",
    "name_en": "Active Energy Import Rate 3",
@@ -19552,7 +19639,7 @@
     "ref": "bluebook_ed14 table65_c=1 table66_d=8 cross_ref_698_oi=0x0010 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
     "also_in": []
    },
-   "doc_raw": "Active power+ (Table 65 C=1, Table 66 D=8, Table 67 E=3)"
+   "doc_raw": "Active power+ (Table 65 C=1, Table 66 D=8 Time integral 1, Table 67 E=3)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19581,7 +19668,152 @@
     "ref": "bluebook_ed14 table65_c=1 table66_d=8 cross_ref_698_oi=0x0010 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
     "also_in": []
    },
-   "doc_raw": "Active power+ (Table 65 C=1, Table 66 D=8, Table 67 E=4)"
+   "doc_raw": "Active power+ (Table 65 C=1, Table 66 D=8 Time integral 1, Table 67 E=4)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.10.6.0.255",
+   "name_zh": "反向视在最大需量",
+   "name_en": "Maximum Demand Apparent Export Total",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=10 table66_d=6 cross_ref_698_oi=0x10A0 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Apparent power- (Table 65 C=10, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.10.6.1.255",
+   "name_zh": "反向视在最大需量（费率 1）",
+   "name_en": "Maximum Demand Apparent Export Rate 1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=10 table66_d=6 cross_ref_698_oi=0x10A0 idl_matrix=no table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Apparent power- (Table 65 C=10, Table 66 D=6 Maximum 1, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.10.6.2.255",
+   "name_zh": "反向视在最大需量（费率 2）",
+   "name_en": "Maximum Demand Apparent Export Rate 2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=10 table66_d=6 cross_ref_698_oi=0x10A0 idl_matrix=no table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Apparent power- (Table 65 C=10, Table 66 D=6 Maximum 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.10.6.3.255",
+   "name_zh": "反向视在最大需量（费率 3）",
+   "name_en": "Maximum Demand Apparent Export Rate 3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=10 table66_d=6 cross_ref_698_oi=0x10A0 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Apparent power- (Table 65 C=10, Table 66 D=6 Maximum 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.10.6.4.255",
+   "name_zh": "反向视在最大需量（费率 4）",
+   "name_en": "Maximum Demand Apparent Export Rate 4",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=10 table66_d=6 cross_ref_698_oi=0x10A0 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Apparent power- (Table 65 C=10, Table 66 D=6 Maximum 1, Table 67 E=4)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19613,7 +19845,7 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Apparent power- (Table 65 C=10, Table 66 D=7, Table 67 E=0)"
+   "doc_raw": "Apparent power- (Table 65 C=10, Table 66 D=7 Instantaneous value, Table 67 E=0)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19645,7 +19877,7 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Apparent power- (Table 65 C=10, Table 66 D=8, Table 67 E=1)"
+   "doc_raw": "Apparent power- (Table 65 C=10, Table 66 D=8 Time integral 1, Table 67 E=1)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19677,7 +19909,65 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Apparent power- (Table 65 C=10, Table 66 D=8, Table 67 E=2)"
+   "doc_raw": "Apparent power- (Table 65 C=10, Table 66 D=8 Time integral 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.10.8.3.255",
+   "name_zh": "反向视在电能（费率 3）",
+   "name_en": "Apparent Energy Export Rate 3",
+   "class_id": null,
+   "unit": "kVAh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=10 table66_d=8 cross_ref_698_oi=0x00A0 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Apparent power- (Table 65 C=10, Table 66 D=8 Time integral 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.10.8.4.255",
+   "name_zh": "反向视在电能（费率 4）",
+   "name_en": "Apparent Energy Export Rate 4",
+   "class_id": null,
+   "unit": "kVAh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=10 table66_d=8 cross_ref_698_oi=0x00A0 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Apparent power- (Table 65 C=10, Table 66 D=8 Time integral 1, Table 67 E=4)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19709,7 +19999,7 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Current: any phase (Table 65 C=11, Table 66 D=7, Table 67 E=0)"
+   "doc_raw": "Current: any phase (Table 65 C=11, Table 66 D=7 Instantaneous value, Table 67 E=0)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19741,7 +20031,326 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Voltage: any phase (Table 65 C=12, Table 66 D=7, Table 67 E=0)"
+   "doc_raw": "Voltage: any phase (Table 65 C=12, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.124.7.0.255",
+   "name_zh": "电压",
+   "name_en": "Line Voltage L1-L2",
+   "class_id": null,
+   "unit": "V",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=124 table66_d=7 cross_ref_698_oi=0x2000 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1-L2 line voltage (Table 65 C=124, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.125.7.0.255",
+   "name_zh": "电压",
+   "name_en": "Line Voltage L2-L3",
+   "class_id": null,
+   "unit": "V",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=125 table66_d=7 cross_ref_698_oi=0x2000 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2-L3 line voltage (Table 65 C=125, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.126.7.0.255",
+   "name_zh": "电压",
+   "name_en": "Line Voltage L3-L1",
+   "class_id": null,
+   "unit": "V",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=126 table66_d=7 cross_ref_698_oi=0x2000 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3-L1 line voltage (Table 65 C=126, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.17.7.0.255",
+   "name_zh": "有功功率",
+   "name_en": "Active Power QI",
+   "class_id": null,
+   "unit": "kW",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=17 table66_d=7 cross_ref_698_oi=0x2004 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Active power QI (Table 65 C=17, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.18.7.0.255",
+   "name_zh": "有功功率",
+   "name_en": "Active Power QII",
+   "class_id": null,
+   "unit": "kW",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=18 table66_d=7 cross_ref_698_oi=0x2004 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Active power QII (Table 65 C=18, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.19.7.0.255",
+   "name_zh": "有功功率",
+   "name_en": "Active Power QIII",
+   "class_id": null,
+   "unit": "kW",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=19 table66_d=7 cross_ref_698_oi=0x2004 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Active power QIII (Table 65 C=19, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.2.6.0.255",
+   "name_zh": "反向有功最大需量",
+   "name_en": "Maximum Demand Active Export Total",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=2 table66_d=6 cross_ref_698_oi=0x1020 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Active power- (Table 65 C=2, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.2.6.1.255",
+   "name_zh": "反向有功最大需量（费率 1）",
+   "name_en": "Maximum Demand Active Export Rate 1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=2 table66_d=6 cross_ref_698_oi=0x1020 idl_matrix=no table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Active power- (Table 65 C=2, Table 66 D=6 Maximum 1, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.2.6.2.255",
+   "name_zh": "反向有功最大需量（费率 2）",
+   "name_en": "Maximum Demand Active Export Rate 2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=2 table66_d=6 cross_ref_698_oi=0x1020 idl_matrix=no table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Active power- (Table 65 C=2, Table 66 D=6 Maximum 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.2.6.3.255",
+   "name_zh": "反向有功最大需量（费率 3）",
+   "name_en": "Maximum Demand Active Export Rate 3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=2 table66_d=6 cross_ref_698_oi=0x1020 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Active power- (Table 65 C=2, Table 66 D=6 Maximum 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.2.6.4.255",
+   "name_zh": "反向有功最大需量（费率 4）",
+   "name_en": "Maximum Demand Active Export Rate 4",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=2 table66_d=6 cross_ref_698_oi=0x1020 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Active power- (Table 65 C=2, Table 66 D=6 Maximum 1, Table 67 E=4)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19773,7 +20382,993 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Active power- (Table 65 C=2, Table 66 D=7, Table 67 E=0)"
+   "doc_raw": "Active power- (Table 65 C=2, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.2.8.3.255",
+   "name_zh": "反向有功电能（费率 3）",
+   "name_en": "Active Energy Export Rate 3",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=2 table66_d=8 cross_ref_698_oi=0x0020 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Active power- (Table 65 C=2, Table 66 D=8 Time integral 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.2.8.4.255",
+   "name_zh": "反向有功电能（费率 4）",
+   "name_en": "Active Energy Export Rate 4",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=2 table66_d=8 cross_ref_698_oi=0x0020 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Active power- (Table 65 C=2, Table 66 D=8 Time integral 1, Table 67 E=4)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.20.7.0.255",
+   "name_zh": "有功功率",
+   "name_en": "Active Power QIV",
+   "class_id": null,
+   "unit": "kW",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=20 table66_d=7 cross_ref_698_oi=0x2004 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Active power QIV (Table 65 C=20, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.21.6.0.255",
+   "name_zh": "A 相正向有功最大需量",
+   "name_en": "Maximum Demand Active Import L1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=21 table66_d=6 cross_ref_698_oi=0x1011 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Active power+ (Table 65 C=21, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.21.8.0.255",
+   "name_zh": "A 相正向有功电能",
+   "name_en": "Active Energy Import L1",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=21 table66_d=8 cross_ref_698_oi=0x0011 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Active power+ (Table 65 C=21, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.22.6.0.255",
+   "name_zh": "A 相反向有功最大需量",
+   "name_en": "Maximum Demand Active Export L1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=22 table66_d=6 cross_ref_698_oi=0x1021 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Active power- (Table 65 C=22, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.22.7.0.255",
+   "name_zh": "有功功率",
+   "name_en": "Active Power Export L1",
+   "class_id": null,
+   "unit": "kW",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=22 table66_d=7 cross_ref_698_oi=0x2004 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Active power- (Table 65 C=22, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.22.8.0.255",
+   "name_zh": "A 相反向有功电能",
+   "name_en": "Active Energy Export L1",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=22 table66_d=8 cross_ref_698_oi=0x0021 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Active power- (Table 65 C=22, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.23.6.0.255",
+   "name_zh": "A 相组合无功 1 最大需量",
+   "name_en": "Maximum Demand Reactive Import (QI+QII) L1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=23 table66_d=6 cross_ref_698_oi=0x1031 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power+ (Table 65 C=23, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.23.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power Import (QI+QII) L1",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=23 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power+ (Table 65 C=23, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.23.8.0.255",
+   "name_zh": "A 相组合无功 1 电能",
+   "name_en": "Reactive Energy Import (QI+QII) L1",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=23 table66_d=8 cross_ref_698_oi=0x0031 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power+ (Table 65 C=23, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.24.6.0.255",
+   "name_zh": "A 相组合无功 2 最大需量",
+   "name_en": "Maximum Demand Reactive Export (QIII+QIV) L1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=24 table66_d=6 cross_ref_698_oi=0x1041 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power- (Table 65 C=24, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.24.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power Export (QIII+QIV) L1",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=24 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power- (Table 65 C=24, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.24.8.0.255",
+   "name_zh": "A 相组合无功 2 电能",
+   "name_en": "Reactive Energy Export (QIII+QIV) L1",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=24 table66_d=8 cross_ref_698_oi=0x0041 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power- (Table 65 C=24, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.25.6.0.255",
+   "name_zh": "A 相第一象限最大需量",
+   "name_en": "Maximum Demand Reactive QI L1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=25 table66_d=6 cross_ref_698_oi=0x1051 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power QI (Table 65 C=25, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.25.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power QI L1",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=25 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power QI (Table 65 C=25, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.25.8.0.255",
+   "name_zh": "A 相第一象限无功电能",
+   "name_en": "Reactive Energy QI L1",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=25 table66_d=8 cross_ref_698_oi=0x0051 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power QI (Table 65 C=25, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.26.6.0.255",
+   "name_zh": "A 相第二象限最大需量",
+   "name_en": "Maximum Demand Reactive QII L1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=26 table66_d=6 cross_ref_698_oi=0x1061 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power QII (Table 65 C=26, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.26.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power QII L1",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=26 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power QII (Table 65 C=26, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.26.8.0.255",
+   "name_zh": "A 相第二象限无功电能",
+   "name_en": "Reactive Energy QII L1",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=26 table66_d=8 cross_ref_698_oi=0x0061 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power QII (Table 65 C=26, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.27.6.0.255",
+   "name_zh": "A 相第三象限最大需量",
+   "name_en": "Maximum Demand Reactive QIII L1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=27 table66_d=6 cross_ref_698_oi=0x1071 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power QIII (Table 65 C=27, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.27.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power QIII L1",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=27 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power QIII (Table 65 C=27, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.27.8.0.255",
+   "name_zh": "A 相第三象限无功电能",
+   "name_en": "Reactive Energy QIII L1",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=27 table66_d=8 cross_ref_698_oi=0x0071 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power QIII (Table 65 C=27, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.28.6.0.255",
+   "name_zh": "A 相第四象限最大需量",
+   "name_en": "Maximum Demand Reactive QIV L1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=28 table66_d=6 cross_ref_698_oi=0x1081 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power QIV (Table 65 C=28, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.28.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power QIV L1",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=28 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power QIV (Table 65 C=28, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.28.8.0.255",
+   "name_zh": "A 相第四象限无功电能",
+   "name_en": "Reactive Energy QIV L1",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=28 table66_d=8 cross_ref_698_oi=0x0081 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Reactive power QIV (Table 65 C=28, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.29.6.0.255",
+   "name_zh": "A 相正向视在最大需量",
+   "name_en": "Maximum Demand Apparent Import L1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=29 table66_d=6 cross_ref_698_oi=0x1091 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Apparent power+ (Table 65 C=29, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.29.7.0.255",
+   "name_zh": "视在功率",
+   "name_en": "Apparent Power Import L1",
+   "class_id": null,
+   "unit": "kVA",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=29 table66_d=7 cross_ref_698_oi=0x2006 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Apparent power+ (Table 65 C=29, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.29.8.0.255",
+   "name_zh": "A 相正向视在电能",
+   "name_en": "Apparent Energy Import L1",
+   "class_id": null,
+   "unit": "kVAh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=29 table66_d=8 cross_ref_698_oi=0x0091 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Apparent power+ (Table 65 C=29, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.3.6.0.255",
+   "name_zh": "组合无功 1 最大需量",
+   "name_en": "Maximum Demand Reactive Import (QI+QII) Total",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=3 table66_d=6 cross_ref_698_oi=0x1030 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power+ (Table 65 C=3, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.3.6.1.255",
+   "name_zh": "组合无功 1 最大需量（费率 1）",
+   "name_en": "Maximum Demand Reactive Import (QI+QII) Rate 1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=3 table66_d=6 cross_ref_698_oi=0x1030 idl_matrix=no table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power+ (Table 65 C=3, Table 66 D=6 Maximum 1, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.3.6.2.255",
+   "name_zh": "组合无功 1 最大需量（费率 2）",
+   "name_en": "Maximum Demand Reactive Import (QI+QII) Rate 2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=3 table66_d=6 cross_ref_698_oi=0x1030 idl_matrix=no table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power+ (Table 65 C=3, Table 66 D=6 Maximum 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.3.6.3.255",
+   "name_zh": "组合无功 1 最大需量（费率 3）",
+   "name_en": "Maximum Demand Reactive Import (QI+QII) Rate 3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=3 table66_d=6 cross_ref_698_oi=0x1030 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power+ (Table 65 C=3, Table 66 D=6 Maximum 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.3.6.4.255",
+   "name_zh": "组合无功 1 最大需量（费率 4）",
+   "name_en": "Maximum Demand Reactive Import (QI+QII) Rate 4",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=3 table66_d=6 cross_ref_698_oi=0x1030 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power+ (Table 65 C=3, Table 66 D=6 Maximum 1, Table 67 E=4)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19805,7 +21400,7 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Reactive power+ (Table 65 C=3, Table 66 D=8, Table 67 E=0)"
+   "doc_raw": "Reactive power+ (Table 65 C=3, Table 66 D=8 Time integral 1, Table 67 E=0)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19837,7 +21432,7 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Reactive power+ (Table 65 C=3, Table 66 D=8, Table 67 E=1)"
+   "doc_raw": "Reactive power+ (Table 65 C=3, Table 66 D=8 Time integral 1, Table 67 E=1)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19869,7 +21464,355 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Reactive power+ (Table 65 C=3, Table 66 D=8, Table 67 E=2)"
+   "doc_raw": "Reactive power+ (Table 65 C=3, Table 66 D=8 Time integral 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.3.8.3.255",
+   "name_zh": "组合无功 1 电能（费率 3）",
+   "name_en": "Reactive Energy Import (QI+QII) Rate 3",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=3 table66_d=8 cross_ref_698_oi=0x0030 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power+ (Table 65 C=3, Table 66 D=8 Time integral 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.3.8.4.255",
+   "name_zh": "组合无功 1 电能（费率 4）",
+   "name_en": "Reactive Energy Import (QI+QII) Rate 4",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=3 table66_d=8 cross_ref_698_oi=0x0030 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power+ (Table 65 C=3, Table 66 D=8 Time integral 1, Table 67 E=4)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.30.6.0.255",
+   "name_zh": "A 相反向视在最大需量",
+   "name_en": "Maximum Demand Apparent Export L1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=30 table66_d=6 cross_ref_698_oi=0x10A1 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Apparent power- (Table 65 C=30, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.30.7.0.255",
+   "name_zh": "视在功率",
+   "name_en": "Apparent Power Export L1",
+   "class_id": null,
+   "unit": "kVA",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=30 table66_d=7 cross_ref_698_oi=0x2006 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Apparent power- (Table 65 C=30, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.30.8.0.255",
+   "name_zh": "A 相反向视在电能",
+   "name_en": "Apparent Energy Export L1",
+   "class_id": null,
+   "unit": "kVAh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=30 table66_d=8 cross_ref_698_oi=0x00A1 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Apparent power- (Table 65 C=30, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.33.7.0.255",
+   "name_zh": "功率因数",
+   "name_en": "Power Factor L1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=33 table66_d=7 cross_ref_698_oi=0x200A idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Power factor (Table 65 C=33, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.34.7.0.255",
+   "name_zh": "电网频率",
+   "name_en": "Supply Frequency L1",
+   "class_id": null,
+   "unit": "Hz",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=34 table66_d=7 cross_ref_698_oi=0x200F idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Supply frequency (Table 65 C=34, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.4.6.0.255",
+   "name_zh": "组合无功 2 最大需量",
+   "name_en": "Maximum Demand Reactive Export (QIII+QIV) Total",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=4 table66_d=6 cross_ref_698_oi=0x1040 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.4.6.1.255",
+   "name_zh": "组合无功 2 最大需量（费率 1）",
+   "name_en": "Maximum Demand Reactive Export (QIII+QIV) Rate 1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=4 table66_d=6 cross_ref_698_oi=0x1040 idl_matrix=no table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=6 Maximum 1, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.4.6.2.255",
+   "name_zh": "组合无功 2 最大需量（费率 2）",
+   "name_en": "Maximum Demand Reactive Export (QIII+QIV) Rate 2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=4 table66_d=6 cross_ref_698_oi=0x1040 idl_matrix=no table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=6 Maximum 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.4.6.3.255",
+   "name_zh": "组合无功 2 最大需量（费率 3）",
+   "name_en": "Maximum Demand Reactive Export (QIII+QIV) Rate 3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=4 table66_d=6 cross_ref_698_oi=0x1040 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=6 Maximum 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.4.6.4.255",
+   "name_zh": "组合无功 2 最大需量（费率 4）",
+   "name_en": "Maximum Demand Reactive Export (QIII+QIV) Rate 4",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=4 table66_d=6 cross_ref_698_oi=0x1040 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=6 Maximum 1, Table 67 E=4)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19901,7 +21844,7 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=7, Table 67 E=0)"
+   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=7 Instantaneous value, Table 67 E=0)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19933,7 +21876,7 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=8, Table 67 E=0)"
+   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=8 Time integral 1, Table 67 E=0)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19965,7 +21908,7 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=8, Table 67 E=1)"
+   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=8 Time integral 1, Table 67 E=1)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -19997,7 +21940,964 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=8, Table 67 E=2)"
+   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=8 Time integral 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.4.8.3.255",
+   "name_zh": "组合无功 2 电能（费率 3）",
+   "name_en": "Reactive Energy Export (QIII+QIV) Rate 3",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=4 table66_d=8 cross_ref_698_oi=0x0040 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=8 Time integral 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.4.8.4.255",
+   "name_zh": "组合无功 2 电能（费率 4）",
+   "name_en": "Reactive Energy Export (QIII+QIV) Rate 4",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=4 table66_d=8 cross_ref_698_oi=0x0040 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power- (Table 65 C=4, Table 66 D=8 Time integral 1, Table 67 E=4)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.41.6.0.255",
+   "name_zh": "B 相正向有功最大需量",
+   "name_en": "Maximum Demand Active Import L2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=41 table66_d=6 cross_ref_698_oi=0x1012 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Active power+ (Table 65 C=41, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.41.8.0.255",
+   "name_zh": "B 相正向有功电能",
+   "name_en": "Active Energy Import L2",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=41 table66_d=8 cross_ref_698_oi=0x0012 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Active power+ (Table 65 C=41, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.42.6.0.255",
+   "name_zh": "B 相反向有功最大需量",
+   "name_en": "Maximum Demand Active Export L2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=42 table66_d=6 cross_ref_698_oi=0x1022 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Active power- (Table 65 C=42, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.42.7.0.255",
+   "name_zh": "有功功率",
+   "name_en": "Active Power Export L2",
+   "class_id": null,
+   "unit": "kW",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=42 table66_d=7 cross_ref_698_oi=0x2004 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Active power- (Table 65 C=42, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.42.8.0.255",
+   "name_zh": "B 相反向有功电能",
+   "name_en": "Active Energy Export L2",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=42 table66_d=8 cross_ref_698_oi=0x0022 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Active power- (Table 65 C=42, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.43.6.0.255",
+   "name_zh": "B 相组合无功 1 最大需量",
+   "name_en": "Maximum Demand Reactive Import (QI+QII) L2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=43 table66_d=6 cross_ref_698_oi=0x1032 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power+ (Table 65 C=43, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.43.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power Import (QI+QII) L2",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=43 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power+ (Table 65 C=43, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.43.8.0.255",
+   "name_zh": "B 相组合无功 1 电能",
+   "name_en": "Reactive Energy Import (QI+QII) L2",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=43 table66_d=8 cross_ref_698_oi=0x0032 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power+ (Table 65 C=43, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.44.6.0.255",
+   "name_zh": "B 相组合无功 2 最大需量",
+   "name_en": "Maximum Demand Reactive Export (QIII+QIV) L2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=44 table66_d=6 cross_ref_698_oi=0x1042 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power- (Table 65 C=44, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.44.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power Export (QIII+QIV) L2",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=44 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power- (Table 65 C=44, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.44.8.0.255",
+   "name_zh": "B 相组合无功 2 电能",
+   "name_en": "Reactive Energy Export (QIII+QIV) L2",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=44 table66_d=8 cross_ref_698_oi=0x0042 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power- (Table 65 C=44, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.45.6.0.255",
+   "name_zh": "B 相第一象限最大需量",
+   "name_en": "Maximum Demand Reactive QI L2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=45 table66_d=6 cross_ref_698_oi=0x1052 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power QI (Table 65 C=45, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.45.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power QI L2",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=45 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power QI (Table 65 C=45, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.45.8.0.255",
+   "name_zh": "B 相第一象限无功电能",
+   "name_en": "Reactive Energy QI L2",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=45 table66_d=8 cross_ref_698_oi=0x0052 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power QI (Table 65 C=45, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.46.6.0.255",
+   "name_zh": "B 相第二象限最大需量",
+   "name_en": "Maximum Demand Reactive QII L2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=46 table66_d=6 cross_ref_698_oi=0x1062 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power QII (Table 65 C=46, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.46.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power QII L2",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=46 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power QII (Table 65 C=46, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.46.8.0.255",
+   "name_zh": "B 相第二象限无功电能",
+   "name_en": "Reactive Energy QII L2",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=46 table66_d=8 cross_ref_698_oi=0x0062 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power QII (Table 65 C=46, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.47.6.0.255",
+   "name_zh": "B 相第三象限最大需量",
+   "name_en": "Maximum Demand Reactive QIII L2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=47 table66_d=6 cross_ref_698_oi=0x1072 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power QIII (Table 65 C=47, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.47.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power QIII L2",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=47 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power QIII (Table 65 C=47, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.47.8.0.255",
+   "name_zh": "B 相第三象限无功电能",
+   "name_en": "Reactive Energy QIII L2",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=47 table66_d=8 cross_ref_698_oi=0x0072 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power QIII (Table 65 C=47, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.48.6.0.255",
+   "name_zh": "B 相第四象限最大需量",
+   "name_en": "Maximum Demand Reactive QIV L2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=48 table66_d=6 cross_ref_698_oi=0x1082 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power QIV (Table 65 C=48, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.48.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power QIV L2",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=48 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power QIV (Table 65 C=48, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.48.8.0.255",
+   "name_zh": "B 相第四象限无功电能",
+   "name_en": "Reactive Energy QIV L2",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=48 table66_d=8 cross_ref_698_oi=0x0082 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Reactive power QIV (Table 65 C=48, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.49.6.0.255",
+   "name_zh": "B 相正向视在最大需量",
+   "name_en": "Maximum Demand Apparent Import L2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=49 table66_d=6 cross_ref_698_oi=0x1092 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Apparent power+ (Table 65 C=49, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.49.7.0.255",
+   "name_zh": "视在功率",
+   "name_en": "Apparent Power Import L2",
+   "class_id": null,
+   "unit": "kVA",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=49 table66_d=7 cross_ref_698_oi=0x2006 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Apparent power+ (Table 65 C=49, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.49.8.0.255",
+   "name_zh": "B 相正向视在电能",
+   "name_en": "Apparent Energy Import L2",
+   "class_id": null,
+   "unit": "kVAh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=49 table66_d=8 cross_ref_698_oi=0x0092 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Apparent power+ (Table 65 C=49, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.5.6.0.255",
+   "name_zh": "第一象限最大需量",
+   "name_en": "Maximum Demand Reactive QI Total",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=5 table66_d=6 cross_ref_698_oi=0x1050 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.5.6.1.255",
+   "name_zh": "第一象限最大需量（费率 1）",
+   "name_en": "Maximum Demand Reactive QI Rate 1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=5 table66_d=6 cross_ref_698_oi=0x1050 idl_matrix=no table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=6 Maximum 1, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.5.6.2.255",
+   "name_zh": "第一象限最大需量（费率 2）",
+   "name_en": "Maximum Demand Reactive QI Rate 2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=5 table66_d=6 cross_ref_698_oi=0x1050 idl_matrix=no table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=6 Maximum 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.5.6.3.255",
+   "name_zh": "第一象限最大需量（费率 3）",
+   "name_en": "Maximum Demand Reactive QI Rate 3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=5 table66_d=6 cross_ref_698_oi=0x1050 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=6 Maximum 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.5.6.4.255",
+   "name_zh": "第一象限最大需量（费率 4）",
+   "name_en": "Maximum Demand Reactive QI Rate 4",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=5 table66_d=6 cross_ref_698_oi=0x1050 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=6 Maximum 1, Table 67 E=4)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -20029,7 +22929,7 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=7, Table 67 E=0)"
+   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=7 Instantaneous value, Table 67 E=0)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -20061,7 +22961,7 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=8, Table 67 E=0)"
+   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=8 Time integral 1, Table 67 E=0)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -20093,7 +22993,7 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=8, Table 67 E=1)"
+   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=8 Time integral 1, Table 67 E=1)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -20125,7 +23025,355 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=8, Table 67 E=2)"
+   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=8 Time integral 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.5.8.3.255",
+   "name_zh": "第一象限无功电能（费率 3）",
+   "name_en": "Reactive Energy QI Rate 3",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=5 table66_d=8 cross_ref_698_oi=0x0050 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=8 Time integral 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.5.8.4.255",
+   "name_zh": "第一象限无功电能（费率 4）",
+   "name_en": "Reactive Energy QI Rate 4",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=5 table66_d=8 cross_ref_698_oi=0x0050 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QI (Table 65 C=5, Table 66 D=8 Time integral 1, Table 67 E=4)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.50.6.0.255",
+   "name_zh": "B 相反向视在最大需量",
+   "name_en": "Maximum Demand Apparent Export L2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=50 table66_d=6 cross_ref_698_oi=0x10A2 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Apparent power- (Table 65 C=50, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.50.7.0.255",
+   "name_zh": "视在功率",
+   "name_en": "Apparent Power Export L2",
+   "class_id": null,
+   "unit": "kVA",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=50 table66_d=7 cross_ref_698_oi=0x2006 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Apparent power- (Table 65 C=50, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.50.8.0.255",
+   "name_zh": "B 相反向视在电能",
+   "name_en": "Apparent Energy Export L2",
+   "class_id": null,
+   "unit": "kVAh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=50 table66_d=8 cross_ref_698_oi=0x00A2 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Apparent power- (Table 65 C=50, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.53.7.0.255",
+   "name_zh": "功率因数",
+   "name_en": "Power Factor L2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=53 table66_d=7 cross_ref_698_oi=0x200A idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Power factor (Table 65 C=53, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.54.7.0.255",
+   "name_zh": "电网频率",
+   "name_en": "Supply Frequency L2",
+   "class_id": null,
+   "unit": "Hz",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=54 table66_d=7 cross_ref_698_oi=0x200F idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Supply frequency (Table 65 C=54, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.6.6.0.255",
+   "name_zh": "第二象限最大需量",
+   "name_en": "Maximum Demand Reactive QII Total",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=6 table66_d=6 cross_ref_698_oi=0x1060 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.6.6.1.255",
+   "name_zh": "第二象限最大需量（费率 1）",
+   "name_en": "Maximum Demand Reactive QII Rate 1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=6 table66_d=6 cross_ref_698_oi=0x1060 idl_matrix=no table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=6 Maximum 1, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.6.6.2.255",
+   "name_zh": "第二象限最大需量（费率 2）",
+   "name_en": "Maximum Demand Reactive QII Rate 2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=6 table66_d=6 cross_ref_698_oi=0x1060 idl_matrix=no table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=6 Maximum 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.6.6.3.255",
+   "name_zh": "第二象限最大需量（费率 3）",
+   "name_en": "Maximum Demand Reactive QII Rate 3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=6 table66_d=6 cross_ref_698_oi=0x1060 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=6 Maximum 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.6.6.4.255",
+   "name_zh": "第二象限最大需量（费率 4）",
+   "name_en": "Maximum Demand Reactive QII Rate 4",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=6 table66_d=6 cross_ref_698_oi=0x1060 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=6 Maximum 1, Table 67 E=4)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -20157,7 +23405,7 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=7, Table 67 E=0)"
+   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=7 Instantaneous value, Table 67 E=0)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -20189,7 +23437,7 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=8, Table 67 E=0)"
+   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=8 Time integral 1, Table 67 E=0)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -20221,7 +23469,7 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=8, Table 67 E=1)"
+   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=8 Time integral 1, Table 67 E=1)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -20253,7 +23501,1863 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=8, Table 67 E=2)"
+   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=8 Time integral 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.6.8.3.255",
+   "name_zh": "第二象限无功电能（费率 3）",
+   "name_en": "Reactive Energy QII Rate 3",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=6 table66_d=8 cross_ref_698_oi=0x0060 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=8 Time integral 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.6.8.4.255",
+   "name_zh": "第二象限无功电能（费率 4）",
+   "name_en": "Reactive Energy QII Rate 4",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=6 table66_d=8 cross_ref_698_oi=0x0060 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QII (Table 65 C=6, Table 66 D=8 Time integral 1, Table 67 E=4)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.61.6.0.255",
+   "name_zh": "C 相正向有功最大需量",
+   "name_en": "Maximum Demand Active Import L3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=61 table66_d=6 cross_ref_698_oi=0x1013 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Active power+ (Table 65 C=61, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.61.8.0.255",
+   "name_zh": "C 相正向有功电能",
+   "name_en": "Active Energy Import L3",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=61 table66_d=8 cross_ref_698_oi=0x0013 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Active power+ (Table 65 C=61, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.62.6.0.255",
+   "name_zh": "C 相反向有功最大需量",
+   "name_en": "Maximum Demand Active Export L3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=62 table66_d=6 cross_ref_698_oi=0x1023 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Active power- (Table 65 C=62, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.62.7.0.255",
+   "name_zh": "有功功率",
+   "name_en": "Active Power Export L3",
+   "class_id": null,
+   "unit": "kW",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=62 table66_d=7 cross_ref_698_oi=0x2004 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Active power- (Table 65 C=62, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.62.8.0.255",
+   "name_zh": "C 相反向有功电能",
+   "name_en": "Active Energy Export L3",
+   "class_id": null,
+   "unit": "kWh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=62 table66_d=8 cross_ref_698_oi=0x0023 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Active power- (Table 65 C=62, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.63.6.0.255",
+   "name_zh": "C 相组合无功 1 最大需量",
+   "name_en": "Maximum Demand Reactive Import (QI+QII) L3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=63 table66_d=6 cross_ref_698_oi=0x1033 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power+ (Table 65 C=63, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.63.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power Import (QI+QII) L3",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=63 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power+ (Table 65 C=63, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.63.8.0.255",
+   "name_zh": "C 相组合无功 1 电能",
+   "name_en": "Reactive Energy Import (QI+QII) L3",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=63 table66_d=8 cross_ref_698_oi=0x0033 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power+ (Table 65 C=63, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.64.6.0.255",
+   "name_zh": "C 相组合无功 2 最大需量",
+   "name_en": "Maximum Demand Reactive Export (QIII+QIV) L3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=64 table66_d=6 cross_ref_698_oi=0x1043 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power- (Table 65 C=64, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.64.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power Export (QIII+QIV) L3",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=64 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power- (Table 65 C=64, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.64.8.0.255",
+   "name_zh": "C 相组合无功 2 电能",
+   "name_en": "Reactive Energy Export (QIII+QIV) L3",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=64 table66_d=8 cross_ref_698_oi=0x0043 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power- (Table 65 C=64, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.65.6.0.255",
+   "name_zh": "C 相第一象限最大需量",
+   "name_en": "Maximum Demand Reactive QI L3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=65 table66_d=6 cross_ref_698_oi=0x1053 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power QI (Table 65 C=65, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.65.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power QI L3",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=65 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power QI (Table 65 C=65, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.65.8.0.255",
+   "name_zh": "C 相第一象限无功电能",
+   "name_en": "Reactive Energy QI L3",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=65 table66_d=8 cross_ref_698_oi=0x0053 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power QI (Table 65 C=65, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.66.6.0.255",
+   "name_zh": "C 相第二象限最大需量",
+   "name_en": "Maximum Demand Reactive QII L3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=66 table66_d=6 cross_ref_698_oi=0x1063 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power QII (Table 65 C=66, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.66.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power QII L3",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=66 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power QII (Table 65 C=66, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.66.8.0.255",
+   "name_zh": "C 相第二象限无功电能",
+   "name_en": "Reactive Energy QII L3",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=66 table66_d=8 cross_ref_698_oi=0x0063 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power QII (Table 65 C=66, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.67.6.0.255",
+   "name_zh": "C 相第三象限最大需量",
+   "name_en": "Maximum Demand Reactive QIII L3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=67 table66_d=6 cross_ref_698_oi=0x1073 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power QIII (Table 65 C=67, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.67.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power QIII L3",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=67 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power QIII (Table 65 C=67, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.67.8.0.255",
+   "name_zh": "C 相第三象限无功电能",
+   "name_en": "Reactive Energy QIII L3",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=67 table66_d=8 cross_ref_698_oi=0x0073 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power QIII (Table 65 C=67, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.68.6.0.255",
+   "name_zh": "C 相第四象限最大需量",
+   "name_en": "Maximum Demand Reactive QIV L3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=68 table66_d=6 cross_ref_698_oi=0x1083 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power QIV (Table 65 C=68, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.68.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power QIV L3",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=68 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power QIV (Table 65 C=68, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.68.8.0.255",
+   "name_zh": "C 相第四象限无功电能",
+   "name_en": "Reactive Energy QIV L3",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=68 table66_d=8 cross_ref_698_oi=0x0083 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Reactive power QIV (Table 65 C=68, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.69.6.0.255",
+   "name_zh": "C 相正向视在最大需量",
+   "name_en": "Maximum Demand Apparent Import L3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=69 table66_d=6 cross_ref_698_oi=0x1093 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Apparent power+ (Table 65 C=69, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.69.7.0.255",
+   "name_zh": "视在功率",
+   "name_en": "Apparent Power Import L3",
+   "class_id": null,
+   "unit": "kVA",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=69 table66_d=7 cross_ref_698_oi=0x2006 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Apparent power+ (Table 65 C=69, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.69.8.0.255",
+   "name_zh": "C 相正向视在电能",
+   "name_en": "Apparent Energy Import L3",
+   "class_id": null,
+   "unit": "kVAh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=69 table66_d=8 cross_ref_698_oi=0x0093 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Apparent power+ (Table 65 C=69, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.7.6.0.255",
+   "name_zh": "第三象限最大需量",
+   "name_en": "Maximum Demand Reactive QIII Total",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=7 table66_d=6 cross_ref_698_oi=0x1070 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIII (Table 65 C=7, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.7.6.1.255",
+   "name_zh": "第三象限最大需量（费率 1）",
+   "name_en": "Maximum Demand Reactive QIII Rate 1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=7 table66_d=6 cross_ref_698_oi=0x1070 idl_matrix=no table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIII (Table 65 C=7, Table 66 D=6 Maximum 1, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.7.6.2.255",
+   "name_zh": "第三象限最大需量（费率 2）",
+   "name_en": "Maximum Demand Reactive QIII Rate 2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=7 table66_d=6 cross_ref_698_oi=0x1070 idl_matrix=no table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIII (Table 65 C=7, Table 66 D=6 Maximum 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.7.6.3.255",
+   "name_zh": "第三象限最大需量（费率 3）",
+   "name_en": "Maximum Demand Reactive QIII Rate 3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=7 table66_d=6 cross_ref_698_oi=0x1070 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIII (Table 65 C=7, Table 66 D=6 Maximum 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.7.6.4.255",
+   "name_zh": "第三象限最大需量（费率 4）",
+   "name_en": "Maximum Demand Reactive QIII Rate 4",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=7 table66_d=6 cross_ref_698_oi=0x1070 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIII (Table 65 C=7, Table 66 D=6 Maximum 1, Table 67 E=4)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.7.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power QIII Total",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=7 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIII (Table 65 C=7, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.7.8.0.255",
+   "name_zh": "第三象限无功电能",
+   "name_en": "Reactive Energy QIII Total",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=7 table66_d=8 cross_ref_698_oi=0x0070 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIII (Table 65 C=7, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.7.8.1.255",
+   "name_zh": "第三象限无功电能（费率 1）",
+   "name_en": "Reactive Energy QIII Rate 1",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=7 table66_d=8 cross_ref_698_oi=0x0070 idl_matrix=no table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIII (Table 65 C=7, Table 66 D=8 Time integral 1, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.7.8.2.255",
+   "name_zh": "第三象限无功电能（费率 2）",
+   "name_en": "Reactive Energy QIII Rate 2",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=7 table66_d=8 cross_ref_698_oi=0x0070 idl_matrix=no table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIII (Table 65 C=7, Table 66 D=8 Time integral 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.7.8.3.255",
+   "name_zh": "第三象限无功电能（费率 3）",
+   "name_en": "Reactive Energy QIII Rate 3",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=7 table66_d=8 cross_ref_698_oi=0x0070 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIII (Table 65 C=7, Table 66 D=8 Time integral 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.7.8.4.255",
+   "name_zh": "第三象限无功电能（费率 4）",
+   "name_en": "Reactive Energy QIII Rate 4",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=7 table66_d=8 cross_ref_698_oi=0x0070 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIII (Table 65 C=7, Table 66 D=8 Time integral 1, Table 67 E=4)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.70.6.0.255",
+   "name_zh": "C 相反向视在最大需量",
+   "name_en": "Maximum Demand Apparent Export L3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=70 table66_d=6 cross_ref_698_oi=0x10A3 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Apparent power- (Table 65 C=70, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.70.7.0.255",
+   "name_zh": "视在功率",
+   "name_en": "Apparent Power Export L3",
+   "class_id": null,
+   "unit": "kVA",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=70 table66_d=7 cross_ref_698_oi=0x2006 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Apparent power- (Table 65 C=70, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.70.8.0.255",
+   "name_zh": "C 相反向视在电能",
+   "name_en": "Apparent Energy Export L3",
+   "class_id": null,
+   "unit": "kVAh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=70 table66_d=8 cross_ref_698_oi=0x00A3 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Apparent power- (Table 65 C=70, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.73.7.0.255",
+   "name_zh": "功率因数",
+   "name_en": "Power Factor L3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=73 table66_d=7 cross_ref_698_oi=0x200A idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Power factor (Table 65 C=73, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.74.7.0.255",
+   "name_zh": "电网频率",
+   "name_en": "Supply Frequency L3",
+   "class_id": null,
+   "unit": "Hz",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=74 table66_d=7 cross_ref_698_oi=0x200F idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Supply frequency (Table 65 C=74, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.8.6.0.255",
+   "name_zh": "第四象限最大需量",
+   "name_en": "Maximum Demand Reactive QIV Total",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=8 table66_d=6 cross_ref_698_oi=0x1080 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIV (Table 65 C=8, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.8.6.1.255",
+   "name_zh": "第四象限最大需量（费率 1）",
+   "name_en": "Maximum Demand Reactive QIV Rate 1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=8 table66_d=6 cross_ref_698_oi=0x1080 idl_matrix=no table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIV (Table 65 C=8, Table 66 D=6 Maximum 1, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.8.6.2.255",
+   "name_zh": "第四象限最大需量（费率 2）",
+   "name_en": "Maximum Demand Reactive QIV Rate 2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=8 table66_d=6 cross_ref_698_oi=0x1080 idl_matrix=no table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIV (Table 65 C=8, Table 66 D=6 Maximum 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.8.6.3.255",
+   "name_zh": "第四象限最大需量（费率 3）",
+   "name_en": "Maximum Demand Reactive QIV Rate 3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=8 table66_d=6 cross_ref_698_oi=0x1080 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIV (Table 65 C=8, Table 66 D=6 Maximum 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.8.6.4.255",
+   "name_zh": "第四象限最大需量（费率 4）",
+   "name_en": "Maximum Demand Reactive QIV Rate 4",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=8 table66_d=6 cross_ref_698_oi=0x1080 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIV (Table 65 C=8, Table 66 D=6 Maximum 1, Table 67 E=4)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.8.7.0.255",
+   "name_zh": "无功功率",
+   "name_en": "Reactive Power QIV Total",
+   "class_id": null,
+   "unit": "kvar",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=8 table66_d=7 cross_ref_698_oi=0x2005 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIV (Table 65 C=8, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.8.8.0.255",
+   "name_zh": "第四象限无功电能",
+   "name_en": "Reactive Energy QIV Total",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=8 table66_d=8 cross_ref_698_oi=0x0080 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIV (Table 65 C=8, Table 66 D=8 Time integral 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.8.8.1.255",
+   "name_zh": "第四象限无功电能（费率 1）",
+   "name_en": "Reactive Energy QIV Rate 1",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=8 table66_d=8 cross_ref_698_oi=0x0080 idl_matrix=no table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIV (Table 65 C=8, Table 66 D=8 Time integral 1, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.8.8.2.255",
+   "name_zh": "第四象限无功电能（费率 2）",
+   "name_en": "Reactive Energy QIV Rate 2",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=8 table66_d=8 cross_ref_698_oi=0x0080 idl_matrix=no table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIV (Table 65 C=8, Table 66 D=8 Time integral 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.8.8.3.255",
+   "name_zh": "第四象限无功电能（费率 3）",
+   "name_en": "Reactive Energy QIV Rate 3",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=8 table66_d=8 cross_ref_698_oi=0x0080 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIV (Table 65 C=8, Table 66 D=8 Time integral 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.8.8.4.255",
+   "name_zh": "第四象限无功电能（费率 4）",
+   "name_en": "Reactive Energy QIV Rate 4",
+   "class_id": null,
+   "unit": "kvarh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=8 table66_d=8 cross_ref_698_oi=0x0080 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Reactive power QIV (Table 65 C=8, Table 66 D=8 Time integral 1, Table 67 E=4)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.84.7.0.255",
+   "name_zh": "功率因数",
+   "name_en": "Power Factor Export Total",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=84 table66_d=7 cross_ref_698_oi=0x200A idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Power factor- (Table 65 C=84, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.85.7.0.255",
+   "name_zh": "功率因数",
+   "name_en": "Power Factor Export L1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=85 table66_d=7 cross_ref_698_oi=0x200A idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L1 Power factor- (Table 65 C=85, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.86.7.0.255",
+   "name_zh": "功率因数",
+   "name_en": "Power Factor Export L2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=86 table66_d=7 cross_ref_698_oi=0x200A idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L2 Power factor- (Table 65 C=86, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.87.7.0.255",
+   "name_zh": "功率因数",
+   "name_en": "Power Factor Export L3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=87 table66_d=7 cross_ref_698_oi=0x200A idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "L3 Power factor- (Table 65 C=87, Table 66 D=7 Instantaneous value, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.9.6.0.255",
+   "name_zh": "正向视在最大需量",
+   "name_en": "Maximum Demand Apparent Import Total",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=9 table66_d=6 cross_ref_698_oi=0x1090 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Apparent power+ (Table 65 C=9, Table 66 D=6 Maximum 1, Table 67 E=0)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.9.6.1.255",
+   "name_zh": "正向视在最大需量（费率 1）",
+   "name_en": "Maximum Demand Apparent Import Rate 1",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=9 table66_d=6 cross_ref_698_oi=0x1090 idl_matrix=no table67_e=1 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Apparent power+ (Table 65 C=9, Table 66 D=6 Maximum 1, Table 67 E=1)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.9.6.2.255",
+   "name_zh": "正向视在最大需量（费率 2）",
+   "name_en": "Maximum Demand Apparent Import Rate 2",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=9 table66_d=6 cross_ref_698_oi=0x1090 idl_matrix=no table67_e=2 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Apparent power+ (Table 65 C=9, Table 66 D=6 Maximum 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.9.6.3.255",
+   "name_zh": "正向视在最大需量（费率 3）",
+   "name_en": "Maximum Demand Apparent Import Rate 3",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=9 table66_d=6 cross_ref_698_oi=0x1090 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Apparent power+ (Table 65 C=9, Table 66 D=6 Maximum 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.9.6.4.255",
+   "name_zh": "正向视在最大需量（费率 4）",
+   "name_en": "Maximum Demand Apparent Import Rate 4",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=9 table66_d=6 cross_ref_698_oi=0x1090 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Apparent power+ (Table 65 C=9, Table 66 D=6 Maximum 1, Table 67 E=4)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -20285,7 +25389,7 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Apparent power+ (Table 65 C=9, Table 66 D=8, Table 67 E=1)"
+   "doc_raw": "Apparent power+ (Table 65 C=9, Table 66 D=8 Time integral 1, Table 67 E=1)"
   },
   {
    "protocol": "DLMS/COSEM",
@@ -20317,7 +25421,268 @@
      "contracts/idl/dlms_bluebook_objects.idl"
     ]
    },
-   "doc_raw": "Apparent power+ (Table 65 C=9, Table 66 D=8, Table 67 E=2)"
+   "doc_raw": "Apparent power+ (Table 65 C=9, Table 66 D=8 Time integral 1, Table 67 E=2)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.9.8.3.255",
+   "name_zh": "正向视在电能（费率 3）",
+   "name_en": "Apparent Energy Import Rate 3",
+   "class_id": null,
+   "unit": "kVAh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=9 table66_d=8 cross_ref_698_oi=0x0090 idl_matrix=no table67_e=3 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Apparent power+ (Table 65 C=9, Table 66 D=8 Time integral 1, Table 67 E=3)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.9.8.4.255",
+   "name_zh": "正向视在电能（费率 4）",
+   "name_en": "Apparent Energy Import Rate 4",
+   "class_id": null,
+   "unit": "kVAh",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 table65_c=9 table66_d=8 cross_ref_698_oi=0x0090 idl_matrix=no table67_e=4 rate_name_src=docs/698_parsed.md",
+    "also_in": []
+   },
+   "doc_raw": "Apparent power+ (Table 65 C=9, Table 66 D=8 Time integral 1, Table 67 E=4)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.0.4.2.255",
+   "name_zh": "电流互感器变比",
+   "name_en": "Transformer Ratio Current Numerator",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 72 Ratios, footnote a cross_ref_698_oi=0x401C idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Transformer Ratio Current Numerator (Table 72 Ratios, footnote a)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.0.4.3.255",
+   "name_zh": "电压互感器变比",
+   "name_en": "Transformer Ratio Voltage Numerator",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 72 Ratios, footnote a cross_ref_698_oi=0x401D idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Transformer Ratio Voltage Numerator (Table 72 Ratios, footnote a)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.0.6.0.255",
+   "name_zh": "额定电压",
+   "name_en": "Nominal Voltage",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 72 Nominal values cross_ref_698_oi=0x4104 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Nominal Voltage (Table 72 Nominal values)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.0.6.1.255",
+   "name_zh": "额定电流/基本电流",
+   "name_en": "Basic/Nominal Current",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 72 Nominal values cross_ref_698_oi=0x4105 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Basic/Nominal Current (Table 72 Nominal values)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.0.6.3.255",
+   "name_zh": "最大电流",
+   "name_en": "Maximum Current",
+   "class_id": null,
+   "unit": null,
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 72 Nominal values cross_ref_698_oi=0x4106 idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Maximum Current (Table 72 Nominal values)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.11.7.124.255",
+   "name_zh": "电流波形失真度",
+   "name_en": "Current Total Harmonic Distortion",
+   "class_id": null,
+   "unit": "%",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 65 C=11, Table 66 D=7, Table 68 E=124 THD cross_ref_698_oi=0x200C idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Current Total Harmonic Distortion (Table 65 C=11, Table 66 D=7, Table 68 E=124 THD)"
+  },
+  {
+   "protocol": "DLMS/COSEM",
+   "id": "1.0.12.7.124.255",
+   "name_zh": "电压波形失真度",
+   "name_en": "Voltage Total Harmonic Distortion",
+   "class_id": null,
+   "unit": "%",
+   "scale_exp": null,
+   "data_type": null,
+   "range": null,
+   "is_event": false,
+   "access": {
+    "read": null,
+    "write": null,
+    "acl_advertised": null,
+    "acl_attrs": [],
+    "acl_methods": [],
+    "attr_mask": [],
+    "method_mask": []
+   },
+   "status": "BLUEBOOK_ED14_VERIFIED",
+   "verification": "SOURCE_EXTRACTED",
+   "source": {
+    "file": "docs/Blue-Book-Ed14-V1.0.pdf",
+    "ref": "bluebook_ed14 Table 65 C=12, Table 66 D=7, Table 68 E=124 THD cross_ref_698_oi=0x200B idl_matrix=no",
+    "also_in": []
+   },
+   "doc_raw": "Voltage Total Harmonic Distortion (Table 65 C=12, Table 66 D=7, Table 68 E=124 THD)"
   }
  ]
 }

@@ -17,7 +17,8 @@
   docs/698_parsed.md）后迁入 dict.json，
   status=CROSS_VERIFIED_IN_REPO；批次 4 另对照仓内 Blue Book Ed.14
   原文（docs/Blue-Book-Ed14-V1.0.pdf Table 65/66/67）核验，
-  status=BLUEBOOK_ED14_VERIFIED。流程与排除账见 DLMS_VERIFICATION.md。
+  status=BLUEBOOK_ED14_VERIFIED（批次 5 扩分相/需量/参量，见
+  DLMS_VERIFICATION.md 批次 5 账）。流程与排除账见 DLMS_VERIFICATION.md。
   前者是仓内一致性核验，后者是标准原文核验，均非真机核验，不得夸大。
 
 用法: python3 catalog/semantic-dict/generate_dict.py [--root .]
@@ -44,6 +45,9 @@ OBIS_GROUPS_PY = "scripts/parse_full_pdf_schemas.py"
 # 排列费率 1…n 电能量」，是费率中文名的来源（批次 2 前置条件）。
 DLT698_PARSED_MD = "docs/698_parsed.md"
 RATE_NAME_SOURCE = "费率 1…n 电能量"
+# 最大需量费率中文名来源（批次 5）：docs/698_parsed.md 最大需量
+# 接口类「总及费率最大需量数组…后面依次排列费率 1…n 最大需量」。
+DEMAND_RATE_NAME_SOURCE = "费率 1…n 最大需量"
 # DLMS Blue Book 原文（仓内，DLMS UA 1000-1 Ed.14, 2020-08-31）：
 # 批次 4 的等级 2 核验来源（Table 65 C 值 / Table 66 D 值 /
 # Table 67 E 费率）。生成器只断言原文在仓内，逐条语义对照记录在
@@ -98,8 +102,8 @@ DLMS_VERIFIED_RATE = {
 # 编程次数/事件计数/负荷曲线/断路控制（698 为事件记录非计数对象）、
 # 费率 3/4（不在矩阵且 E 值域外，待矩阵口径裁决）。
 DLMS_VERIFIED_EXTRA = {
-    "1.0.1.6.0.255": "0x1010",    # Maximum Demand Active Import Total 正向有功最大需量
-    "1.0.2.6.0.255": "0x1020",    # Maximum Demand Active Export Total 反向有功最大需量
+    # 1.0.1/2.6.0.255 最大需量已移入 DLMS_VERIFIED_BLUEBOOK 批次 5
+    # （Table 66 D=6 Maximum 1 原文核验，等级 1 升级等级 2）。
     "1.0.21.7.0.255": "0x2004",   # Active Power L1 有功功率 (kW)
     "1.0.41.7.0.255": "0x2004",   # Active Power L2 有功功率 (kW)
     "1.0.61.7.0.255": "0x2004",   # Active Power L3 有功功率 (kW)
@@ -107,7 +111,7 @@ DLMS_VERIFIED_EXTRA = {
     "0.0.1.0.0.255": "0x4000",    # Real-Time Clock 日期时间（生产代码 clock_obis 佐证）
 }
 
-# 批次 4（Blue Book Ed.14 原文核验，等级 2；OBIS -> (698 OI, name_en,
+# 批次 4+5（Blue Book Ed.14 原文核验，等级 2；OBIS -> (698 OI, name_en,
 # unit, 须在 IDL 矩阵内)）：C/D/E 语义逐条对照仓内原文
 # docs/Blue-Book-Ed14-V1.0.pdf Table 65（C 值，p.530）/ Table 66
 # （D=7 Instantaneous、D=8 Time integral 1，p.532）/ Table 67
@@ -121,13 +125,45 @@ DLMS_VERIFIED_EXTRA = {
 # 标准不给固定换算指数，不抄 698。
 # 更正（4 条，原首批误标）：C=3/4 是无功+/无功-（QI+QII / QIII+QIV，
 # 对应 698 组合无功 1/2），C=5/6 是 QI/QII；QIII/QIV 为 C=7/8，
-# 不在 IDL 矩阵 C 值域内，未入表。
-BLUEBOOK_C = {  # Table 65 行（本批用到的 C 值）
+# 批次 4 时不在 IDL 矩阵 C 值域内未入表，批次 5 裁决不扩 IDL
+# 矩阵、按矩阵外已核区口径入表（裁决依据见 DLMS_VERIFICATION.md
+# 批次 5 账）。D=6 最大需量、E=3/4 费率同口径。
+BLUEBOOK_C = {  # Table 65 行（p.530-531，本批用到的 C 值）
     1: "Active power+", 2: "Active power-", 3: "Reactive power+",
     4: "Reactive power-", 5: "Reactive power QI",
-    6: "Reactive power QII", 9: "Apparent power+",
+    6: "Reactive power QII", 7: "Reactive power QIII",
+    8: "Reactive power QIV", 9: "Apparent power+",
     10: "Apparent power-", 11: "Current: any phase",
-    12: "Voltage: any phase",
+    12: "Voltage: any phase", 13: "Power factor",
+    14: "Supply frequency",
+    17: "Active power QI", 18: "Active power QII",
+    19: "Active power QIII", 20: "Active power QIV",
+    # 分相列：L1 = 总量 C+20，L2 = +40，L3 = +60（Table 65 矩阵列）
+    21: "L1 Active power+", 22: "L1 Active power-",
+    23: "L1 Reactive power+", 24: "L1 Reactive power-",
+    25: "L1 Reactive power QI", 26: "L1 Reactive power QII",
+    27: "L1 Reactive power QIII", 28: "L1 Reactive power QIV",
+    29: "L1 Apparent power+", 30: "L1 Apparent power-",
+    33: "L1 Power factor", 34: "L1 Supply frequency",
+    41: "L2 Active power+", 42: "L2 Active power-",
+    43: "L2 Reactive power+", 44: "L2 Reactive power-",
+    45: "L2 Reactive power QI", 46: "L2 Reactive power QII",
+    47: "L2 Reactive power QIII", 48: "L2 Reactive power QIV",
+    49: "L2 Apparent power+", 50: "L2 Apparent power-",
+    53: "L2 Power factor", 54: "L2 Supply frequency",
+    61: "L3 Active power+", 62: "L3 Active power-",
+    63: "L3 Reactive power+", 64: "L3 Reactive power-",
+    65: "L3 Reactive power QI", 66: "L3 Reactive power QII",
+    67: "L3 Reactive power QIII", 68: "L3 Reactive power QIV",
+    69: "L3 Apparent power+", 70: "L3 Apparent power-",
+    73: "L3 Power factor", 74: "L3 Supply frequency",
+    84: "Power factor-", 85: "L1 Power factor-",
+    86: "L2 Power factor-", 87: "L3 Power factor-",
+    124: "L1-L2 line voltage", 125: "L2-L3 line voltage",
+    126: "L3-L1 line voltage",
+}
+BLUEBOOK_D = {  # Table 66 行（p.532）
+    6: "Maximum 1", 7: "Instantaneous value", 8: "Time integral 1",
 }
 DLMS_VERIFIED_BLUEBOOK = {
     # 更正后四象限/组合无功电能（D=8, E=0）
@@ -160,6 +196,217 @@ DLMS_VERIFIED_BLUEBOOK = {
     # 同批次 3 口径单独入已核区）
     "1.0.1.8.3.255": ("0x0010", "Active Energy Import Rate 3", "kWh", False),
     "1.0.1.8.4.255": ("0x0010", "Active Energy Import Rate 4", "kWh", False),
+    # 批次 5A：QIII/QIV 总量（C=7/8，Table 65；不在 IDL 矩阵）
+    "1.0.7.7.0.255": ("0x2005", "Reactive Power QIII Total", "kvar", False),
+    "1.0.7.8.0.255": ("0x0070", "Reactive Energy QIII Total", "kvarh", False),
+    "1.0.7.8.1.255": ("0x0070", "Reactive Energy QIII Rate 1", "kvarh", False),
+    "1.0.7.8.2.255": ("0x0070", "Reactive Energy QIII Rate 2", "kvarh", False),
+    "1.0.7.8.3.255": ("0x0070", "Reactive Energy QIII Rate 3", "kvarh", False),
+    "1.0.7.8.4.255": ("0x0070", "Reactive Energy QIII Rate 4", "kvarh", False),
+    "1.0.8.7.0.255": ("0x2005", "Reactive Power QIV Total", "kvar", False),
+    "1.0.8.8.0.255": ("0x0080", "Reactive Energy QIV Total", "kvarh", False),
+    "1.0.8.8.1.255": ("0x0080", "Reactive Energy QIV Rate 1", "kvarh", False),
+    "1.0.8.8.2.255": ("0x0080", "Reactive Energy QIV Rate 2", "kvarh", False),
+    "1.0.8.8.3.255": ("0x0080", "Reactive Energy QIV Rate 3", "kvarh", False),
+    "1.0.8.8.4.255": ("0x0080", "Reactive Energy QIV Rate 4", "kvarh", False),
+    # 批次 5B：其余总量电能费率 3/4（E=3/4，Table 67；不在 IDL 矩阵）
+    "1.0.2.8.3.255": ("0x0020", "Active Energy Export Rate 3", "kWh", False),
+    "1.0.2.8.4.255": ("0x0020", "Active Energy Export Rate 4", "kWh", False),
+    "1.0.3.8.3.255": ("0x0030", "Reactive Energy Import (QI+QII) Rate 3", "kvarh", False),
+    "1.0.3.8.4.255": ("0x0030", "Reactive Energy Import (QI+QII) Rate 4", "kvarh", False),
+    "1.0.4.8.3.255": ("0x0040", "Reactive Energy Export (QIII+QIV) Rate 3", "kvarh", False),
+    "1.0.4.8.4.255": ("0x0040", "Reactive Energy Export (QIII+QIV) Rate 4", "kvarh", False),
+    "1.0.5.8.3.255": ("0x0050", "Reactive Energy QI Rate 3", "kvarh", False),
+    "1.0.5.8.4.255": ("0x0050", "Reactive Energy QI Rate 4", "kvarh", False),
+    "1.0.6.8.3.255": ("0x0060", "Reactive Energy QII Rate 3", "kvarh", False),
+    "1.0.6.8.4.255": ("0x0060", "Reactive Energy QII Rate 4", "kvarh", False),
+    "1.0.9.8.3.255": ("0x0090", "Apparent Energy Import Rate 3", "kVAh", False),
+    "1.0.9.8.4.255": ("0x0090", "Apparent Energy Import Rate 4", "kVAh", False),
+    "1.0.10.8.3.255": ("0x00A0", "Apparent Energy Export Rate 3", "kVAh", False),
+    "1.0.10.8.4.255": ("0x00A0", "Apparent Energy Export Rate 4", "kVAh", False),
+    # 批次 5C：分相瞬时量（Table 65 L1/L2/L3 列，D=7；相别在 name_en）
+    "1.0.22.7.0.255": ("0x2004", "Active Power Export L1", "kW", False),
+    "1.0.23.7.0.255": ("0x2005", "Reactive Power Import (QI+QII) L1", "kvar", False),
+    "1.0.24.7.0.255": ("0x2005", "Reactive Power Export (QIII+QIV) L1", "kvar", False),
+    "1.0.25.7.0.255": ("0x2005", "Reactive Power QI L1", "kvar", False),
+    "1.0.26.7.0.255": ("0x2005", "Reactive Power QII L1", "kvar", False),
+    "1.0.27.7.0.255": ("0x2005", "Reactive Power QIII L1", "kvar", False),
+    "1.0.28.7.0.255": ("0x2005", "Reactive Power QIV L1", "kvar", False),
+    "1.0.29.7.0.255": ("0x2006", "Apparent Power Import L1", "kVA", False),
+    "1.0.30.7.0.255": ("0x2006", "Apparent Power Export L1", "kVA", False),
+    "1.0.33.7.0.255": ("0x200A", "Power Factor L1", None, False),
+    "1.0.34.7.0.255": ("0x200F", "Supply Frequency L1", "Hz", False),
+    "1.0.42.7.0.255": ("0x2004", "Active Power Export L2", "kW", False),
+    "1.0.43.7.0.255": ("0x2005", "Reactive Power Import (QI+QII) L2", "kvar", False),
+    "1.0.44.7.0.255": ("0x2005", "Reactive Power Export (QIII+QIV) L2", "kvar", False),
+    "1.0.45.7.0.255": ("0x2005", "Reactive Power QI L2", "kvar", False),
+    "1.0.46.7.0.255": ("0x2005", "Reactive Power QII L2", "kvar", False),
+    "1.0.47.7.0.255": ("0x2005", "Reactive Power QIII L2", "kvar", False),
+    "1.0.48.7.0.255": ("0x2005", "Reactive Power QIV L2", "kvar", False),
+    "1.0.49.7.0.255": ("0x2006", "Apparent Power Import L2", "kVA", False),
+    "1.0.50.7.0.255": ("0x2006", "Apparent Power Export L2", "kVA", False),
+    "1.0.53.7.0.255": ("0x200A", "Power Factor L2", None, False),
+    "1.0.54.7.0.255": ("0x200F", "Supply Frequency L2", "Hz", False),
+    "1.0.62.7.0.255": ("0x2004", "Active Power Export L3", "kW", False),
+    "1.0.63.7.0.255": ("0x2005", "Reactive Power Import (QI+QII) L3", "kvar", False),
+    "1.0.64.7.0.255": ("0x2005", "Reactive Power Export (QIII+QIV) L3", "kvar", False),
+    "1.0.65.7.0.255": ("0x2005", "Reactive Power QI L3", "kvar", False),
+    "1.0.66.7.0.255": ("0x2005", "Reactive Power QII L3", "kvar", False),
+    "1.0.67.7.0.255": ("0x2005", "Reactive Power QIII L3", "kvar", False),
+    "1.0.68.7.0.255": ("0x2005", "Reactive Power QIV L3", "kvar", False),
+    "1.0.69.7.0.255": ("0x2006", "Apparent Power Import L3", "kVA", False),
+    "1.0.70.7.0.255": ("0x2006", "Apparent Power Export L3", "kVA", False),
+    "1.0.73.7.0.255": ("0x200A", "Power Factor L3", None, False),
+    "1.0.74.7.0.255": ("0x200F", "Supply Frequency L3", "Hz", False),
+    "1.0.84.7.0.255": ("0x200A", "Power Factor Export Total", None, False),
+    "1.0.85.7.0.255": ("0x200A", "Power Factor Export L1", None, False),
+    "1.0.86.7.0.255": ("0x200A", "Power Factor Export L2", None, False),
+    "1.0.87.7.0.255": ("0x200A", "Power Factor Export L3", None, False),
+    # 批次 5D：分相电能（D=8 E=0；698 分相 OI 精确对应）
+    "1.0.21.8.0.255": ("0x0011", "Active Energy Import L1", "kWh", False),
+    "1.0.22.8.0.255": ("0x0021", "Active Energy Export L1", "kWh", False),
+    "1.0.23.8.0.255": ("0x0031", "Reactive Energy Import (QI+QII) L1", "kvarh", False),
+    "1.0.24.8.0.255": ("0x0041", "Reactive Energy Export (QIII+QIV) L1", "kvarh", False),
+    "1.0.25.8.0.255": ("0x0051", "Reactive Energy QI L1", "kvarh", False),
+    "1.0.26.8.0.255": ("0x0061", "Reactive Energy QII L1", "kvarh", False),
+    "1.0.27.8.0.255": ("0x0071", "Reactive Energy QIII L1", "kvarh", False),
+    "1.0.28.8.0.255": ("0x0081", "Reactive Energy QIV L1", "kvarh", False),
+    "1.0.29.8.0.255": ("0x0091", "Apparent Energy Import L1", "kVAh", False),
+    "1.0.30.8.0.255": ("0x00A1", "Apparent Energy Export L1", "kVAh", False),
+    "1.0.41.8.0.255": ("0x0012", "Active Energy Import L2", "kWh", False),
+    "1.0.42.8.0.255": ("0x0022", "Active Energy Export L2", "kWh", False),
+    "1.0.43.8.0.255": ("0x0032", "Reactive Energy Import (QI+QII) L2", "kvarh", False),
+    "1.0.44.8.0.255": ("0x0042", "Reactive Energy Export (QIII+QIV) L2", "kvarh", False),
+    "1.0.45.8.0.255": ("0x0052", "Reactive Energy QI L2", "kvarh", False),
+    "1.0.46.8.0.255": ("0x0062", "Reactive Energy QII L2", "kvarh", False),
+    "1.0.47.8.0.255": ("0x0072", "Reactive Energy QIII L2", "kvarh", False),
+    "1.0.48.8.0.255": ("0x0082", "Reactive Energy QIV L2", "kvarh", False),
+    "1.0.49.8.0.255": ("0x0092", "Apparent Energy Import L2", "kVAh", False),
+    "1.0.50.8.0.255": ("0x00A2", "Apparent Energy Export L2", "kVAh", False),
+    "1.0.61.8.0.255": ("0x0013", "Active Energy Import L3", "kWh", False),
+    "1.0.62.8.0.255": ("0x0023", "Active Energy Export L3", "kWh", False),
+    "1.0.63.8.0.255": ("0x0033", "Reactive Energy Import (QI+QII) L3", "kvarh", False),
+    "1.0.64.8.0.255": ("0x0043", "Reactive Energy Export (QIII+QIV) L3", "kvarh", False),
+    "1.0.65.8.0.255": ("0x0053", "Reactive Energy QI L3", "kvarh", False),
+    "1.0.66.8.0.255": ("0x0063", "Reactive Energy QII L3", "kvarh", False),
+    "1.0.67.8.0.255": ("0x0073", "Reactive Energy QIII L3", "kvarh", False),
+    "1.0.68.8.0.255": ("0x0083", "Reactive Energy QIV L3", "kvarh", False),
+    "1.0.69.8.0.255": ("0x0093", "Apparent Energy Import L3", "kVAh", False),
+    "1.0.70.8.0.255": ("0x00A3", "Apparent Energy Export L3", "kVAh", False),
+    # 批次 5E：最大需量（Table 66 D=6 Maximum 1；总量费率 1-4 + 分相）
+    "1.0.1.6.0.255": ("0x1010", "Maximum Demand Active Import Total", None, False),
+    "1.0.1.6.1.255": ("0x1010", "Maximum Demand Active Import Rate 1", None, False),
+    "1.0.1.6.2.255": ("0x1010", "Maximum Demand Active Import Rate 2", None, False),
+    "1.0.1.6.3.255": ("0x1010", "Maximum Demand Active Import Rate 3", None, False),
+    "1.0.1.6.4.255": ("0x1010", "Maximum Demand Active Import Rate 4", None, False),
+    "1.0.2.6.0.255": ("0x1020", "Maximum Demand Active Export Total", None, False),
+    "1.0.2.6.1.255": ("0x1020", "Maximum Demand Active Export Rate 1", None, False),
+    "1.0.2.6.2.255": ("0x1020", "Maximum Demand Active Export Rate 2", None, False),
+    "1.0.2.6.3.255": ("0x1020", "Maximum Demand Active Export Rate 3", None, False),
+    "1.0.2.6.4.255": ("0x1020", "Maximum Demand Active Export Rate 4", None, False),
+    "1.0.3.6.0.255": ("0x1030", "Maximum Demand Reactive Import (QI+QII) Total", None, False),
+    "1.0.3.6.1.255": ("0x1030", "Maximum Demand Reactive Import (QI+QII) Rate 1", None, False),
+    "1.0.3.6.2.255": ("0x1030", "Maximum Demand Reactive Import (QI+QII) Rate 2", None, False),
+    "1.0.3.6.3.255": ("0x1030", "Maximum Demand Reactive Import (QI+QII) Rate 3", None, False),
+    "1.0.3.6.4.255": ("0x1030", "Maximum Demand Reactive Import (QI+QII) Rate 4", None, False),
+    "1.0.4.6.0.255": ("0x1040", "Maximum Demand Reactive Export (QIII+QIV) Total", None, False),
+    "1.0.4.6.1.255": ("0x1040", "Maximum Demand Reactive Export (QIII+QIV) Rate 1", None, False),
+    "1.0.4.6.2.255": ("0x1040", "Maximum Demand Reactive Export (QIII+QIV) Rate 2", None, False),
+    "1.0.4.6.3.255": ("0x1040", "Maximum Demand Reactive Export (QIII+QIV) Rate 3", None, False),
+    "1.0.4.6.4.255": ("0x1040", "Maximum Demand Reactive Export (QIII+QIV) Rate 4", None, False),
+    "1.0.5.6.0.255": ("0x1050", "Maximum Demand Reactive QI Total", None, False),
+    "1.0.5.6.1.255": ("0x1050", "Maximum Demand Reactive QI Rate 1", None, False),
+    "1.0.5.6.2.255": ("0x1050", "Maximum Demand Reactive QI Rate 2", None, False),
+    "1.0.5.6.3.255": ("0x1050", "Maximum Demand Reactive QI Rate 3", None, False),
+    "1.0.5.6.4.255": ("0x1050", "Maximum Demand Reactive QI Rate 4", None, False),
+    "1.0.6.6.0.255": ("0x1060", "Maximum Demand Reactive QII Total", None, False),
+    "1.0.6.6.1.255": ("0x1060", "Maximum Demand Reactive QII Rate 1", None, False),
+    "1.0.6.6.2.255": ("0x1060", "Maximum Demand Reactive QII Rate 2", None, False),
+    "1.0.6.6.3.255": ("0x1060", "Maximum Demand Reactive QII Rate 3", None, False),
+    "1.0.6.6.4.255": ("0x1060", "Maximum Demand Reactive QII Rate 4", None, False),
+    "1.0.7.6.0.255": ("0x1070", "Maximum Demand Reactive QIII Total", None, False),
+    "1.0.7.6.1.255": ("0x1070", "Maximum Demand Reactive QIII Rate 1", None, False),
+    "1.0.7.6.2.255": ("0x1070", "Maximum Demand Reactive QIII Rate 2", None, False),
+    "1.0.7.6.3.255": ("0x1070", "Maximum Demand Reactive QIII Rate 3", None, False),
+    "1.0.7.6.4.255": ("0x1070", "Maximum Demand Reactive QIII Rate 4", None, False),
+    "1.0.8.6.0.255": ("0x1080", "Maximum Demand Reactive QIV Total", None, False),
+    "1.0.8.6.1.255": ("0x1080", "Maximum Demand Reactive QIV Rate 1", None, False),
+    "1.0.8.6.2.255": ("0x1080", "Maximum Demand Reactive QIV Rate 2", None, False),
+    "1.0.8.6.3.255": ("0x1080", "Maximum Demand Reactive QIV Rate 3", None, False),
+    "1.0.8.6.4.255": ("0x1080", "Maximum Demand Reactive QIV Rate 4", None, False),
+    "1.0.9.6.0.255": ("0x1090", "Maximum Demand Apparent Import Total", None, False),
+    "1.0.9.6.1.255": ("0x1090", "Maximum Demand Apparent Import Rate 1", None, False),
+    "1.0.9.6.2.255": ("0x1090", "Maximum Demand Apparent Import Rate 2", None, False),
+    "1.0.9.6.3.255": ("0x1090", "Maximum Demand Apparent Import Rate 3", None, False),
+    "1.0.9.6.4.255": ("0x1090", "Maximum Demand Apparent Import Rate 4", None, False),
+    "1.0.10.6.0.255": ("0x10A0", "Maximum Demand Apparent Export Total", None, False),
+    "1.0.10.6.1.255": ("0x10A0", "Maximum Demand Apparent Export Rate 1", None, False),
+    "1.0.10.6.2.255": ("0x10A0", "Maximum Demand Apparent Export Rate 2", None, False),
+    "1.0.10.6.3.255": ("0x10A0", "Maximum Demand Apparent Export Rate 3", None, False),
+    "1.0.10.6.4.255": ("0x10A0", "Maximum Demand Apparent Export Rate 4", None, False),
+    "1.0.21.6.0.255": ("0x1011", "Maximum Demand Active Import L1", None, False),
+    "1.0.22.6.0.255": ("0x1021", "Maximum Demand Active Export L1", None, False),
+    "1.0.23.6.0.255": ("0x1031", "Maximum Demand Reactive Import (QI+QII) L1", None, False),
+    "1.0.24.6.0.255": ("0x1041", "Maximum Demand Reactive Export (QIII+QIV) L1", None, False),
+    "1.0.25.6.0.255": ("0x1051", "Maximum Demand Reactive QI L1", None, False),
+    "1.0.26.6.0.255": ("0x1061", "Maximum Demand Reactive QII L1", None, False),
+    "1.0.27.6.0.255": ("0x1071", "Maximum Demand Reactive QIII L1", None, False),
+    "1.0.28.6.0.255": ("0x1081", "Maximum Demand Reactive QIV L1", None, False),
+    "1.0.29.6.0.255": ("0x1091", "Maximum Demand Apparent Import L1", None, False),
+    "1.0.30.6.0.255": ("0x10A1", "Maximum Demand Apparent Export L1", None, False),
+    "1.0.41.6.0.255": ("0x1012", "Maximum Demand Active Import L2", None, False),
+    "1.0.42.6.0.255": ("0x1022", "Maximum Demand Active Export L2", None, False),
+    "1.0.43.6.0.255": ("0x1032", "Maximum Demand Reactive Import (QI+QII) L2", None, False),
+    "1.0.44.6.0.255": ("0x1042", "Maximum Demand Reactive Export (QIII+QIV) L2", None, False),
+    "1.0.45.6.0.255": ("0x1052", "Maximum Demand Reactive QI L2", None, False),
+    "1.0.46.6.0.255": ("0x1062", "Maximum Demand Reactive QII L2", None, False),
+    "1.0.47.6.0.255": ("0x1072", "Maximum Demand Reactive QIII L2", None, False),
+    "1.0.48.6.0.255": ("0x1082", "Maximum Demand Reactive QIV L2", None, False),
+    "1.0.49.6.0.255": ("0x1092", "Maximum Demand Apparent Import L2", None, False),
+    "1.0.50.6.0.255": ("0x10A2", "Maximum Demand Apparent Export L2", None, False),
+    "1.0.61.6.0.255": ("0x1013", "Maximum Demand Active Import L3", None, False),
+    "1.0.62.6.0.255": ("0x1023", "Maximum Demand Active Export L3", None, False),
+    "1.0.63.6.0.255": ("0x1033", "Maximum Demand Reactive Import (QI+QII) L3", None, False),
+    "1.0.64.6.0.255": ("0x1043", "Maximum Demand Reactive Export (QIII+QIV) L3", None, False),
+    "1.0.65.6.0.255": ("0x1053", "Maximum Demand Reactive QI L3", None, False),
+    "1.0.66.6.0.255": ("0x1063", "Maximum Demand Reactive QII L3", None, False),
+    "1.0.67.6.0.255": ("0x1073", "Maximum Demand Reactive QIII L3", None, False),
+    "1.0.68.6.0.255": ("0x1083", "Maximum Demand Reactive QIV L3", None, False),
+    "1.0.69.6.0.255": ("0x1093", "Maximum Demand Apparent Import L3", None, False),
+    "1.0.70.6.0.255": ("0x10A3", "Maximum Demand Apparent Export L3", None, False),
+    # 批次 5F：有功象限功率 + 线电压（Table 65 C=17..20/124..126，D=7）
+    "1.0.17.7.0.255": ("0x2004", "Active Power QI", "kW", False),
+    "1.0.18.7.0.255": ("0x2004", "Active Power QII", "kW", False),
+    "1.0.19.7.0.255": ("0x2004", "Active Power QIII", "kW", False),
+    "1.0.20.7.0.255": ("0x2004", "Active Power QIV", "kW", False),
+    "1.0.124.7.0.255": ("0x2000", "Line Voltage L1-L2", "V", False),
+    "1.0.125.7.0.255": ("0x2000", "Line Voltage L2-L3", "V", False),
+    "1.0.126.7.0.255": ("0x2000", "Line Voltage L3-L1", "V", False),
+}
+# 批次 5G 特殊参量（OBIS -> (698 OI, name_en, unit, Blue Book 出处)）：
+# 不走 Table 65/66/67 组合口径的条目——谐波畸变率走 Table 68
+# （E=124 THD，p.535），互感器变比/额定值走 Table 72（C=0，
+# p.542-543）。生成器校验：不在 IDL 矩阵内、698 中文名/单位可核、
+# Blue Book 原文在仓内。变比为分子值（Table 72 注 a：分数形式取
+# 分子/分母，整数形式只用分子），name_en 明示 Numerator 不冒充
+# 完整变比；额定值 698 侧为 visible-string、无单位，unit 保持 null。
+DLMS_VERIFIED_BLUEBOOK_SPECIAL = {
+    "1.0.12.7.124.255": ("0x200B", "Voltage Total Harmonic Distortion",
+                         "%", "Table 65 C=12, Table 66 D=7, "
+                              "Table 68 E=124 THD"),
+    "1.0.11.7.124.255": ("0x200C", "Current Total Harmonic Distortion",
+                         "%", "Table 65 C=11, Table 66 D=7, "
+                              "Table 68 E=124 THD"),
+    "1.0.0.4.2.255": ("0x401C", "Transformer Ratio Current Numerator",
+                      None, "Table 72 Ratios, footnote a"),
+    "1.0.0.4.3.255": ("0x401D", "Transformer Ratio Voltage Numerator",
+                      None, "Table 72 Ratios, footnote a"),
+    "1.0.0.6.0.255": ("0x4104", "Nominal Voltage", None,
+                      "Table 72 Nominal values"),
+    "1.0.0.6.1.255": ("0x4105", "Basic/Nominal Current", None,
+                      "Table 72 Nominal values"),
+    "1.0.0.6.3.255": ("0x4106", "Maximum Current", None,
+                      "Table 72 Nominal values"),
 }
 
 _LABEL_TAILS = {"电能量", "最大需量值", "数值"}
@@ -259,6 +506,17 @@ def gen_645(root, by_oi):
         ref = by_oi.get("0x%04X" % oi) if oi is not None else None
         import math
         scale = int(round(math.log10(scaler))) if scaler > 0 else None
+        # scaler 裁决（批次 5，见 DLMS_VERIFICATION.md）：功率类 DI
+        # （0203xxxx 有功 / 02040000 无功）种子表 scaler 0.0001 是
+        # kW/kvar 基准（645 数据格式 XX.XXXX kW，iems 点表注释明示，
+        # 其 scaler 0.1 是换算到 W 的同一物理量），而字典 unit 取
+        # 698 交叉引用 W/var。两源不冲突、差 1000 倍单位基准；
+        # 字典统一 W/var 基准，scale_exp -4 -> -1。下文读 iems
+        # 点表时机械校验 0.1 与 XX.XXXX kW 注释仍在，防裁决腐烂。
+        kilo_basis = di in (0x02030000, 0x02030100, 0x02030200,
+                            0x02030300, 0x02040000)
+        if kilo_basis and scale is not None:
+            scale += 3
         out.append(entry(
             protocol="DLT645-2007", id="0x%08X" % di,
             name_zh=(ref or {}).get("name_zh"), name_en=tag,
@@ -270,21 +528,27 @@ def gen_645(root, by_oi):
             status="SEED_RULE",
             verification=("SOURCE_EXTRACTED" if ref else "UNCHECKED"),
             source={"file": RULES_C,
-                    "ref": "tag=%s len=%d cross_ref_698_oi=%s"
+                    "ref": "tag=%s len=%d cross_ref_698_oi=%s%s"
                            % (tag, length,
-                              ("0x%04X" % oi) if oi is not None else None)},
+                              ("0x%04X" % oi) if oi is not None else None,
+                              " scaler_basis=W/var(seed kW/kvar x1000)"
+                              if kilo_basis else "")},
             doc_raw=None,
         ))
     # 第二生产来源：iems 点表 s_dlt645_points。已在种子表的 DI 记
     # also_in 佐证；新 DI 以 UNCHECKED 入表（无 698 交叉引用不标已核）。
-    # 注：0x02030000 两源 scaler 不一致（iems 0.1 vs 种子表 0.0001），
-    # 字典保留种子表值，冲突记录在 DLMS_VERIFICATION.md 同目录的
-    # README 645 节，不静默选边。测试夹具里的 mock DI 不扫描。
+    # 0x02030000 scaler 已裁决（见上 kilo_basis 注释）：iems 0.1
+    # （W 基准）与种子表 0.0001（kW 基准）是同一物理量。机械校验
+    # iems 注释的 XX.XXXX kW 格式说明与 0.1 scaler 仍在仓内，
+    # 任一漂移即报错重裁。测试夹具里的 mock DI 不扫描。
     by_di = {e["id"]: e for e in out}
     with open(os.path.join(root, IEMS_ADAPTER), encoding="utf-8") as f:
         adapter = f.read()
     # 只扫 s_dlt645_points 数组块：同文件还有 CAN/Modbus 点表，
     # .key 是 CAN ID/寄存器号，不是 645 DI，全文件扫会污染字典。
+    if "XX.XXXX kW" not in adapter:
+        raise SystemExit("iems 点表 XX.XXXX kW 格式注释消失，"
+                         "0x02030000 scaler 裁决须重核")
     m_block = re.search(r"s_dlt645_points\[\] = \{(.*?)\n\};",
                         adapter, re.S)
     if not m_block:
@@ -295,6 +559,9 @@ def gen_645(root, by_oi):
             r"[^}]*\.scaler = ([0-9.]+)f,\s*\.length = (\d+)", adapter):
         di = int(m.group(1), 16)
         key = "0x%08X" % di
+        if di == 0x02030000 and float(m.group(3)) != 0.1:
+            raise SystemExit("iems 0x02030000 scaler 不再是 0.1 (W 基准)，"
+                             "scaler 裁决须重核")
         if key in by_di:
             by_di[key]["source"].setdefault("also_in", []).append(
                 IEMS_ADAPTER)
@@ -354,9 +621,12 @@ def gen_dlms_verified(root, by_oi, unchecked_ids):
         groups = {m.group(1): (m.group(2), m.group(3)) for m in re.finditer(
             r'\("([\d.]+)",\s*"(\w+)",\s*"([^"]+)"\)', f.read())}
     with open(os.path.join(root, DLT698_PARSED_MD), encoding="utf-8") as f:
-        if RATE_NAME_SOURCE not in f.read():
-            raise SystemExit("费率中文名来源 %r 不在 %s 内，批次 2 失效"
-                             % (RATE_NAME_SOURCE, DLT698_PARSED_MD))
+        parsed_698 = f.read()
+    for src, batch in ((RATE_NAME_SOURCE, "批次 2"),
+                       (DEMAND_RATE_NAME_SOURCE, "批次 5 需量费率")):
+        if src not in parsed_698:
+            raise SystemExit("费率中文名来源 %r 不在 %s 内，%s 失效"
+                             % (src, DLT698_PARSED_MD, batch))
     # (obis, oi, rate 或 None, 须在矩阵内)
     rows = [(o, oi, None, True) for o, oi in DLMS_VERIFIED.items()]
     rows += [(o, oi, rate, True)
@@ -422,29 +692,29 @@ def gen_dlms_verified(root, by_oi, unchecked_ids):
             DLMS_VERIFIED_BLUEBOOK.items()):
         a, b, c, d, e, f = (int(x) for x in obis.split("."))
         if (a, b, f) != (1, 0, 255) or c not in BLUEBOOK_C \
-                or d not in (7, 8):
-            raise SystemExit("DLMS 批次 4 %s 的 C/D 不在 Blue Book "
+                or d not in BLUEBOOK_D:
+            raise SystemExit("DLMS 批次 4/5 %s 的 C/D 不在 Blue Book "
                              "Table 65/66 本批行内" % obis)
         rate = e if e else None
-        if rate is not None and d != 8:
-            raise SystemExit("DLMS 批次 4 %s 费率标注只用于电能 "
-                             "(D=8)" % obis)
+        if rate is not None and d not in (6, 8):
+            raise SystemExit("DLMS 批次 4/5 %s 费率标注只用于电能 "
+                             "(D=8) 与最大需量 (D=6)" % obis)
         if rate is not None and not name_en.endswith("Rate %d" % rate):
-            raise SystemExit("DLMS 批次 4 %s 英文名费率号不一致: %s"
+            raise SystemExit("DLMS 批次 4/5 %s 英文名费率号不一致: %s"
                              % (obis, name_en))
         if in_matrix and obis not in unchecked_ids:
-            raise SystemExit("DLMS 批次 4 %s 不在 IDL 未核矩阵内" % obis)
+            raise SystemExit("DLMS 批次 4/5 %s 不在 IDL 未核矩阵内" % obis)
         if not in_matrix and obis in unchecked_ids:
-            raise SystemExit("DLMS 批次 4 %s 已进入 IDL 矩阵，口径须重裁"
+            raise SystemExit("DLMS 批次 4/5 %s 已进入 IDL 矩阵，口径须重裁"
                              % obis)
         ref = by_oi.get(oi)
         if not ref or not ref.get("name_zh"):
-            raise SystemExit("DLMS 批次 4 %s 的 698 交叉引用 %s 无中文名"
+            raise SystemExit("DLMS 批次 4/5 %s 的 698 交叉引用 %s 无中文名"
                              % (obis, oi))
         unit_698 = ref.get("unit")
         if unit and unit_698 and unit != unit_698 and \
                 unit.lstrip("k") != unit_698:
-            raise SystemExit("DLMS 批次 4 %s 单位冲突: %s vs 698 %s"
+            raise SystemExit("DLMS 批次 4/5 %s 单位冲突: %s vs 698 %s"
                              % (obis, unit, unit_698))
         name_zh = ref["name_zh"]
         ref_note = ("bluebook_ed14 table65_c=%d table66_d=%d "
@@ -466,8 +736,40 @@ def gen_dlms_verified(root, by_oi, unchecked_ids):
             verification="SOURCE_EXTRACTED",
             source={"file": BLUEBOOK_PDF, "ref": ref_note,
                     "also_in": list(DLMS_IDLS) if in_matrix else []},
-            doc_raw="%s (Table 65 C=%d, Table 66 D=%d, Table 67 E=%d)"
-                    % (BLUEBOOK_C[c], c, d, e),
+            doc_raw="%s (Table 65 C=%d, Table 66 D=%d %s, "
+                    "Table 67 E=%d)"
+                    % (BLUEBOOK_C[c], c, d, BLUEBOOK_D[d], e),
+        ))
+    # 批次 5G 特殊参量：Table 68 THD / Table 72 参量，不走组合口径。
+    for obis, (oi, name_en, unit, table_ref) in sorted(
+            DLMS_VERIFIED_BLUEBOOK_SPECIAL.items()):
+        if obis in unchecked_ids:
+            raise SystemExit("DLMS 批次 5G %s 已进入 IDL 矩阵，口径须重裁"
+                             % obis)
+        ref = by_oi.get(oi)
+        if not ref or not ref.get("name_zh"):
+            raise SystemExit("DLMS 批次 5G %s 的 698 交叉引用 %s 无中文名"
+                             % (obis, oi))
+        unit_698 = ref.get("unit")
+        if unit and unit_698 and unit != unit_698 and \
+                unit.lstrip("k") != unit_698:
+            raise SystemExit("DLMS 批次 5G %s 单位冲突: %s vs 698 %s"
+                             % (obis, unit, unit_698))
+        out.append(entry(
+            protocol="DLMS/COSEM", id=obis, name_zh=ref["name_zh"],
+            name_en=name_en, class_id=None,
+            unit=unit or unit_698, scale_exp=None, data_type=None,
+            is_event=False,
+            access={"read": None, "write": None, "acl_advertised": None,
+                    "acl_attrs": [], "acl_methods": [],
+                    "attr_mask": [], "method_mask": []},
+            status="BLUEBOOK_ED14_VERIFIED",
+            verification="SOURCE_EXTRACTED",
+            source={"file": BLUEBOOK_PDF,
+                    "ref": "bluebook_ed14 %s cross_ref_698_oi=%s "
+                           "idl_matrix=no" % (table_ref, oi),
+                    "also_in": []},
+            doc_raw="%s (%s)" % (name_en, table_ref),
         ))
     return out
 
@@ -493,7 +795,8 @@ def main():
     dlms = [e for e in dlms_all
             if e["id"] not in DLMS_VERIFIED
             and e["id"] not in DLMS_VERIFIED_RATE
-            and e["id"] not in DLMS_VERIFIED_BLUEBOOK]
+            and e["id"] not in DLMS_VERIFIED_BLUEBOOK
+            and e["id"] not in DLMS_VERIFIED_BLUEBOOK_SPECIAL]
 
     main_doc = {
         "schema_version": SCHEMA_VERSION,
