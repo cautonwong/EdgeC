@@ -348,6 +348,20 @@ jobs:
           echo "EDGEC_GUARD_CHANGED_FILES=${RUNNER_TEMP}/pr_changed_files.txt" >> "$GITHUB_ENV"
           echo "FORMAL_SKIP_TLC=1" >> "$GITHUB_ENV"
 
+      - name: Build hx (eureka, pinned)
+        if: matrix.config.target == 'x86_64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # hx = cautonwong/eureka (package manager + schema compiler).
+          # Pinned to eureka PR #5 head (hx build + cbb resolve);
+          # repin to eureka main once that PR merges.
+          git clone --quiet https://github.com/cautonwong/eureka.git "${RUNNER_TEMP}/eureka"
+          git -C "${RUNNER_TEMP}/eureka" checkout --quiet 987c6ba
+          cargo build --release --manifest-path "${RUNNER_TEMP}/eureka/rust/app/Cargo.toml"
+          echo "EDGEC_HX=${RUNNER_TEMP}/eureka/rust/app/target/release/hx" >> "$GITHUB_ENV"
+          echo "EDGEC_REQUIRE_HX=1" >> "$GITHUB_ENV"
+
       - name: Run Architecture & Anti-Entropy Gates (x86_64 only)
         if: matrix.config.target == 'x86_64'
         shell: bash
@@ -384,6 +398,8 @@ jobs:
           python3 tools/free/profile_check.py
           python3 catalog/soc/check_soc.py --root . --selftest
           python3 catalog/soc/check_soc.py --root .
+          python3 ci/scripts/check_hx_ci.py --root . --selftest
+          python3 ci/scripts/check_hx_ci.py --root .
           python3 ci/scripts/run_mutation_guards.py --build build
           python3 ci/scripts/check_architecture_graph.py --root . --compile-commands build/compile_commands.json
           python3 ci/scripts/check_ci_gate_parity.py --root .

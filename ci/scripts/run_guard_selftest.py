@@ -3467,6 +3467,13 @@ def main():
          [sys.executable, os.path.join(REPO_ROOT, "catalog", "soc", "check_soc.py"), "--root", REPO_ROOT, "--selftest"]),
         ("check_soc.py",
          [sys.executable, os.path.join(REPO_ROOT, "catalog", "soc", "check_soc.py"), "--root", REPO_ROOT]),
+        # Stage 6: hx (eureka) in CI. Selftest proves fail-closed when
+        # hx is required but missing; live run is check_hx_ci.py below
+        # in ci.yml/run_arch_gates with EDGEC_REQUIRE_HX=1 in CI.
+        ("check_hx_ci.py --selftest",
+         [sys.executable, os.path.join(SCRIPTS_DIR, "check_hx_ci.py"), "--root", REPO_ROOT, "--selftest"]),
+        ("check_hx_ci.py",
+         [sys.executable, os.path.join(SCRIPTS_DIR, "check_hx_ci.py"), "--root", REPO_ROOT]),
     ):
         rc, out, err = run_cmd(argv)
         if rc != 0:
