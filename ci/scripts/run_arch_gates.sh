@@ -115,6 +115,8 @@ python3 tools/free/profile_check.py --self-test
 python3 tools/free/profile_check.py
 python3 catalog/soc/check_soc.py --root . --selftest
 python3 catalog/soc/check_soc.py --root .
+python3 ci/scripts/check_hx_ci.py --root . --selftest
+python3 ci/scripts/check_hx_ci.py --root .
 python3 ci/scripts/run_mutation_guards.py --build "$BUILD_DIR"
 python3 ci/scripts/check_architecture_graph.py --root . --compile-commands "$BUILD_DIR/compile_commands.json"
 python3 ci/scripts/check_ci_gate_parity.py --root .

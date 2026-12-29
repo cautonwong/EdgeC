@@ -3467,6 +3467,14 @@ def main():
          [sys.executable, os.path.join(REPO_ROOT, "catalog", "soc", "check_soc.py"), "--root", REPO_ROOT, "--selftest"]),
         ("check_soc.py",
          [sys.executable, os.path.join(REPO_ROOT, "catalog", "soc", "check_soc.py"), "--root", REPO_ROOT]),
+        # Stage 6: hx (eureka) in CI. Only the selftest runs here:
+        # this runner also executes inside CTest (asan/tsan/ubsan),
+        # before ci.yml builds the pinned hx, so a live run would
+        # fall back to a stale .local hx. The live check_hx_ci.py
+        # runs in ci.yml/run_arch_gates after Build hx, with
+        # EDGEC_REQUIRE_HX=1.
+        ("check_hx_ci.py --selftest",
+         [sys.executable, os.path.join(SCRIPTS_DIR, "check_hx_ci.py"), "--root", REPO_ROOT, "--selftest"]),
     ):
         rc, out, err = run_cmd(argv)
         if rc != 0:
