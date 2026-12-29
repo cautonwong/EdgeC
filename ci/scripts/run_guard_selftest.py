@@ -986,6 +986,14 @@ TEST_MATRIX = [
         "expect_bad": "DRIFT"
     },
     {
+        # DCU 产品线：覆盖账/向量索引/Profile 装配；负例经 --selftest 动态验证。
+        "guard_name": "check_dcu_product_line.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_dcu_product_line.py"),
+        "good_target": REPO_ROOT,
+        "bad_target": None,
+        "arg_flag": "--root"
+    },
+    {
         "guard_name": "check_ci_gate_parity.py",
         "script": os.path.join(SCRIPTS_DIR, "check_ci_gate_parity.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_ci_gate_parity"),
@@ -1935,6 +1943,7 @@ LIVE_CHECK_SCRIPTS = [
     "check_privileged_test_runs.py",
     "check_dcu_698_catalog.py",
     "check_dcu_698_registry.py",
+    "check_dcu_product_line.py",
     "check_iems_point_mapping.py",
     "check_backward_compat.py",
     "check_iems_control_slave.py",
@@ -1980,6 +1989,7 @@ SCAN_SURFACE_EXEMPTIONS = {
     "check_ci_gate_parity.py": "compares CI workflow files",
     "check_dcu_698_catalog.py": "delegates the doc comparison to scripts/extract_dcu_698_catalog.py",
     "check_dcu_698_registry.py": "delegates schema verification to the external hx compiler",
+    "check_dcu_product_line.py": "reads registry YAML, vector index and product profile, not source",
     "check_dependencies.py": "reads the dependency manifest named by --file",
     "check_exemptions.py": "reads the exemption ledger named by --file",
     "check_head_tree_completeness.py": "inspects the git tree, not source files",

@@ -1,0 +1,340 @@
+schema_version: 1
+product: dcu
+protocol: DL/T 698.45
+note: Structured index extracted from existing tests; expectations live in source
+  tests, this file must not diverge (guard checks symbol existence). Hardware/field
+  vectors are NOT included - none verified.
+vectors:
+- id: DCU-VEC-001
+  category: GET
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_get_normal_single
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: false
+- id: DCU-VEC-002
+  category: GET
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_get_normal_truncated_is_dropped
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: true
+- id: DCU-VEC-003
+  category: GET
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_get_normal_list_per_item_dar
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: false
+- id: DCU-VEC-004
+  category: GET
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_get_normal_list_count_mismatch_is_dropped
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: true
+- id: DCU-VEC-005
+  category: SET
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_set_success_and_type_error
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: true
+- id: DCU-VEC-006
+  category: DAR
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_dar_classes_undefined_class_notfound
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: false
+- id: DCU-VEC-007
+  category: DAR
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_dar_unadvertised_attr_denied
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: true
+- id: DCU-VEC-008
+  category: ACTION
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_action_6012_and_8000
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: false
+- id: DCU-VEC-009
+  category: ACTION
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_action_6012_truncated_dar7
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: true
+- id: DCU-VEC-010
+  category: GET_RECORD
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_get_record_selector1_and_2
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: false
+- id: DCU-VEC-011
+  category: GET_RECORD
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_get_record_truncated_is_dropped
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: true
+- id: DCU-VEC-012
+  category: REPORT
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_report_frame_layout
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: false
+- id: DCU-VEC-013
+  category: REPORT
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_report_confirm_matching
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: false
+- id: DCU-VEC-014
+  category: LINK
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_link_layer_bad_hcs_and_fcs_dropped
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: true
+- id: DCU-VEC-015
+  category: SET
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_truncated_set_and_action_apdu
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: true
+- id: DCU-VEC-016
+  category: GET_RECORD
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_get_record_rcsd_overflow_and_unsupported_selectors
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: true
+- id: DCU-VEC-017
+  category: LINK
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_connect_and_release_response_frame_layout
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: false
+- id: DCU-VEC-018
+  category: DATA
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_wire_demand_no_sample_axdr
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: true
+- id: DCU-VEC-019
+  category: DATA
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_wire_demand_after_window_axdr
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: false
+- id: DCU-VEC-020
+  category: DATA
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_wire_harmonic_unsampled_axdr
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: true
+- id: DCU-VEC-021
+  category: DATA
+  source:
+    file: tests/test_dcu_698_wire_vectors.c
+    symbol: test_wire_harmonic_sampled_axdr
+  kind: wire_frame
+  expectation: as asserted in source test (response bytes / DAR / drop); not re-derived
+    here
+  negative_case: false
+- id: DCU-VEC-022
+  category: CATALOG
+  source:
+    file: tests/test_dcu_698_catalog.c
+    symbol: test_every_table_oi_is_in_the_catalog
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: false
+- id: DCU-VEC-023
+  category: CATALOG
+  source:
+    file: tests/test_dcu_698_catalog.c
+    symbol: test_masks_stay_within_the_class_definition
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: false
+- id: DCU-VEC-024
+  category: CATALOG
+  source:
+    file: tests/test_dcu_698_catalog.c
+    symbol: test_methods_stay_within_the_oi_definition
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: false
+- id: DCU-VEC-025
+  category: CATALOG
+  source:
+    file: tests/test_dcu_698_catalog.c
+    symbol: test_no_duplicate_ois
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: false
+- id: DCU-VEC-026
+  category: CATALOG
+  source:
+    file: tests/test_dcu_698_catalog.c
+    symbol: test_class_attr_limit_matches_catalog
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: false
+- id: DCU-VEC-027
+  category: CATALOG
+  source:
+    file: tests/test_dcu_698_catalog.c
+    symbol: test_class_method_limit_matches_catalog
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: false
+- id: DCU-VEC-028
+  category: ACL
+  source:
+    file: tests/test_dcu_698_appconn.c
+    symbol: test_object_list_shape_and_capacity
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: false
+- id: DCU-VEC-029
+  category: ACL
+  source:
+    file: tests/test_dcu_698_appconn.c
+    symbol: test_acl_write_grants_are_declared
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: false
+- id: DCU-VEC-030
+  category: ACL
+  source:
+    file: tests/test_dcu_698_appconn.c
+    symbol: test_param_whitelist_matches_object_and_acl
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: false
+- id: DCU-VEC-031
+  category: ACL
+  source:
+    file: tests/test_dcu_698_appconn.c
+    symbol: test_event_acl_advertises_only_a11_a12_writable
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: false
+- id: DCU-VEC-032
+  category: ACL
+  source:
+    file: tests/test_dcu_698_appconn.c
+    symbol: test_event_set_dar_by_attribute
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: false
+- id: DCU-VEC-033
+  category: ACL
+  source:
+    file: tests/test_dcu_698_appconn.c
+    symbol: test_class22_acl_advertises_read_only_attrs
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: false
+- id: DCU-VEC-034
+  category: OBJECT_MODEL
+  source:
+    file: tests/test_dcu_698_object_model.c
+    symbol: test_all_ois_resolvable_with_class_and_mask
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: false
+- id: DCU-VEC-035
+  category: OBJECT_MODEL
+  source:
+    file: tests/test_dcu_698_object_model.c
+    symbol: test_mask_bitmap_supports_wide_ids
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: false
+- id: DCU-VEC-036
+  category: OBJECT_MODEL
+  source:
+    file: tests/test_dcu_698_object_model.c
+    symbol: test_mask_rejects_missing_attr_and_method
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: true
+- id: DCU-VEC-037
+  category: OBJECT_MODEL
+  source:
+    file: tests/test_dcu_698_object_model.c
+    symbol: test_discovery_oi_attributes_beyond_class_table
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: false
+- id: DCU-VEC-038
+  category: OBJECT_MODEL
+  source:
+    file: tests/test_dcu_698_object_model.c
+    symbol: test_dar_classification_by_class_definition
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: false
+- id: DCU-VEC-039
+  category: OBJECT_MODEL
+  source:
+    file: tests/test_dcu_698_object_model.c
+    symbol: test_class_method_sets_exclude_standard_holes
+  kind: unit
+  expectation: as asserted in source test
+  negative_case: false

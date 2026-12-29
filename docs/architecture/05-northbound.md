@@ -37,8 +37,7 @@ A-XDR 端口规则见 ADR-0013：缓冲由调用方提供、含类型标签、�
 DCU 是 698.45 服务端。对象模型是表驱动：
 
 - 对象表由 `targets/dcu/mappings/dcu_698_registry.yaml` 生成到 `targets/dcu/generated/dcu_698_objects_gen.h`，运行期行在 `targets/dcu/mappings/dcu_698_object_model.c`。当前 514 行（目录全覆盖），测试断言在 `tests/test_dcu_698_object_model.c:110`。
-- Class 20 会话 ACL 表 `k_objects[]` 在 `targets/dcu/app/dcu_698_appconn.c:122`，计数在 `:232-236`，序列化在 `:274`，`0x44000200` 例外在 `:314`。当前 150 项，测试断言在 `tests/test_dcu_698_appconn.c:41`。
-- Class 8 参数白名单 11 个 OI，在 `targets/dcu/app/dcu_698_param.h:24-30`。
+- Class 20 会话 ACL（150 项）与 Class 8 参数白名单（11 个 OI）同源于该 YAML 生成表；514/150 口径账见 `docs/design/DCU_698_COVERAGE_AUDIT.md`，守卫 `ci/scripts/check_dcu_product_line.py`。
 
 驱动实现的服务：
 

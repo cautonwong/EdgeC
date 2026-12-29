@@ -1,0 +1,47 @@
+# DCU 装配清单（Profile）：产品线首个产品的装配事实源。
+# 与 product.yaml 的 components/domains 必须一致，守卫
+# ci/scripts/check_dcu_product_line.py 一键校验（路径存在 + 两文件一致）。
+# 一键校验：python3 ci/scripts/check_dcu_product_line.py --root . --selftest
+schema_version: 1
+product: dcu
+license: Apache-2.0
+assembly:
+  components:
+    - point_store
+    - stream_ring
+    - edge_io
+    - edge_north
+    - edge_app_host
+    - edge_bootstrap
+    - edge_core
+    - edge_api
+    - edge_mcp
+    - edge_mgmt
+    - edge_runtime
+    - edge_session
+  domains: [common, dcu_grid, app_governance]
+  infra:
+    - core
+    - crypto
+    - linux_platform
+    - uds_rpc
+    - io_drivers
+    - sqlite_adapters
+    - datahub_bridges
+    - edge_ports
+    - mqtt_transport
+  entry_points:
+    - targets/dcu/app/assembly.c
+    - targets/dcu/mappings/dcu_698_registry.yaml
+    - targets/dcu/mappings/dcu_product_profile.c
+    - products/dcu/product.yaml
+  configs:
+    - targets/dcu/manifest.yaml
+    - targets/dcu/prj.conf
+    - acceptance/dcu/tasks/dcu_acceptance.yaml
+    - acceptance/dcu/vectors/dcu_acceptance_vectors.yaml
+northbound:
+  protocol: DL/T 698.45
+  coverage_audit: docs/design/DCU_698_COVERAGE_AUDIT.md
+  point_table_source: targets/dcu/mappings/dcu_698_registry.yaml
+  point_table_tool: hx/eureka (no new generator)
