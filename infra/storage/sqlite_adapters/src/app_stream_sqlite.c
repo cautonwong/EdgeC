@@ -556,18 +556,23 @@ static int history_source_query(void *ctx, const char *app_id, const char *contr
         }
         sqlite3_finalize(probe);
     }
-    sqlite3_str *dcu_sql_str = sqlite3_str_new(src->db);
-    if (!dcu_sql_str) return -1;
-    sqlite3_str_appendf(dcu_sql_str,
-             "SELECT CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END, "
-             "rowid, value, quality FROM %s WHERE tag_id = ?1 "
-             "AND (CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) <= ?2 "
-             "AND (?3 = 0 OR (CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) < ?4 "
-             "OR ((CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) = ?4 AND rowid < ?5)) "
-             "ORDER BY 1 DESC, rowid DESC LIMIT ?6;",
-             table);
-    char *dcu_sql = sqlite3_str_finish(dcu_sql_str);
-    if (!dcu_sql) return -1;
+    /* Only the DCU schema needs a formatted table name; building dcu_sql
+     * unconditionally allocated on every SnF history query too. */
+    char *dcu_sql = NULL;
+    if (resolved == APP_STREAM_SCHEMA_DCU) {
+        sqlite3_str *dcu_sql_str = sqlite3_str_new(src->db);
+        if (!dcu_sql_str) return -1;
+        sqlite3_str_appendf(dcu_sql_str,
+                 "SELECT CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END, "
+                 "rowid, value, quality FROM %s WHERE tag_id = ?1 "
+                 "AND (CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) <= ?2 "
+                 "AND (?3 = 0 OR (CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) < ?4 "
+                 "OR ((CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) = ?4 AND rowid < ?5)) "
+                 "ORDER BY 1 DESC, rowid DESC LIMIT ?6;",
+                 table);
+        dcu_sql = sqlite3_str_finish(dcu_sql_str);
+        if (!dcu_sql) return -1;
+    }
     const char *sql =
         resolved == APP_STREAM_SCHEMA_DCU
             ? dcu_sql

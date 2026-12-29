@@ -31,6 +31,7 @@ a possibly stale .local/PATH binary.
 """
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -42,6 +43,56 @@ import tempfile
 BUILD_TARGETS = ("dcu", "iems")
 BUILD_ARTIFACTS = ("build-hx/products/dcu/bin/dcu",
                    "build-hx/products/iems/bin/iems")
+
+
+def parse_build_record(record, artifacts=BUILD_ARTIFACTS):
+    """Return {artifact path: sha256} from hx-build-record.yaml text.
+
+    The record is the only evidence hx hashed the product binaries it
+    built; a success status with a missing/empty/malformed sha256 must
+    fail the gate instead of passing on the artifact path string alone.
+    Raises ValueError on any defect (no artifacts section, an expected
+    artifact absent or duplicated, sha256 missing or not 64 hex chars).
+    """
+    entries = []
+    current = None
+    in_artifacts = False
+    for line in record.splitlines():
+        if re.match(r"^artifacts:\s*$", line):
+            in_artifacts = True
+            continue
+        if not in_artifacts:
+            continue
+        if re.match(r"^[A-Za-z0-9_-]+:", line):
+            break  # next top-level key ends the artifacts list
+        item = re.match(r"^\s*-\s*(.*)$", line)
+        if item:
+            current = {}
+            entries.append(current)
+            line = item.group(1)
+            if not line:
+                continue
+        pair = re.match(r"^\s*([A-Za-z0-9_-]+):\s*(.*?)\s*$", line)
+        if pair and current is not None:
+            value = pair.group(2).strip("'\"")
+            current[pair.group(1)] = value
+    if not entries:
+        raise ValueError("hx-build-record.yaml has no artifacts entries")
+    hashes = {}
+    for entry in entries:
+        path = entry.get("path", "")
+        if path in hashes:
+            raise ValueError(f"duplicate artifact entry in build record: {path}")
+        hashes[path] = entry.get("sha256", "")
+    for artifact in artifacts:
+        if artifact not in hashes:
+            raise ValueError(f"build record missing artifact {artifact}")
+        sha256 = hashes[artifact]
+        if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+            raise ValueError(
+                f"build record sha256 for {artifact} is missing or "
+                f"malformed: {sha256!r}")
+    return hashes
 
 
 def build_command():
@@ -127,6 +178,38 @@ def main():
             assert f"--target" in cmd and t in cmd.split(), cmd
         assert "edge_foundation" not in cmd, cmd
         print("check_hx_ci selftest: dcu+iems full-build targets ok")
+        # Build-record sha256: a success record must carry a real
+        # 64-hex hash per product artifact, not just the path string.
+        # hx dump_yaml emits the list unindented under the key.
+        good = ("status: success\n"
+                "artifacts:\n"
+                f"- path: {BUILD_ARTIFACTS[0]}\n"
+                f"  sha256: {'a' * 64}\n"
+                "  size: 123\n"
+                f"- path: {BUILD_ARTIFACTS[1]}\n"
+                f"  sha256: {'0123456789abcdef' * 4}\n"
+                "  size: 456\n")
+        hashes = parse_build_record(good)
+        assert hashes[BUILD_ARTIFACTS[0]] == "a" * 64, hashes
+        assert hashes[BUILD_ARTIFACTS[1]] == "0123456789abcdef" * 4, hashes
+        bad_records = {
+            "empty sha256": good.replace("a" * 64, ""),
+            "missing sha256 key": good.replace(f"  sha256: {'a' * 64}\n", ""),
+            "short sha256": good.replace("a" * 64, "abc123"),
+            "non-hex sha256": good.replace("a" * 64, "g" * 64),
+            "missing artifact": good.replace(BUILD_ARTIFACTS[1],
+                                             "build-hx/products/iems/bin/nope"),
+            "no artifacts section": "status: success\nartifacts: []\n",
+            "duplicate artifact": good + f"  - path: {BUILD_ARTIFACTS[0]}\n"
+                                         f"    sha256: {'b' * 64}\n",
+        }
+        for name, text in bad_records.items():
+            try:
+                parse_build_record(text)
+            except ValueError:
+                continue
+            raise AssertionError(f"build record with {name} must be rejected")
+        print("check_hx_ci selftest: build-record sha256 ok")
         return 0
 
     hx = find_hx(root)
@@ -207,8 +290,13 @@ def main():
             return 1
         record = open(os.path.join(ws, "hx-build-record.yaml")).read()
         assert "status: success" in record, record
+        try:
+            hashes = parse_build_record(record)
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
         for artifact in BUILD_ARTIFACTS:
-            assert artifact in record, record
+            print(f"hx build record {artifact} sha256={hashes[artifact]}")
         print("hx build dcu+iems full-build closed loop ok")
     print("check_hx_ci: ALL PASSED")
     return 0
