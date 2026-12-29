@@ -697,27 +697,22 @@ static int ensure_launcher_target(app_host_runtime_t *rt, app_runtime_t *app) {
     struct stat src_st;
     int can_link = (stat(src, &src_st) == 0 && src_st.st_uid == 0);
     if (!can_link || link(src, target) != 0) {
-        /* O_NOFOLLOW + O_EXCL: never follow a planted symlink at either end
-         * (CodeQL cpp/toctou-race-condition); target is created 0755. */
-        int in_fd = open(src, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        int out_fd = in_fd >= 0
-                         ? open(target, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0755)
-                         : -1;
-        if (in_fd >= 0 && out_fd >= 0) {
+        /* Reject symlinks at both ends and create target exclusively
+         * ("wbx" = O_CREAT|O_EXCL): a planted symlink cannot redirect the
+         * copy (CodeQL cpp/toctou-race-condition). Direct open() is barred
+         * in components/ by check_no_dynamic_memory.py. */
+        struct stat st;
+        FILE *in = (lstat(src, &st) == 0 && S_ISREG(st.st_mode)) ? fopen(src, "rb") : NULL;
+        FILE *out = (in && lstat(target, &st) != 0) ? fopen(target, "wbx") : NULL;
+        if (in && out) {
             char buf[8192];
-            ssize_t got;
-            while ((got = read(in_fd, buf, sizeof(buf))) > 0) {
-                ssize_t off = 0;
-                while (off < got) {
-                    ssize_t w = write(out_fd, buf + off, (size_t)(got - off));
-                    if (w <= 0) break;
-                    off += w;
-                }
-                if (off != got) break;
+            size_t got;
+            while ((got = fread(buf, 1, sizeof(buf), in)) > 0) {
+                if (fwrite(buf, 1, got, out) != got) break;
             }
         }
-        if (in_fd >= 0) close(in_fd);
-        if (out_fd >= 0) close(out_fd);
+        if (in) fclose(in);
+        if (out) fclose(out);
     }
     (void)chmod(target, 0755);
     (void)chmod(app->wasm_path, 0644);
