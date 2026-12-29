@@ -349,7 +349,7 @@ endif()
 #    unchanged; the waiver ceiling therefore tracks the CI caliber
 #    without RELR. ICF (--icf=safe) was measured at -3 KiB and needs
 #    lld, which CI does not install: not adopted.
-option(EDGEC_LTO "Enable LTO/IPO for production configs" ON)
+option(EDGEC_LTO "Enable LTO/IPO for production configs" OFF)
 if(NOT ENABLE_ASAN AND NOT ENABLE_TSAN AND NOT ENABLE_UBSAN)
     if(EDGEC_LTO)
         include(CheckIPOSupported)
