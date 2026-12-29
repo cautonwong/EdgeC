@@ -30,8 +30,8 @@ edge_matrix_t *edge_matrix_init(edge_matrix_storage_t *storage, uint32_t rows, u
     _Static_assert(sizeof(edge_matrix_t) <= sizeof(edge_matrix_storage_t), "edge_matrix_t exceeds storage");
     edge_matrix_t *m = (edge_matrix_t *)storage;
     m->is_allocated = false;
-    if (rows * cols <= EDGE_MATRIX_STATIC_CAPACITY) {
-        memset(m->inline_data, 0, rows * cols * sizeof(double));
+    if ((size_t)rows * cols <= EDGE_MATRIX_STATIC_CAPACITY) {
+        memset(m->inline_data, 0, (size_t)rows * cols * sizeof(double));
         m->static_g.size1 = rows;
         m->static_g.size2 = cols;
         m->static_g.tda = cols;

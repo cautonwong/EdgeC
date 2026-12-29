@@ -697,8 +697,13 @@ static int ensure_launcher_target(app_host_runtime_t *rt, app_runtime_t *app) {
     struct stat src_st;
     int can_link = (stat(src, &src_st) == 0 && src_st.st_uid == 0);
     if (!can_link || link(src, target) != 0) {
-        FILE *in = fopen(src, "rb");
-        FILE *out = in ? fopen(target, "wb") : NULL;
+        /* Reject symlinks at both ends and create target exclusively
+         * ("wbx" = O_CREAT|O_EXCL): a planted symlink cannot redirect the
+         * copy (CodeQL cpp/toctou-race-condition). Direct open() is barred
+         * in components/ by check_no_dynamic_memory.py. */
+        struct stat st;
+        FILE *in = (lstat(src, &st) == 0 && S_ISREG(st.st_mode)) ? fopen(src, "rb") : NULL;
+        FILE *out = (in && lstat(target, &st) != 0) ? fopen(target, "wbx") : NULL;
         if (in && out) {
             char buf[512];
             size_t got;

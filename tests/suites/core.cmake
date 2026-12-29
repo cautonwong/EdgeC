@@ -722,3 +722,5 @@ if(TARGET edge_domain_app_governance)
     target_link_libraries(test_domain_app_governance PRIVATE edge_domain_app_governance cmocka::cmocka pthread)
     add_test(NAME test_domain_app_governance COMMAND test_domain_app_governance)
 endif()
+
+add_edge_test(test_launcher_helper_request test_launcher_helper_request.c ../targets/edgeos-launcher/helper_request.c)

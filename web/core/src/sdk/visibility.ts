@@ -117,7 +117,7 @@ export function visiblePages(registry: Registry, ctx: VisibilityContext): PageDe
 }
 
 export function findPageByPath(registry: Registry, path: string): PageDef | undefined {
-  const normalized = path.replace(/\/+$/, '') || '/';
+  let end = path.length; while (end > 1 && path[end - 1] === '/') end--; const normalized = path.slice(0, end) || '/';
   return registry.pages.find((page) => page.path === normalized);
 }
 

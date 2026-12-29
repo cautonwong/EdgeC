@@ -959,7 +959,7 @@ func readWSFrame(r io.Reader) (wsFrame, error) {
 	if _, err := io.ReadFull(r, mask[:]); err != nil {
 		return wsFrame{}, err
 	}
-	payload := make([]byte, int(length))
+	payload := make([]byte, length) // length <= maxWSClientFrame checked above
 	if _, err := io.ReadFull(r, payload); err != nil {
 		return wsFrame{}, err
 	}

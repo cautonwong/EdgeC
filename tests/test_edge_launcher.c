@@ -564,13 +564,13 @@ static void write_package_full(const char *app_id, const char *profile, const ui
     if (need_sha && !omit_sha) {
         n = snprintf(manifest + mlen, sizeof(manifest) - mlen, ",\"entry_sha256\":\"%s\"",
                      sha_hex);
-        assert_true(n > 0);
+        assert_true(n > 0 && (size_t)n < sizeof(manifest) - mlen);
         mlen += (size_t)n;
     }
     if (egress_csv && egress_csv[0]) {
         n = snprintf(manifest + mlen, sizeof(manifest) - mlen,
                      ",\"capabilities\":{\"egress\":{\"reason\":\"test\",\"hosts\":[");
-        assert_true(n > 0);
+        assert_true(n > 0 && (size_t)n < sizeof(manifest) - mlen);
         mlen += (size_t)n;
         const char *p = egress_csv;
         int first = 1;
@@ -586,7 +586,7 @@ static void write_package_full(const char *app_id, const char *profile, const ui
             p = comma + 1;
         }
         n = snprintf(manifest + mlen, sizeof(manifest) - mlen, "]}}");
-        assert_true(n > 0);
+        assert_true(n > 0 && (size_t)n < sizeof(manifest) - mlen);
         mlen += (size_t)n;
     }
     n = snprintf(manifest + mlen, sizeof(manifest) - mlen, "}");
