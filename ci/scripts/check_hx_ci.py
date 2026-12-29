@@ -10,9 +10,18 @@ This gate proves, with a real hx binary:
      this repo at HEAD (served from a throwaway bare repo, so shallow
      detached CI checkouts work) syncs and writes hx.lock with the
      resolved 40-char commit;
-  4. `hx build` drives a real (minimal) EdgeC build in that workspace
-     (cmake configure + build of one small target) and writes a
-     success build record with artifact sha256.
+  4. `hx build` drives a real EdgeC product build in that workspace
+     (cmake configure + build of the dcu and iems executables, i.e.
+     both product composition roots and their full link closures)
+     and writes a success build record with artifact sha256 for
+     both product binaries.
+
+CI duration: the hx build re-configures in a throwaway workspace, so
+it must not redo work the main CI build already covers. Web UI
+(ENABLE_WEB_BUILD=OFF; npm ci + vite, already built by the main CI
+build) and the test/fuzz targets stay out; compilation goes through
+ccache when available (the arch-gates step runs after the main build
+in the same job, so the cache is warm) and builds in parallel.
 
 hx discovery: $EDGEC_HX, then <root>/.local/linux-x86_64/bin/hx, then
 PATH. Missing hx is a loud warning locally and a hard failure when
@@ -26,6 +35,23 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+# Product executables the hx build must compile and record. Shrinking
+# this back to a leaf library (e.g. edge_foundation) would silently
+# stop proving hx can drive a real product build; the selftest pins it.
+BUILD_TARGETS = ("dcu", "iems")
+BUILD_ARTIFACTS = ("build-hx/products/dcu/bin/dcu",
+                   "build-hx/products/iems/bin/iems")
+
+
+def build_command():
+    ccache = shutil.which("ccache")
+    launcher = (" -DCMAKE_C_COMPILER_LAUNCHER=ccache"
+                " -DCMAKE_CXX_COMPILER_LAUNCHER=ccache") if ccache else ""
+    return ("cmake -S . -B build-hx -DCMAKE_BUILD_TYPE=Release"
+            " -DENABLE_WEB_BUILD=OFF" + launcher +
+            " && cmake --build build-hx --parallel"
+            " --target " + " ".join(BUILD_TARGETS))
 
 
 def find_hx(root):
@@ -91,6 +117,16 @@ def main():
                     else:
                         os.environ[k] = v
         print("check_hx_ci selftest: REQUIRE no-.local-fallback ok")
+        # The hx build must cover both product executables, not a
+        # leaf target; artifacts must be the product binaries.
+        assert set(BUILD_TARGETS) == {"dcu", "iems"}, BUILD_TARGETS
+        assert {os.path.basename(a) for a in BUILD_ARTIFACTS} == \
+            set(BUILD_TARGETS), BUILD_ARTIFACTS
+        cmd = build_command()
+        for t in BUILD_TARGETS:
+            assert f"--target" in cmd and t in cmd.split(), cmd
+        assert "edge_foundation" not in cmd, cmd
+        print("check_hx_ci selftest: dcu+iems full-build targets ok")
         return 0
 
     hx = find_hx(root)
@@ -162,17 +198,18 @@ def main():
         lock = open(os.path.join(ws, "hx.lock")).read()
         assert head in lock, "hx.lock must record resolved HEAD commit"
         print("hx sync + hx.lock ok")
-        # Minimal real build: configure + build one small target.
-        if run([hx, "build", "--project", "EdgeC",
-                "--artifact", "build-hx/CMakeCache.txt", "--",
-                "sh", "-c",
-                "cmake -S . -B build-hx -DCMAKE_BUILD_TYPE=Release"
-                " && cmake --build build-hx --target edge_foundation"],
-               cwd=ws):
+        # Full product build: configure + build dcu and iems.
+        hx_build = [hx, "build", "--project", "EdgeC"]
+        for artifact in BUILD_ARTIFACTS:
+            hx_build += ["--artifact", artifact]
+        hx_build += ["--", "sh", "-c", build_command()]
+        if run(hx_build, cwd=ws):
             return 1
         record = open(os.path.join(ws, "hx-build-record.yaml")).read()
         assert "status: success" in record, record
-        print("hx build minimal closed loop ok")
+        for artifact in BUILD_ARTIFACTS:
+            assert artifact in record, record
+        print("hx build dcu+iems full-build closed loop ok")
     print("check_hx_ci: ALL PASSED")
     return 0
 
