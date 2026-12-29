@@ -311,6 +311,20 @@ target_compile_options(edge_common_interface INTERFACE
     $<$<CONFIG:Release,RelWithDebInfo>:-Os>)
 target_link_options(edge_common_interface INTERFACE
     $<$<CONFIG:Release,RelWithDebInfo>:-Wl,--gc-sections>)
+# Stage 7 (iems waiver debt, shrink-only): production C code carries no
+# unwind tables. The tree is C-only (no exceptions), and first-party code
+# uses neither pthread_cancel nor backtrace(), so .eh_frame/.eh_frame_hdr
+# (~470 KiB of the iems binary, ~212 KiB of it first-party + open62541)
+# is dead weight in production. Measured on iems x86_64 Release stripped
+# together with the same flags on the non-interface libraries below and
+# on the vendored open62541 objects: 4,368 -> 4,048 KiB, under the
+# 4,096 KiB budget, no feature cut, no new warnings. Sanitizer builds
+# keep unwind tables for usable stack traces; Debug is unchanged.
+if(NOT ENABLE_ASAN AND NOT ENABLE_TSAN AND NOT ENABLE_UBSAN)
+    target_compile_options(edge_common_interface INTERFACE
+        $<$<CONFIG:Release,RelWithDebInfo>:-fno-asynchronous-unwind-tables>
+        $<$<CONFIG:Release,RelWithDebInfo>:-fno-unwind-tables>)
+endif()
 
 
 # ==============================================================================
@@ -422,6 +436,34 @@ else()
     add_subdirectory(tools/appctl)
     add_subdirectory(tools/edgeos-backup)
 endif()
+
+# Stage 7 (iems waiver debt, shrink-only): first-party libraries that do
+# not link edge_common_interface (foundation/domain purity, plus a few
+# component/target libraries) missed the production size flags above and
+# compiled -O3 whole-object with unwind tables. Apply the same
+# production-only set directly; together with the interface and
+# open62541 flags this is the measured 4,368 -> 4,048 KiB iems delta.
+# if(TARGET) keeps single-product builds (subset of directories) working.
+foreach(_edgec_size_lib
+        edge_foundation edge_log edge_math edge_netbuf edge_crypto edge_codec
+        edge_domain_common edge_domain_dcu_grid edge_domain_iems_ess
+        edge_domain_app_governance edge_domain_dist_terminal
+        edge_mcp edge_mcp_industry edge_runtime edge_session
+        edge_opcua_history_sqlite edge_launcher_env edge_iec104_transport
+        iems_vendor iems_points dcu_app_lib)
+    if(TARGET ${_edgec_size_lib})
+        target_compile_options(${_edgec_size_lib} PRIVATE
+            $<$<CONFIG:Release,RelWithDebInfo>:-Os>
+            $<$<CONFIG:Release,RelWithDebInfo>:-ffunction-sections>
+            $<$<CONFIG:Release,RelWithDebInfo>:-fdata-sections>)
+        if(NOT ENABLE_ASAN AND NOT ENABLE_TSAN AND NOT ENABLE_UBSAN)
+            target_compile_options(${_edgec_size_lib} PRIVATE
+                $<$<CONFIG:Release,RelWithDebInfo>:-fno-asynchronous-unwind-tables>
+                $<$<CONFIG:Release,RelWithDebInfo>:-fno-unwind-tables>)
+        endif()
+    endif()
+endforeach()
+unset(_edgec_size_lib)
 
 # ==============================================================================
 # 7. CPack Packaging Configuration

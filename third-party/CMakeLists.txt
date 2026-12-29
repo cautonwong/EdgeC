@@ -88,3 +88,14 @@ target_compile_options(open62541-object PRIVATE
     $<$<CONFIG:Release,RelWithDebInfo>:-Os>)
 target_compile_options(open62541-plugins PRIVATE
     $<$<CONFIG:Release,RelWithDebInfo>:-Os>)
+# Stage 7 (iems waiver debt): same production no-unwind-tables as
+# edge_common_interface; open62541 is C and throws nothing across the
+# product boundary. Sanitizer builds keep unwind tables.
+if(NOT ENABLE_ASAN AND NOT ENABLE_TSAN AND NOT ENABLE_UBSAN)
+    target_compile_options(open62541-object PRIVATE
+        $<$<CONFIG:Release,RelWithDebInfo>:-fno-asynchronous-unwind-tables>
+        $<$<CONFIG:Release,RelWithDebInfo>:-fno-unwind-tables>)
+    target_compile_options(open62541-plugins PRIVATE
+        $<$<CONFIG:Release,RelWithDebInfo>:-fno-asynchronous-unwind-tables>
+        $<$<CONFIG:Release,RelWithDebInfo>:-fno-unwind-tables>)
+endif()
