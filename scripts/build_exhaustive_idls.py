@@ -122,8 +122,10 @@ def build_exhaustive_dlms_bluebook():
         ("1.0.1.8.3.255", "OBIS_ACTIVE_ENERGY_IMPORT_RATE_3", "Active Energy Import (+A) Rate 3"),
         ("1.0.1.8.4.255", "OBIS_ACTIVE_ENERGY_IMPORT_RATE_4", "Active Energy Import (+A) Rate 4"),
         ("1.0.2.8.0.255", "OBIS_ACTIVE_ENERGY_EXPORT_TOTAL", "Active Energy Export (-A) Total"),
-        ("1.0.3.8.0.255", "OBIS_REACTIVE_ENERGY_QI_TOTAL", "Reactive Energy Q1 Total"),
-        ("1.0.4.8.0.255", "OBIS_REACTIVE_ENERGY_QII_TOTAL", "Reactive Energy Q2 Total"),
+        # Blue Book Table 65: C=3 is +R (QI+QII), C=4 is -R (QIII+QIV),
+        # not QI/QII. Guarded by ci/scripts/check_obis_reactive_labels.py.
+        ("1.0.3.8.0.255", "OBIS_REACTIVE_ENERGY_PLUS_TOTAL", "Reactive Energy +R (QI+QII) Total"),
+        ("1.0.4.8.0.255", "OBIS_REACTIVE_ENERGY_MINUS_TOTAL", "Reactive Energy -R (QIII+QIV) Total"),
         
         ("1.0.32.7.0.255", "OBIS_VOLTAGE_L1", "Instantaneous Voltage L1 (V)"),
         ("1.0.52.7.0.255", "OBIS_VOLTAGE_L2", "Instantaneous Voltage L2 (V)"),

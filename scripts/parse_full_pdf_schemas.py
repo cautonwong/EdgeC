@@ -198,11 +198,14 @@ def generate_full_dlms_bluebook_idl():
         ("1.0.2.8.1.255", "OBIS_ACTIVE_ENERGY_EXPORT_T1", "Active Energy Export (-A) Rate 1"),
         ("1.0.2.8.2.255", "OBIS_ACTIVE_ENERGY_EXPORT_T2", "Active Energy Export (-A) Rate 2"),
         
-        # Reactive Energy (+R, -R, Quadrants)
-        ("1.0.3.8.0.255", "OBIS_REACTIVE_ENERGY_Q1_TOTAL", "Reactive Energy Q1 Total"),
-        ("1.0.4.8.0.255", "OBIS_REACTIVE_ENERGY_Q2_TOTAL", "Reactive Energy Q2 Total"),
-        ("1.0.5.8.0.255", "OBIS_REACTIVE_ENERGY_Q3_TOTAL", "Reactive Energy Q3 Total"),
-        ("1.0.6.8.0.255", "OBIS_REACTIVE_ENERGY_Q4_TOTAL", "Reactive Energy Q4 Total"),
+        # Reactive Energy: Blue Book Table 65 C=3 is +R (QI+QII),
+        # C=4 is -R (QIII+QIV), C=5 is QI, C=6 is QII. Do NOT label
+        # C=3..6 as Q1..Q4 (that was the pre-2026-12-29 mislabel;
+        # ci/scripts/check_obis_reactive_labels.py guards this).
+        ("1.0.3.8.0.255", "OBIS_REACTIVE_ENERGY_PLUS_TOTAL", "Reactive Energy +R (QI+QII) Total"),
+        ("1.0.4.8.0.255", "OBIS_REACTIVE_ENERGY_MINUS_TOTAL", "Reactive Energy -R (QIII+QIV) Total"),
+        ("1.0.5.8.0.255", "OBIS_REACTIVE_ENERGY_QI_TOTAL", "Reactive Energy QI Total"),
+        ("1.0.6.8.0.255", "OBIS_REACTIVE_ENERGY_QII_TOTAL", "Reactive Energy QII Total"),
         ("1.0.9.8.0.255", "OBIS_APPARENT_ENERGY_IMPORT_TOTAL", "Apparent Energy Import Total"),
         ("1.0.10.8.0.255", "OBIS_APPARENT_ENERGY_EXPORT_TOTAL", "Apparent Energy Export Total"),
 
