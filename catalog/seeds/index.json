@@ -295,9 +295,9 @@
   },
   {
    "name": "rt-control-loop",
-   "notes": "逻辑骨架真构建运行断言;不声称实时能力,PREEMPT_RT/目标机延迟证据仍待 docs/rt/RT_CHECKLIST.md E1/E2",
+   "notes": "逻辑骨架真构建运行断言(含死区/限幅/slew/抗积分饱和/NaN 与连续 deadline miss 保护);不声称实时能力,PREEMPT_RT/目标机延迟证据仍待 docs/rt/RT_CHECKLIST.md E1/E2",
    "path": "catalog/seeds/rt-control-loop",
-   "purpose": "RT 控制环种子:确定性控制环骨架(周期/抖动/deadline 记账)",
+   "purpose": "RT 控制环种子:确定性控制环骨架(周期/抖动/deadline 记账+限幅/死区/保护)",
    "status": "runnable",
    "type": "eapp-native",
    "verify": [
@@ -310,6 +310,9 @@
       "RT_CONTROL_LOOP_HOST_TEST"
      ],
      "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
      "sources": [
       "catalog/seeds/rt-control-loop/rt_control_loop.c"
      ]
