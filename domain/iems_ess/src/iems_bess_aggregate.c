@@ -791,9 +791,41 @@ int iems_bess_reset_faults(iems_bess_t *bess, uint8_t cabinet_id) {
     if (!bess_handle_ok(bess) || cabinet_id < 1 || cabinet_id > bess->count) {
         return IEMS_BESS_INVALID;
     }
+    /* Refresh active fault bits from the ports first: a reset must be refused
+     * while the fault source is still active, otherwise the next collection
+     * would just re-latch it. */
+    uint64_t epoch = 0;
+    bool any_data = false;
+    bess_collect(bess, bess_now(bess), &epoch, &any_data);
     bess_cabinet_t *cab = &bess->cabinets[cabinet_id - 1u];
+    if (cab->active_faults != 0u) return IEMS_BESS_INVALID;
     cab->latched_faults = 0u;
     cab->consecutive_failures = 0;
+    return 0;
+}
+
+bool iems_bess_has_latched_faults(const iems_bess_t *bess) {
+    if (!bess_handle_ok(bess)) return false;
+    if (bess->site_tripped || bess->site_fault_bits != 0u) return true;
+    for (uint8_t i = 0; i < bess->count; i++) {
+        if (bess->cabinets[i].latched_faults != 0u) return true;
+    }
+    return false;
+}
+
+int iems_bess_check_faults_clear(iems_bess_t *bess, bool *all_clear) {
+    if (!bess_handle_ok(bess) || !all_clear) return IEMS_BESS_INVALID;
+    uint64_t epoch = 0;
+    bool any_data = false;
+    bess_collect(bess, bess_now(bess), &epoch, &any_data);
+    bool clear = true;
+    for (uint8_t i = 0; i < bess->count; i++) {
+        if (bess->cabinets[i].active_faults != 0u) {
+            clear = false;
+            break;
+        }
+    }
+    *all_clear = clear;
     return 0;
 }
 

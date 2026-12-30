@@ -770,6 +770,238 @@ static void test_iems_node_power_envelope_800kw(void **state) {
     uv_loop_close(&loop);
 }
 
+/* P0-1: BMS samples injected through the product sampling seam feed the
+ * cluster and the SOC gate; no fresh SOC fails closed in both directions. */
+static void test_iems_node_bms_seam_soc_fail_closed(void **state) {
+    test_fixture_t *fix = (test_fixture_t *)*state;
+    iems_node_t *node = fix->node;
+    iems_bms_cluster_engine_t *bms = iems_node_get_bms(node);
+
+    /* No BMS data at all: charging is refused (not permitted as 0%). */
+    double actual_kw = -1.0;
+    assert_int_equal(iems_node_dispatch_power(node, -100.0, &actual_kw), 0);
+    assert_float_equal(actual_kw, 0.0, 1e-9);
+    assert_int_equal(bms->active_rack_count, 0u);
+
+    const uint64_t ts = uv_hrtime();
+    assert_int_equal(iems_node_ingest_sample(node, 1, IEMS_TAG_BATTERY_SOC, 100.0, ts), 0);
+    assert_int_equal(iems_node_ingest_sample(node, 1, IEMS_TAG_BATTERY_CURRENT, 10.0, ts), 0);
+    assert_int_equal(iems_node_ingest_sample(node, 1, IEMS_TAG_BATTERY_POWER, 7.5, ts), 0);
+    assert_int_equal(bms->active_rack_count, 1u);
+    assert_float_equal(bms->racks[0].soc_pct, 100.0, 1e-6);
+    assert_float_equal(bms->racks[0].current_a, 10.0, 1e-6);
+    assert_float_equal(bms->racks[0].total_voltage_v, 750.0, 1e-6);
+    assert_int_equal(bms->racks[0].valid_fields & BMS_RACK_FIELD_TEMP_MAX, 0u);
+    assert_float_equal(bms->racks[0].cell_t_max_c, 0.0, 1e-9);
+
+    actual_kw = -1.0;
+    assert_int_equal(iems_node_dispatch_power(node, -100.0, &actual_kw), 0);
+    assert_float_equal(actual_kw, 0.0, 1e-9);
+
+    assert_int_equal(iems_node_ingest_sample(node, 1, IEMS_TAG_BATTERY_SOC, 0.0, uv_hrtime()), 0);
+    actual_kw = -1.0;
+    assert_int_equal(iems_node_dispatch_power(node, 100.0, &actual_kw), 0);
+    assert_float_equal(actual_kw, 0.0, 1e-9);
+
+    assert_int_equal(iems_node_ingest_sample(node, 1, IEMS_TAG_BATTERY_SOC, 50.0, uv_hrtime()),
+                     0);
+    actual_kw = 0.0;
+    assert_int_equal(iems_node_dispatch_power(node, 100.0, &actual_kw), 0);
+    assert_float_equal(actual_kw, 100.0, 1e-6);
+
+    /* A stale-only sample does not authorize anything. */
+    test_fixture_t stale_fix;
+    memset(&stale_fix, 0, sizeof(stale_fix));
+    assert_int_equal(uv_loop_init(&stale_fix.loop), 0);
+    char stale_shm[64];
+    snprintf(stale_shm, sizeof(stale_shm), "IEMS_TEST_BMS_STALE_%d", (int)getpid());
+    iems_node_config_t cfg = {
+        .product_name = "IEMS_TEST",
+        .shm_name = stale_shm,
+        .datahub_capacity = 256,
+        .max_pcs_power_kw = 500.0,
+    };
+    stale_fix.node = iems_node_create_in_test(&stale_fix.storage, &stale_fix.loop, &cfg);
+    assert_non_null(stale_fix.node);
+    const uint64_t old_ts = uv_hrtime() - 4000ULL * 1000000ULL;
+    assert_int_equal(
+        iems_node_ingest_sample(stale_fix.node, 1, IEMS_TAG_BATTERY_SOC, 50.0, old_ts), 0);
+    assert_false(iems_node_bms_fresh(stale_fix.node));
+    actual_kw = -1.0;
+    assert_int_equal(iems_node_dispatch_power(stale_fix.node, -100.0, &actual_kw), 0);
+    assert_float_equal(actual_kw, 0.0, 1e-9);
+    iems_node_destroy(stale_fix.node);
+    uv_run(&stale_fix.loop, UV_RUN_NOWAIT);
+    uv_loop_close(&stale_fix.loop);
+}
+
+/* Defense: an invalid direct BMS sample (SOC 150 / NaN) is excluded from the
+ * aggregate mean and must not be published as normal-quality telemetry. */
+static void test_iems_node_bms_invalid_sample_not_published(void **state) {
+    test_fixture_t *fix = (test_fixture_t *)*state;
+    iems_node_t *node = fix->node;
+    iems_bms_cluster_engine_t *bms = iems_node_get_bms(node);
+    pipe_msg_t msg;
+
+    /* Only an invalid sample: no active rack, no mean, published only as
+     * bad-quality telemetry (never as a normal-quality reading). */
+    assert_int_equal(iems_node_update_bms_rack(node, 1, 750.0, 0.0, 150.0, 28.0), 0);
+    assert_false(bms->racks[0].sample_valid);
+    assert_int_equal(bms->active_rack_count, 0u);
+    assert_float_equal(bms->sys_avg_soc_pct, 0.0, 1e-9);
+    assert_true(bms->is_emergency_trip);
+    assert_int_equal(_read_tag(NULL, IEMS_TAG_BATTERY_SOC, &msg), 0);
+    assert_true(msg.quality != 0u);
+    assert_int_equal(_read_tag(NULL, IEMS_TAG_BATTERY_POWER, &msg), 0);
+    assert_true(msg.quality != 0u);
+
+    /* Healthy rack publishes good quality at the aggregate mean. */
+    assert_int_equal(iems_node_update_bms_rack(node, 1, 750.0, 10.0, 40.0, 28.0), 0);
+    assert_int_equal(bms->active_rack_count, 1u);
+    assert_float_equal(bms->sys_avg_soc_pct, 40.0, 1e-6);
+    assert_false(bms->is_emergency_trip);
+    assert_int_equal(_read_tag(NULL, IEMS_TAG_BATTERY_SOC, &msg), 0);
+    assert_float_equal(msg.payload.val.f, 40.0, 1e-6);
+    assert_int_equal(msg.quality, 0u);
+
+    /* Out-of-range second rack: excluded from the mean and published bad. */
+    assert_int_equal(iems_node_update_bms_rack(node, 2, 750.0, 0.0, 150.0, 28.0), 0);
+    assert_false(bms->racks[1].sample_valid);
+    assert_int_equal(bms->active_rack_count, 1u);
+    assert_float_equal(bms->sys_avg_soc_pct, 40.0, 1e-6);
+    assert_true(bms->is_emergency_trip);
+    assert_int_equal(_read_tag(NULL, IEMS_TAG_BATTERY_SOC, &msg), 0);
+    assert_float_equal(msg.payload.val.f, 40.0, 1e-6);
+    assert_true(msg.quality != 0u);
+    assert_int_equal(_read_tag(NULL, IEMS_TAG_BATTERY_POWER, &msg), 0);
+    assert_true(msg.quality != 0u);
+
+    /* NaN second rack: same exclusion and bad-quality publish. */
+    assert_int_equal(iems_node_update_bms_rack(node, 2, 750.0, 0.0, NAN, 28.0), 0);
+    assert_false(bms->racks[1].sample_valid);
+    assert_int_equal(bms->active_rack_count, 1u);
+    assert_float_equal(bms->sys_avg_soc_pct, 40.0, 1e-6);
+    assert_true(bms->is_emergency_trip);
+    assert_int_equal(_read_tag(NULL, IEMS_TAG_BATTERY_SOC, &msg), 0);
+    assert_float_equal(msg.payload.val.f, 40.0, 1e-6);
+    assert_true(msg.quality != 0u);
+}
+
+/* P0-1/P2-3: direct rack update uses real voltage/current/SOC/temp only and
+ * non-finite inputs become the highest alarm, never NONE. */
+static void test_iems_node_bms_real_fields_and_nan(void **state) {
+    test_fixture_t *fix = (test_fixture_t *)*state;
+    iems_node_t *node = fix->node;
+    iems_bms_cluster_engine_t *bms = iems_node_get_bms(node);
+
+    assert_int_equal(iems_node_update_bms_rack(node, 1, 750.0, 10.0, 50.0, 28.0), 0);
+    assert_int_equal(bms->racks[0].valid_fields,
+                     BMS_RACK_FIELD_VOLTAGE | BMS_RACK_FIELD_CURRENT | BMS_RACK_FIELD_SOC |
+                         BMS_RACK_FIELD_TEMP_MAX);
+    assert_float_equal(bms->racks[0].total_voltage_v, 750.0, 1e-6);
+    assert_float_equal(bms->racks[0].cell_t_max_c, 28.0, 1e-6);
+    /* Previously fabricated fields are now explicitly unmeasured. */
+    assert_float_equal(bms->racks[0].soh_pct, 0.0, 1e-9);
+    assert_float_equal(bms->racks[0].cell_v_max_v, 0.0, 1e-9);
+    assert_float_equal(bms->racks[0].cell_v_min_v, 0.0, 1e-9);
+    assert_float_equal(bms->racks[0].cell_t_min_c, 0.0, 1e-9);
+    assert_float_equal(bms->racks[0].temp_rate_c_per_min, 0.0, 1e-9);
+    assert_float_equal(bms->racks[0].pos_insulation_kohm, 0.0, 1e-9);
+    assert_int_equal(bms->racks[0].alarm_level, BMS_ALARM_NONE);
+
+    assert_int_equal(iems_node_update_bms_rack(node, 1, NAN, 0.0, 50.0, 28.0), 0);
+    assert_int_equal(bms->racks[0].alarm_level, BMS_ALARM_LEVEL_3);
+    assert_false(bms->racks[0].sample_valid);
+    assert_true(bms->is_emergency_trip);
+
+    assert_int_equal(iems_node_update_bms_rack(node, 1, 750.0, 0.0, 50.0, 28.0), 0);
+    assert_int_equal(iems_node_update_bms_rack(node, 1, 750.0, 0.0, NAN, 28.0), 0);
+    assert_int_equal(bms->racks[0].alarm_level, BMS_ALARM_LEVEL_3);
+
+    assert_int_equal(iems_node_update_bms_rack(node, 1, 750.0, 0.0, 50.0, INFINITY), 0);
+    assert_int_equal(bms->racks[0].alarm_level, BMS_ALARM_LEVEL_3);
+    double actual_kw = -1.0;
+    assert_int_equal(iems_node_dispatch_power(node, 100.0, &actual_kw), -3);
+    assert_float_equal(actual_kw, 0.0, 1e-9);
+}
+
+typedef struct {
+    int calls;
+    uint32_t tag_id;
+    double value;
+} count_exec_t;
+
+static int count_write(void *ctx, int bus_id, uint32_t slave_id, uint32_t tag_id, double value,
+                       const char *proto, iems_write_done_fn on_done, void *on_done_user) {
+    count_exec_t *exec = ctx;
+    (void)bus_id;
+    (void)slave_id;
+    (void)proto;
+    (void)on_done;
+    (void)on_done_user;
+    exec->calls++;
+    exec->tag_id = tag_id;
+    exec->value = value;
+    return 0;
+}
+
+/* P0-2 primitive: SAFETY zero is sent once on the fault edge, closes the
+ * write gate, and re-arms after reset. */
+static void test_iems_node_safety_zero_edge_latch(void **state) {
+    test_fixture_t *fix = (test_fixture_t *)*state;
+    iems_node_t *node = fix->node;
+    count_exec_t exec = {0};
+    iems_execution_port_t port = {.ctx = &exec, .write_tag = count_write};
+    assert_int_equal(iems_node_set_execution_port(node, port), 0);
+    assert_int_equal(iems_node_set_safety_route(node, 0, 7, "ModbusRTU"), 0);
+    assert_int_equal(iems_node_set_write_enable(node, true), 0);
+
+    assert_int_equal(iems_node_safety_zero(node, "edge test"), 0);
+    assert_int_equal(exec.calls, 1);
+    assert_int_equal(exec.tag_id, IEMS_TAG_PCS_CONTROL);
+    assert_float_equal(exec.value, 0.0, 1e-9);
+    assert_false(iems_node_write_enabled(node));
+
+    /* Sustained fault: no repeated write every beat. */
+    assert_int_equal(iems_node_safety_zero(node, "edge test"), 0);
+    assert_int_equal(exec.calls, 1);
+
+    iems_node_safety_zero_reset(node);
+    assert_int_equal(iems_node_safety_zero(node, "edge test again"), 0);
+    assert_int_equal(exec.calls, 2);
+}
+
+/* SAFETY zero latches only after a successful submit: without a route two
+ * consecutive beats both attempt and return the route error (not latched);
+ * once the route is restored the zero is sent and latched so sustained fault
+ * beats do not resend it. */
+static void test_iems_node_safety_zero_retries_until_sent(void **state) {
+    test_fixture_t *fix = (test_fixture_t *)*state;
+    iems_node_t *node = fix->node;
+    count_exec_t exec = {0};
+    iems_execution_port_t port = {.ctx = &exec, .write_tag = count_write};
+    assert_int_equal(iems_node_set_execution_port(node, port), 0);
+    assert_int_equal(iems_node_set_write_enable(node, true), 0);
+
+    /* No safety route injected (default): both beats must attempt, fail with
+     * the same route error, and leave the edge unlatched. */
+    assert_int_equal(iems_node_safety_zero(node, "no route beat 1"), IEMS_WRITE_DENIED_NO_ROUTE);
+    assert_int_equal(exec.calls, 0);
+    assert_int_equal(iems_node_safety_zero(node, "no route beat 2"), IEMS_WRITE_DENIED_NO_ROUTE);
+    assert_int_equal(exec.calls, 0);
+
+    /* Route restored: the retry reaches the sink once and then latches. */
+    assert_int_equal(iems_node_set_safety_route(node, 0, 7, "ModbusRTU"), 0);
+    assert_int_equal(iems_node_safety_zero(node, "route restored"), 0);
+    assert_int_equal(exec.calls, 1);
+    assert_int_equal(exec.tag_id, IEMS_TAG_PCS_CONTROL);
+    assert_float_equal(exec.value, 0.0, 1e-9);
+    assert_false(iems_node_write_enabled(node));
+
+    assert_int_equal(iems_node_safety_zero(node, "sustained"), 0);
+    assert_int_equal(exec.calls, 1);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_iems_node_assembly, setup_node, teardown_node),
@@ -798,6 +1030,16 @@ int main(void) {
         cmocka_unit_test(test_iems_node_power_envelope_800kw),
         cmocka_unit_test(test_iems_node_rating_above_8005_max_clamped),
         cmocka_unit_test(test_iems_node_rating_default_500),
+        cmocka_unit_test_setup_teardown(test_iems_node_bms_seam_soc_fail_closed, setup_node,
+                                        teardown_node),
+        cmocka_unit_test_setup_teardown(test_iems_node_bms_real_fields_and_nan, setup_node,
+                                        teardown_node),
+        cmocka_unit_test_setup_teardown(test_iems_node_bms_invalid_sample_not_published,
+                                        setup_node, teardown_node),
+        cmocka_unit_test_setup_teardown(test_iems_node_safety_zero_edge_latch, setup_node,
+                                        teardown_node),
+        cmocka_unit_test_setup_teardown(test_iems_node_safety_zero_retries_until_sent, setup_node,
+                                        teardown_node),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

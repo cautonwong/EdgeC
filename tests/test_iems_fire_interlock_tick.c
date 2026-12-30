@@ -25,6 +25,7 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 #include <uv.h>
 
 #include "iems_app.h"
+#include "iems_driver_adapter.h"
 #include "iems_fire_safety_interlock.h"
 #include "iems_node.h"
 #include "pipe_msg.h"
@@ -332,6 +333,26 @@ static void stop_loop_on_fire_tick(uv_timer_t *timer) {
     if (done || uv_now(timer->loop) >= watch->deadline_ms) uv_stop(timer->loop);
 }
 
+typedef struct {
+    int calls;
+    uint32_t tag_id;
+    double value;
+} fire_exec_t;
+
+static int fire_fake_write(void *ctx, int bus_id, uint32_t slave_id, uint32_t tag_id, double value,
+                           const char *proto, iems_write_done_fn on_done, void *on_done_user) {
+    fire_exec_t *exec = ctx;
+    (void)bus_id;
+    (void)slave_id;
+    (void)proto;
+    (void)on_done;
+    (void)on_done_user;
+    exec->calls++;
+    exec->tag_id = tag_id;
+    exec->value = value;
+    return 0;
+}
+
 /* No EMS/PCS config means observe_host is NULL; the fire tick must still run. */
 static void test_fire_tick_runs_without_observe_host(void **state) {
     (void)state;
@@ -389,6 +410,13 @@ static void test_fire_tick_runs_without_observe_host(void **state) {
     int configured = 0;
     assert_true(iems_app_connect_buses(app, &configured) >= 0);
     assert_int_equal(iems_app_start(app), 0);
+    /* P0-2: fire input loss must issue SAFETY zero on the same fault edge. */
+    iems_node_t *node = iems_app_get_node(app);
+    fire_exec_t exec = {0};
+    assert_int_equal(iems_node_set_execution_port(
+                         node, (iems_execution_port_t){.ctx = &exec, .write_tag = fire_fake_write}),
+                     0);
+    assert_int_equal(iems_node_set_safety_route(node, 0, 7, "ModbusRTU"), 0);
 
     uv_update_time(&loop);
     fire_tick_stop_watch_t watch = {
@@ -412,6 +440,11 @@ static void test_fire_tick_runs_without_observe_host(void **state) {
     /* No fire_input_tags configured: the tick fails closed instead of allowing
      * an unmonitored PCS to keep running. */
     assert_true(fire->is_pcs_emergency_stop);
+    /* SAFETY zero was sent once on the unavailable edge (latched, no spam). */
+    assert_int_equal(exec.calls, 1);
+    assert_int_equal(exec.tag_id, IEMS_TAG_PCS_CONTROL);
+    assert_float_equal(exec.value, 0.0, 1e-9);
+    assert_false(iems_node_write_enabled(node));
 
     iems_app_destroy(app);
     for (int i = 0; i < 500 && uv_loop_alive(&loop); i++) uv_run(&loop, UV_RUN_NOWAIT);

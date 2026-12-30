@@ -1284,6 +1284,45 @@ static void test_properties_10k(void **state) {
     }
 }
 
+/* P1-2: reset_faults must refuse while the active fault is still present and
+ * not clear the latch; once the source is clear it clears and re-engages. */
+static void test_reset_faults_refuses_active_fault_v16(void **state) {
+    (void)state;
+    fx_t fx;
+    fx_init(&fx, 2);
+    iems_bess_config_t cfg;
+    cfg_defaults(&cfg, 2);
+    iems_bess_storage_t storage;
+    iems_bess_t *bess = make_bess(&storage, &cfg, &fx);
+    iems_bess_result_t r;
+
+    fx.pcs[0].fault_bits = 0x1u;
+    request_ok(bess, 100.0, 1, &r);
+    assert_int_equal(r.cabinet[0].state, IEMS_BESS_CAB_FAULT);
+    assert_true(iems_bess_has_latched_faults(bess));
+
+    /* Active fault present: reset refused and latch kept. */
+    assert_int_equal(iems_bess_reset_faults(bess, 1), IEMS_BESS_INVALID);
+    assert_true(iems_bess_has_latched_faults(bess));
+    bool all_clear = true;
+    assert_int_equal(iems_bess_check_faults_clear(bess, &all_clear), 0);
+    assert_false(all_clear);
+
+    /* Source clears: tick leaves the latch, then reset clears it and the
+     * cabinet rejoins allocation. */
+    fx.pcs[0].fault_bits = 0u;
+    assert_int_equal(iems_bess_tick(bess, &r), 0);
+    assert_int_equal(r.cabinet[0].state, IEMS_BESS_CAB_FAULT_LATCHED);
+    assert_int_equal(iems_bess_check_faults_clear(bess, &all_clear), 0);
+    assert_true(all_clear);
+    assert_int_equal(iems_bess_reset_faults(bess, 1), 0);
+    assert_false(iems_bess_has_latched_faults(bess));
+    request_ok(bess, 100.0, 2, &r);
+    assert_int_equal(r.cabinet[0].state, IEMS_BESS_CAB_READY);
+    assert_close(r.cabinet[0].target_kw, 50.0);
+    iems_bess_destroy(bess);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_create_validation),
@@ -1306,6 +1345,7 @@ int main(void) {
         cmocka_unit_test(test_invalid_samples_are_finite),
         cmocka_unit_test(test_tick_epoch_and_cache),
         cmocka_unit_test(test_reactive_never_implicit_v15),
+        cmocka_unit_test(test_reset_faults_refuses_active_fault_v16),
         cmocka_unit_test(test_properties_10k),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

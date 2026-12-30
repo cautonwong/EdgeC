@@ -33,6 +33,7 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 #include "datahub.h"
 #include "iems_app.h"
 #include "iems_app_observe.h"
+#include "iems_driver_adapter.h"
 #include "iems_microgrid_coordinator.h"
 #include "iems_node.h"
 #include "iems_strategy_host.h"
@@ -734,6 +735,108 @@ static void test_c17_app_invalid_power_refuses_boot(void **state) {
     }
 }
 
+/* P0-2: when observe samples go stale the same beat must issue SAFETY 0 and
+ * close the write gate, latched on the edge (no per-beat resend). */
+typedef struct {
+    int calls;
+    uint32_t tag_id;
+    double value;
+} obs_exec_t;
+
+static int obs_fake_write(void *ctx, int bus_id, uint32_t slave_id, uint32_t tag_id, double value,
+                          const char *proto, iems_write_done_fn on_done, void *on_done_user) {
+    obs_exec_t *exec = ctx;
+    (void)bus_id;
+    (void)slave_id;
+    (void)proto;
+    (void)on_done;
+    (void)on_done_user;
+    exec->calls++;
+    exec->tag_id = tag_id;
+    exec->value = value;
+    return 0;
+}
+
+static const uint32_t k_observe_fire_tags[IEMS_FIRE_INPUT_COUNT] = {
+    7001, 7002, 7003, 7004, 7005, 7006, 7007, 7008, 7009, 7010,
+    9001, 9002, 9003, 9004, 9005, 2001, 2002, 3001, 1001, 1002};
+
+static void seed_observe_fire_tags(iems_app_t *app) {
+    const edge_latest_value_port_t *port =
+        iems_node_get_latest_value_port(iems_app_get_node(app));
+    assert_non_null(port);
+    const uint64_t ts = uv_hrtime();
+    for (uint32_t i = 0; i < IEMS_FIRE_INPUT_COUNT; i++) {
+        pipe_msg_t msg;
+        pipe_msg_init_scalar(&msg, k_observe_fire_tags[i], 0.0, ts);
+        assert_int_equal(port->write(port->ctx, &msg), 0);
+    }
+}
+
+static void test_observe_sample_expiry_issues_safety_zero(void **state) {
+    (void)state;
+    assert_int_equal(copy_golden_device_port(), 0);
+    assert_int_equal(copy_golden_ems_lc(), 0);
+    char path[512];
+    snprintf(path, sizeof(path), "%s/system_cfg.json", g_root);
+    assert_int_equal(
+        write_text(path,
+                   "{\"schema_version\":\"1.0.0\",\"pcs_write_enable\":false,"
+                   "\"fire_input_tags\":[7001,7002,7003,7004,7005,7006,7007,7008,7009,"
+                   "7010,9001,9002,9003,9004,9005,2001,2002,3001,1001,1002]}"),
+        0);
+    set_app_env();
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_root(&loop, "obsstale");
+    assert_non_null(app);
+    iems_node_t *node = iems_app_get_node(app);
+    const edge_latest_value_port_t *port = iems_node_get_latest_value_port(node);
+    assert_non_null(port);
+    const uint32_t tags[6] = {1003u, 8001u, 4003u, 4001u, 1005u, 1006u};
+    const double values[6] = {10000.0, 2000.0, -3.0, 50.0, 3.0, 10.44};
+    for (size_t i = 0; i < 6u; i++) {
+        pipe_msg_t sample;
+        pipe_msg_init_scalar(&sample, tags[i], values[i], uv_hrtime());
+        assert_int_equal(port->write(port->ctx, &sample), 0);
+    }
+    seed_observe_fire_tags(app);
+
+    int configured = 0;
+    assert_true(iems_app_connect_buses(app, &configured) >= 0);
+    assert_int_equal(iems_app_start(app), 0);
+    const iems_observe_ctx_t *obs = iems_app_get_observe(app);
+    assert_non_null(obs);
+    obs_exec_t exec = {0};
+    assert_int_equal(iems_node_set_execution_port(
+                         node, (iems_execution_port_t){.ctx = &exec, .write_tag = obs_fake_write}),
+                     0);
+    assert_int_equal(iems_node_set_safety_route(node, 0, 7, "ModbusRTU"), 0);
+
+    uint64_t deadline = uv_now(&loop) + 6000u;
+    while (obs->counters.sample_invalid == 0u && uv_now(&loop) < deadline) {
+        seed_observe_fire_tags(app);
+        run_loop_for(&loop, 100);
+    }
+    assert_true(obs->counters.sample_ok >= 1u);
+    assert_true(obs->counters.sample_invalid >= 1u);
+    assert_true(exec.calls >= 1);
+    assert_int_equal(exec.tag_id, IEMS_TAG_PCS_CONTROL);
+    assert_float_equal(exec.value, 0.0, 1e-9);
+    assert_false(iems_node_write_enabled(node));
+
+    /* Edge-latched: a further invalid beat must not resend SAFETY 0. */
+    const int calls_at_trip = exec.calls;
+    seed_observe_fire_tags(app);
+    run_loop_for(&loop, 200);
+    assert_int_equal(exec.calls, calls_at_trip);
+
+    iems_app_destroy(app);
+    for (int i = 0; i < 500 && uv_loop_alive(&loop); i++) uv_run(&loop, UV_RUN_NOWAIT);
+    close_loop(&loop);
+}
+
 int main(void) {
     (void)iems_target_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
@@ -757,6 +860,8 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_c17_app_above_hardware_clamps, setup, teardown),
         cmocka_unit_test_setup_teardown(test_c17_app_explicit_zero_pcs, setup, teardown),
         cmocka_unit_test_setup_teardown(test_c17_app_invalid_power_refuses_boot, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_observe_sample_expiry_issues_safety_zero, setup,
+                                        teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

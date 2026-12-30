@@ -49,6 +49,14 @@ int iems_pcs_dispatcher_update_status(iems_multi_pcs_dispatcher_t* disp, uint8_t
     u->current_power_kw = cur_p;
     u->temp_c = temp_c;
 
+    /* A non-finite temperature reading is a sensor/comm fault, not "cool":
+     * fail closed to zero derating and mark the unit faulty. */
+    if (!isfinite(temp_c) || !isfinite(cur_p)) {
+        u->is_fault = true;
+        u->derating_factor = 0.0;
+        return 0;
+    }
+
     // Thermal Derating Strategy:
     // If IGBT temp > 75C, linearly derate power from 75C (100%) to 85C (0%)
     if (temp_c > 85.0) {

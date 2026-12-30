@@ -61,6 +61,8 @@ int iems_pcs_set_power_limits(iems_pcs_controller_t* pcs, double charge_kw, doub
 
 int iems_pcs_exec_pq_control(iems_pcs_controller_t* pcs, double target_p_kw, double target_q_kvar) {
     if (!pcs || pcs->mode != PCS_MODE_GRID_PQ) return -1;
+    /* Non-finite commands are rejected without touching the controller state. */
+    if (!isfinite(target_p_kw) || !isfinite(target_q_kvar)) return -1;
 
     // Clamp Active Power
     if (target_p_kw > pcs->max_discharge_kw) target_p_kw = pcs->max_discharge_kw;
@@ -87,6 +89,10 @@ int iems_pcs_set_reactive_kvar(iems_pcs_controller_t* pcs, double target_q_kvar)
 int iems_pcs_exec_vsg_cycle(iems_pcs_controller_t* pcs, double v_meas, double f_meas, double df_dt,
                             double p_setpoint, double q_setpoint) {
     if (!pcs || pcs->mode != PCS_MODE_VSG) return -1;
+    if (!isfinite(v_meas) || !isfinite(f_meas) || !isfinite(df_dt) || !isfinite(p_setpoint) ||
+        !isfinite(q_setpoint)) {
+        return -1;
+    }
 
     pcs->measured_voltage_v = v_meas;
     pcs->measured_freq_hz = f_meas;
