@@ -51,3 +51,15 @@ southbound, unified through the hx `edge_point_mapping` table and
 the semantic dictionary, then MQTT publish and a 698 master-station
 GET northbound, with value/quality/source_ts asserted and a degraded
 cycle answering DAR. Loopback simulators only — not real hardware.
+
+## 台区算法包 (taiqu-algo/)
+
+`taiqu-algo/` is an optional .eapp algorithm package (TAIQU-001):
+three-phase unbalance time-series statistics, 台区 line-loss residual
+analysis and per-meter anomaly scoring, all fixed-point integer
+(mA / Wh / permille) and fully config-driven. It is not linked into
+the iems/DCU product binaries. CI builds it warning-free and runs its
+seeded synthetic regression (clean / unbalanced / loss+theft
+injections vs `fixtures/baseline.json`) via `check_eapp_ci.py`;
+`tests/test_taiqu_algo.c` covers hand-computed vectors in ctest.
+Spec: `docs/evidence/TAIQU-001/spec.md`.

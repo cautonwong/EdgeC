@@ -11,7 +11,10 @@ One command proves, on every CI run:
   3. northbound MQTT and DL/T 698.45 master-station .eapp samples run
      against loopback fake peers (explicitly not real hardware/broker);
   4. the iems-demand-control domain .eapp (需量/防逆流/峰谷) built and
-     run against the fake host with per-tick target assertions.
+     run against the fake host with per-tick target assertions;
+  5. taiqu-algo （台区算法包， TAIQU-001) manifest is schema-valid, the
+     package builds warning-free, and its seeded synthetic regression
+     (clean / unbalanced / loss+theft injections) stays in baseline.
 
 A missing toolchain is a named failure, never a silent skip: this gate
 exists because JS/Rust v2 conformance sat red on main (ABI 2.1.0 bump
@@ -136,6 +139,41 @@ def samples(root):
     return ok
 
 
+def _build_taiqu(root, tmp):
+    exe = os.path.join(tmp, "taiqu-algo")
+    pkg = os.path.join(root, "examples/extension_apps/taiqu-algo")
+    built = _run("taiqu-algo build", [
+        _tool("gcc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+        f"-I{pkg}/include",
+        os.path.join(pkg, "src/taiqu_algo.c"),
+        os.path.join(pkg, "src/main.c"),
+        "-o", exe], root)
+    return exe if built else None
+
+
+def taiqu_algo(root):
+    """TAIQU-001: manifest + build + synthetic regression vs baseline."""
+    import check_catalog
+
+    ok = True
+    manifest = "examples/extension_apps/taiqu-algo/manifest.json"
+    errors = check_catalog.manifest_schema_errors(os.path.join(root, manifest))
+    if errors:
+        print(f"❌ [EAPP_CI] manifest {manifest}: {'; '.join(errors)}")
+        ok = False
+    else:
+        print(f"  ok manifest {manifest}")
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _build_taiqu(root, tmp)
+        if exe is None:
+            return False
+        regression = os.path.join(
+            root, "examples/extension_apps/taiqu-algo/tools/regression.py")
+        ok = _run("taiqu-algo synthetic regression",
+                  [sys.executable, regression, "--bin", exe], root) and ok
+    return ok
+
+
 def selftest(root):
     """Negative controls: broken manifest / frame / scenario must fail."""
     import check_catalog
@@ -163,8 +201,16 @@ def selftest(root):
         raise AssertionError("unknown scenario must be rejected")
     except eapp_harness.HarnessError:
         pass
-    print("selftest ok: bad manifest, corrupted 698 frame and unknown "
-          "scenario are rejected")
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _build_taiqu(root, tmp)
+        assert exe, "taiqu-algo must build for its regression selftest"
+        regression = os.path.join(
+            root, "examples/extension_apps/taiqu-algo/tools/regression.py")
+        assert _run("taiqu-algo regression selftest",
+                    [sys.executable, regression, "--bin", exe, "--selftest"],
+                    root), "tampered taiqu baseline must be rejected"
+    print("selftest ok: bad manifest, corrupted 698 frame, unknown "
+          "scenario and tampered taiqu baseline are rejected")
     return True
 
 
@@ -178,12 +224,14 @@ def main():
         return 0 if selftest(root) else 1
     ok = conformance(root)
     ok = samples(root) and ok
+    ok = taiqu_algo(root) and ok
     if not ok:
         print("❌ [EAPP_CI] six-language conformance / .eapp samples failed")
         return 1
     print("✅ [EAPP_CI] 6/6 language conformance green; 6 language .eapp "
           "samples + MQTT/698 northbound + iems-demand-control samples "
-          "built, ran, asserted")
+          "built, ran, asserted; taiqu-algo synthetic regression in "
+          "baseline")
     return 0
 
 
