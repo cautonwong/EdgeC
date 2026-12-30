@@ -122,7 +122,9 @@ static taiqu_status_t validate(const taiqu_config_t *cfg, const taiqu_interval_t
         cfg->unbalance_warn_permille > cfg->unbalance_alarm_permille ||
         cfg->loss_residual_warn_permille > cfg->loss_residual_alarm_permille ||
         cfg->score_warn > cfg->score_alarm || cfg->night_start_hour < 0 ||
-        cfg->night_end_hour > 24 || cfg->night_start_hour >= cfg->night_end_hour) {
+        cfg->night_start_hour > 23 || cfg->night_end_hour < 0 ||
+        cfg->night_end_hour > 24 ||
+        cfg->night_start_hour == cfg->night_end_hour) {
         return TAIQU_ERR_CONFIG;
     }
     for (uint32_t t = 0; t < interval_count; t++) {
@@ -259,7 +261,11 @@ static void analyze_intervals(const taiqu_config_t *cfg, const taiqu_interval_t 
 static bool is_night(const taiqu_config_t *cfg, uint32_t t) {
     int64_t minute = (int64_t)cfg->start_hour * 60 + (int64_t)t * cfg->dt_min;
     int32_t hour = (int32_t)((minute / 60) % 24);
-    return hour >= cfg->night_start_hour && hour < cfg->night_end_hour;
+    if (cfg->night_start_hour < cfg->night_end_hour) {
+        return hour >= cfg->night_start_hour && hour < cfg->night_end_hour;
+    }
+    /* Cross-midnight window, e.g. 22:00-05:00. */
+    return hour >= cfg->night_start_hour || hour < cfg->night_end_hour;
 }
 
 static void score_meter(const taiqu_config_t *cfg, const taiqu_interval_t *intervals,

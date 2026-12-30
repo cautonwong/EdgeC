@@ -227,6 +227,53 @@ static void test_invalid_inputs_rejected(void **state) {
                      TAIQU_ERR_CONFIG);
 }
 
+static void test_cross_midnight_night_window(void **state) {
+    (void)state;
+    taiqu_config_t cfg;
+    taiqu_config_default(&cfg);
+    cfg.night_start_hour = 22; /* 22:00-05:00 crosses midnight */
+    cfg.night_end_hour = 5;
+    static taiqu_interval_t intervals[N];
+    static int32_t wh[1][N];
+    taiqu_meter_t meters[1];
+    for (int t = 0; t < N; t++) {
+        intervals[t].ia_ma = intervals[t].ib_ma = intervals[t].ic_ma = 100000;
+        intervals[t].valid = 1;
+        int hour = t / 4;
+        wh[0][t] = (hour >= 22 || hour < 5) ? 800 : 20;
+        intervals[t].user_sum_wh = wh[0][t];
+        intervals[t].supply_wh = intervals[t].user_sum_wh * 1000 / 970;
+    }
+    meters[0].meter_id = 4000;
+    meters[0].phase = 0;
+    meters[0].active = 1;
+    meters[0].wh = wh[0];
+    taiqu_anomaly_t anomalies[1];
+    taiqu_report_t report;
+    assert_int_equal(taiqu_analyze(&cfg, intervals, N, meters, 1, anomalies, 1, &report),
+                     TAIQU_OK);
+    /* Night energy 28*800=22400 of 23760 total -> 943 permille. */
+    assert_int_equal(anomalies[0].night_share_permille, 943);
+    assert_true((anomalies[0].flags & TAIQU_FLAG_NIGHT) == TAIQU_FLAG_NIGHT);
+
+    /* Degenerate / out-of-range windows stay config errors. */
+    cfg.night_start_hour = 5;
+    cfg.night_end_hour = 5;
+    assert_int_equal(taiqu_analyze(&cfg, intervals, N, meters, 1, NULL, 0, &report),
+                     TAIQU_ERR_CONFIG);
+    cfg.night_start_hour = 24;
+    cfg.night_end_hour = 5;
+    assert_int_equal(taiqu_analyze(&cfg, intervals, N, meters, 1, NULL, 0, &report),
+                     TAIQU_ERR_CONFIG);
+    cfg.night_start_hour = 22;
+    cfg.night_end_hour = 25;
+    assert_int_equal(taiqu_analyze(&cfg, intervals, N, meters, 1, NULL, 0, &report),
+                     TAIQU_ERR_CONFIG);
+    cfg.night_end_hour = -1;
+    assert_int_equal(taiqu_analyze(&cfg, intervals, N, meters, 1, NULL, 0, &report),
+                     TAIQU_ERR_CONFIG);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_unbalance_hand_vectors),
@@ -235,6 +282,7 @@ int main(void) {
         cmocka_unit_test(test_line_loss_residual_and_coverage),
         cmocka_unit_test(test_anomaly_flags_and_topk),
         cmocka_unit_test(test_invalid_inputs_rejected),
+        cmocka_unit_test(test_cross_midnight_night_window),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

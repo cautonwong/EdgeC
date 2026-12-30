@@ -46,6 +46,63 @@ def run_scenario(binary, scenario, tmp):
     return report, anomalies
 
 
+def _cli(binary, tmp, name, csv_text, config_text=None):
+    csv_path = os.path.join(tmp, f"{name}.csv")
+    with open(csv_path, "w", encoding="utf-8") as handle:
+        handle.write(csv_text)
+    cmd = [binary]
+    if config_text is not None:
+        cfg_path = os.path.join(tmp, f"{name}.conf")
+        with open(cfg_path, "w", encoding="utf-8") as handle:
+            handle.write(config_text)
+        cmd += ["--config", cfg_path]
+    cmd.append(csv_path)
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+
+
+def parser_probes(binary, tmp):
+    """CLI boundary probes: truncation must not bypass validation.
+
+    Values that only become valid after a narrowing cast (phase=256
+    wrapping to 0, wh=2**32+400 wrapping to 400, a negative written
+    into a uint32 config field) must be rejected, while a
+    cross-midnight night window (22:00-05:00) must be accepted.
+    """
+    errors = []
+    intervals = "".join(
+        f"interval,{t},100000,100000,100000,1500,1450,1\n" for t in range(4))
+    good = intervals + "meter,1,0,1,400,400,400,400\n"
+    cases = [
+        ("good", good, None, 0),
+        ("phase_wrap", intervals + "meter,1,256,1,400,400,400,400\n", None, 2),
+        ("phase_neg", intervals + "meter,1,-1,1,400,400,400,400\n", None, 2),
+        ("active_wrap", intervals + "meter,1,0,256,400,400,400,400\n", None, 2),
+        ("id_wrap", intervals + "meter,4294967296,0,1,400,400,400,400\n",
+         None, 2),
+        ("wh_wrap", intervals + "meter,1,0,1,4294967696,400,400,400\n",
+         None, 2),
+        ("current_wrap",
+         "interval,0,4295067296,100000,100000,1500,1450,1\n", None, 2),
+        ("valid_wrap",
+         "interval,0,100000,100000,100000,1500,1450,256\n", None, 2),
+        ("cfg_u32_neg", good, "stuck_min_intervals=-1\n", 2),
+        ("cfg_u32_wrap", good, "reverse_min_count=4294967296\n", 2),
+        ("cfg_i32_wrap", good, "dt_min=4294967311\n", 2),
+        ("cfg_overflow", good, "dt_min=99999999999999999999\n", 2),
+        ("night_cross_midnight", good,
+         "night_start_hour=22\nnight_end_hour=5\n", 0),
+        ("night_degenerate", good,
+         "night_start_hour=5\nnight_end_hour=5\n", 3),
+    ]
+    for name, csv_text, config_text, want_rc in cases:
+        proc = _cli(binary, tmp, name, csv_text, config_text)
+        if proc.returncode != want_rc:
+            errors.append(
+                f"parser probe {name}: rc={proc.returncode} want {want_rc} "
+                f"({proc.stderr.strip()})")
+    return errors
+
+
 def check(binary, baseline):
     """Return (errors, summaries); empty errors means green."""
     errors = []
@@ -83,6 +140,7 @@ def check(binary, baseline):
                         errors.append(
                             f"loss_theft: meter {meter_id} flags={row['flags']} "
                             f"missing injected bit 0x{flag:02x}")
+        errors.extend(parser_probes(binary, tmp))
     return errors, summaries
 
 
