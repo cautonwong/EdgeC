@@ -18,9 +18,11 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <uv.h>
 
+#include "edgeos/edge_mcp_bus.h"
 #include "edgeos/edge_mcp_dispatcher.h"
 #include "edgeos/edge_mcp_industry_tools.h"
 #include "edgeos/mcp_transport.h"
@@ -293,8 +295,100 @@ static void on_timeout(uv_timer_t *timer) {
     assert(false);
 }
 
+static int test_read_safety_state(void *ctx, mcp_bus_safety_state_t *out) {
+    (void)ctx;
+    memset(out, 0, sizeof(*out));
+    out->valid_mask = MCP_SAFETY_LOAD_CURRENT;
+    out->load_current_a = 0.0;
+    return 0;
+}
+
+static bool authorize_test_peer(void *ctx, uid_t peer_uid, mcp_security_context_t *out) {
+    (void)ctx;
+    (void)peer_uid;
+    memset(out, 0, sizeof(*out));
+    out->client_id = "uds-test";
+    out->operator_id = "op";
+    out->role_level = MCP_SEC_L2_CRITICAL_ACTION;
+    out->request_timestamp_ns = 1;
+    return true;
+}
+
+static const mcp_uds_guard_ops_t k_ops = {
+    .bind_pipe = edge_uds_bind,
+    .peer_allowed = edge_uds_peer_allowed,
+};
+
+/* Default UDS security binds SO_PEERCRED identity with L0 read-only access:
+ * an unprivileged client cannot call datahub_write_tag through the transport. */
+static void test_uds_default_security_rejects_write(void) {
+    const char *path = "/tmp/test_edge_mcp_bus_ro.sock";
+    unlink(path);
+    uv_loop_t loop;
+    assert(uv_loop_init(&loop) == 0);
+    edge_mcp_env_t env = {.loop = &loop};
+    mcp_bus_hub_t *hub = mcp_bus_hub_create(&env);
+    assert(hub != NULL);
+    mcp_transport_t *trans = mcp_transport_uds_create(&loop, hub, path, &k_ops, NULL);
+    assert(trans != NULL);
+    assert(trans->start(trans) == 0);
+
+    int pipefd[2];
+    assert(pipe(pipefd) == 0);
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        close(pipefd[0]);
+        int fd = connect_uds_client(path);
+        if (fd < 0) _exit(2);
+        const char *req =
+            "{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"tools/call\",\"params\":{"
+            "\"name\":\"datahub_write_tag\",\"arguments\":{\"tag_id\":1,\"value\":2.0}}}\n";
+        if (write(fd, req, strlen(req)) != (ssize_t)strlen(req)) _exit(3);
+        char *resp = recv_line(fd);
+        if (!resp) _exit(4);
+        ssize_t n = write(pipefd[1], resp, strlen(resp));
+        (void)n;
+        free(resp);
+        close(fd);
+        close(pipefd[1]);
+        _exit(0);
+    }
+    close(pipefd[1]);
+    int status = 0;
+    for (int waited = 0; waited < 5000; waited += 5) {
+        uv_run(&loop, UV_RUN_NOWAIT);
+        if (waitpid(pid, &status, WNOHANG) == pid) break;
+        usleep(5000);
+    }
+    char response[4096];
+    size_t len = 0;
+    ssize_t n;
+    while (len + 1 < sizeof(response) &&
+           (n = read(pipefd[0], response + len, sizeof(response) - len - 1)) > 0) {
+        len += (size_t)n;
+    }
+    response[len] = '\0';
+    close(pipefd[0]);
+    assert(WIFEXITED(status));
+    assert(WEXITSTATUS(status) == 0);
+    assert(strstr(response, "-32002") != NULL);
+    assert(strstr(response, "Privilege Insufficient") != NULL);
+
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    trans->stop(trans);
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    trans->destroy(trans);
+    while (uv_run(&loop, UV_RUN_NOWAIT) != 0) {
+    }
+    assert(uv_loop_close(&loop) == 0);
+    mcp_bus_hub_destroy(hub);
+    unlink(path);
+}
+
 int main(void) {
     printf("=== EdgeOS Industrial Shared MCP Bus (AEP-510) UDS Transport Tests ===\n");
+    test_uds_default_security_rejects_write();
 
     int fds_initial = count_open_fds();
 
@@ -302,15 +396,19 @@ int main(void) {
     uv_loop_init(&loop);
 
     edge_mcp_env_t env = {.loop = &loop};
-    edge_mcp_dispatcher_t *disp = edge_mcp_dispatcher_create(&env);
+    mcp_bus_security_port_t sec_port = {
+        .read_safety_state = test_read_safety_state,
+        .verify_supervisor = NULL,
+    };
+    mcp_bus_hub_t *hub = mcp_bus_hub_create_with_security(&env, &sec_port);
+    assert(hub != NULL);
+    edge_mcp_dispatcher_t *disp = mcp_bus_get_dispatcher(hub);
     assert(disp != NULL);
     assert(edge_mcp_register_industry_tools(disp) == 0);
 
-    static const mcp_uds_guard_ops_t k_ops = {
-        .bind_pipe = edge_uds_bind,
-        .peer_allowed = edge_uds_peer_allowed,
-    };
-    mcp_transport_t *uds_trans = mcp_transport_uds_create(&loop, disp, TEST_UDS_PATH, &k_ops);
+    const mcp_uds_security_config_t sec_cfg = {.authorize_peer = authorize_test_peer};
+    mcp_transport_t *uds_trans =
+        mcp_transport_uds_create(&loop, hub, TEST_UDS_PATH, &k_ops, &sec_cfg);
     assert(uds_trans != NULL);
 
     int rc = uds_trans->start(uds_trans);
@@ -347,7 +445,7 @@ int main(void) {
     /* Stop and cleanup transport */
     uds_trans->stop(uds_trans);
     uds_trans->destroy(uds_trans);
-    edge_mcp_dispatcher_destroy(disp);
+    mcp_bus_hub_destroy(hub);
 
     uv_timer_stop(timeout_timer);
     uv_close((uv_handle_t *)timeout_timer, on_stack_handle_close);

@@ -168,10 +168,17 @@ static void test_result_codes(void **state) {
     assert_string_equal(edge_authz_result_code(EDGE_AUTHZ_DENIED_QUOTA), "denied_quota");
 }
 
-static void test_enforcement_default_off(void **state) {
+static void test_enforcement_default_on(void **state) {
     fixture_t *fx = *state;
-    edge_authz_engine_set_enforcement(&fx->engine, false);
-    assert_int_equal(check(fx, "U_A", 100), EDGE_AUTHZ_OK);
+    /* Fresh init without any grant/config must fail closed. */
+    edge_authz_engine_t fresh;
+    edge_authz_engine_init(&fresh, &fx->repo);
+    assert_int_equal(edge_authz_check(&fresh, "app.demo", "tags.read", "U_A", 100),
+                     EDGE_AUTHZ_DENIED_NOT_GRANTED);
+    /* Explicit kill switch still permits disabling for tests/audits. */
+    edge_authz_engine_set_enforcement(&fresh, false);
+    assert_int_equal(edge_authz_check(&fresh, "app.demo", "tags.read", "U_A", 100),
+                     EDGE_AUTHZ_OK);
 }
 
 static void test_inherit_unchanged(void **state) {
@@ -382,7 +389,7 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_marked_grant_requires_purpose, setup, teardown),
         cmocka_unit_test_setup_teardown(test_package_mismatch, setup, teardown),
         cmocka_unit_test(test_result_codes),
-        cmocka_unit_test_setup_teardown(test_enforcement_default_off, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_enforcement_default_on, setup, teardown),
         cmocka_unit_test(test_inherit_unchanged),
         cmocka_unit_test(test_inherit_narrowed),
         cmocka_unit_test(test_inherit_expanded_waits_for_approval),

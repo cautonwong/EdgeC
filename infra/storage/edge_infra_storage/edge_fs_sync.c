@@ -39,6 +39,13 @@ void edge_fs_fsync_parent(const char *path) {
     }
 }
 
+int edge_fs_reopen_readonly(int fd) {
+    char path[64];
+    int n = snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+    if (n <= 0 || (size_t)n >= sizeof(path)) return -1;
+    return open(path, O_RDONLY | O_CLOEXEC);
+}
+
 int edge_fs_mkdir_p(const char *path) {
     if (!path || path[0] == '\0') return -1;
     char dir[512];

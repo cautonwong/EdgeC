@@ -116,7 +116,7 @@ edge_authz_result_t edge_authz_check_package(const char *installed_digest,
 void edge_authz_engine_init(edge_authz_engine_t *engine, const edge_authz_repo_t *repo) {
     if (!engine) return;
     engine->repo = repo;
-    engine->enforce = false;
+    engine->enforce = true;
 }
 
 void edge_authz_engine_set_enforcement(edge_authz_engine_t *engine, bool enabled) {

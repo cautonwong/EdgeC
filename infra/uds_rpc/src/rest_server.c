@@ -61,6 +61,9 @@ static const rest_control_port_t *rest_port(service_t *svc) {
     return (const rest_control_port_t *)service_get_control_port(svc);
 }
 
+static const char *control_write_denial(service_t *svc, const char *endpoint);
+static char *control_write_denied_json(const char *reason);
+
 static char *handle_devices_get(service_t *svc) {
     const rest_control_port_t *port = rest_port(svc);
     if (!port || !port->devices_json) return strdup("{\"status\":\"error\",\"reason\":\"inventory_unavailable\"}");
@@ -224,6 +227,9 @@ static char *handle_alarm_action(service_t *svc, const char *path, const char *b
 /* Control writes go through the edge_api control entry, which stamps the
  * command as CMD_ACTION_CONTROL; /io/raw is never a fallback. */
 static char *handle_control(service_t *svc, const char *body) {
+    const char *denied = control_write_denial(svc, "/api/v1/control");
+    if (denied) return control_write_denied_json(denied);
+
     cJSON *root = cJSON_Parse(body);
     if (!root) return strdup("{\"status\":\"error\",\"reason\":\"invalid_json\"}");
     cJSON *bus_item = cJSON_GetObjectItemCaseSensitive(root, "bus_id");
@@ -251,58 +257,49 @@ static char *handle_control(service_t *svc, const char *body) {
                    : strdup("{\"status\":\"error\",\"reason\":\"control_rejected\"}");
 }
 
-static char *rest_install_app(service_t *svc, const char *body) {
+static char *rest_install_app(service_t *svc, const char *body, int *status) {
     cJSON *root = cJSON_Parse(body);
     if (!root) return strdup("{\"status\":\"error\",\"reason\":\"invalid_json\"}");
-    const rest_control_port_t *port = rest_port(svc);
-    int rc = -1;
     cJSON *package_item = cJSON_GetObjectItemCaseSensitive(root, "package_hex");
-    if (cJSON_IsString(package_item) && port && port->install_package) {
-        size_t len = 0;
-        uint8_t *package = rest_hex_decode(package_item->valuestring, &len);
-        if (!package) {
-            cJSON_Delete(root);
-            return strdup("{\"status\":\"error\",\"reason\":\"invalid_payload\"}");
+    if (!cJSON_IsString(package_item) || !package_item->valuestring[0]) {
+        /* Unsigned manifest+payload install is gone: only the signed .eapp
+         * container path (edge_eapp_validate) may install. */
+        cJSON_Delete(root);
+        if (status) *status = 400;
+        return strdup("{\"status\":\"error\",\"reason\":\"signed_package_required\"}");
+    }
+    const rest_control_port_t *port = rest_port(svc);
+    if (!port || !port->install_package) {
+        cJSON_Delete(root);
+        if (status) *status = 500;
+        return strdup("{\"status\":\"error\",\"reason\":\"app_manager_unavailable\"}");
+    }
+    size_t len = 0;
+    uint8_t *package = rest_hex_decode(package_item->valuestring, &len);
+    if (!package) {
+        cJSON_Delete(root);
+        if (status) *status = 400;
+        return strdup("{\"status\":\"error\",\"reason\":\"invalid_payload\"}");
+    }
+    uint8_t pubkey[32];
+    int have_pubkey = 0;
+    cJSON *key_item = cJSON_GetObjectItemCaseSensitive(root, "pubkey_hex");
+    if (cJSON_IsString(key_item)) {
+        size_t key_len = 0;
+        uint8_t *decoded = rest_hex_decode(key_item->valuestring, &key_len);
+        if (decoded && key_len == sizeof(pubkey)) {
+            memcpy(pubkey, decoded, sizeof(pubkey));
+            have_pubkey = 1;
         }
-        uint8_t pubkey[32];
-        int have_pubkey = 0;
-        cJSON *key_item = cJSON_GetObjectItemCaseSensitive(root, "pubkey_hex");
-        if (cJSON_IsString(key_item)) {
-            size_t key_len = 0;
-            uint8_t *decoded = rest_hex_decode(key_item->valuestring, &key_len);
-            if (decoded && key_len == sizeof(pubkey)) {
-                memcpy(pubkey, decoded, sizeof(pubkey));
-                have_pubkey = 1;
-            }
-            free(decoded);
-        }
-        cJSON *idem_item = cJSON_GetObjectItemCaseSensitive(root, "idempotency_key");
-        rc = port->install_package(port->ctx, package, len,
+        free(decoded);
+    }
+    cJSON *idem_item = cJSON_GetObjectItemCaseSensitive(root, "idempotency_key");
+    int rc = port->install_package(port->ctx, package, len,
                                    cJSON_IsString(idem_item) ? idem_item->valuestring : NULL,
                                    have_pubkey ? pubkey : NULL);
-        free(package);
-    } else if (port && port->install_app) {
-        const char *manifest = _json_string(root, "manifest");
-        const char *name = _json_string(root, "name");
-        const char *entry = _json_string(root, "entry_func");
-        const char *idem = _json_string(root, "idempotency_key");
-        cJSON *trigger = cJSON_GetObjectItemCaseSensitive(root, "trigger_tag");
-        cJSON *payload = cJSON_GetObjectItemCaseSensitive(root, "payload_hex");
-        size_t wasm_len = 0;
-        uint8_t *wasm = NULL;
-        if (cJSON_IsString(payload)) {
-            wasm = rest_hex_decode(payload->valuestring, &wasm_len);
-            if (!wasm) {
-                cJSON_Delete(root);
-                return strdup("{\"status\":\"error\",\"reason\":\"invalid_payload\"}");
-            }
-        }
-        rc = port->install_app(port->ctx, manifest, name,
-                               cJSON_IsNumber(trigger) ? (uint32_t)trigger->valueint : 0, entry,
-                               wasm, wasm_len, idem);
-        free(wasm);
-    }
+    free(package);
     cJSON_Delete(root);
+    if (rc != 0 && status) *status = 400;
     return rc == 0 ? strdup("{\"status\":\"ok\"}")
                    : strdup("{\"status\":\"error\",\"reason\":\"install_failed\"}");
 }
@@ -726,46 +723,26 @@ uint8_t *rest_hex_decode(const char *hex, size_t *out_len) {
     return buf;
 }
 
-static char *handle_apps_upgrade(service_t *svc, const char *body) {
+static char *handle_apps_upgrade(service_t *svc, const char *body, int *status) {
     cJSON *root = cJSON_Parse(body);
     if (!root) return strdup("{\"status\":\"error\",\"reason\":\"invalid_json\"}");
-    cJSON *manifest_item = cJSON_GetObjectItem(root, "manifest");
-    if (!cJSON_IsString(manifest_item) || !manifest_item->valuestring[0]) {
+    cJSON *package_item = cJSON_GetObjectItemCaseSensitive(root, "package_hex");
+    if (!cJSON_IsString(package_item) || !package_item->valuestring[0]) {
+        /* A manifest+payload upgrade without a signed .eapp is rejected. */
         cJSON_Delete(root);
-        return strdup("{\"status\":\"error\",\"reason\":\"missing_manifest\"}");
+        if (status) *status = 400;
+        return strdup("{\"status\":\"error\",\"reason\":\"signed_package_required\"}");
     }
-
-    cJSON *payload_item = cJSON_GetObjectItem(root, "payload_hex");
-    cJSON *key_item = cJSON_GetObjectItem(root, "idempotency_key");
-    if ((payload_item && !cJSON_IsString(payload_item)) ||
-        (key_item && !cJSON_IsString(key_item))) {
+    cJSON *app_item = cJSON_GetObjectItemCaseSensitive(root, "app_id");
+    if (!cJSON_IsString(app_item) || !app_item->valuestring[0]) {
         cJSON_Delete(root);
-        return strdup("{\"status\":\"error\",\"reason\":\"invalid_payload\"}");
+        if (status) *status = 400;
+        return strdup("{\"status\":\"error\",\"reason\":\"missing_app_id\"}");
     }
-
-    uint8_t *wasm_buf = NULL;
-    size_t wasm_len = 0;
-    if (payload_item) {
-        wasm_buf = rest_hex_decode(payload_item->valuestring, &wasm_len);
-        if (!wasm_buf) {
-            cJSON_Delete(root);
-            return strdup("{\"status\":\"error\",\"reason\":\"invalid_payload\"}");
-        }
-    }
-
-    const rest_control_port_t *control =
-        (const rest_control_port_t *)service_get_control_port(svc);
-    int rc = (control && control->upgrade_app)
-                 ? control->upgrade_app(control->ctx, manifest_item->valuestring, wasm_buf,
-                                        wasm_len, cJSON_IsString(key_item)
-                                                       ? key_item->valuestring
-                                                       : NULL)
-                 : -1;
-
-    free(wasm_buf);
     cJSON_Delete(root);
-    return rc == 0 ? strdup("{\"status\":\"ok\"}")
-                   : strdup("{\"status\":\"error\",\"reason\":\"upgrade_rejected\"}");
+    char *resp = rest_apps_upgrade_package(svc, body);
+    if (status && resp && strstr(resp, "\"status\":\"error\"")) *status = 400;
+    return resp;
 }
 
 static char *handle_apps_rollback(service_t *svc, const char *body) {
@@ -1096,55 +1073,14 @@ static char *handle_apps_registry_snapshot(service_t *svc) {
     return json ? json : strdup("{\"status\":\"error\",\"reason\":\"snapshot_failed\"}");
 }
 
-static char *handle_apps_upload(service_t *svc, const char *body) {
-    cJSON *root = cJSON_Parse(body);
-    if (!root) return strdup("{\"status\":\"error\",\"reason\":\"invalid_json\"}");
-
-    cJSON *name_item = cJSON_GetObjectItem(root, "name");
-    cJSON *trigger_item = cJSON_GetObjectItem(root, "trigger_tag");
-    cJSON *entry_item = cJSON_GetObjectItem(root, "entry_func");
-    cJSON *payload_item = cJSON_GetObjectItem(root, "payload_hex");
-    cJSON *manifest_item = cJSON_GetObjectItem(root, "manifest");
-    cJSON *key_item = cJSON_GetObjectItem(root, "idempotency_key");
-
-    if (!name_item || !name_item->valuestring || !payload_item || !payload_item->valuestring) {
-        cJSON_Delete(root);
-        return strdup("{\"status\":\"error\",\"reason\":\"invalid_payload\"}");
-    }
-    if ((manifest_item && !manifest_item->valuestring) ||
-        (entry_item && !entry_item->valuestring) ||
-        (key_item && !cJSON_IsString(key_item)) ||
-        (trigger_item && !cJSON_IsNumber(trigger_item))) {
-        cJSON_Delete(root);
-        return strdup("{\"status\":\"error\",\"reason\":\"invalid_payload\"}");
-    }
-
-    size_t wasm_len = 0;
-    uint8_t *wasm_buf = rest_hex_decode(payload_item->valuestring, &wasm_len);
-    if (!wasm_buf) {
-        cJSON_Delete(root);
-        return strdup("{\"status\":\"error\",\"reason\":\"invalid_payload\"}");
-    }
-
-    const rest_control_port_t *control =
-        (const rest_control_port_t *)service_get_control_port(svc);
-    if (!control || !control->install_app) {
-        free(wasm_buf);
-        cJSON_Delete(root);
-        return strdup("{\"status\":\"error\",\"reason\":\"app_manager_unavailable\"}");
-    }
-    int rc = control->install_app(control->ctx,
-                                  manifest_item ? manifest_item->valuestring : NULL,
-                                  name_item->valuestring,
-                                  trigger_item ? (uint32_t)trigger_item->valueint : 0,
-                                  entry_item ? entry_item->valuestring : NULL,
-                                  wasm_buf, wasm_len,
-                                  cJSON_IsString(key_item) ? key_item->valuestring : NULL);
-
-    free(wasm_buf);
-    cJSON_Delete(root);
-    return rc == 0 ? strdup("{\"status\":\"ok\"}")
-                   : strdup("{\"status\":\"error\",\"reason\":\"install_failed\"}");
+static char *handle_apps_upload(service_t *svc, const char *body, int *status) {
+    (void)svc;
+    (void)body;
+    /* Unsigned legacy upload stays closed even when the per-server migration
+     * flag is enabled: signed .eapp install is the only accepted path. */
+    if (status) *status = 410;
+    return strdup("{\"status\":\"error\",\"reason\":\"signed_package_required\","
+                  "\"hint\":\"use /api/v1/apps/package with a signed .eapp\"}");
 }
 
 static char *handle_system_time_get(service_t *svc) {
@@ -1241,7 +1177,7 @@ static char *rest_dispatch_route(service_t *svc, const edge_latest_value_port_t 
 
     if (strcmp(method, "POST") == 0) {
         if (path_is(path, "/api/v1/control")) return handle_control(svc, body);
-        if (path_is(path, "/api/v1/apps")) return rest_install_app(svc, body);
+        if (path_is(path, "/api/v1/apps")) return rest_install_app(svc, body, status);
         if (strncmp(path, "/api/v1/system/time", 19) == 0) return handle_system_time_set(svc, body);
         if (strncmp(path, "/api/v1/actor/set", 17) == 0) return handle_data_write(svc, body);
         if (strncmp(path, "/api/v1/io/raw", 14) == 0) return handle_io_raw(svc, state, body);
@@ -1253,7 +1189,7 @@ static char *rest_dispatch_route(service_t *svc, const edge_latest_value_port_t 
                 return strdup("{\"status\":\"error\",\"reason\":\"legacy_upload_disabled\","
                               "\"hint\":\"use /api/v1/apps/package with a signed .eapp\"}");
             }
-            return handle_apps_upload(svc, body);
+            return handle_apps_upload(svc, body, status);
         }
         if (path_is(path, "/api/v1/apps/package"))
             return rest_apps_package(svc, body);
@@ -1271,7 +1207,7 @@ static char *rest_dispatch_route(service_t *svc, const edge_latest_value_port_t 
             return handle_apps_rollback(svc, body);
         if (path_is(path, "/api/v1/apps/upgrade_package"))
             return rest_apps_upgrade_package(svc, body);
-        if (path_is(path, "/api/v1/apps/upgrade")) return handle_apps_upgrade(svc, body);
+        if (path_is(path, "/api/v1/apps/upgrade")) return handle_apps_upgrade(svc, body, status);
         if (path_is(path, "/api/v1/apps/settings/set"))
             return rest_apps_settings_set(svc, body);
         if (path_is(path, "/api/v1/apps/secret/delete"))

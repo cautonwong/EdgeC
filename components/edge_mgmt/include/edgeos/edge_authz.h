@@ -109,7 +109,8 @@ edge_authz_result_t edge_authz_check_package(const char *installed_digest,
 
 void edge_authz_engine_init(edge_authz_engine_t *engine, const edge_authz_repo_t *repo);
 
-/** Kill switch: enforcement is off after init and returns OK for every check. */
+/** Explicit kill switch: enforcement defaults to ON after init; disabling it
+ * is for tests/audits only and makes every check return OK. */
 void edge_authz_engine_set_enforcement(edge_authz_engine_t *engine, bool enabled);
 
 /** Upgrade inheritance result, see docs/design/app-platform/02-authorization.md. */

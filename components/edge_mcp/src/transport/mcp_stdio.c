@@ -11,7 +11,6 @@
 #include <uv.h>
 
 #include "edgeos/mcp_transport.h"
-#include "edgeos/edge_mcp_dispatcher.h"
 
 #define STDIO_BUF_SIZE 16384
 
@@ -20,7 +19,37 @@ typedef struct {
     char line_buf[STDIO_BUF_SIZE];
     size_t line_pos;
     bool is_running;
+    char client_id[64];
+    char operator_id[64];
+    char supervisor_token[128];
+    mcp_security_context_t sec_ctx;
 } stdio_priv_t;
+
+static void stdio_bind_context(stdio_priv_t *priv,
+                               const mcp_security_context_t *sec_ctx) {
+    memset(&priv->sec_ctx, 0, sizeof(priv->sec_ctx));
+    snprintf(priv->client_id, sizeof(priv->client_id), "%s",
+             sec_ctx && sec_ctx->client_id && sec_ctx->client_id[0]
+                 ? sec_ctx->client_id
+                 : "stdio-local");
+    snprintf(priv->operator_id, sizeof(priv->operator_id), "%s",
+             sec_ctx && sec_ctx->operator_id && sec_ctx->operator_id[0]
+                 ? sec_ctx->operator_id
+                 : "local");
+    snprintf(priv->supervisor_token, sizeof(priv->supervisor_token), "%s",
+             sec_ctx && sec_ctx->supervisor_token ? sec_ctx->supervisor_token : "");
+    priv->sec_ctx.client_id = priv->client_id;
+    priv->sec_ctx.operator_id = priv->operator_id;
+    priv->sec_ctx.supervisor_token = priv->supervisor_token;
+    mcp_security_level_t level =
+        sec_ctx ? sec_ctx->role_level : MCP_SEC_L0_SAFE_READ;
+    if (level < MCP_SEC_L0_SAFE_READ || level > MCP_SEC_L3_SYSTEM_CRITICAL) {
+        level = MCP_SEC_L0_SAFE_READ;
+    }
+    priv->sec_ctx.role_level = level;
+    priv->sec_ctx.request_timestamp_ns =
+        sec_ctx && sec_ctx->request_timestamp_ns ? sec_ctx->request_timestamp_ns : 0;
+}
 
 static void stdio_alloc_cb(uv_handle_t *handle, size_t suggested_size, uv_buf_t *buf) {
     (void)handle;
@@ -30,7 +59,8 @@ static void stdio_alloc_cb(uv_handle_t *handle, size_t suggested_size, uv_buf_t 
 
 static void process_line(mcp_transport_t *trans, const char *line) {
     if (!line || strlen(line) == 0) return;
-    char *resp = edge_mcp_dispatch_json(trans->disp, line);
+    stdio_priv_t *priv = (stdio_priv_t *)trans->priv;
+    char *resp = mcp_bus_dispatch_with_security(trans->hub, line, &priv->sec_ctx);
     if (resp) {
         /* In stdio transport, write response line directly to stdout followed by \n */
         fprintf(stdout, "%s\n", resp);
@@ -103,8 +133,9 @@ static void stdio_destroy(mcp_transport_t *trans) {
     free(trans);
 }
 
-mcp_transport_t *mcp_transport_stdio_create(uv_loop_t *loop, edge_mcp_dispatcher_t *disp) {
-    if (!loop || !disp) return NULL;
+mcp_transport_t *mcp_transport_stdio_create(uv_loop_t *loop, mcp_bus_hub_t *hub,
+                                            const mcp_security_context_t *sec_ctx) {
+    if (!loop || !hub) return NULL;
     mcp_transport_t *trans = (mcp_transport_t *)calloc(1, sizeof(mcp_transport_t));
     if (!trans) return NULL;
 
@@ -114,7 +145,8 @@ mcp_transport_t *mcp_transport_stdio_create(uv_loop_t *loop, edge_mcp_dispatcher
         return NULL;
     }
 
-    trans->disp = disp;
+    stdio_bind_context(priv, sec_ctx);
+    trans->hub = hub;
     trans->loop = loop;
     trans->priv = priv;
     trans->start = stdio_start;

@@ -159,7 +159,7 @@ if(TARGET edge_app_host_runtime)
                    ${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c)
     target_include_directories(bench_app_point_hotpath PRIVATE ${CMAKE_SOURCE_DIR}/sdk/c)
     target_link_libraries(bench_app_point_hotpath PRIVATE edge_app_host_runtime cjson
-                          edge_common_interface pthread)
+                          edge_infra edge_common_interface pthread)
 endif()
 add_edge_test(test_latest_value_port test_latest_value_port.c)
 # The concurrency suite must fail on a data race; the shared default sets

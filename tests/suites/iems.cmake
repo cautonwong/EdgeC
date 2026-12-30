@@ -120,6 +120,8 @@ target_include_directories(test_no_exec_filter PRIVATE ${CMAKE_SOURCE_DIR}/targe
 
 add_edge_test(test_rest_apps test_rest_apps.c)
 target_link_libraries(test_rest_apps PRIVATE crypto_backend_test_support)
+# Control write-denial guard: proves denied /api/v1/control never reaches the driver API.
+target_link_options(test_rest_apps PRIVATE -Wl,--wrap=edge_api_control)
 
 
 add_edge_test(test_iems_business_engines test_iems_business_engines.c)

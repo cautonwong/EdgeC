@@ -894,6 +894,29 @@ static int app_point_snapshot(void *vctx, const char *app_id, const char *point_
     return 0;
 }
 
+/* Derive the projection access for a handle from host state only. Never
+ * trust dense/access written in the shared slot (app-forgeable before the
+ * read segment became physically read-only, and still untrusted input). */
+static int shm_expected_access(app_host_product_ctx_t *ctx, uint32_t handle, uint8_t *access) {
+    const app_host_product_ports_t *product = ctx->product;
+    if (is_app_handle(product, handle)) {
+        char owner[APP_GRANT_CACHE_APP_ID_SIZE] = "";
+        char name[APP_GRANT_CACHE_POINT_NAME_SIZE] = "";
+        uint32_t slot = handle - product->app_base;
+        if (!app_grant_cache_point_slot(ctx->grants, slot, owner, sizeof(owner), name,
+                                        sizeof(name))) {
+            return -1;
+        }
+        *access = strcmp(owner, ctx->app_id) == 0 ? APP_HOST_ACCESS_PUBLISH
+                                                  : APP_HOST_ACCESS_READ;
+        return 0;
+    }
+    char scope[APP_SPEC_POINT_FULL_SIZE];
+    if (read_scope(ctx, handle, scope, sizeof(scope), NULL, 0) != 0) return -1;
+    *access = APP_HOST_ACCESS_READ;
+    return 0;
+}
+
 /* Dirty-drain mirror: a product write landed in point_store; refresh any
  * projected read slot for that dense handle. Runs on the drain caller's
  * thread (the product persist tick), so it re-authorizes against the
@@ -903,10 +926,16 @@ typedef struct {
     uint32_t dense;
 } shm_mirror_ctx_t;
 
-static void shm_mirror_slot(void *ctx_v, uint32_t handle, uint32_t dense, uint8_t access) {
+static void shm_mirror_slot(void *ctx_v, uint32_t handle) {
     shm_mirror_ctx_t *mirror = (shm_mirror_ctx_t *)ctx_v;
     app_host_product_ctx_t *ctx = mirror->ctx;
-    if (access != APP_HOST_ACCESS_READ || dense != mirror->dense) return;
+    if (handle == 0) return;
+    /* Recompute dense from the host tag map and verify read authorization;
+     * a forged slot dense/access can never steer the mirror to another point. */
+    uint32_t dense = 0;
+    if (shm_dense(ctx, handle, &dense) != 0 || dense != mirror->dense) return;
+    uint8_t access = 0;
+    if (shm_expected_access(ctx, handle, &access) != 0 || access != APP_HOST_ACCESS_READ) return;
     char scope[APP_SPEC_POINT_FULL_SIZE];
     char reason[APP_HOST_REASON_SIZE] = "";
     if (read_scope(ctx, handle, scope, sizeof(scope), reason, sizeof(reason)) != 0) return;

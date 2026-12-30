@@ -50,6 +50,7 @@ typedef struct {
     int install_calls;
     int install_app_calls;
     int upgrade_calls;
+    int upgrade_app_calls;
     int uninstall_calls;
     int start_calls;
     int grant_calls;
@@ -99,6 +100,23 @@ static int fake_install_app(void *ctx, const char *manifest, const char *name, u
     fake->install_app_calls++;
     snprintf(fake->app_id, sizeof(fake->app_id), "%s", name ? name : "");
     return 0;
+}
+
+static int fake_upgrade_app(void *ctx, const char *manifest, const void *wasm, size_t wasm_len,
+                            const char *key) {
+    (void)manifest;
+    (void)wasm;
+    (void)wasm_len;
+    (void)key;
+    fake_ctl_t *fake = (fake_ctl_t *)ctx;
+    fake->upgrade_app_calls++;
+    return 0;
+}
+
+static const char *fake_allow_control(void *ctx, const char *endpoint) {
+    (void)ctx;
+    (void)endpoint;
+    return NULL;
 }
 
 static int fake_start_app(void *ctx, const char *app_id) {
@@ -400,6 +418,8 @@ static void test_uds_management_channel(void **state) {
     control.install_package = fake_install_package;
     control.install_app = fake_install_app;
     control.upgrade_package = fake_upgrade_package;
+    control.upgrade_app = fake_upgrade_app;
+    control.control_write_denial = fake_allow_control;
     control.start_app = fake_start_app;
     control.uninstall_app = fake_uninstall_app;
     control.approve_grant = fake_approve_grant;
@@ -499,6 +519,31 @@ static void test_uds_management_channel(void **state) {
     free(response);
     assert_int_equal(fake.upgrade_calls, 2);
     assert_string_equal(fake.key, "body-key");
+
+    /* Unsigned install/upgrade payloads are rejected with 4xx and never reach
+     * the deprecated install_app/upgrade_app callbacks. */
+    int install_apps_before = fake.install_app_calls;
+    response = http_request(&loop, path, "POST", "/api/v1/apps",
+                            "{\"manifest\":\"{}\",\"payload_hex\":\"00\"}", "req-unsigned-install");
+    assert_non_null(strstr(response, "HTTP/1.1 400"));
+    assert_non_null(strstr(response, "SIGNED_PACKAGE_REQUIRED"));
+    free(response);
+    assert_int_equal(fake.install_app_calls, install_apps_before);
+
+    int upgrade_pkgs_before = fake.upgrade_calls;
+    response = http_request(&loop, path, "POST", "/api/v1/apps/demo/upgrade",
+                            "{\"manifest\":\"{}\",\"payload_hex\":\"00\"}", "req-unsigned-upg-1");
+    assert_non_null(strstr(response, "HTTP/1.1 400"));
+    free(response);
+    assert_int_equal(fake.upgrade_calls, upgrade_pkgs_before);
+    assert_int_equal(fake.upgrade_app_calls, 0);
+
+    response = http_request(&loop, path, "POST", "/api/v1/apps/upgrade",
+                            "{\"manifest\":\"{}\",\"payload_hex\":\"00\"}", "req-unsigned-upg-2");
+    assert_non_null(strstr(response, "HTTP/1.1 400"));
+    assert_non_null(strstr(response, "SIGNED_PACKAGE_REQUIRED"));
+    free(response);
+    assert_int_equal(fake.upgrade_app_calls, 0);
 
     response = http_request(&loop, path, "PUT", "/api/v1/apps/demo/grants",
                             "{\"capability\":\"tags.read\",\"scope\":\"[]\"}", "req-grant-1");
@@ -791,7 +836,7 @@ static void test_uds_two_servers_isolate_legacy_upload(void **state) {
     /* Server B's gate is independent: the same request reaches the handler. */
     response = http_request(&loop, path_b, "POST", "/api/v1/apps/upload", "{}", "req-b");
     assert_null(strstr(response, "LEGACY_UPLOAD_DISABLED"));
-    assert_non_null(strstr(response, "INVALID_PAYLOAD"));
+    assert_non_null(strstr(response, "SIGNED_PACKAGE_REQUIRED"));
     free(response);
 
     rest_uds_server_stop(a);
