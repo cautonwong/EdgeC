@@ -174,7 +174,8 @@ def _gcc_build(root, tmp, name, sources, includes, libs=(), defines=(),
     cmd += [f"-I{os.path.join(root, i)}" for i in includes]
     cmd += [f"-D{d}" for d in defines]
     cmd += [os.path.join(root, s) for s in sources]
-    cmd += [os.path.join(root, lib) for lib in libs]
+    cmd += [lib if lib.startswith("-") else os.path.join(root, lib)
+            for lib in libs]
     cmd += ["-o", exe]
     _run_build(cmd)
     return exe
@@ -612,7 +613,73 @@ def run_northbound_698(root):
            "GET frame HCS/FCS/APDU and publish asserted (not real hardware)"
 
 
+# --------------------------------------------------------------------------
+# iems-demand-control seed: 需量 / 防逆流 / 峰谷 four-tick assertion
+# --------------------------------------------------------------------------
+
+def run_iems_demand_control(root):
+    handles = {"GRID_KW": 11, "DEMAND_KW": 12, "SOC_PCT": 13,
+               "SECOND_OF_DAY": 14,
+               "app.iems-demand-control.pcs_target_kw": 15}
+    # (second_of_day, grid, demand, soc, soc_quality, want_target, reason)
+    ticks = [
+        (7200, 100.0, 100.0, 50.0, "good", -60.0, "tou_charge"),
+        (43200, 500.0, 480.0, 50.0, "good", 40.0, "demand_discharge"),
+        (32400, 50.0, 50.0, 50.0, "good", 40.0, "anti_reverse"),
+        (32400, 300.0, 300.0, 50.0, "bad", 0.0, "invalid"),
+    ]
+
+    def scenario(host):
+        host.hello()
+        for index, (second, grid, demand, soc, quality,
+                    want, reason) in enumerate(ticks):
+            host.send({"id": 9100 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for name, handle in handles.items():
+                    args = host.expect_call(
+                        "point_resolve", {"handle": handle, "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(f"resolve mismatch: {args!r}")
+            values = {11: (grid, "good"), 12: (demand, "good"),
+                      13: (soc, quality), 14: (float(second), "good")}
+            for handle in (11, 12, 13, 14):
+                value, point_quality = values[handle]
+                args = host.expect_call("point_read", {
+                    "value": {"float": value}, "quality": point_quality,
+                    "source_ts": 1720000000000})
+                if args.get("handle") != handle:
+                    raise HarnessError(f"read handle mismatch: {args!r}")
+            args = host.expect_call("point_publish", {})
+            sample = args.get("sample") or {}
+            published = (sample.get("value") or {}).get("float")
+            if args.get("handle") != 15 or published != want:
+                raise HarnessError(
+                    f"tick {index} publish {args!r}, want target {want}")
+            args = host.expect_call("log", {})
+            if f"reason={reason}" not in str(args.get("message", "")):
+                raise HarnessError(f"tick {index} log mismatch: {args!r}")
+            ack = host.recv()
+            if ack.get("id") != 9100 + index or ack.get("ok") is not True:
+                raise HarnessError(f"tick {index} ack mismatch: {ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "iems-demand-control",
+            ["catalog/seeds/iems-demand-control/iems_demand_control.c",
+             "catalog/seeds/iems-demand-control/demand_control.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/iems-demand-control", LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("iems-demand-control built, ran, 4 ticks asserted "
+            "(valley charge / demand ramp / anti-reverse cap / "
+            "bad-quality standby)")
+
+
 SCENARIOS = {
+    "iems-demand-control": run_iems_demand_control,
     "ref-driver": run_ref_driver,
     "ref-connector": run_ref_connector,
     "sidecar-python": run_sidecar_python,
