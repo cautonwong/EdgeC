@@ -483,6 +483,7 @@ static int allow_initial_native_exec(int listener_fd, pid_t pid) {
 
 static int spawn_child(const launch_spec_t *spec, int target_fd, const char *argv0,
                        const char *args[], const char *env[], int egress_proxy_fd,
+                       const int point_shm_fds[EDGEC_LAUNCH_POINT_SHM_FD_COUNT],
                        int native_no_exec, const int received[], int *out_pid,
                        pid_t *out_listener_pid, uint32_t *out_degraded) {
     if (out_listener_pid) *out_listener_pid = 0;
@@ -529,7 +530,8 @@ static int spawn_child(const launch_spec_t *spec, int target_fd, const char *arg
         launcher_child_result_t result;
         result.error = launcher_child_sandbox(spec, g_cgroup_root, target_fd, argv0, args, env,
                                               received, result_sv[1], result_sv[1],
-                                              egress_proxy_fd, native_no_exec, &degraded);
+                                              egress_proxy_fd, point_shm_fds, native_no_exec,
+                                              &degraded);
         result.degraded = degraded;
         ssize_t wrote = write(result_sv[1], &result, sizeof(result));
         (void)wrote;
@@ -852,6 +854,18 @@ static void handle_client(int fd) {
     }
 
     size_t total_fds = received_count;
+    /* Point-shm trio: the last three client fds. Resolve their mapped
+     * child numbers before the egress broker appends its proxy fd, so
+     * the sandbox can exclude the trio from EDGEC_DEVICE_FDS. */
+    int point_shm_fds[EDGEC_LAUNCH_POINT_SHM_FD_COUNT];
+    const int *point_shm_arg = NULL;
+    if ((spec.flags & EDGEC_LAUNCH_FLAG_POINT_SHM) != 0) {
+        for (uint32_t i = 0; i < EDGEC_LAUNCH_POINT_SHM_FD_COUNT; i++) {
+            point_shm_fds[i] = EDGEC_LAUNCH_FD_BASE + (int)received_count -
+                               (int)EDGEC_LAUNCH_POINT_SHM_FD_COUNT + (int)i;
+        }
+        point_shm_arg = point_shm_fds;
+    }
     pid_t broker_pid = 0;
     int proxy_child_fd = -1;
     if (minfo->egress_host_count > 0) {
@@ -876,7 +890,8 @@ static void handle_client(int fd) {
     uint32_t degraded = 0;
     const char *argv0 = (sidecar || native) ? spec.app_id : "app-host";
     rc = spawn_child(&spec, target_fd, argv0, (const char **)args, (const char **)env,
-                     proxy_child_fd, native, received, &pid, &listener_pid, &degraded);
+                     proxy_child_fd, point_shm_arg, native, received, &pid, &listener_pid,
+                     &degraded);
     close(target_fd);
     if (rc != EDGEC_LAUNCH_OK) {
         if (listener_pid > 0) {

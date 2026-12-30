@@ -29,6 +29,8 @@ __attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, u
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -259,6 +261,33 @@ static int launcher_probe(const char *mode, const char *arg) {
         for (int fd = 6; fd <= 15; fd++) {
             errno = 0;
             if (fcntl(fd, F_GETFD) != -1 || errno != EBADF) return 23;
+        }
+        return 0;
+    }
+    if (strcmp(mode, "point-shm") == 0) {
+        /* Layout: fd 3 ABI pipe, fd 4 device pipe, fd 5/6/7 shm trio.
+         * The trio must not pollute EDGEC_DEVICE_FDS. */
+        const char *fds = getenv("EDGEC_DEVICE_FDS");
+        if (!fds || strcmp(fds, "4") != 0) return 70;
+        const char *read_fd = getenv("EDGEC_POINT_SHM_READ_FD");
+        const char *publish_fd = getenv("EDGEC_POINT_SHM_PUBLISH_FD");
+        const char *wake_fd = getenv("EDGEC_POINT_SHM_WAKE_FD");
+        if (!read_fd || strcmp(read_fd, "5") != 0) return 71;
+        if (!publish_fd || strcmp(publish_fd, "6") != 0) return 72;
+        if (!wake_fd || strcmp(wake_fd, "7") != 0) return 73;
+        if (getenv("EDGEC_EGRESS_PROXY_FD")) return 74;
+        char b = 0;
+        if (read(4, &b, 1) != 1 || b != 'B') return 75;
+        char *read_seg = mmap(NULL, 4096, PROT_READ, MAP_SHARED, 5, 0);
+        if (read_seg == MAP_FAILED || read_seg[0] != 'S') return 76;
+        char *publish_seg = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, 6, 0);
+        if (publish_seg == MAP_FAILED) return 77;
+        publish_seg[0] = 'P';
+        uint64_t one = 1;
+        if (write(7, &one, sizeof(one)) != (ssize_t)sizeof(one)) return 78;
+        for (int fd = 8; fd <= 15; fd++) {
+            errno = 0;
+            if (fcntl(fd, F_GETFD) != -1 || errno != EBADF) return 79;
         }
         return 0;
     }
@@ -1049,6 +1078,13 @@ static void test_rejects_dangerous_env(void **state) {
                      EDGEC_LAUNCH_ERR_ARG);
     assert_int_equal(edge_launcher_env_entry_valid("EDGEC_EGRESS_PROXY_FD=4"),
                      EDGEC_LAUNCH_ERR_ARG);
+    /* Shm trio env is minted by the sandbox only; clients cannot spoof it. */
+    assert_int_equal(edge_launcher_env_entry_valid("EDGEC_POINT_SHM_READ_FD=5"),
+                     EDGEC_LAUNCH_ERR_ARG);
+    assert_int_equal(edge_launcher_env_entry_valid("EDGEC_POINT_SHM_PUBLISH_FD=6"),
+                     EDGEC_LAUNCH_ERR_ARG);
+    assert_int_equal(edge_launcher_env_entry_valid("EDGEC_POINT_SHM_WAKE_FD=7"),
+                     EDGEC_LAUNCH_ERR_ARG);
     assert_int_equal(edge_launcher_env_entry_valid("APP_MODE=fast"), EDGEC_LAUNCH_OK);
 }
 
@@ -1236,6 +1272,104 @@ static void test_device_fds_env_and_mapping(void **state) {
     launch_spec_t max_ok = base_spec("probe");
     max_ok.fd_count = EDGEC_LAUNCH_DEVICE_FD_MAX + 1u;
     assert_int_equal(edge_launcher_validate_spec(&max_ok), EDGEC_LAUNCH_OK);
+}
+
+static void test_point_shm_fd_env_layout(void **state) {
+    (void)state;
+    launcher_fd_env_t env;
+    /* ABI + 2 device: legacy layout unchanged. */
+    assert_int_equal(launcher_build_fd_env(3, -1, NULL, &env), EDGEC_LAUNCH_OK);
+    assert_true(env.has_device_fds);
+    assert_string_equal(env.device_fds, "EDGEC_DEVICE_FDS=4,5");
+    assert_false(env.has_point_shm);
+    /* ABI + shm trio only: no device env at all. */
+    const int trio_only[3] = {4, 5, 6};
+    assert_int_equal(launcher_build_fd_env(4, -1, trio_only, &env), EDGEC_LAUNCH_OK);
+    assert_false(env.has_device_fds);
+    assert_true(env.has_point_shm);
+    assert_string_equal(env.point_shm_env[0], "EDGEC_POINT_SHM_READ_FD=4");
+    assert_string_equal(env.point_shm_env[1], "EDGEC_POINT_SHM_PUBLISH_FD=5");
+    assert_string_equal(env.point_shm_env[2], "EDGEC_POINT_SHM_WAKE_FD=6");
+    /* ABI + 1 device + trio + egress proxy (daemon-appended last). */
+    const int trio_mid[3] = {5, 6, 7};
+    assert_int_equal(launcher_build_fd_env(6, 8, trio_mid, &env), EDGEC_LAUNCH_OK);
+    assert_string_equal(env.device_fds, "EDGEC_DEVICE_FDS=4");
+    assert_string_equal(env.point_shm_env[0], "EDGEC_POINT_SHM_READ_FD=5");
+    /* Refused layouts: overlap with proxy, duplicate, ABI fd, out of range. */
+    const int overlap_proxy[3] = {5, 6, 8};
+    assert_int_equal(launcher_build_fd_env(6, 8, overlap_proxy, &env),
+                     EDGEC_LAUNCH_ERR_ARG);
+    const int duplicate[3] = {5, 5, 7};
+    assert_int_equal(launcher_build_fd_env(6, -1, duplicate, &env), EDGEC_LAUNCH_ERR_ARG);
+    const int abi_fd[3] = {3, 5, 6};
+    assert_int_equal(launcher_build_fd_env(6, -1, abi_fd, &env), EDGEC_LAUNCH_ERR_ARG);
+    const int out_of_range[3] = {5, 6, 9};
+    assert_int_equal(launcher_build_fd_env(6, -1, out_of_range, &env),
+                     EDGEC_LAUNCH_ERR_ARG);
+    assert_int_equal(launcher_build_fd_env(6, 3, trio_mid, &env), EDGEC_LAUNCH_ERR_ARG);
+    assert_int_equal(launcher_build_fd_env(EDGEC_LAUNCH_FD_MAX + 1u, -1, NULL, &env),
+                     EDGEC_LAUNCH_ERR_ARG);
+}
+
+static void test_point_shm_spec_validation(void **state) {
+    (void)state;
+    launch_spec_t spec = base_spec("probe");
+    spec.flags = EDGEC_LAUNCH_FLAG_POINT_SHM;
+    spec.fd_count = 3; /* ABI + 2: no room for the trio */
+    assert_int_equal(edge_launcher_validate_spec(&spec), EDGEC_LAUNCH_ERR_ARG);
+    spec.fd_count = 4; /* ABI + trio */
+    assert_int_equal(edge_launcher_validate_spec(&spec), EDGEC_LAUNCH_OK);
+    spec.fd_count = EDGEC_LAUNCH_DEVICE_FD_MAX + 1u;
+    assert_int_equal(edge_launcher_validate_spec(&spec), EDGEC_LAUNCH_OK);
+    spec.flags = EDGEC_LAUNCH_FLAG_POINT_SHM | (1u << 7);
+    assert_int_equal(edge_launcher_validate_spec(&spec), EDGEC_LAUNCH_ERR_ARG);
+}
+
+static void test_point_shm_sandbox_passthrough(void **state) {
+    (void)state;
+    if (!g_root) {
+        skip();
+        return;
+    }
+    int abi_pipe[2];
+    int device_pipe[2];
+    assert_int_equal(pipe(abi_pipe), 0);
+    assert_int_equal(pipe(device_pipe), 0);
+    assert_int_equal((int)write(device_pipe[1], "B", 1), 1);
+    close(device_pipe[1]);
+    int read_seg = (int)syscall(__NR_memfd_create, "point-shm-read", 0u);
+    int publish_seg = (int)syscall(__NR_memfd_create, "point-shm-publish", 0u);
+    assert_true(read_seg >= 0 && publish_seg >= 0);
+    assert_int_equal(ftruncate(read_seg, 4096), 0);
+    assert_int_equal(ftruncate(publish_seg, 4096), 0);
+    assert_int_equal((int)pwrite(read_seg, "S", 1, 0), 1);
+    int wake = eventfd(0, 0);
+    assert_true(wake >= 0);
+    launch_spec_t spec = base_spec("probe");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    spec.flags = EDGEC_LAUNCH_FLAG_POINT_SHM;
+    spec.fd_count = 5; /* ABI + 1 device + trio */
+    const char *args[] = {"--launcher-probe", "point-shm"};
+    spec.argv_count = 2;
+    const int inherit_fds[] = {abi_pipe[0], device_pipe[0], read_seg, publish_seg, wake};
+    launch_result_t result;
+    assert_int_equal(spawn_probe_env(&spec, args, inherit_fds, &result), EDGEC_LAUNCH_OK);
+    close(abi_pipe[0]);
+    close(abi_pipe[1]);
+    close(device_pipe[0]);
+    launch_exit_t notice;
+    assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
+    edge_launcher_release(&result);
+    assert_int_equal(notice.exit_status, 0);
+    char published = 0;
+    assert_int_equal((int)pread(publish_seg, &published, 1, 0), 1);
+    assert_int_equal(published, 'P');
+    uint64_t woke = 0;
+    assert_int_equal((int)read(wake, &woke, sizeof(woke)), (int)sizeof(woke));
+    assert_int_equal((int)woke, 1);
+    close(read_seg);
+    close(publish_seg);
+    close(wake);
 }
 
 typedef struct {
@@ -2378,6 +2512,9 @@ int main(int argc, char **argv) {
         cmocka_unit_test(test_scm_rights_fd_mapping),
         cmocka_unit_test(test_fd_relocation_collision),
         cmocka_unit_test(test_device_fds_env_and_mapping),
+        cmocka_unit_test(test_point_shm_fd_env_layout),
+        cmocka_unit_test(test_point_shm_spec_validation),
+        cmocka_unit_test(test_point_shm_sandbox_passthrough),
         cmocka_unit_test(test_native_profile_policy_and_egress),
         cmocka_unit_test(test_native_no_exec_and_memfd_blocked),
         cmocka_unit_test(test_egress_broker_multi_halfclose_and_malformed),

@@ -35,16 +35,40 @@ int launcher_resolve_target(const char *apps_root, const launch_spec_t *spec, ch
  */
 int launcher_map_inherited_fds(const int received[], uint32_t fd_count);
 
+/** Env strings the sandbox mints from the mapped fd layout. */
+typedef struct {
+    char device_fds[96];        /**< "EDGEC_DEVICE_FDS=4,5" when has_device_fds */
+    char point_shm_env[3][64];  /**< EDGEC_POINT_SHM_*_FD entries when has_point_shm */
+    int has_device_fds;
+    int has_point_shm;
+} launcher_fd_env_t;
+
+/**
+ * Pure fd-layout -> env mapping (unit-tested without fork/exec).
+ * fd_count counts every mapped fd (fd 3 is the ABI socket). egress_proxy_fd
+ * is the mapped proxy fd or -1. point_shm_fds is NULL, or the three mapped
+ * point-shm fds (read/publish/wake); all three must be distinct, inside
+ * 4..3+fd_count-1 and different from the proxy, otherwise the layout is
+ * refused (EDGEC_LAUNCH_ERR_ARG) instead of mislabelling a device fd as a
+ * segment. Device fds are every mapped fd after fd 3 except the proxy and
+ * the shm trio.
+ */
+int launcher_build_fd_env(uint32_t fd_count, int egress_proxy_fd,
+                          const int point_shm_fds[EDGEC_LAUNCH_POINT_SHM_FD_COUNT],
+                          launcher_fd_env_t *out);
+
 /**
  * Child side after fork: map inherited fds, apply cgroup/mount/uid/seccomp,
- * then fexecve(). egress_proxy_fd is the mapped proxy fd (or -1).
- * native_no_exec installs the native no-exec filter and passes its
- * SECCOMP_RET_USER_NOTIF listener fd to the parent on result_fd. Returns only
- * on failure; *degraded carries applied-bit gaps.
+ * then fexecve(). egress_proxy_fd is the mapped proxy fd (or -1);
+ * point_shm_fds is NULL or the mapped point-shm trio (see
+ * launcher_build_fd_env). native_no_exec installs the native no-exec filter
+ * and passes its SECCOMP_RET_USER_NOTIF listener fd to the parent on
+ * result_fd. Returns only on failure; *degraded carries applied-bit gaps.
  */
 int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, int target_fd,
                            const char *argv0, const char *args[], const char *env[],
                            const int received[], int keep_fd, int result_fd, int egress_proxy_fd,
+                           const int point_shm_fds[EDGEC_LAUNCH_POINT_SHM_FD_COUNT],
                            int native_no_exec, uint32_t *degraded);
 
 /**

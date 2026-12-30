@@ -223,6 +223,27 @@ static void shm_service_adapter(void *ctx, app_host_rate_debit_fn debit, void *d
     app_host_product_ports_service_point_shm((app_host_product_ctx_t *)ctx, debit, debit_ctx);
 }
 
+/* Append the point-shm trio after ABI+device fds for a launcher spawn and
+ * return the new fd_count (unchanged when no trio was appended). The trio
+ * must leave one slot for the daemon's egress proxy fd. When it does not
+ * fit, the fds are simply not passed and the app stays on JSON
+ * (fail-closed: the hot path never fails a launch). The channel itself
+ * stays alive either way -- the server wake poll owns its fd, and a
+ * channel nobody attaches to is inert. */
+static uint32_t launcher_append_point_shm(app_runtime_t *app, int inherit_fds[],
+                                          uint32_t fd_count) {
+    if (!app->point_shm) return fd_count;
+    if (fd_count + EDGEC_LAUNCH_POINT_SHM_FD_COUNT > EDGEC_LAUNCH_DEVICE_FD_MAX) {
+        app_host_log("warn", "AppHost: point shm fd budget exceeded for %s, using JSON",
+                     app->app_id);
+        return fd_count;
+    }
+    inherit_fds[fd_count++] = app_point_shm_read_fd(app->point_shm);
+    inherit_fds[fd_count++] = app_point_shm_publish_fd(app->point_shm);
+    inherit_fds[fd_count++] = app_point_shm_wake_fd(app->point_shm);
+    return fd_count;
+}
+
 static runtime_contributes_t *find_contributes(app_host_runtime_t *rt, const char *app_id) {
     if (!rt || !app_id) return NULL;
     for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
@@ -886,7 +907,8 @@ static int start_via_launcher(app_host_runtime_t *rt, app_runtime_t *app, int ab
     int inherit_fds[EDGEC_LAUNCH_FD_MAX];
     inherit_fds[0] = abi_fd;
     for (size_t i = 0; i < device_count; i++) inherit_fds[1 + i] = device_fds[i];
-    spec.fd_count = (uint32_t)(1u + device_count);
+    spec.fd_count = launcher_append_point_shm(app, inherit_fds, (uint32_t)(1u + device_count));
+    if (spec.fd_count > 1u + device_count) spec.flags |= EDGEC_LAUNCH_FLAG_POINT_SHM;
 
     launch_result_t result;
     int rc = rt->cfg.launcher_ops->spawn(rt->cfg.launcher_socket, &spec, args, NULL, inherit_fds,
@@ -1109,16 +1131,15 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
     app->launcher_ctl = -1;
     snprintf(app->app_id, sizeof(app->app_id), "%s", app_id);
     snprintf(app->wasm_path, sizeof(app->wasm_path), "%s", wasm_path);
-    /* Shm hot path (#627) for direct-spawn apps. Launcher-spawned apps stay
-     * on JSON for now: the launcher sandbox lists every inherited fd after
-     * fd 3 in EDGEC_DEVICE_FDS, so passing segment fds there would pollute
-     * the device-fd contract until the sandbox learns to exclude them.
-     * Channel creation failure is not fatal: JSON/UDS remains in charge. */
-    if (!rt->use_launcher) {
-        app->point_shm = app_point_shm_create();
-        if (!app->point_shm) {
-            app_host_log("warn", "AppHost: point shm unavailable for %s, using JSON", app_id);
-        }
+    /* Shm hot path (#627): direct-spawn passes the segment fds as fd
+     * 4/5/6 (sidecar) or dup-inherited env (wasm); launcher spawns append
+     * them after the device fds under EDGEC_LAUNCH_FLAG_POINT_SHM and the
+     * sandbox exports the EDGEC_POINT_SHM_*_FD env trio, excluded from
+     * EDGEC_DEVICE_FDS. Channel creation failure is not fatal: JSON/UDS
+     * remains in charge. */
+    app->point_shm = app_point_shm_create();
+    if (!app->point_shm) {
+        app_host_log("warn", "AppHost: point shm unavailable for %s, using JSON", app_id);
     }
     app->ports_ctx = (app_host_product_ctx_t){
         .app_id = app->app_id,
