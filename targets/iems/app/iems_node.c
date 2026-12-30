@@ -75,7 +75,7 @@ struct iems_node_s {
     /* 控制环路看门狗与延迟预算 (AEP-407) */
     iems_loop_watchdog_stats_t wd_stats;
     iems_execution_port_t execution;
-    bool write_enable; /* 执行写总开关，默认 false */
+    _Atomic bool write_enable; /* 执行写总开关，默认 false；跨线程读写全部走原子操作 */
     uint64_t pcs_cmd_seq;
     double last_written_kw;      /* 最近一次 accepted 命令实际写入的功率 */
     uint64_t last_written_ts_ms; /* 该次写入对应命令的决策时刻，用于死区/心跳 */
@@ -133,6 +133,7 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
     atomic_init(&node->verified_failed_ts_ms, 0u);
     atomic_init(&node->verified_timeout_ts_ms, 0u);
     atomic_init(&node->verified_event, IEMS_PCS_VERIFY_EVENT_NONE);
+    atomic_init(&node->write_enable, false);
     if (!node->cfg.product_name) node->cfg.product_name = "IEMS";
     if (!node->cfg.shm_name) node->cfg.shm_name = "IEMS";
     if (!node->cfg.datahub_capacity) node->cfg.datahub_capacity = 1024;
@@ -740,7 +741,7 @@ int iems_node_write_tag(iems_node_t *node, int bus_id, uint32_t slave_id, uint32
      * PCS start/mode, vendor registers): the 8005 sink's ladder does not cover
      * these tags, so write_enable/watchdog/fire must be enforced here. SAFETY
      * emergency stops stay on the 8005 sink (apply_pcs_command source SAFETY). */
-    if (!node->write_enable) {
+    if (!atomic_load(&node->write_enable)) {
         LOG_WARN(LOG_CAT_CORE, "IEMS write rejected: tag %u write_enable=false", tag_id);
         return IEMS_WRITE_DENIED_WRITE_DISABLED;
     }
@@ -947,7 +948,7 @@ int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd
                  (int)cmd->source);
         return IEMS_WRITE_DENIED_NOT_OWNER;
     }
-    if (!safety && (!node->execution.write_tag || !node->write_enable)) {
+    if (!safety && (!node->execution.write_tag || !atomic_load(&node->write_enable))) {
         if (src) src->rejected++;
         return IEMS_WRITE_DENIED_WRITE_DISABLED;
     }
@@ -1049,7 +1050,7 @@ int iems_node_submit_app_command(iems_node_t *node, int bus_id, uint32_t slave_i
     if (!node || !node->execution.write_tag) return -1;
     if (node->execution.shadow_mode) return IEMS_WRITE_DENIED_SHADOW;
     if (!isfinite(value)) return IEMS_WRITE_DENIED_INVALID;
-    if (!node->write_enable) return IEMS_WRITE_DENIED_WRITE_DISABLED;
+    if (!atomic_load(&node->write_enable)) return IEMS_WRITE_DENIED_WRITE_DISABLED;
     if (node->wd_stats.watchdog_degraded) return IEMS_WRITE_DENIED_WATCHDOG;
     if (node->fire_safety.is_pcs_emergency_stop || node->fire_safety.is_hv_breaker_tripped ||
         node->fire_safety.current_stage >= FIRE_STAGE_2_ALARM) {
@@ -1087,7 +1088,7 @@ int iems_node_emergency_trip(iems_node_t *node, const char *reason) {
     node->fire_safety.is_pcs_emergency_stop = true;
     node->fire_safety.is_hv_breaker_tripped = true;
     node->fire_safety.current_stage = FIRE_STAGE_3_RELEASE;
-    node->write_enable = false; /* close the strategy gate immediately */
+    atomic_store(&node->write_enable, false); /* close the strategy gate immediately */
     node->safety_zero_latched = true;
     /* Zero the active power while still in GRID_PQ (exec_pq_control rejects any
      * other mode), then latch the controller into FAULT. */
@@ -1126,7 +1127,7 @@ int iems_node_safety_zero(iems_node_t *node, const char *reason) {
                  IEMS_TAG_PCS_CONTROL, reason ? reason : "Unknown", IEMS_WRITE_DENIED_SHADOW);
         return IEMS_WRITE_DENIED_SHADOW;
     }
-    node->write_enable = false; /* close the write gate on the same beat */
+    atomic_store(&node->write_enable, false); /* close the write gate on the same beat */
     if (node->safety_zero_latched) return 0;
     uint64_t t_start = uv_hrtime();
     LOG_ERROR(LOG_CAT_CORE, "[IEMS-AUDIT] kind=safety_zero reason=%s", reason ? reason : "Unknown");
@@ -1242,12 +1243,12 @@ int iems_node_reset_watchdog_degrade(iems_node_t *node) {
 
 int iems_node_set_write_enable(iems_node_t *node, bool enable) {
     if (!node) return -1;
-    node->write_enable = enable;
+    atomic_store(&node->write_enable, enable);
     return 0;
 }
 
 bool iems_node_write_enabled(const iems_node_t *node) {
-    return node ? node->write_enable : false;
+    return node ? atomic_load(&node->write_enable) : false;
 }
 
 bool iems_node_shadow_mode(const iems_node_t *node) {

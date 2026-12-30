@@ -101,7 +101,7 @@ def check(root, failures, scanned):
         scanned.append(NODE)
         wt = body(node, "iems_node_write_tag")
         require(failures, "IEMS_WRITE_BOUNDARY", NODE, wt,
-                [r"!isfinite\(value\)", r"!node->write_enable",
+                [r"!isfinite\(value\)", r"!atomic_load\(&node->write_enable\)",
                  r"node->wd_stats\.watchdog_degraded",
                  r"fire_safety\.is_pcs_emergency_stop",
                  r"fire_safety\.is_hv_breaker_tripped",

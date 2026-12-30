@@ -159,7 +159,7 @@ if(ENABLE_ASAN)
 endif()
 if(ENABLE_TSAN)
     # Same default TSan policy for plain add_test() targets, including the
-    # global ci/tsan.supp (SQLite + third-party open62541). The two named
+    # global ci/tsan.supp (SQLite + third-party open62541/Paho). The two named
     # fail-open Cyclone DDS exemptions must not receive a second, fail-closed
     # TSAN_OPTIONS entry.
     get_property(_edge_all_tests DIRECTORY PROPERTY TESTS)

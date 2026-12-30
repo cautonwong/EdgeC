@@ -21,3 +21,10 @@ race:UA_DateTime_localTimeUtcOffset
 # opposite order across iterate paths. Only the open62541 lock wrapper is
 # matched; no first-party pthread lock goes through UA_LOCK.
 deadlock:UA_LOCK
+
+# Paho MQTTAsync (third party) starts a worker thread that calls socket(2) in
+# Socket_new while the main thread calls epoll_create1(2); the two libc
+# interceptor bookkeeping writes land on the same recycled fd shadow slot and
+# no first-party data is shared. Narrow top-frame suppression only
+# (test_iems_app_teardown).
+race:Socket_new
