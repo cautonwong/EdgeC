@@ -448,6 +448,8 @@ else()
         components/time
         components/control
         components/paramset
+        components/wal_ring_store
+        components/ota_state_machine
         infra/rt_coprocessor
         infra/iec104_transport
     )
