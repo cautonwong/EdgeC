@@ -22,6 +22,11 @@ static bool (*decoy_fp_proto(void))(uint32_t);
 /* Transport only: every decoded async write reaches the bus. Authorization
  * happens in the protocol driver ACL or the product accept port. This fixture
  * defines exactly the functions registered in the guard's allowlist. */
+static void _rx_acc_consume(fake_bus_t *self, size_t consumed) {
+    (void)self;
+    (void)consumed;
+}
+
 static void _slave_io_cb(fake_bus_t *bus, const void *msgs, int count) {
     for (int i = 0; i < count; i++) {
         bus->publish(bus->ctx, msgs);

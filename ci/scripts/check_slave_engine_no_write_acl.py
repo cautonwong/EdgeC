@@ -35,6 +35,7 @@ AUTH_IDENT = re.compile(
 # write gate of any return type/parameter list fails until registered here; a
 # stale entry (function deleted) also fails, so this list cannot drift silently.
 FUNCTION_ALLOWLIST = frozenset({
+    "_rx_acc_consume",
     "_slave_io_cb",
     "_slave_on_timer",
     "_slave_attach",
