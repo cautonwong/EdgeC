@@ -127,6 +127,16 @@ if(ENABLE_TSAN)
         ENVIRONMENT "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0")
 endif()
 
+# TAIQU-001 台区算法包 (.eapp/可选组件, 不进产品二进制): 定点不平衡/线损/异常用电
+add_executable(test_taiqu_algo test_taiqu_algo.c)
+target_link_libraries(test_taiqu_algo PRIVATE
+    taiqu_algo
+    edge_common_interface
+    cmocka::cmocka
+    pthread dl rt m)
+add_test(NAME test_taiqu_algo COMMAND test_taiqu_algo)
+set_tests_properties(test_taiqu_algo PROPERTIES TIMEOUT 180)
+
 # Full-build privileged E2E: needs tools/appctl and tools/edgeos-pack,
 # which are not part of a single-product closure (CI runs it separately).
 add_test(NAME app_platform_e2e COMMAND ${Python3_EXECUTABLE}
