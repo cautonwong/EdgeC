@@ -693,53 +693,152 @@ static void test_pcs_probe_retries_at_command_timeout(void **state) {
     fixture_down(&f);
 }
 
+/* Drive a single PCS write failure/timeout through the production control
+ * loop only: apply submits the failing command and then lets the aggregate
+ * latch the active PCS fault, recovery comes from a verified zero-power probe
+ * after the retry/heartbeat window, and reset_faults releases the latch only
+ * after three healthy recovery beats. */
+static void recover_from_pcs_write_fault(fixture_t *f, iems_write_done_status_t fail_status,
+                                         bool check_reset_gate) {
+    iems_strategy_host_output_t out = output(-100.0, IEMS_STRAT_OK);
+    f->exec.done_status = fail_status;
+    assert_int_equal(iems_control_loop_apply(&f->loop_ctx, f->bess, &out), 0);
+    assert_int_equal(f->exec.calls, 1);
+    assert_float_equal(f->exec.value, -100.0, 1e-6);
+
+    iems_bess_pcs_status_t st;
+    assert_int_equal(iems_control_loop_read_pcs_status(&f->loop_ctx, 1, &st), IEMS_BESS_PORT_OK);
+    assert_false(st.online);
+    const uint32_t want_bit =
+        fail_status == IEMS_WRITE_DONE_FAILED ? 1u : 2u;
+    assert_true((st.fault_bits & want_bit) != 0u);
+
+    /* Next apply refreshes the aggregate fault view (latching the active PCS
+     * fault) and sends the throttled zero-power probe, which still fails. */
+    assert_int_equal(iems_control_loop_apply(&f->loop_ctx, f->bess, &out),
+                     IEMS_CONTROL_LOOP_NOT_READY);
+    assert_int_equal(f->exec.calls, 2);
+    assert_float_equal(f->exec.value, 0.0, 1e-9);
+    assert_true(iems_bess_has_latched_faults(f->bess));
+    assert_int_not_equal(iems_control_loop_reset_faults(&f->loop_ctx, f->bess), 0);
+    assert_true(iems_bess_has_latched_faults(f->bess));
+
+    if (check_reset_gate) {
+        /* Fire unhealthy blocks the product reset entry. */
+        iems_fire_safety_interlock_t *fire = iems_node_get_fire_safety(f->node);
+        assert_non_null(fire);
+        fire->is_pcs_emergency_stop = true;
+        assert_int_not_equal(iems_control_loop_reset_faults(&f->loop_ctx, f->bess), 0);
+        assert_true(iems_bess_has_latched_faults(f->bess));
+        fire->is_pcs_emergency_stop = false;
+    }
+
+    /* Wait past the 1 s write heartbeat so the retried zero-power probe is not
+     * dropped by the strategy deadband against the previous zero write, and
+     * advance the probe retry clock past IEMS_CONTROL_LOOP_PROBE_RETRY_MS. */
+    usleep(1100000u);
+    f->loop_ctx.last_probe_ms = uv_hrtime() / 1000000ULL - IEMS_CONTROL_LOOP_PROBE_RETRY_MS;
+    f->exec.calls = 0;
+    f->exec.value = 0.0;
+    f->exec.done_status = IEMS_WRITE_DONE_OK;
+    assert_int_equal(iems_control_loop_recovery_tick(&f->loop_ctx, f->bess, true), 0);
+    assert_int_equal(f->exec.calls, 1);
+    assert_float_equal(f->exec.value, 0.0, 1e-9);
+    assert_int_equal(iems_control_loop_read_pcs_status(&f->loop_ctx, 1, &st), IEMS_BESS_PORT_OK);
+    assert_int_equal(st.fault_bits, 0u);
+    assert_true(st.valid);
+
+    /* Active fault is clear, but the latch needs the remaining healthy beats. */
+    assert_true(iems_bess_has_latched_faults(f->bess));
+    assert_int_equal(iems_control_loop_recovery_tick(&f->loop_ctx, f->bess, true), 0);
+    assert_true(iems_bess_has_latched_faults(f->bess));
+    assert_int_equal(iems_control_loop_recovery_tick(&f->loop_ctx, f->bess, true), 0);
+    assert_false(iems_bess_has_latched_faults(f->bess));
+
+    /* Cabinet participates in allocation again. */
+    f->exec.calls = 0;
+    f->exec.value = 0.0;
+    assert_int_equal(iems_control_loop_apply(&f->loop_ctx, f->bess, &out), 0);
+    assert_int_equal(f->exec.calls, 1);
+    assert_float_equal(f->exec.value, -100.0, 1e-6);
+}
+
 /* P1-2: transient fault latches, reset is refused while active and accepted
  * only after health recovery; the cabinet rejoins allocation afterwards. */
 static void test_fault_reset_requires_clear_and_healthy(void **state) {
     (void)state;
     fixture_t f;
     fixture_up(&f);
+    recover_from_pcs_write_fault(&f, IEMS_WRITE_DONE_FAILED, true);
+    fixture_down(&f);
+}
 
+/* Blocker regression: a failed PCS write must not deadlock FAULT forever. */
+static void test_pcs_write_failed_recovers_via_probe(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_up(&f);
+    recover_from_pcs_write_fault(&f, IEMS_WRITE_DONE_FAILED, false);
+    fixture_down(&f);
+}
+
+/* Blocker regression: a timed-out PCS write must not deadlock FAULT forever. */
+static void test_pcs_write_timeout_recovers_via_probe(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_up(&f);
+    recover_from_pcs_write_fault(&f, IEMS_WRITE_DONE_TIMEOUT, false);
+    fixture_down(&f);
+}
+
+/* The recovery probe must not be sent while fire/watchdog/BMS health or the
+ * write/shadow gate is unhealthy. */
+static void test_pcs_fault_probe_requires_health_and_gates(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_up(&f);
+    iems_strategy_host_output_t out = output(-100.0, IEMS_STRAT_OK);
     f.exec.done_status = IEMS_WRITE_DONE_FAILED;
-    assert_int_equal(node_apply_power(&f, 10.0), 0);
-    iems_bess_result_t r;
-    assert_int_equal(iems_bess_tick(f.bess, &r), 0);
-    assert_int_equal(r.cabinet[0].state, IEMS_BESS_CAB_FAULT);
-    assert_true(iems_bess_has_latched_faults(f.bess));
+    assert_int_equal(iems_control_loop_apply(&f.loop_ctx, f.bess, &out), 0);
+    assert_int_equal(f.exec.calls, 1);
 
-    /* Fault still active: reset must be refused and the latch kept. */
-    assert_int_not_equal(iems_control_loop_reset_faults(&f.loop_ctx, f.bess), 0);
-    assert_true(iems_bess_has_latched_faults(f.bess));
-
-    /* Clear the active fault with a verified success; latch remains. */
-    f.exec.done_status = IEMS_WRITE_DONE_OK;
-    assert_int_equal(node_apply_power(&f, 0.0), 0);
-    assert_int_equal(iems_bess_tick(f.bess, &r), 0);
-    assert_int_equal(r.cabinet[0].state, IEMS_BESS_CAB_FAULT_LATCHED);
-    assert_true(iems_bess_has_latched_faults(f.bess));
-
-    /* Fire unhealthy blocks the product reset entry. */
+    /* Fire trip: apply is denied and recovery_tick does not probe. */
     iems_fire_safety_interlock_t *fire = iems_node_get_fire_safety(f.node);
     assert_non_null(fire);
     fire->is_pcs_emergency_stop = true;
-    assert_int_not_equal(iems_control_loop_reset_faults(&f.loop_ctx, f.bess), 0);
-    assert_true(iems_bess_has_latched_faults(f.bess));
+    assert_int_not_equal(iems_control_loop_apply(&f.loop_ctx, f.bess, &out), 0);
+    assert_int_equal(f.exec.calls, 1);
+    assert_int_equal(iems_control_loop_recovery_tick(&f.loop_ctx, f.bess, true), 0);
+    assert_int_equal(f.exec.calls, 1);
     fire->is_pcs_emergency_stop = false;
 
-    /* Automatic recovery after three consecutive healthy observe beats. */
-    assert_int_equal(iems_control_loop_recovery_tick(&f.loop_ctx, f.bess, true), 0);
-    assert_int_equal(iems_control_loop_recovery_tick(&f.loop_ctx, f.bess, true), 0);
-    assert_true(iems_bess_has_latched_faults(f.bess));
-    assert_int_equal(iems_control_loop_recovery_tick(&f.loop_ctx, f.bess, true), 0);
-    assert_false(iems_bess_has_latched_faults(f.bess));
-
-    /* Cabinet participates in allocation again. */
-    f.exec.calls = 0;
-    iems_strategy_host_output_t out = output(-100.0, IEMS_STRAT_OK);
-    assert_int_equal(iems_control_loop_apply(&f.loop_ctx, f.bess, &out), 0);
+    /* BMS unhealthy (invalid NaN sample): no probe from apply or recovery. */
+    assert_int_equal(iems_node_ingest_sample(f.node, 1, IEMS_TAG_BATTERY_SOC, NAN, uv_hrtime()),
+                     0);
+    assert_int_equal(iems_control_loop_apply(&f.loop_ctx, f.bess, &out),
+                     IEMS_CONTROL_LOOP_NOT_READY);
     assert_int_equal(f.exec.calls, 1);
-    assert_float_equal(f.exec.value, -100.0, 1e-6);
+    assert_int_equal(iems_control_loop_recovery_tick(&f.loop_ctx, f.bess, true), 0);
+    assert_int_equal(f.exec.calls, 1);
     fixture_down(&f);
+
+    /* Shadow mode: probe is refused before touching the sink. */
+    fixture_t shadow;
+    fixture_up(&shadow);
+    shadow.exec.done_status = IEMS_WRITE_DONE_FAILED;
+    assert_int_equal(iems_control_loop_apply(&shadow.loop_ctx, shadow.bess, &out), 0);
+    assert_int_equal(shadow.exec.calls, 1);
+    iems_execution_port_t port = {
+        .ctx = &shadow.exec,
+        .shadow_mode = true,
+        .write_tag = fake_write,
+    };
+    assert_int_equal(iems_node_set_execution_port(shadow.node, port), 0);
+    assert_int_not_equal(iems_control_loop_apply(&shadow.loop_ctx, shadow.bess, &out), 0);
+    assert_int_equal(shadow.exec.calls, 1);
+    assert_int_equal(iems_control_loop_recovery_tick(&shadow.loop_ctx, shadow.bess, true), 0);
+    assert_int_equal(shadow.exec.calls, 1);
+    fixture_down(&shadow);
 }
 
 int main(void) {
@@ -760,6 +859,9 @@ int main(void) {
         cmocka_unit_test(test_pcs_probe_failure_timeout_throttled),
         cmocka_unit_test(test_pcs_probe_retries_at_command_timeout),
         cmocka_unit_test(test_fault_reset_requires_clear_and_healthy),
+        cmocka_unit_test(test_pcs_write_failed_recovers_via_probe),
+        cmocka_unit_test(test_pcs_write_timeout_recovers_via_probe),
+        cmocka_unit_test(test_pcs_fault_probe_requires_health_and_gates),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

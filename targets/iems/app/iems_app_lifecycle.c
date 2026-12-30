@@ -157,8 +157,10 @@ static void _on_observe_timer(uv_timer_t *timer) {
     memset(&result, 0, sizeof(result));
     iems_observe_status_t observe_status = IEMS_OBSERVE_OK;
     if (app->observe_host) {
+        /* BAD_INPUT is not an early return: the same-beat fire/watchdog
+         * fail-closed check below must still run (observe_ok stays false, so
+         * the beat lands in the fault branch). */
         observe_status = iems_observe_tick(&app->observe, now_ms, _local_minute_of_day(), &result);
-        if (observe_status == IEMS_OBSERVE_BAD_INPUT) return;
     }
 
     /* W2-03 fail-closed: any health failure (fire unavailable/trip, watchdog,
@@ -180,7 +182,7 @@ static void _on_observe_timer(uv_timer_t *timer) {
     } else {
         iems_node_safety_zero_reset(app->node);
         (void)iems_node_set_write_enable(app->node, gate_open);
-        if (gate_open && observe_ok && app->bess) {
+        if (gate_open && observe_ok && app->observe_host && app->bess) {
             (void)iems_control_loop_apply(&app->control_loop, app->bess, &result.output);
         }
     }

@@ -1181,13 +1181,21 @@ int iems_node_update_bms_rack(iems_node_t *node, uint8_t rack_id, double voltage
     const uint64_t now_ns = uv_hrtime();
     int rc = _iems_node_apply_bms_telemetry(node, rack_id, &telemetry, now_ns, now_ns);
     if (rc == 0) node->bms_rack_direct_ts_ns[rack_id - 1u] = now_ns;
-    if (rc == 0 && node->hub && node->bms_cluster.active_rack_count > 0u) {
+    const bool sample_valid =
+        rc == 0 && node->bms_cluster.racks[rack_id - 1u].sample_valid;
+    if (rc == 0 && node->hub &&
+        (node->bms_cluster.active_rack_count > 0u || !sample_valid)) {
+        /* A sample rejected as invalid (NaN/Inf/out-of-range) must never be
+         * published as normal-quality telemetry. */
+        const uint8_t quality = sample_valid ? 0u : 1u;
         pipe_msg_t msg;
         pipe_msg_init_scalar(&msg, IEMS_TAG_BATTERY_SOC, node->bms_cluster.sys_avg_soc_pct, now_ns);
+        msg.quality = quality;
         (void)node->latest_value.write(node->latest_value.ctx, &msg);
         datahub_publish(node->hub, &msg);
         pipe_msg_init_scalar(&msg, IEMS_TAG_BATTERY_POWER, node->bms_cluster.sys_total_power_kw,
                              now_ns);
+        msg.quality = quality;
         (void)node->latest_value.write(node->latest_value.ctx, &msg);
         datahub_publish(node->hub, &msg);
     }

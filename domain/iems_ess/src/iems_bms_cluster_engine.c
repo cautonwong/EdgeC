@@ -160,7 +160,13 @@ int iems_bms_evaluate_cluster_safety(iems_bms_cluster_engine_t* engine) {
     for (uint8_t i = 0; i < engine->rack_count; i++) {
         iems_bms_rack_t* r = &engine->racks[i];
         if (!r->is_online) continue;
-        if (!r->sample_valid) engine->is_emergency_trip = true;
+        /* An invalid sample (non-finite or out-of-range SOC/etc) is the
+         * highest alarm, but its fields must not enter any aggregate mean or
+         * active-rack count: otherwise 150% or NaN poisons sys_avg_soc_pct. */
+        if (!r->sample_valid) {
+            engine->is_emergency_trip = true;
+            continue;
+        }
 
         engine->active_rack_count++;
         const uint32_t fields = r->valid_fields;

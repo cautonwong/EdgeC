@@ -178,10 +178,52 @@ static void test_iems_pcs_power_limits(void** state) {
     assert_int_equal(iems_pcs_set_power_limits(&pcs, 200.0, 220.0), 0);
     assert_int_equal(iems_pcs_set_power_limits(&pcs, -1.0, 220.0), -1);
     assert_int_equal(iems_pcs_set_power_limits(&pcs, NAN, 220.0), -1);
+    assert_int_equal(iems_pcs_set_power_limits(&pcs, 220.0, NAN), -1);
+    assert_int_equal(iems_pcs_set_power_limits(&pcs, INFINITY, 220.0), -1);
+    assert_int_equal(iems_pcs_set_power_limits(&pcs, 220.0, -INFINITY), -1);
     assert_float_equal(pcs.max_charge_kw, 200.0, 0.001);
     assert_float_equal(pcs.max_discharge_kw, 220.0, 0.001);
     assert_int_equal(pcs.hardware_clamp_count, 3u);
     assert_int_equal(iems_pcs_set_power_limits(NULL, 1.0, 1.0), -1);
+}
+
+/* Defense: an invalid rack sample (SOC 150 / NaN) is latched as the highest
+ * alarm but excluded from the aggregate mean and active rack count. */
+static void test_iems_bms_invalid_sample_excluded_from_aggregate(void** state) {
+    (void)state;
+    iems_bms_cluster_engine_t cluster;
+    iems_bms_cluster_init(&cluster);
+    assert_int_equal(iems_bms_update_rack(&cluster, 1, "R1", 750.0, 10.0, 60.0, 98.0, 3.40, 3.39,
+                                          28.0, 27.0, 0.1, 500.0),
+                     0);
+    assert_int_equal(iems_bms_update_rack(&cluster, 2, "R2", 750.0, 10.0, 150.0, 98.0, 3.40, 3.39,
+                                          28.0, 27.0, 0.1, 500.0),
+                     0);
+    assert_int_equal(cluster.racks[1].alarm_level, BMS_ALARM_LEVEL_3);
+    assert_false(cluster.racks[1].sample_valid);
+    assert_int_equal(iems_bms_evaluate_cluster_safety(&cluster), 0);
+    assert_int_equal(cluster.active_rack_count, 1u);
+    assert_float_equal(cluster.sys_avg_soc_pct, 60.0, 1e-6);
+    assert_true(cluster.is_emergency_trip);
+
+    /* NaN sample is likewise excluded instead of poisoning the mean. */
+    assert_int_equal(iems_bms_update_rack(&cluster, 2, "R2", 750.0, 10.0, NAN, 98.0, 3.40, 3.39,
+                                          28.0, 27.0, 0.1, 500.0),
+                     0);
+    assert_false(cluster.racks[1].sample_valid);
+    assert_int_equal(iems_bms_evaluate_cluster_safety(&cluster), 0);
+    assert_int_equal(cluster.active_rack_count, 1u);
+    assert_float_equal(cluster.sys_avg_soc_pct, 60.0, 1e-6);
+    assert_true(cluster.is_emergency_trip);
+
+    /* All racks invalid: no active rack or aggregate mean remains. */
+    assert_int_equal(iems_bms_update_rack(&cluster, 1, "R1", 750.0, 10.0, NAN, 98.0, 3.40, 3.39,
+                                          28.0, 27.0, 0.1, 500.0),
+                     0);
+    assert_int_equal(iems_bms_evaluate_cluster_safety(&cluster), 0);
+    assert_int_equal(cluster.active_rack_count, 0u);
+    assert_float_equal(cluster.sys_avg_soc_pct, 0.0, 1e-9);
+    assert_true(cluster.is_emergency_trip);
 }
 
 /* P2-3: NaN/Inf telemetry is the highest alarm, never NONE; when every rack
@@ -265,6 +307,7 @@ static void test_iems_pcs_nonfinite_rejected(void** state) {
 
     assert_int_equal(iems_pcs_set_reactive_kvar(&pcs, NAN), -1);
     assert_int_equal(iems_pcs_set_reactive_kvar(&pcs, INFINITY), -1);
+    assert_int_equal(iems_pcs_set_reactive_kvar(&pcs, -INFINITY), -1);
     assert_float_equal(pcs.current_reactive_kvar, 30.0, 1e-6);
 
     assert_int_equal(iems_pcs_set_mode(&pcs, PCS_MODE_VSG), 0);
@@ -291,6 +334,7 @@ int main(void) {
         cmocka_unit_test(test_iems_pcs_power_limits),
         cmocka_unit_test(test_iems_bms_cluster_16_racks),
         cmocka_unit_test(test_iems_bms_nan_and_all_offline),
+        cmocka_unit_test(test_iems_bms_invalid_sample_excluded_from_aggregate),
         cmocka_unit_test(test_iems_pcs_nonfinite_rejected),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

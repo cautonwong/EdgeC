@@ -17,6 +17,8 @@
  * for device-fault sources; bit 31 belongs to the aggregate's command latch). */
 #define IEMS_PCS_STATUS_FAULT_WRITE_FAILED (1u << 0)
 #define IEMS_PCS_STATUS_FAULT_WRITE_TIMEOUT (1u << 1)
+#define IEMS_PCS_STATUS_FAULT_MASK \
+    (IEMS_PCS_STATUS_FAULT_WRITE_FAILED | IEMS_PCS_STATUS_FAULT_WRITE_TIMEOUT)
 #define IEMS_PCS_STATUS_STALE_MS 3000ULL
 
 static uint64_t _loop_now_ns(void *ctx_v) {
@@ -183,8 +185,72 @@ static iems_bess_port_status_t _pcs_read_status(void *ctx_v, uint8_t cabinet_id,
 int iems_control_loop_read_pcs_status(iems_control_loop_ctx_t *ctx, uint8_t cabinet_id,
                                       iems_bess_pcs_status_t *out) {
     if (!ctx || !out) return IEMS_BESS_PORT_REJECTED;
-    ctx->last_clock_ns = ctx->last_clock_ns ? ctx->last_clock_ns : uv_hrtime();
+    /* Diagnostics read "now" at call time; a stale cached clock can make a
+     * just-verified response look like a future timestamp and report invalid. */
+    ctx->last_clock_ns = uv_hrtime();
     return _pcs_read_status((void *)ctx, cabinet_id, out);
+}
+
+/* BMS health for recovery probing: fresh valid SOC sample and no level-3
+ * alarm / emergency trip on an online rack. */
+static bool _bms_probe_healthy(iems_node_t *node) {
+    if (!node || !iems_node_bms_fresh(node)) return false;
+    const iems_bms_cluster_engine_t *bms = iems_node_get_bms(node);
+    if (!bms || bms->is_emergency_trip) return false;
+    for (uint8_t i = 0; i < bms->rack_count && i < IEMS_MAX_BMS_RACKS; i++) {
+        const iems_bms_rack_t *r = &bms->racks[i];
+        if (r->is_online && r->alarm_level >= BMS_ALARM_LEVEL_3) return false;
+    }
+    return true;
+}
+
+/* A recovery probe is a normal STRATEGY control write: it must pass the same
+ * shadow gate, write enable, fire/watchdog interlock and BMS health. */
+static bool _probe_health_ok(iems_control_loop_ctx_t *ctx) {
+    if (!ctx || !ctx->node) return false;
+    if (iems_node_shadow_mode(ctx->node)) return false;
+    if (!iems_node_write_enabled(ctx->node)) return false;
+    if (!iems_control_loop_gate_open(ctx->node, true)) return false;
+    return _bms_probe_healthy(ctx->node);
+}
+
+/* True only when the PCS status faults come solely from failed/timed-out
+ * writes (no other device-fault bits). */
+static bool _pcs_fault_only(uint32_t fault_bits) {
+    return (fault_bits & IEMS_PCS_STATUS_FAULT_MASK) != 0u &&
+           (fault_bits & ~IEMS_PCS_STATUS_FAULT_MASK) == 0u;
+}
+
+static bool _probe_due(const iems_control_loop_ctx_t *ctx, uint64_t now_ms, uint64_t retry_ms) {
+    return ctx->last_probe_ms == 0u || now_ms >= ctx->last_probe_ms + retry_ms;
+}
+
+/* Send one zero-power STRATEGY probe through the one 8005 sink. Throttling is
+ * recorded even when the submit is synchronously rejected. Returns 0 when the
+ * probe was handed to the sink, or the route refusal code. */
+static int _pcs_submit_zero_probe(iems_control_loop_ctx_t *ctx, uint64_t now_ms) {
+    iems_device_route_t probe_route;
+    if (_resolve_route(ctx, &probe_route) != 0) {
+        LOG_WARN(LOG_CAT_CORE, "[IEMS-CTRL] no unique route for tag %u; probe refused",
+                 IEMS_TAG_PCS_CONTROL);
+        return IEMS_WRITE_DENIED_NO_ROUTE;
+    }
+    iems_bess_pcs_command_t probe = {
+        .cabinet_id = 1u,
+        .active_power_kw = 0.0,
+        .reactive_power_kvar = 0.0,
+        .mode = IEMS_BESS_PCS_MODE_PQ,
+        .command_seq = (uint32_t)++ctx->next_request_id,
+        .issued_ts_ns = ctx->last_clock_ns,
+    };
+    iems_bess_pcs_ack_t probe_ack;
+    memset(&probe_ack, 0, sizeof(probe_ack));
+    iems_bess_port_status_t probe_rc = _pcs_submit((void *)ctx, &probe, &probe_ack);
+    ctx->last_probe_ms = now_ms;
+    ctx->last_probe_failed = probe_rc != IEMS_BESS_PORT_OK;
+    LOG_WARN(LOG_CAT_CORE, "[IEMS-CTRL] PCS unverified; zero-power probe submitted rc=%d",
+             (int)probe_rc);
+    return 0;
 }
 
 void iems_control_loop_init(iems_control_loop_ctx_t *ctx, iems_node_t *node, sqlite_svc_t *db,
@@ -304,58 +370,53 @@ int iems_control_loop_apply(iems_control_loop_ctx_t *ctx, iems_bess_t *bess,
     const uint64_t now_ms = ctx->last_clock_ns / 1000000ULL;
     iems_pcs_command_stats_t pcs_stats;
     iems_bess_pcs_status_t pcs_status;
-    bool probe_needed = false;
+    bool pcs_status_ok = false;
     if (iems_node_get_pcs_command_stats(ctx->node, &pcs_stats) == 0 &&
-        _pcs_read_status((void *)ctx, 1u, &pcs_status) == IEMS_BESS_PORT_OK &&
-        !pcs_status.valid) {
+        _pcs_read_status((void *)ctx, 1u, &pcs_status) == IEMS_BESS_PORT_OK) {
+        pcs_status_ok = true;
+    }
+    const bool pcs_fault_only =
+        pcs_status_ok && _pcs_fault_only(pcs_status.fault_bits);
+
+    if (pcs_fault_only) {
+        /* A failed/timed-out write leaves fault bits that previously disabled
+         * the zero-power probe forever once the verified snapshot went stale.
+         * While every safety gate is healthy, refresh the aggregate's fault
+         * view (collection only, no dispatch) and probe on the failed-command
+         * retry cadence to re-establish a verified 0 kW response. */
+        if (!_probe_health_ok(ctx)) return IEMS_CONTROL_LOOP_NOT_READY;
+        bool all_clear = false;
+        (void)iems_bess_check_faults_clear(bess, &all_clear);
+        if (_probe_due(ctx, now_ms, IEMS_CONTROL_LOOP_PROBE_RETRY_MS)) {
+            int probe_err = _pcs_submit_zero_probe(ctx, now_ms);
+            if (probe_err != 0) return probe_err;
+        }
+        return IEMS_CONTROL_LOOP_NOT_READY;
+    }
+
+    bool probe_needed = false;
+    if (pcs_status_ok && !pcs_status.valid) {
         if (pcs_stats.last_verified_ts_ms == 0u) {
             /* Never verified: bootstrap probe, even after a failed attempt. */
             probe_needed = true;
         } else {
             /* Verified but stale: probe only when no newer failure/timeout is
-             * reporting a live fault (that case is handled by the fault path). */
-            probe_needed = (pcs_status.fault_bits &
-                            (IEMS_PCS_STATUS_FAULT_WRITE_FAILED |
-                             IEMS_PCS_STATUS_FAULT_WRITE_TIMEOUT)) == 0u;
+             * reporting a live fault (fault-only and stale is handled above). */
+            probe_needed = (pcs_status.fault_bits & IEMS_PCS_STATUS_FAULT_MASK) == 0u;
         }
     }
     if (probe_needed) {
         const bool failed_recently =
-            (pcs_status.fault_bits &
-             (IEMS_PCS_STATUS_FAULT_WRITE_FAILED | IEMS_PCS_STATUS_FAULT_WRITE_TIMEOUT)) != 0u ||
-            ctx->last_probe_failed;
+            (pcs_status.fault_bits & IEMS_PCS_STATUS_FAULT_MASK) != 0u || ctx->last_probe_failed;
         const uint64_t retry_ms =
             failed_recently ? IEMS_CONTROL_LOOP_PROBE_RETRY_MS : IEMS_PCS_STATUS_STALE_MS;
-        const bool probe_due =
-            ctx->last_probe_ms == 0u || now_ms >= ctx->last_probe_ms + retry_ms;
-        if (probe_due && !iems_node_bms_fresh(ctx->node)) {
-            /* No fresh BMS data: keep failing closed without touching the PCS. */
-            return IEMS_CONTROL_LOOP_NOT_READY;
-        }
-        if (probe_due) {
-            iems_device_route_t probe_route;
-            if (_resolve_route(ctx, &probe_route) != 0) {
-                LOG_WARN(LOG_CAT_CORE,
-                         "[IEMS-CTRL] no unique route for tag %u; probe refused",
-                         IEMS_TAG_PCS_CONTROL);
-                return IEMS_WRITE_DENIED_NO_ROUTE;
+        if (_probe_due(ctx, now_ms, retry_ms)) {
+            if (!iems_node_bms_fresh(ctx->node)) {
+                /* No fresh BMS data: keep failing closed without touching the PCS. */
+                return IEMS_CONTROL_LOOP_NOT_READY;
             }
-            iems_bess_pcs_command_t probe = {
-                .cabinet_id = 1u,
-                .active_power_kw = 0.0,
-                .reactive_power_kvar = 0.0,
-                .mode = IEMS_BESS_PCS_MODE_PQ,
-                .command_seq = (uint32_t)++ctx->next_request_id,
-                .issued_ts_ns = ctx->last_clock_ns,
-            };
-            iems_bess_pcs_ack_t probe_ack;
-            memset(&probe_ack, 0, sizeof(probe_ack));
-            iems_bess_port_status_t probe_rc = _pcs_submit((void *)ctx, &probe, &probe_ack);
-            ctx->last_probe_ms = now_ms;
-            ctx->last_probe_failed = probe_rc != IEMS_BESS_PORT_OK;
-            LOG_WARN(LOG_CAT_CORE,
-                     "[IEMS-CTRL] PCS unverified; zero-power probe submitted rc=%d",
-                     (int)probe_rc);
+            int probe_err = _pcs_submit_zero_probe(ctx, now_ms);
+            if (probe_err != 0) return probe_err;
         }
         /* Never issue a non-zero command in the same beat as the probe: wait
          * until the next beat observes the verified status. */
@@ -422,6 +483,16 @@ int iems_control_loop_reset_faults(iems_control_loop_ctx_t *ctx, iems_bess_t *be
         LOG_WARN(LOG_CAT_CORE, "[IEMS-AUDIT] kind=fault_reset status=refused reason=stale_bms");
         return -1;
     }
+    ctx->last_clock_ns = uv_hrtime();
+    iems_bess_pcs_status_t pcs_status;
+    if (_pcs_read_status((void *)ctx, 1u, &pcs_status) == IEMS_BESS_PORT_OK &&
+        pcs_status.fault_bits != 0u) {
+        /* A failed/timed-out PCS write is still the active fault source: the
+         * latch may only be released after a verified 0 kW probe refreshed
+         * last_verified_ts_ms and cleared the fault bits. */
+        LOG_WARN(LOG_CAT_CORE, "[IEMS-AUDIT] kind=fault_reset status=refused reason=active_fault");
+        return IEMS_BESS_INVALID;
+    }
     if (!iems_bess_has_latched_faults(bess)) return 0;
 
     bool all_clear = false;
@@ -464,6 +535,20 @@ int iems_control_loop_recovery_tick(iems_control_loop_ctx_t *ctx, iems_bess_t *b
     if (!health_ok) {
         ctx->healthy_beats = 0u;
         return 0;
+    }
+    /* Throttled zero-power probe while the PCS is faulted solely by a failed/
+     * timed-out write: re-verify the link so the next collection clears
+     * active_faults and reset_faults can release the latch. Never probes when
+     * fire/watchdog/BMS are unhealthy, in shadow mode, or with the write gate
+     * closed. */
+    ctx->last_clock_ns = uv_hrtime();
+    const uint64_t now_ms = ctx->last_clock_ns / 1000000ULL;
+    iems_bess_pcs_status_t pcs_status;
+    if (_probe_health_ok(ctx) &&
+        _pcs_read_status((void *)ctx, 1u, &pcs_status) == IEMS_BESS_PORT_OK &&
+        _pcs_fault_only(pcs_status.fault_bits) &&
+        _probe_due(ctx, now_ms, IEMS_CONTROL_LOOP_PROBE_RETRY_MS)) {
+        (void)_pcs_submit_zero_probe(ctx, now_ms);
     }
     if (ctx->healthy_beats < IEMS_CONTROL_LOOP_HEALTHY_RESET_BEATS) {
         ctx->healthy_beats++;

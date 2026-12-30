@@ -835,6 +835,58 @@ static void test_iems_node_bms_seam_soc_fail_closed(void **state) {
     uv_loop_close(&stale_fix.loop);
 }
 
+/* Defense: an invalid direct BMS sample (SOC 150 / NaN) is excluded from the
+ * aggregate mean and must not be published as normal-quality telemetry. */
+static void test_iems_node_bms_invalid_sample_not_published(void **state) {
+    test_fixture_t *fix = (test_fixture_t *)*state;
+    iems_node_t *node = fix->node;
+    iems_bms_cluster_engine_t *bms = iems_node_get_bms(node);
+    pipe_msg_t msg;
+
+    /* Only an invalid sample: no active rack, no mean, published only as
+     * bad-quality telemetry (never as a normal-quality reading). */
+    assert_int_equal(iems_node_update_bms_rack(node, 1, 750.0, 0.0, 150.0, 28.0), 0);
+    assert_false(bms->racks[0].sample_valid);
+    assert_int_equal(bms->active_rack_count, 0u);
+    assert_float_equal(bms->sys_avg_soc_pct, 0.0, 1e-9);
+    assert_true(bms->is_emergency_trip);
+    assert_int_equal(_read_tag(NULL, IEMS_TAG_BATTERY_SOC, &msg), 0);
+    assert_true(msg.quality != 0u);
+    assert_int_equal(_read_tag(NULL, IEMS_TAG_BATTERY_POWER, &msg), 0);
+    assert_true(msg.quality != 0u);
+
+    /* Healthy rack publishes good quality at the aggregate mean. */
+    assert_int_equal(iems_node_update_bms_rack(node, 1, 750.0, 10.0, 40.0, 28.0), 0);
+    assert_int_equal(bms->active_rack_count, 1u);
+    assert_float_equal(bms->sys_avg_soc_pct, 40.0, 1e-6);
+    assert_false(bms->is_emergency_trip);
+    assert_int_equal(_read_tag(NULL, IEMS_TAG_BATTERY_SOC, &msg), 0);
+    assert_float_equal(msg.payload.val.f, 40.0, 1e-6);
+    assert_int_equal(msg.quality, 0u);
+
+    /* Out-of-range second rack: excluded from the mean and published bad. */
+    assert_int_equal(iems_node_update_bms_rack(node, 2, 750.0, 0.0, 150.0, 28.0), 0);
+    assert_false(bms->racks[1].sample_valid);
+    assert_int_equal(bms->active_rack_count, 1u);
+    assert_float_equal(bms->sys_avg_soc_pct, 40.0, 1e-6);
+    assert_true(bms->is_emergency_trip);
+    assert_int_equal(_read_tag(NULL, IEMS_TAG_BATTERY_SOC, &msg), 0);
+    assert_float_equal(msg.payload.val.f, 40.0, 1e-6);
+    assert_true(msg.quality != 0u);
+    assert_int_equal(_read_tag(NULL, IEMS_TAG_BATTERY_POWER, &msg), 0);
+    assert_true(msg.quality != 0u);
+
+    /* NaN second rack: same exclusion and bad-quality publish. */
+    assert_int_equal(iems_node_update_bms_rack(node, 2, 750.0, 0.0, NAN, 28.0), 0);
+    assert_false(bms->racks[1].sample_valid);
+    assert_int_equal(bms->active_rack_count, 1u);
+    assert_float_equal(bms->sys_avg_soc_pct, 40.0, 1e-6);
+    assert_true(bms->is_emergency_trip);
+    assert_int_equal(_read_tag(NULL, IEMS_TAG_BATTERY_SOC, &msg), 0);
+    assert_float_equal(msg.payload.val.f, 40.0, 1e-6);
+    assert_true(msg.quality != 0u);
+}
+
 /* P0-1/P2-3: direct rack update uses real voltage/current/SOC/temp only and
  * non-finite inputs become the highest alarm, never NONE. */
 static void test_iems_node_bms_real_fields_and_nan(void **state) {
@@ -982,6 +1034,8 @@ int main(void) {
                                         teardown_node),
         cmocka_unit_test_setup_teardown(test_iems_node_bms_real_fields_and_nan, setup_node,
                                         teardown_node),
+        cmocka_unit_test_setup_teardown(test_iems_node_bms_invalid_sample_not_published,
+                                        setup_node, teardown_node),
         cmocka_unit_test_setup_teardown(test_iems_node_safety_zero_edge_latch, setup_node,
                                         teardown_node),
         cmocka_unit_test_setup_teardown(test_iems_node_safety_zero_retries_until_sent, setup_node,
