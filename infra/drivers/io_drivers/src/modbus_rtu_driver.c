@@ -49,6 +49,8 @@ static int mb_rtu_on_init(edge_driver_ctx_t *ctx) {
 
 static int mb_rtu_req_slave_set_address(void *session, const uint8_t *addr, size_t len) {
     if (!session || !addr || len != 1) return -1;
+    /* Modbus 单播从站地址 1..247；0 是广播、>247 保留，不能配成本机单播地址 */
+    if (addr[0] == 0 || addr[0] > 247) return -1;
     modbus_rtu_session_t *s = (modbus_rtu_session_t *)session;
     s->slave_id = addr[0];
     s->configured = true;

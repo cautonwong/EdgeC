@@ -147,8 +147,8 @@ int dlms_cosem_build_get_request(dlms_cosem_ctx_t *ctx, uint16_t class_id, const
     net_buf_reserve(out, DLMS_MAX_LINK_HEADER);
     struct net_buf_simple *b = &out->b;
     net_buf_simple_add_u8(b, (uint8_t)DLMS_SERVICE_GET_REQUEST);
+    net_buf_simple_add_u8(b, 0x01);              /* Normal */
     net_buf_simple_add_u8(b, _next_invoke(ctx)); /* invoke-id-and-priority */
-    net_buf_simple_add_u8(b, 0x01);              // Normal
     net_buf_simple_add_be16(b, class_id);
     net_buf_simple_add_mem(b, obis_bytes, 6);
     net_buf_simple_add_u8(b, attr_id);
@@ -178,11 +178,11 @@ int dlms_cosem_build_set_request(dlms_cosem_ctx_t *ctx, uint16_t class_id, const
     net_buf_reserve(out, DLMS_MAX_LINK_HEADER);
     struct net_buf_simple *b = &out->b;
 
-    /* SET-Request ::= SEQUENCE { invoke-id, type, class-id, OBIS, attribute-id,
+    /* SET-Request ::= SEQUENCE { type(choice), invoke-id, class-id, OBIS, attribute-id,
      *                            access-selection, value } —— 与 GET 同构，尾部换成 value */
     net_buf_simple_add_u8(b, (uint8_t)DLMS_SERVICE_SET_REQUEST);
-    net_buf_simple_add_u8(b, _next_invoke(ctx)); /* invoke-id-and-priority */
     net_buf_simple_add_u8(b, 0x01);              /* Normal */
+    net_buf_simple_add_u8(b, _next_invoke(ctx)); /* invoke-id-and-priority */
     net_buf_simple_add_be16(b, class_id);
     net_buf_simple_add_mem(b, obis_bytes, 6);
     net_buf_simple_add_u8(b, attr_id);
@@ -200,9 +200,9 @@ int dlms_cosem_decode_response(dlms_cosem_ctx_t *ctx, struct net_buf_simple *apd
     uint8_t service_tag = net_buf_simple_pull_u8(apdu);
 
     if (service_tag == DLMS_SERVICE_GET_RESPONSE) {
-        if (apdu->len < 2) return -1; /* invoke + type */
-        net_buf_simple_pull_u8(apdu); /* invoke-id-and-priority */
+        if (apdu->len < 2) return -1; /* type + invoke */
         uint8_t response_type = net_buf_simple_pull_u8(apdu);
+        net_buf_simple_pull_u8(apdu); /* invoke-id-and-priority */
 
         if (response_type == 0x01) { /* Normal */
             if (apdu->len < 1) return -1;
@@ -222,8 +222,10 @@ int dlms_cosem_decode_response(dlms_cosem_ctx_t *ctx, struct net_buf_simple *apd
         }
         return -1;
     } else if (service_tag == DLMS_SERVICE_SET_RESPONSE) {
-        if (apdu->len < 2) return -1;
-        /* SET-Response ::= SEQUENCE { invoke-id-and-priority, result } —— 没有值，成功即 0 */
+        /* SET-Response-Normal ::= C5 | 01 | invoke-id-and-priority | result（4 字节，没有值） */
+        if (apdu->len < 3) return -1;
+        uint8_t choice = net_buf_simple_pull_u8(apdu);
+        if (choice != 0x01) return -1;
         net_buf_simple_pull_u8(apdu); /* invoke-id-and-priority */
         uint8_t result = net_buf_simple_pull_u8(apdu);
         if (result != 0x00) return -2;
@@ -282,8 +284,8 @@ int dlms_cosem_build_get_next(dlms_cosem_ctx_t *ctx, net_buf_t *out) {
     net_buf_reserve(out, DLMS_MAX_LINK_HEADER);
     struct net_buf_simple *b = &out->b;
     net_buf_simple_add_u8(b, (uint8_t)DLMS_SERVICE_GET_REQUEST);
-    net_buf_simple_add_u8(b, _next_invoke(ctx)); /* invoke-id-and-priority */
     net_buf_simple_add_u8(b, 0x02);              /* Get-Request-Next */
+    net_buf_simple_add_u8(b, _next_invoke(ctx)); /* invoke-id-and-priority */
     net_buf_simple_add_be32(b, ctx->classic_block.current_block + 1);
     return 0;
 }
@@ -359,14 +361,14 @@ int dlms_cosem_build_aare(dlms_cosem_ctx_t *ctx, net_buf_t *out) {
 
 int dlms_cosem_parse_request(dlms_cosem_ctx_t *ctx, struct net_buf_simple *in, uint8_t *tag_out,
                              uint16_t *class_id, uint8_t *obis, uint8_t *attr_id) {
-    /* tag + invoke-id-and-priority + type + class-id(2) + OBIS(6) + attribute-id */
+    /* tag + type + invoke-id-and-priority + class-id(2) + OBIS(6) + attribute-id */
     if (!in || !class_id || !obis || !attr_id) return -1;
     if (in->len < 12) return -1;
     uint8_t tag = net_buf_simple_pull_u8(in);
     if (tag != DLMS_SERVICE_GET_REQUEST && tag != DLMS_SERVICE_SET_REQUEST) return -1;
-    uint8_t invoke = net_buf_simple_pull_u8(in);
     uint8_t type = net_buf_simple_pull_u8(in);
     if (type != 0x01) return -1;
+    uint8_t invoke = net_buf_simple_pull_u8(in);
     *class_id = net_buf_simple_pull_be16(in);
     memcpy(obis, net_buf_simple_pull(in, 6), 6);
     *attr_id = net_buf_simple_pull_u8(in);
@@ -378,7 +380,8 @@ int dlms_cosem_parse_request(dlms_cosem_ctx_t *ctx, struct net_buf_simple *in, u
 int dlms_cosem_parse_get_request(struct net_buf_simple *in, uint16_t *class_id, uint8_t *obis,
                                  uint8_t *attr_id) {
     uint8_t tag = 0;
-    return dlms_cosem_parse_request(NULL, in, &tag, class_id, obis, attr_id);
+    if (dlms_cosem_parse_request(NULL, in, &tag, class_id, obis, attr_id) != 0) return -1;
+    return tag == DLMS_SERVICE_GET_REQUEST ? 0 : -1;
 }
 
 int dlms_cosem_build_get_response(dlms_cosem_ctx_t *ctx, dlms_data_type_t type, const void *val,
@@ -397,10 +400,10 @@ int dlms_cosem_build_get_response(dlms_cosem_ctx_t *ctx, dlms_data_type_t type, 
 
     net_buf_reserve(out, DLMS_MAX_LINK_HEADER);
     struct net_buf_simple *b = &out->b;
-    /* Get-Response-Normal ::= C4 | invoke | 01 | 00(CHOICE [0] Data) | data */
+    /* Get-Response-Normal ::= C4 | 01 | invoke | 00(CHOICE [0] Data) | data */
     net_buf_simple_add_u8(b, (uint8_t)DLMS_SERVICE_GET_RESPONSE);
-    net_buf_simple_add_u8(b, _reply_invoke(ctx));
     net_buf_simple_add_u8(b, 0x01);
+    net_buf_simple_add_u8(b, _reply_invoke(ctx));
     net_buf_simple_add_u8(b, 0x00);
     dlms_encoder_t enc;
     dlms_encoder_init(&enc, b);
@@ -415,8 +418,9 @@ int dlms_cosem_build_set_response(dlms_cosem_ctx_t *ctx, uint8_t result, net_buf
     if (!out) return -1;
     net_buf_reserve(out, DLMS_MAX_LINK_HEADER);
     struct net_buf_simple *b = &out->b;
-    /* Set-Response ::= C5 | invoke | result（3 字节，result 0=成功，其余为 DAR） */
+    /* Set-Response-Normal ::= C5 | 01 | invoke | result（4 字节，result 0=成功，其余为 DAR） */
     net_buf_simple_add_u8(b, (uint8_t)DLMS_SERVICE_SET_RESPONSE);
+    net_buf_simple_add_u8(b, 0x01);
     net_buf_simple_add_u8(b, _reply_invoke(ctx));
     net_buf_simple_add_u8(b, result);
     return 0;

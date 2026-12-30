@@ -292,7 +292,7 @@ static void test_dlms_loopback_negative_cases(void** state) {
 
     /* 2. 从站 SET 数据截断 -> SET-Response result != 0，不调用 accept、不崩 */
     uint8_t trunc_apdu[] = {
-        DLMS_SERVICE_SET_REQUEST, 0xC1, 0x01, 0x00, 0x03,
+        DLMS_SERVICE_SET_REQUEST, 0x01, 0xC1, 0x00, 0x03,
         0, 0, 1, 0, 0, 255,
         0x02, /* attr */
         0x00, /* selector */
@@ -328,9 +328,10 @@ static void test_dlms_loopback_negative_cases(void** state) {
     net_buf_t* rapdu = NULL;
     assert_int_equal(dlms_hdlc_depacketize(&rh, &nb, &l.pool, &rapdu), 0);
     assert_non_null(rapdu);
-    assert_true(rapdu->b.len >= 3);
+    assert_true(rapdu->b.len >= 4);
     assert_int_equal(rapdu->b.data[0], DLMS_SERVICE_SET_RESPONSE);
-    assert_int_not_equal(rapdu->b.data[2], 0);
+    assert_int_equal(rapdu->b.data[1], 0x01);
+    assert_int_not_equal(rapdu->b.data[3], 0);
     net_buf_unref(rapdu);
     net_buf_unref(out);
     dlms_loop_fini(&l);
@@ -411,9 +412,9 @@ static void test_dlms_loopback_segmented_get(void** state) {
     memset(&port, 0, sizeof(port));
     dlms_test_handshake(&l, &src, &port);
 
-    /* GET 请求 APDU（C0 | invoke | 01 | class 3 | OBIS 0.0.1.0.0.255 | attr 2 | sel 0） */
+    /* GET 请求 APDU（C0 | 01 | invoke | class 3 | OBIS 0.0.1.0.0.255 | attr 2 | sel 0） */
     const uint8_t get_apdu[] = {
-        DLMS_SERVICE_GET_REQUEST, 0xC1, 0x01, 0x00, 0x03,
+        DLMS_SERVICE_GET_REQUEST, 0x01, 0xC1, 0x00, 0x03,
         0, 0, 1, 0, 0, 255, 2, 0,
     };
     net_buf_t* apdu = net_buf_alloc(&l.pool, 0);
@@ -760,6 +761,127 @@ static void test_modbus_rtu_slave_filter_and_broadcast(void** state) {
     net_buf_pool_destroy(&pool);
 }
 
+static void test_modbus_rtu_set_address_bounds(void** state) {
+    (void)state;
+    net_buf_pool_t pool;
+    assert_int_equal(net_buf_pool_init(&pool, 32, 256, 0, NULL, NULL), 0);
+    const edge_driver_t* drv = &modbus_rtu_driver;
+    uint8_t* sess = calloc(1, drv->ctx_size);
+    assert_non_null(sess);
+    edge_driver_ctx_t sctx = {.driver = drv, .priv = sess, .pool = &pool};
+    assert_int_equal(drv->on_init(&sctx), 0);
+
+    /* 非法长度 / 空指针 */
+    uint8_t one = 1;
+    uint8_t two[2] = {1, 2};
+    assert_int_equal(drv->req_slave_set_address(sess, NULL, 1), -1);
+    assert_int_equal(drv->req_slave_set_address(sess, &one, 0), -1);
+    assert_int_equal(drv->req_slave_set_address(sess, two, 2), -1);
+
+    /* 0（广播）与 >247（保留）拒绝且不留下配置 */
+    uint8_t addr0 = 0, addr247 = 247, addr248 = 248, addr255 = 255;
+    assert_int_equal(drv->req_slave_set_address(sess, &addr0, 1), -1);
+    assert_int_equal(drv->req_slave_set_address(sess, &addr248, 1), -1);
+    assert_int_equal(drv->req_slave_set_address(sess, &addr255, 1), -1);
+
+    mb_port_t port;
+    memset(&port, 0, sizeof(port));
+    edge_slave_source_ops_t src;
+    memset(&src, 0, sizeof(src));
+    src.resolve = mb_test_resolve;
+    src.accept = mb_test_accept;
+    alignas(max_align_t) uint8_t priv[REQ_DRV_PRIV_MAX];
+
+    /* 被拒的 248 没有生效：未配置会话仍接受任意地址（5 → 应答） */
+    net_buf_t* req = net_buf_alloc(&pool, 0);
+    assert_non_null(req);
+    assert_int_equal(modbus_rtu_encode_read_ex(5, MODBUS_FC_READ_HOLDING_REGS, 0, 1, false, req),
+                     0);
+    memset(priv, 0, sizeof(priv));
+    net_buf_t* out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    size_t consumed = 0;
+    assert_int_equal(drv->req_slave_exchange(priv, sess, req->b.data, req->b.len, &src, &port, out,
+                                             &consumed),
+                     0);
+    assert_true(out->b.len > 0);
+    net_buf_unref(out);
+    net_buf_unref(req);
+
+    /* 边界 247 可配置：命中 247，跳过其它地址 */
+    assert_int_equal(drv->req_slave_set_address(sess, &addr247, 1), 0);
+    req = net_buf_alloc(&pool, 0);
+    assert_non_null(req);
+    assert_int_equal(modbus_rtu_encode_read_ex(5, MODBUS_FC_READ_HOLDING_REGS, 0, 1, false, req),
+                     0);
+    memset(priv, 0, sizeof(priv));
+    out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    consumed = 0;
+    assert_int_equal(drv->req_slave_exchange(priv, sess, req->b.data, req->b.len, &src, &port, out,
+                                             &consumed),
+                     1);
+    assert_int_equal(out->b.len, 0);
+    net_buf_unref(out);
+    net_buf_unref(req);
+
+    req = net_buf_alloc(&pool, 0);
+    assert_non_null(req);
+    assert_int_equal(modbus_rtu_encode_read_ex(247, MODBUS_FC_READ_HOLDING_REGS, 0, 1, false, req),
+                     0);
+    memset(priv, 0, sizeof(priv));
+    out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    consumed = 0;
+    assert_int_equal(drv->req_slave_exchange(priv, sess, req->b.data, req->b.len, &src, &port, out,
+                                             &consumed),
+                     0);
+    assert_true(out->b.len > 0);
+    assert_int_equal(out->b.data[0], 247);
+    net_buf_unref(out);
+    net_buf_unref(req);
+
+    /* 已有配置 247 时再传非法值 0/248：返回错误且不覆盖原配置 */
+    assert_int_equal(drv->req_slave_set_address(sess, &addr0, 1), -1);
+    assert_int_equal(drv->req_slave_set_address(sess, &addr248, 1), -1);
+    req = net_buf_alloc(&pool, 0);
+    assert_non_null(req);
+    assert_int_equal(modbus_rtu_encode_read_ex(247, MODBUS_FC_READ_HOLDING_REGS, 0, 1, false, req),
+                     0);
+    memset(priv, 0, sizeof(priv));
+    out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    consumed = 0;
+    assert_int_equal(drv->req_slave_exchange(priv, sess, req->b.data, req->b.len, &src, &port, out,
+                                             &consumed),
+                     0);
+    assert_true(out->b.len > 0);
+    assert_int_equal(out->b.data[0], 247);
+    net_buf_unref(out);
+    net_buf_unref(req);
+
+    /* 下边界 1 可配置 */
+    assert_int_equal(drv->req_slave_set_address(sess, &one, 1), 0);
+    req = net_buf_alloc(&pool, 0);
+    assert_non_null(req);
+    assert_int_equal(modbus_rtu_encode_read_ex(1, MODBUS_FC_READ_HOLDING_REGS, 0, 1, false, req),
+                     0);
+    memset(priv, 0, sizeof(priv));
+    out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    consumed = 0;
+    assert_int_equal(drv->req_slave_exchange(priv, sess, req->b.data, req->b.len, &src, &port, out,
+                                             &consumed),
+                     0);
+    assert_true(out->b.len > 0);
+    assert_int_equal(out->b.data[0], 1);
+    net_buf_unref(out);
+    net_buf_unref(req);
+
+    free(sess);
+    net_buf_pool_destroy(&pool);
+}
+
 static void test_modbus_tcp_slave_filter(void** state) {
     (void)state;
     net_buf_pool_t pool;
@@ -1070,6 +1192,7 @@ int main(void) {
         cmocka_unit_test(test_dlms_loopback_negative_cases),
         cmocka_unit_test(test_dlt698_loopback_and_address_filter),
         cmocka_unit_test(test_modbus_rtu_slave_filter_and_broadcast),
+        cmocka_unit_test(test_modbus_rtu_set_address_bounds),
         cmocka_unit_test(test_modbus_tcp_slave_filter),
         cmocka_unit_test(test_session_manager_set_slave_address),
         cmocka_unit_test(test_session_manager_incomplete_consumed_stops_dispatch),

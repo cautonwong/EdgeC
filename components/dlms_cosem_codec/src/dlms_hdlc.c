@@ -171,9 +171,15 @@ int dlms_hdlc_depacketize(dlms_hdlc_manager_t *mgr, struct net_buf_simple *in, n
 
     uint8_t *f = in->data;
     uint16_t f_format = (uint16_t)((f[0] << 8) | f[1]);
-    if ((f_format & 0xF000) != 0xA000) return -2;
+    if ((f_format & 0xF000) != 0xA000) {
+        _reassembly_fail(mgr);
+        return -2;
+    }
     uint16_t f_len = f_format & 0x07FF;
-    if (f_len < 7 || f_len == 8) return -2;
+    if (f_len < 7 || f_len == 8) {
+        _reassembly_fail(mgr);
+        return -2;
+    }
     bool is_segment = (f_format & 0x0800) != 0;
 
     // 帧体不完整：不消耗帧体（仅前导标志已跳过）
@@ -184,7 +190,10 @@ int dlms_hdlc_depacketize(dlms_hdlc_manager_t *mgr, struct net_buf_simple *in, n
     if (f_len == 7) {
         // 控制帧：format..ctrl(5) + FCS(2)，没有 HCS
         uint16_t fcs_rx = (uint16_t)(f[5] | (f[6] << 8));
-        if (edge_crc16_ccitt(f, 5) != fcs_rx) return -2;
+        if (edge_crc16_ccitt(f, 5) != fcs_rx) {
+            _reassembly_fail(mgr);
+            return -2;
+        }
 
         net_buf_simple_pull(in, 7);
         if (in->len > 0 && in->data[0] == 0x7E) net_buf_simple_pull(in, 1);
@@ -211,11 +220,20 @@ int dlms_hdlc_depacketize(dlms_hdlc_manager_t *mgr, struct net_buf_simple *in, n
     }
 
     // 信息帧：format..ctrl(5) + HCS(2) + info + FCS(2)
-    if (f_len < 9) return -2;
+    if (f_len < 9) {
+        _reassembly_fail(mgr);
+        return -2;
+    }
     uint16_t hcs_rx = (uint16_t)(f[5] | (f[6] << 8));
-    if (edge_crc16_ccitt(f, 5) != hcs_rx) return -2;
+    if (edge_crc16_ccitt(f, 5) != hcs_rx) {
+        _reassembly_fail(mgr);
+        return -2;
+    }
     uint16_t fcs_rx = (uint16_t)(f[f_len - 2] | (f[f_len - 1] << 8));
-    if (edge_crc16_ccitt(f, (size_t)f_len - 2) != fcs_rx) return -2;
+    if (edge_crc16_ccitt(f, (size_t)f_len - 2) != fcs_rx) {
+        _reassembly_fail(mgr);
+        return -2;
+    }
 
     size_t p_len = (size_t)f_len - 9;
     if (p_len > 0) {

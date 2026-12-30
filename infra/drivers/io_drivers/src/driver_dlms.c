@@ -198,6 +198,86 @@ static int dlms_req_encode(void *priv_v, void *session, net_buf_t *out) {
 
 /* ==================== 主站：解应答 ==================== */
 
+/* 标量整型转 double：大端字节序与 COSEM Data 一致；不支持的类型返回 -1 而不是静默 0。 */
+static int _decode_scalar_to_double(const dlms_variant_t *var, double *out) {
+    if (!var || !out) return -1;
+    /* SET-Response 成功没有 Data 值（decode_response 归零 variant），不是错误 */
+    if (var->type == DLMS_TYPE_NULL) {
+        if (var->length != 0) return -1;
+        *out = 0.0;
+        return 0;
+    }
+    if (!var->payload) return -1;
+
+    switch (var->type) {
+        case DLMS_TYPE_UINT8:
+        case DLMS_TYPE_ENUM:
+            if (var->length < 1) return -1;
+            *out = (double)var->payload[0];
+            return 0;
+        case DLMS_TYPE_INT8:
+            if (var->length < 1) return -1;
+            {
+                int v = var->payload[0];
+                if (v >= 0x80) v -= 0x100;
+                *out = (double)v;
+            }
+            return 0;
+        case DLMS_TYPE_UINT16: {
+            if (var->length < 2) return -1;
+            uint16_t u = (uint16_t)(((uint16_t)var->payload[0] << 8) | var->payload[1]);
+            *out = (double)u;
+            return 0;
+        }
+        case DLMS_TYPE_INT16: {
+            if (var->length < 2) return -1;
+            uint16_t u = (uint16_t)(((uint16_t)var->payload[0] << 8) | var->payload[1]);
+            int32_t v = (int32_t)u;
+            if (v >= 0x8000) v -= 0x10000;
+            *out = (double)v;
+            return 0;
+        }
+        case DLMS_TYPE_UINT32: {
+            if (var->length < 4) return -1;
+            uint32_t u = ((uint32_t)var->payload[0] << 24) |
+                         ((uint32_t)var->payload[1] << 16) |
+                         ((uint32_t)var->payload[2] << 8) | var->payload[3];
+            *out = (double)u;
+            return 0;
+        }
+        case DLMS_TYPE_INT32: {
+            if (var->length < 4) return -1;
+            uint32_t u = ((uint32_t)var->payload[0] << 24) |
+                         ((uint32_t)var->payload[1] << 16) |
+                         ((uint32_t)var->payload[2] << 8) | var->payload[3];
+            int64_t v = (int64_t)u;
+            if (v >= 0x80000000LL) v -= 0x100000000LL;
+            *out = (double)v;
+            return 0;
+        }
+        case DLMS_TYPE_UINT64: {
+            if (var->length < 8) return -1;
+            uint64_t u = 0;
+            for (int i = 0; i < 8; i++) u = (u << 8) | var->payload[i];
+            *out = (double)u;
+            return 0;
+        }
+        case DLMS_TYPE_INT64: {
+            if (var->length < 8) return -1;
+            uint64_t u = 0;
+            for (int i = 0; i < 8; i++) u = (u << 8) | var->payload[i];
+            if (u & 0x8000000000000000ULL) {
+                *out = -(double)(~u) - 1.0;
+            } else {
+                *out = (double)u;
+            }
+            return 0;
+        }
+        default:
+            return -1;
+    }
+}
+
 static int dlms_req_decode(void *priv_v, void *session, const uint8_t *buf, size_t len,
                            size_t *consumed, double *out_value) {
     (void)priv_v; /* 应答解析不需要"读哪个点"——序号与关联状态都在 session 里 */
@@ -238,11 +318,9 @@ static int dlms_req_decode(void *priv_v, void *session, const uint8_t *buf, size
     }
 
     double val = 0;
-    if (var.type == DLMS_TYPE_UINT16 && var.length >= 2) {
-        val = (double)((var.payload[0] << 8) | var.payload[1]);
-    } else if (var.type == DLMS_TYPE_UINT32 && var.length >= 4) {
-        val = (double)(((uint32_t)var.payload[0] << 24) | ((uint32_t)var.payload[1] << 16) |
-                       ((uint32_t)var.payload[2] << 8) | var.payload[3]);
+    if (_decode_scalar_to_double(&var, &val) != 0) {
+        net_buf_unref(apdu);
+        return -1;
     }
     net_buf_unref(apdu);
     if (out_value) *out_value = val; /* 标定归调用方 */

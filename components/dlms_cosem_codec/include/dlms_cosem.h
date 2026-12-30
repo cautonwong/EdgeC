@@ -54,7 +54,7 @@ int dlms_cosem_build_get_request(dlms_cosem_ctx_t *ctx, uint16_t class_id, const
  * @brief 构造 SET-Request（写一个属性）
  *
  * 布局与 GET-Request 同构：
- *   `193 | invoke-id-and-priority | 01 | class-id(2) | OBIS(6) | attr | 00 | value`
+ *   `193 | 01 | invoke-id-and-priority | class-id(2) | OBIS(6) | attr | 00 | value`
  *
  * `data` 是 **带类型标签**的 Data 编码（`DLMS_TYPE_LONG_UNSIGNED` /
  * `DLMS_TYPE_DOUBLE_LONG_UNSIGNED` …）——类型是点位模型的知识，codec 不猜。
@@ -79,7 +79,7 @@ int dlms_cosem_build_aare(dlms_cosem_ctx_t *ctx, net_buf_t *out);
 int dlms_cosem_parse_get_request(struct net_buf_simple *in, uint16_t *class_id, uint8_t *obis,
                                  uint8_t *attr_id);
 /**
- * @brief 解析 GET/SET-Request 公共头部（tag|invoke|type|class|OBIS|attr）。
+ * @brief 解析 GET/SET-Request 公共头部（tag|type|invoke|class|OBIS|attr）。
  *
  * `in` 解析后指向 access-selection 字节；`ctx` 非空时记录 `last_invoke`
  * 供响应回显。返回 0 成功（tag 为 192/193 且 type==01），-1 否则。
@@ -88,7 +88,7 @@ int dlms_cosem_parse_request(dlms_cosem_ctx_t *ctx, struct net_buf_simple *in, u
                              uint16_t *class_id, uint8_t *obis, uint8_t *attr_id);
 int dlms_cosem_build_get_response(dlms_cosem_ctx_t *ctx, dlms_data_type_t type, const void *val,
                                   size_t val_len, net_buf_t *out);
-/** @brief 构造 SET-Response：`197 | invoke | result`（result 0=成功，其余为 DAR）。 */
+/** @brief 构造 SET-Response-Normal：`197 | 01 | invoke | result`（result 0=成功，其余为 DAR）。 */
 int dlms_cosem_build_set_response(dlms_cosem_ctx_t *ctx, uint8_t result, net_buf_t *out);
 
 /**

@@ -86,15 +86,29 @@ int dlms_decode_variant(dlms_decoder_t *dec, dlms_variant_t *out) {
     out->type = (dlms_data_type_t)net_buf_simple_pull_u8(dec->buf);
     switch (out->type) {
         case DLMS_TYPE_UINT8:
+        case DLMS_TYPE_INT8:
         case DLMS_TYPE_ENUM:
             if (dec->buf->len < 1) return -1;
             out->length = 1;
             out->payload = net_buf_simple_pull(dec->buf, 1);
             break;
         case DLMS_TYPE_UINT16:
+        case DLMS_TYPE_INT16:
             if (dec->buf->len < 2) return -1;
             out->length = 2;
             out->payload = net_buf_simple_pull(dec->buf, 2);
+            break;
+        case DLMS_TYPE_UINT32:
+        case DLMS_TYPE_INT32:
+            if (dec->buf->len < 4) return -1;
+            out->length = 4;
+            out->payload = net_buf_simple_pull(dec->buf, 4);
+            break;
+        case DLMS_TYPE_UINT64:
+        case DLMS_TYPE_INT64:
+            if (dec->buf->len < 8) return -1;
+            out->length = 8;
+            out->payload = net_buf_simple_pull(dec->buf, 8);
             break;
         case DLMS_TYPE_OCTET_STRING:
         case DLMS_TYPE_VISIBLE_STRING:

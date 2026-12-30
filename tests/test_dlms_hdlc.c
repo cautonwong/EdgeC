@@ -356,6 +356,64 @@ static void test_hdlc_truncated_not_consumed(void** state) {
     assert_int_equal(nb.len, 8); /* 只跳过前导 7E，部分帧不消耗 */
 }
 
+static void test_hdlc_reassembly_malformed_clears_buffer(void** state) {
+    (void)state;
+    dlms_hdlc_manager_t mgr;
+    memset(&mgr, 0, sizeof(mgr));
+    dlms_hdlc_reset(&mgr);
+    net_buf_pool_t pool;
+    assert_int_equal(net_buf_pool_init(&pool, 6, 128, 0, NULL, NULL), 0);
+
+    uint8_t seg_payload[3] = {0x11, 0x22, 0x33};
+    uint8_t seg[32];
+    size_t seg_len = _build_frame(seg, 0x10, seg_payload, sizeof(seg_payload), true, true);
+    struct net_buf_simple nb;
+    net_buf_simple_init_with_data(&nb, seg, seg_len);
+    nb.len = (uint16_t)seg_len;
+    net_buf_t* out_apdu = NULL;
+    assert_int_equal(dlms_hdlc_depacketize(&mgr, &nb, &pool, &out_apdu), 1);
+    assert_non_null(mgr.reassembly_buf);
+    assert_int_equal(mgr.reassembly_buf->b.len, sizeof(seg_payload));
+
+    /* 重组中途下一帧 HCS 校验失败 -> -2，必须释放残留缓冲 */
+    uint8_t bad[32];
+    uint8_t payload[4] = {1, 2, 3, 4};
+    size_t blen = _build_frame(bad, 0x10, payload, sizeof(payload), true, true);
+    bad[6] ^= 0x01;
+    net_buf_simple_init_with_data(&nb, bad, blen);
+    nb.len = (uint16_t)blen;
+    assert_int_equal(dlms_hdlc_depacketize(&mgr, &nb, &pool, &out_apdu), -2);
+    assert_null(out_apdu);
+    assert_null(mgr.reassembly_buf);
+    assert_int_equal(nb.len, blen - 1);
+
+    /* 重组中途帧格式非法 -> -2，同样清理 */
+    net_buf_simple_init_with_data(&nb, seg, seg_len);
+    nb.len = (uint16_t)seg_len;
+    assert_int_equal(dlms_hdlc_depacketize(&mgr, &nb, &pool, &out_apdu), 1);
+    assert_non_null(mgr.reassembly_buf);
+    uint8_t bad_fmt[] = {0x7E, 0x12, 0x34, 0x07, 0x03, 0x10, 0x00, 0x00};
+    net_buf_simple_init_with_data(&nb, bad_fmt, sizeof(bad_fmt));
+    nb.len = sizeof(bad_fmt);
+    assert_int_equal(dlms_hdlc_depacketize(&mgr, &nb, &pool, &out_apdu), -2);
+    assert_null(mgr.reassembly_buf);
+
+    /* 清理后的完整帧只交付自身载荷，不拼入上次残留 */
+    uint8_t fresh_payload[] = {0xAA, 0xBB};
+    uint8_t fresh[32];
+    size_t fresh_len =
+        _build_frame(fresh, 0x10, fresh_payload, sizeof(fresh_payload), true, false);
+    net_buf_simple_init_with_data(&nb, fresh, fresh_len);
+    nb.len = (uint16_t)fresh_len;
+    assert_int_equal(dlms_hdlc_depacketize(&mgr, &nb, &pool, &out_apdu), 0);
+    assert_non_null(out_apdu);
+    assert_int_equal(out_apdu->b.len, sizeof(fresh_payload));
+    assert_memory_equal(out_apdu->b.data, fresh_payload, sizeof(fresh_payload));
+    net_buf_unref(out_apdu);
+    dlms_hdlc_reset(&mgr);
+    net_buf_pool_destroy(&pool);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_hdlc_crc_ccitt),
@@ -366,6 +424,7 @@ int main(void) {
         cmocka_unit_test(test_hdlc_control_frames),
         cmocka_unit_test(test_hdlc_back_to_back_and_roundtrip),
         cmocka_unit_test(test_hdlc_truncated_not_consumed),
+        cmocka_unit_test(test_hdlc_reassembly_malformed_clears_buffer),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

@@ -16,17 +16,19 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "dlms_codec.h"
 #include "dlms_cosem.h"
+#include "dlms_hdlc.h"
 #include "driver_dlms.h"
 #include "edge_driver.h"
 #include "net_buf.h"
 
 extern const edge_driver_t dlms_driver;
 
-/* SET-Request：193 | invoke-id-and-priority | 01 | class(2) | OBIS(6) | attr | 00 | value */
+/* SET-Request：193 | 01 | invoke-id-and-priority | class(2) | OBIS(6) | attr | 00 | value */
 static void test_set_request_layout(void** state) {
     (void)state;
 
@@ -51,8 +53,8 @@ static void test_set_request_layout(void** state) {
     /* 5(头) + 6(OBIS) + 1(attr) + 1(selector) + data */
     assert_int_equal(out->b.len, 13 + sizeof(data));
     assert_int_equal(b[0], DLMS_SERVICE_SET_REQUEST); /* 193 */
-    assert_int_equal(b[1], 0xC1);                     /* invoke-id=1, confirmed */
-    assert_int_equal(b[2], 0x01);                     /* Normal */
+    assert_int_equal(b[1], 0x01);                     /* Normal choice */
+    assert_int_equal(b[2], 0xC1);                     /* invoke-id=1, confirmed */
     assert_int_equal(b[3], 0x00);                     /* class-id 高字节 */
     assert_int_equal(b[4], 0x03);                     /* class-id = 3 */
     /* OBIS 1.0.32.7.0.255 */
@@ -69,13 +71,14 @@ static void test_set_request_layout(void** state) {
     assert_int_equal(dlms_cosem_build_set_request(&ctx, 3, "1.0.32.7.0.255", 2, data,
                                                   sizeof(data), out),
                      0);
-    assert_int_equal(out->b.data[1], 0xC2);
+    assert_int_equal(out->b.data[1], 0x01);
+    assert_int_equal(out->b.data[2], 0xC2);
 
     net_buf_unref(out);
     net_buf_pool_destroy(&pool);
 }
 
-/* SET-Response：197 | invoke | result(0=成功) —— 3 字节，没有值 */
+/* SET-Response-Normal：197 | 01 | invoke | result(0=成功) —— 4 字节，没有值 */
 static void test_set_response_decodes(void** state) {
     (void)state;
 
@@ -83,7 +86,7 @@ static void test_set_response_decodes(void** state) {
     memset(&ctx, 0, sizeof(ctx));
     ctx.state = COSEM_STATE_ASSOCIATED;
 
-    uint8_t rsp[] = {DLMS_SERVICE_SET_RESPONSE, 0xC1, 0x00};
+    uint8_t rsp[] = {DLMS_SERVICE_SET_RESPONSE, 0x01, 0xC1, 0x00};
     struct net_buf_simple nb;
     net_buf_simple_init_with_data(&nb, rsp, sizeof(rsp));
     nb.len = sizeof(rsp);
@@ -92,10 +95,22 @@ static void test_set_response_decodes(void** state) {
     assert_int_equal(dlms_cosem_decode_response(&ctx, &nb, &var), 0);
 
     /* 失败结果必须报错，而不是当成功 */
-    uint8_t bad[] = {DLMS_SERVICE_SET_RESPONSE, 0xC1, 0x03};
+    uint8_t bad[] = {DLMS_SERVICE_SET_RESPONSE, 0x01, 0xC1, 0x03};
     net_buf_simple_init_with_data(&nb, bad, sizeof(bad));
     nb.len = sizeof(bad);
     assert_int_equal(dlms_cosem_decode_response(&ctx, &nb, &var), -2);
+
+    /* 非 Normal choice 拒绝 */
+    uint8_t bad_choice[] = {DLMS_SERVICE_SET_RESPONSE, 0x02, 0xC1, 0x00};
+    net_buf_simple_init_with_data(&nb, bad_choice, sizeof(bad_choice));
+    nb.len = sizeof(bad_choice);
+    assert_int_equal(dlms_cosem_decode_response(&ctx, &nb, &var), -1);
+
+    /* 截断（不足 4 字节）拒绝 */
+    uint8_t short_rsp[] = {DLMS_SERVICE_SET_RESPONSE, 0x01, 0xC1};
+    net_buf_simple_init_with_data(&nb, short_rsp, sizeof(short_rsp));
+    nb.len = sizeof(short_rsp);
+    assert_int_equal(dlms_cosem_decode_response(&ctx, &nb, &var), -1);
 
     /* 构建 SET-Response：回显解析到的 invoke，否则默认 0xC1 */
     net_buf_pool_t pool;
@@ -103,10 +118,20 @@ static void test_set_response_decodes(void** state) {
     net_buf_t* out = net_buf_alloc(&pool, 0);
     assert_non_null(out);
     assert_int_equal(dlms_cosem_build_set_response(&ctx, 0, out), 0);
-    assert_int_equal(out->b.len, 3);
+    assert_int_equal(out->b.len, 4);
     assert_int_equal(out->b.data[0], DLMS_SERVICE_SET_RESPONSE);
-    assert_int_equal(out->b.data[1], 0xC1);
-    assert_int_equal(out->b.data[2], 0x00);
+    assert_int_equal(out->b.data[1], 0x01);
+    assert_int_equal(out->b.data[2], 0xC1);
+    assert_int_equal(out->b.data[3], 0x00);
+    net_buf_unref(out);
+    out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    ctx.last_invoke = 0xC7;
+    assert_int_equal(dlms_cosem_build_set_response(&ctx, 3, out), 0);
+    assert_int_equal(out->b.len, 4);
+    assert_int_equal(out->b.data[1], 0x01);
+    assert_int_equal(out->b.data[2], 0xC7);
+    assert_int_equal(out->b.data[3], 3);
     net_buf_unref(out);
     net_buf_pool_destroy(&pool);
 }
@@ -175,18 +200,29 @@ static void test_cosem_wire_layouts(void** state) {
     assert_int_equal(dlms_cosem_parse_aarq(&ctx, &nb), -1);
     assert_int_not_equal(ctx.state, COSEM_STATE_ASSOCIATED);
 
-    /* GET-Request：192 | invoke | 01 | class(2) | OBIS(6) | attr | selector */
+    /* GET-Request：192 | 01 | invoke | class(2) | OBIS(6) | attr | selector */
     memset(&ctx, 0, sizeof(ctx));
     dlms_cosem_reset(&ctx);
     ctx.state = COSEM_STATE_ASSOCIATED;
     out->b.len = 0;
     assert_int_equal(dlms_cosem_build_get_request(&ctx, 3, "1.0.32.7.0.255", 2, NULL, out), 0);
-    const uint8_t want_get[] = {192, 0xC1, 0x01, 0x00, 0x03, 1, 0, 32, 7, 0, 255, 2, 0x00};
+    const uint8_t want_get[] = {192, 0x01, 0xC1, 0x00, 0x03, 1, 0, 32, 7, 0, 255, 2, 0x00};
     assert_int_equal(out->b.len, sizeof(want_get));
     assert_memory_equal(out->b.data, want_get, sizeof(want_get));
 
+    /* IEC 62056-5-3 GET-Request-Normal 标准向量：C0 01 C1 00 08 00 00 01 00 00 FF 02 00 */
+    memset(&ctx, 0, sizeof(ctx));
+    dlms_cosem_reset(&ctx);
+    ctx.state = COSEM_STATE_ASSOCIATED;
+    out->b.len = 0;
+    assert_int_equal(dlms_cosem_build_get_request(&ctx, 8, "0.0.1.0.0.255", 2, NULL, out), 0);
+    const uint8_t want_std_get[] = {0xC0, 0x01, 0xC1, 0x00, 0x08, 0x00, 0x00,
+                                    0x01, 0x00, 0x00, 0xFF, 0x02, 0x00};
+    assert_int_equal(out->b.len, sizeof(want_std_get));
+    assert_memory_equal(out->b.data, want_std_get, sizeof(want_std_get));
+
     /* parse_request：解析 GET/SET，保留末尾 selector，并记录 last_invoke */
-    uint8_t req_get[] = {192, 0xC5, 0x01, 0x00, 0x03, 1, 0, 32, 7, 0, 255, 2, 0x00};
+    uint8_t req_get[] = {192, 0x01, 0xC5, 0x00, 0x03, 1, 0, 32, 7, 0, 255, 2, 0x00};
     net_buf_simple_init_with_data(&nb, req_get, sizeof(req_get));
     nb.len = sizeof(req_get);
     uint8_t tag = 0, attr = 0, obis[6] = {0};
@@ -199,27 +235,33 @@ static void test_cosem_wire_layouts(void** state) {
     assert_int_equal(ctx.last_invoke, 0xC5);
     assert_int_equal(nb.len, 1);
 
-    uint8_t req_set[] = {193, 0xC7, 0x01, 0x00, 0x03, 1, 0, 32, 7, 0, 255, 2, 0x00};
+    /* parse_get_request 只接受 GET 标签：SET 必须拒绝 */
+    uint8_t req_set[] = {193, 0x01, 0xC7, 0x00, 0x03, 1, 0, 32, 7, 0, 255, 2, 0x00};
     net_buf_simple_init_with_data(&nb, req_set, sizeof(req_set));
     nb.len = sizeof(req_set);
     ctx.last_invoke = 0;
+    assert_int_equal(dlms_cosem_parse_get_request(&nb, &cid, obis, &attr), -1);
+
+    /* GET 标签的 parse_get_request 仍成功 */
+    net_buf_simple_init_with_data(&nb, req_get, sizeof(req_get));
+    nb.len = sizeof(req_get);
     assert_int_equal(dlms_cosem_parse_get_request(&nb, &cid, obis, &attr), 0);
     assert_int_equal(cid, 3);
 
-    uint8_t req_bad_type[] = {192, 0xC5, 0x03, 0x00, 0x03, 1, 0, 32, 7, 0, 255, 2, 0x00};
+    uint8_t req_bad_type[] = {192, 0x03, 0xC5, 0x00, 0x03, 1, 0, 32, 7, 0, 255, 2, 0x00};
     net_buf_simple_init_with_data(&nb, req_bad_type, sizeof(req_bad_type));
     nb.len = sizeof(req_bad_type);
     assert_int_equal(dlms_cosem_parse_request(&ctx, &nb, &tag, &cid, obis, &attr), -1);
 
-    /* build_get_next：192 | invoke | 02 | block_number(4) */
+    /* build_get_next：192 | 02 | invoke | block_number(4) */
     ctx.classic_block.current_block = 4;
     out->b.len = 0;
     assert_int_equal(dlms_cosem_build_get_next(&ctx, out), 0);
-    const uint8_t want_next[] = {192, 0xC2, 0x02, 0, 0, 0, 5};
+    const uint8_t want_next[] = {192, 0x02, 0xC2, 0, 0, 0, 5};
     assert_int_equal(out->b.len, sizeof(want_next));
     assert_memory_equal(out->b.data, want_next, sizeof(want_next));
 
-    /* build_get_response：校验参数，布局 C4 | invoke | 01 | 00 | data */
+    /* build_get_response：校验参数，布局 C4 | 01 | invoke | 00 | data */
     ctx.last_invoke = 0;
     out->b.len = 0;
     assert_int_equal(dlms_cosem_build_get_response(&ctx, DLMS_TYPE_UINT16, NULL, 2, out), -1);
@@ -229,7 +271,7 @@ static void test_cosem_wire_layouts(void** state) {
     assert_int_equal(out->b.len, 0);
     uint16_t v = 2200;
     assert_int_equal(dlms_cosem_build_get_response(&ctx, DLMS_TYPE_UINT16, &v, 2, out), 0);
-    const uint8_t want_get_resp[] = {196, 0xC1, 0x01, 0x00, 0x12, 0x08, 0x98};
+    const uint8_t want_get_resp[] = {196, 0x01, 0xC1, 0x00, 0x12, 0x08, 0x98};
     assert_int_equal(out->b.len, sizeof(want_get_resp));
     assert_memory_equal(out->b.data, want_get_resp, sizeof(want_get_resp));
 
@@ -304,25 +346,125 @@ static void test_response_rejects_short_and_block(void** state) {
     assert_int_equal(dlms_cosem_decode_response(&ctx, &nb, &var), -1);
 
     // with-datablock 明确返回不支持，而不是解引用空重组缓冲
-    uint8_t block[] = {DLMS_SERVICE_GET_RESPONSE, 0xC1, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00};
+    uint8_t block[] = {DLMS_SERVICE_GET_RESPONSE, 0x02, 0xC1, 0x00, 0x00, 0x00, 0x01, 0x00};
     net_buf_simple_init_with_data(&nb, block, sizeof(block));
     nb.len = sizeof(block);
     assert_int_equal(dlms_cosem_decode_response(&ctx, &nb, &var), -4);
 
     // GET-Normal CHOICE [1] DAR -> -2（需要带 DAR 字节）
-    uint8_t get_dar[] = {DLMS_SERVICE_GET_RESPONSE, 0xC1, 0x01, 0x01, 0x03};
+    uint8_t get_dar[] = {DLMS_SERVICE_GET_RESPONSE, 0x01, 0xC1, 0x01, 0x03};
     net_buf_simple_init_with_data(&nb, get_dar, sizeof(get_dar));
     nb.len = sizeof(get_dar);
     assert_int_equal(dlms_cosem_decode_response(&ctx, &nb, &var), -2);
 
     // GET-Normal CHOICE [0] Data 正常解码
-    uint8_t get_data[] = {DLMS_SERVICE_GET_RESPONSE, 0xC1, 0x01, 0x00, 0x12, 0x08, 0x98};
+    uint8_t get_data[] = {DLMS_SERVICE_GET_RESPONSE, 0x01, 0xC1, 0x00, 0x12, 0x08, 0x98};
     net_buf_simple_init_with_data(&nb, get_data, sizeof(get_data));
     nb.len = sizeof(get_data);
     assert_int_equal(dlms_cosem_decode_response(&ctx, &nb, &var), 0);
     assert_int_equal(var.type, DLMS_TYPE_UINT16);
     assert_int_equal(var.payload[0], 0x08);
     assert_int_equal(var.payload[1], 0x98);
+}
+
+static int _decode_apdu_with_driver(edge_driver_ctx_t* ctx, net_buf_pool_t* pool,
+                                    const uint8_t* apdu, size_t len, double* out) {
+    dlms_hdlc_manager_t mgr;
+    memset(&mgr, 0, sizeof(mgr));
+    dlms_hdlc_reset(&mgr);
+    mgr.client_addr = 0x01;
+    mgr.server_addr = 0x03;
+    net_buf_t* apdu_buf = net_buf_alloc(pool, 0);
+    assert_non_null(apdu_buf);
+    net_buf_simple_add_mem(&apdu_buf->b, apdu, len);
+    net_buf_t* wire = net_buf_alloc(pool, 0);
+    assert_non_null(wire);
+    assert_true(dlms_hdlc_packetize(&mgr, apdu_buf, 0, 128, wire) > 0);
+    net_buf_unref(apdu_buf);
+
+    alignas(max_align_t) uint8_t req[REQ_DRV_PRIV_MAX];
+    memset(req, 0, sizeof(req));
+    size_t consumed = 0;
+    int rc = dlms_driver.req_decode(req, ctx->priv, wire->b.data, wire->b.len, &consumed, out);
+    net_buf_unref(wire);
+    return rc;
+}
+
+/* 主站应答解码：常见整型按大端/符号扩展解出；不支持的类型必须报错而非静默 0 */
+static void test_driver_response_scalar_types(void** state) {
+    (void)state;
+    net_buf_pool_t pool;
+    assert_int_equal(net_buf_pool_init(&pool, 8, 512, 0, NULL, NULL), 0);
+    edge_driver_ctx_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.pool = &pool;
+    ctx.priv = calloc(1, dlms_driver.ctx_size);
+    assert_non_null(ctx.priv);
+    assert_int_equal(dlms_driver.on_init(&ctx), 0);
+
+    double out = 0.0;
+    const uint8_t get_u8[] = {196, 0x01, 0xC1, 0x00, DLMS_TYPE_UINT8, 0x7F};
+    assert_int_equal(_decode_apdu_with_driver(&ctx, &pool, get_u8, sizeof(get_u8), &out), 0);
+    assert_true(out == 127.0);
+
+    const uint8_t get_i8_neg[] = {196, 0x01, 0xC1, 0x00, DLMS_TYPE_INT8, 0xFF};
+    assert_int_equal(_decode_apdu_with_driver(&ctx, &pool, get_i8_neg, sizeof(get_i8_neg), &out),
+                     0);
+    assert_true(out == -1.0);
+
+    const uint8_t get_i8_min[] = {196, 0x01, 0xC1, 0x00, DLMS_TYPE_INT8, 0x80};
+    assert_int_equal(_decode_apdu_with_driver(&ctx, &pool, get_i8_min, sizeof(get_i8_min), &out),
+                     0);
+    assert_true(out == -128.0);
+
+    const uint8_t get_u16[] = {196, 0x01, 0xC1, 0x00, DLMS_TYPE_UINT16, 0x08, 0x98};
+    assert_int_equal(_decode_apdu_with_driver(&ctx, &pool, get_u16, sizeof(get_u16), &out), 0);
+    assert_true(out == 2200.0);
+
+    const uint8_t get_i16_neg[] = {196, 0x01, 0xC1, 0x00, DLMS_TYPE_INT16, 0xFF, 0xFE};
+    assert_int_equal(_decode_apdu_with_driver(&ctx, &pool, get_i16_neg, sizeof(get_i16_neg), &out),
+                     0);
+    assert_true(out == -2.0);
+
+    const uint8_t get_i16_min[] = {196, 0x01, 0xC1, 0x00, DLMS_TYPE_INT16, 0x80, 0x00};
+    assert_int_equal(_decode_apdu_with_driver(&ctx, &pool, get_i16_min, sizeof(get_i16_min), &out),
+                     0);
+    assert_true(out == -32768.0);
+
+    const uint8_t get_u32[] = {196, 0x01, 0xC1, 0x00, DLMS_TYPE_UINT32, 0x00, 0x00, 0x01, 0x00};
+    assert_int_equal(_decode_apdu_with_driver(&ctx, &pool, get_u32, sizeof(get_u32), &out), 0);
+    assert_true(out == 256.0);
+
+    const uint8_t get_i32_neg[] = {196, 0x01, 0xC1, 0x00, DLMS_TYPE_INT32,
+                                   0xFF, 0xFF, 0xFF, 0xFF};
+    assert_int_equal(_decode_apdu_with_driver(&ctx, &pool, get_i32_neg, sizeof(get_i32_neg), &out),
+                     0);
+    assert_true(out == -1.0);
+
+    const uint8_t get_i32_min[] = {196, 0x01, 0xC1, 0x00, DLMS_TYPE_INT32,
+                                   0x80, 0x00, 0x00, 0x00};
+    assert_int_equal(_decode_apdu_with_driver(&ctx, &pool, get_i32_min, sizeof(get_i32_min), &out),
+                     0);
+    assert_true(out == -2147483648.0);
+
+    const uint8_t get_enum[] = {196, 0x01, 0xC1, 0x00, DLMS_TYPE_ENUM, 0x03};
+    assert_int_equal(_decode_apdu_with_driver(&ctx, &pool, get_enum, sizeof(get_enum), &out), 0);
+    assert_true(out == 3.0);
+
+    /* 不支持类型（OctetString）返回错误，不静默产出 0 */
+    out = 42.0;
+    const uint8_t get_octets[] = {196, 0x01, 0xC1, 0x00, DLMS_TYPE_OCTET_STRING,
+                                  0x02, 0xAA, 0xBB};
+    assert_int_equal(_decode_apdu_with_driver(&ctx, &pool, get_octets, sizeof(get_octets), &out),
+                     -1);
+    assert_true(out == 42.0);
+
+    const uint8_t get_bool[] = {196, 0x01, 0xC1, 0x00, DLMS_TYPE_BOOLEAN, 0x01};
+    assert_int_equal(_decode_apdu_with_driver(&ctx, &pool, get_bool, sizeof(get_bool), &out), -1);
+    assert_true(out == 42.0);
+
+    free(ctx.priv);
+    net_buf_pool_destroy(&pool);
 }
 
 int main(void) {
@@ -332,6 +474,7 @@ int main(void) {
         cmocka_unit_test(test_cosem_wire_layouts),
         cmocka_unit_test(test_response_rejects_short_and_block),
         cmocka_unit_test(test_driver_write_validation),
+        cmocka_unit_test(test_driver_response_scalar_types),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

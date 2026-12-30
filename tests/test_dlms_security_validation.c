@@ -103,11 +103,11 @@ static void test_dlms_access_violation_blocked(void** state) {
     dlms_driver.req_slave_exchange(NULL, ctx.priv, hdlc_aarq->b.data, hdlc_aarq->b.len, NULL,
                                    NULL, resp, &consumed);
 
-    // 2. 模拟请求敏感 OBIS (1.x.x.x)：tag | invoke | type=01 | class | OBIS | attr | selector
+    // 2. 模拟请求敏感 OBIS (1.x.x.x)：tag | type=01 | invoke | class | OBIS | attr | selector
     net_buf_t* get_req = net_buf_alloc(pool, 0);
     net_buf_simple_add_u8(&get_req->b, DLMS_SERVICE_GET_REQUEST);
-    net_buf_simple_add_u8(&get_req->b, 0xC1);
     net_buf_simple_add_u8(&get_req->b, 0x01);
+    net_buf_simple_add_u8(&get_req->b, 0xC1);
     net_buf_simple_add_mem(&get_req->b, "\x00\x01", 2);
     net_buf_simple_add_mem(&get_req->b, "\x01\x01\x01\x01\x01\x01", 6);
     net_buf_simple_add_u8(&get_req->b, 0x02);
@@ -156,7 +156,7 @@ static void test_dlms_parse_short_get_rejected(void** state) {
     b.len = sizeof(short_apdu);
     assert_int_equal(dlms_cosem_parse_get_request(&b, &cid, obis, &attr), -1);
 
-    uint8_t ok_apdu[12] = {DLMS_SERVICE_GET_REQUEST, 0xC1, 0x01, 0x00, 0x01,
+    uint8_t ok_apdu[12] = {DLMS_SERVICE_GET_REQUEST, 0x01, 0xC1, 0x00, 0x01,
                            1, 2, 3, 4, 5, 6, 0x02};
     net_buf_simple_init_with_data(&b, ok_apdu, sizeof(ok_apdu));
     b.len = sizeof(ok_apdu);
@@ -164,6 +164,20 @@ static void test_dlms_parse_short_get_rejected(void** state) {
     assert_int_equal(cid, 1);
     assert_int_equal(attr, 2);
     assert_int_equal(obis[0], 1);
+
+    /* SET 标签必须被 parse_get_request 拒绝 */
+    uint8_t set_apdu[12] = {DLMS_SERVICE_SET_REQUEST, 0x01, 0xC1, 0x00, 0x01,
+                            1, 2, 3, 4, 5, 6, 0x02};
+    net_buf_simple_init_with_data(&b, set_apdu, sizeof(set_apdu));
+    b.len = sizeof(set_apdu);
+    assert_int_equal(dlms_cosem_parse_get_request(&b, &cid, obis, &attr), -1);
+
+    /* 非 Normal choice 拒绝 */
+    uint8_t bad_choice[12] = {DLMS_SERVICE_GET_REQUEST, 0x02, 0xC1, 0x00, 0x01,
+                              1, 2, 3, 4, 5, 6, 0x02};
+    net_buf_simple_init_with_data(&b, bad_choice, sizeof(bad_choice));
+    b.len = sizeof(bad_choice);
+    assert_int_equal(dlms_cosem_parse_get_request(&b, &cid, obis, &attr), -1);
 }
 
 int main(void) {
