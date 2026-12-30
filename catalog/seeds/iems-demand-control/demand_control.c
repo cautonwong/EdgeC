@@ -6,16 +6,19 @@
  *   3. demand overlay           -> discharge at least the over-limit
  *                                  amount; latched with a release band;
  *                                  charging inhibited near the limit
- *   4. anti-reverse cap         -> predicted grid import after the PCS
+ *   4. caps, deadband, ramp     -> economics move is shaped first, so
+ *                                  a ramped-down discharge cannot slip
+ *                                  past the protection gates below
+ *   5. anti-reverse cap         -> predicted grid import after the PCS
  *                                  move stays >= anti_reverse_kw; an
  *                                  already-exporting site is pulled
  *                                  back by forced absorption
- *   5. SOC gates                -> no discharge at/below soc_min, no
+ *   6. SOC gates                -> no discharge at/below soc_min, no
  *                                  charge at/above soc_max; an export
  *                                  that then cannot be absorbed is
- *                                  flagged export_unresolved, not hidden
- *   6. caps, deadband, ramp     -> ramp limits economics moves only;
- *                                  protection moves (1, 4) apply at once
+ *                                  flagged export_unresolved, not hidden;
+ *                                  protection moves (1, 5, 6) apply at
+ *                                  once, bypassing the ramp
  */
 #include "demand_control.h"
 
@@ -160,35 +163,13 @@ idc_decision_t idc_evaluate(const idc_config_t *cfg, const idc_state_t *state,
     out.demand_active = latched;
     out.next_state.demand_latched = latched;
 
-    /* Anti-reverse cap: predicted import = grid - target (discharge
-     * reduces import, charge increases it). The cap is a protection
-     * move: it also forces absorption when already exporting. */
-    bool protection_move = false;
-    double target_cap = input->grid_kw - cfg->anti_reverse_kw;
-    if (target > target_cap) {
-        target = target_cap;
-        out.reason = IDC_REASON_ANTI_REVERSE;
-        protection_move = true;
-    }
-
+    /* Shape the economics move first (caps, deadband, ramp).  Protection
+     * gates below then see the actual output: previously the ramp ran
+     * last, so prev=80 -> flat 0 with ramp=20 emitted 60 kW straight
+     * through the anti-reverse cap and the SOC floor. */
     target = clamp(target, -cfg->max_charge_kw, cfg->max_discharge_kw);
-
-    /* SOC gates are hard battery protection and win over the cap; an
-     * export that survives because the battery is full is surfaced. */
-    if (target > 0.0 && input->soc_pct <= cfg->soc_min_pct) {
-        target = 0.0;
-        out.reason = IDC_REASON_SOC_LIMIT;
-        protection_move = true;
-    } else if (target < 0.0 && input->soc_pct >= cfg->soc_max_pct) {
-        target = 0.0;
-        out.reason = IDC_REASON_SOC_LIMIT;
-        protection_move = true;
-    }
-    if (input->grid_kw - target < 0.0) out.export_unresolved = true;
-
-    if (!protection_move && fabs(target) < cfg->deadband_kw) target = 0.0;
-
-    if (!protection_move) {
+    if (fabs(target) < cfg->deadband_kw) target = 0.0;
+    {
         double delta = target - state->prev_target_kw;
         if (delta > cfg->ramp_kw_per_step) {
             target = state->prev_target_kw + cfg->ramp_kw_per_step;
@@ -197,6 +178,27 @@ idc_decision_t idc_evaluate(const idc_config_t *cfg, const idc_state_t *state,
         }
         target = clamp(target, -cfg->max_charge_kw, cfg->max_discharge_kw);
     }
+
+    /* Anti-reverse cap: predicted import = grid - target (discharge
+     * reduces import, charge increases it). The cap is a protection
+     * move: it also forces absorption when already exporting. */
+    double target_cap = input->grid_kw - cfg->anti_reverse_kw;
+    if (target > target_cap) {
+        target = target_cap;
+        out.reason = IDC_REASON_ANTI_REVERSE;
+    }
+    target = clamp(target, -cfg->max_charge_kw, cfg->max_discharge_kw);
+
+    /* SOC gates are hard battery protection and win over the cap; an
+     * export that survives because the battery is full is surfaced. */
+    if (target > 0.0 && input->soc_pct <= cfg->soc_min_pct) {
+        target = 0.0;
+        out.reason = IDC_REASON_SOC_LIMIT;
+    } else if (target < 0.0 && input->soc_pct >= cfg->soc_max_pct) {
+        target = 0.0;
+        out.reason = IDC_REASON_SOC_LIMIT;
+    }
+    if (input->grid_kw - target < 0.0) out.export_unresolved = true;
 
     out.target_kw = target;
     out.next_state.prev_target_kw = target;

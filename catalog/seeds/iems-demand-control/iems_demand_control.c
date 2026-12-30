@@ -247,6 +247,25 @@ int main(void) {
     d = idc_evaluate(cfg, &state, &in);
     expect("ramp-limit", d, -20.0, IDC_REASON_TOU_CHARGE);
 
+    /* Ramp must not penetrate protection (audit regression): real ramp
+     * 20, prev discharge 80, flat period, grid drops to 30 with margin
+     * 10 -> cap 20, no export, no unresolved flag.  The old order
+     * emitted 60 kW and manufactured 30 kW of reverse flow. */
+    {
+        idc_config_t slow = idc_default_config;
+        slow.ramp_kw_per_step = 20.0;
+        state.prev_target_kw = 80.0;
+        state.demand_latched = false;
+        in = input_at(12, 30.0, 30.0, 50.0);
+        d = idc_evaluate(&slow, &state, &in);
+        expect("ramp-anti-reverse", d, 20.0, IDC_REASON_ANTI_REVERSE);
+        if (d.export_unresolved) failures++;
+        /* Same ramp-down at the SOC floor: no discharge at all. */
+        in = input_at(12, 300.0, 300.0, 9.0);
+        d = idc_evaluate(&slow, &state, &in);
+        expect("ramp-soc-floor", d, 0.0, IDC_REASON_SOC_LIMIT);
+    }
+
     if (failures) {
         fprintf(stderr, "iems-demand-control host test: %d failures\n", failures);
         return 1;

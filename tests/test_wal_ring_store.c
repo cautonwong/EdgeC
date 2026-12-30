@@ -244,6 +244,13 @@ static void test_foreach_skips_gaps_and_epoch_formats(void **state) {
     assert_int_equal(st.next_seq, 1u);
     assert_true(st.stale >= 3u);
     free(ring);
+    /* Torn epoch bytes: CRC fails first, so the frame is corrupted,
+     * not stale (audit regression). */
+    b.media[0 * EDGE_WAL_RING_FRAME_SIZE + 26] ^= 0xFF;
+    ring = make_ring(&b, 7);
+    assert_int_equal(edge_wal_ring_recover(ring, &st), EDGE_WAL_OK);
+    assert_true(st.corrupted >= 2u); /* seq1 torn epoch + seq2 payload */
+    free(ring);
 }
 
 static void test_port_failures(void **state) {

@@ -78,6 +78,17 @@ void rt_control_loop_init_ex(rt_control_loop_t *loop, uint64_t period_ns,
     loop->config.safe_output = 0.0;
     loop->config.miss_streak_limit = 0;
     if (config) loop->config = *config;
+    /* Non-finite config must not reach clampd (NaN passes through both
+     * comparisons): fall back to the safe default per field. */
+    if (!isfinite(loop->config.output_min)) loop->config.output_min = -100.0;
+    if (!isfinite(loop->config.output_max)) loop->config.output_max = 100.0;
+    if (!isfinite(loop->config.slew_per_step) || loop->config.slew_per_step < 0.0)
+        loop->config.slew_per_step = 0.0;
+    if (!isfinite(loop->config.deadband) || loop->config.deadband < 0.0)
+        loop->config.deadband = 0.0;
+    if (!isfinite(loop->config.integral_limit) || loop->config.integral_limit < 0.0)
+        loop->config.integral_limit = 0.0;
+    if (!isfinite(loop->config.safe_output)) loop->config.safe_output = 0.0;
     if (loop->config.output_min > loop->config.output_max) {
         double tmp = loop->config.output_min;
         loop->config.output_min = loop->config.output_max;
@@ -234,6 +245,21 @@ int main(void) {
     if (loop.protection_trips != 1 || loop.deadline_misses != 3) failures++;
     out = rt_control_loop_step(&loop, 4000000, 4100000, 60.0, 50.0);
     expect("miss-streak-recover", out, 3.0);
+
+    /* Non-finite config fields fall back to defaults, never propagate. */
+    {
+        rt_control_loop_config_t bad = cfg;
+        bad.output_min = NAN;
+        bad.output_max = INFINITY;
+        bad.slew_per_step = NAN;
+        bad.deadband = NAN;
+        bad.integral_limit = NAN;
+        bad.safe_output = NAN;
+        rt_control_loop_init_ex(&loop, 1000000, 200000, &bad);
+        out = rt_control_loop_step(&loop, 0, 100000, 60.0, 50.0);
+        if (!isfinite(out)) failures++;
+        expect("nan-config-finite", out, 5.1);
+    }
 
     if (failures) {
         fprintf(stderr, "rt-control-loop host test: %d failures\n", failures);

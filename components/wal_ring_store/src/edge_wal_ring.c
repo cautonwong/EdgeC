@@ -91,12 +91,14 @@ static slot_class_t classify_frame(const uint8_t *frame, uint16_t epoch,
     uint16_t kind = get_u16(frame + 6);
     uint16_t len = get_u16(frame + 24);
     if (kind == 0 || len > EDGE_WAL_RING_PAYLOAD_MAX) return SLOT_CORRUPT;
+    /* CRC before epoch: a torn frame that damaged the epoch bytes is
+     * corruption, not a stale old-format frame. */
+    if (get_u32(frame + 28) != frame_crc(frame)) return SLOT_CORRUPT;
     if (get_u16(frame + 26) != epoch) {
         if (wrong_epoch) *wrong_epoch = true;
         return SLOT_CORRUPT;
     }
     if (get_u64(frame + 8) == 0) return SLOT_CORRUPT;
-    if (get_u32(frame + 28) != frame_crc(frame)) return SLOT_CORRUPT;
     if (out) {
         memset(out, 0, sizeof(*out));
         out->seq = get_u64(frame + 8);

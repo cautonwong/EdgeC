@@ -143,6 +143,18 @@ static void test_dlms_golden_snrm_and_scaler_unit(void **state) {
     assert_int_equal(dlms_scaler_apply_fixed(10, 12, &micro), -1);
     assert_int_equal(dlms_scaler_apply_fixed(0, 127, &micro), 0);
     assert_int_equal(micro, 0);
+    /* exp==19 边界：scaler=-25 -> 除 10^19，half=5e18。 */
+    assert_int_equal(dlms_scaler_apply_fixed(5000000000000000000LL, -25, &micro), 0);
+    assert_int_equal(micro, 1);
+    assert_int_equal(dlms_scaler_apply_fixed(-5000000000000000000LL, -25, &micro), 0);
+    assert_int_equal(micro, -1);
+    assert_int_equal(dlms_scaler_apply_fixed(4999999999999999999LL, -25, &micro), 0);
+    assert_int_equal(micro, 0);
+    /* exp>=20 恒归零；逆换算 scaler=13 同边界。 */
+    assert_int_equal(dlms_scaler_apply_fixed(INT64_MAX, -26, &micro), 0);
+    assert_int_equal(micro, 0);
+    assert_int_equal(dlms_scaler_unapply_fixed(5000000000000000000LL, 13, &raw), 0);
+    assert_int_equal(raw, 1);
 
     free_pool(pool);
 }
@@ -190,6 +202,18 @@ static void test_modbus_golden_rtu_tcp_and_fixed_decode(void **state) {
     const uint16_t u64_big[] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF};
     desc.type = MODBUS_WRITE_U64;
     assert_int_equal(modbus_decode_regs_fixed(u64_big, &desc, 4, -6, &micro), -1);
+    /* exp==19 边界：I64 raw=5e18，scale_exp=-25 -> micro=1；-26 -> 0。 */
+    const uint16_t i64_5e18[] = {0x4563, 0x9182, 0x44F4, 0x0000};
+    desc.type = MODBUS_WRITE_I64;
+    desc.order = MODBUS_WORD_ORDER_ABCD;
+    assert_int_equal(modbus_decode_regs_fixed(i64_5e18, &desc, 4, -25, &micro), 0);
+    assert_int_equal(micro, 1);
+    assert_int_equal(modbus_decode_regs_fixed(i64_5e18, &desc, 4, -26, &micro), 0);
+    assert_int_equal(micro, 0);
+    /* raw=5e18-1 未达 half，exp==19 时归零。 */
+    const uint16_t i64_5e18_minus_1[] = {0x4563, 0x9182, 0x44F3, 0xFFFF};
+    assert_int_equal(modbus_decode_regs_fixed(i64_5e18_minus_1, &desc, 4, -25, &micro), 0);
+    assert_int_equal(micro, 0);
 
     free_pool(pool);
 }
