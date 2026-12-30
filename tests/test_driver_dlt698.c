@@ -28,6 +28,7 @@
 #include "dcu_inventory.h"
 #include "dcu_north_adapter.h"
 #include "dcu_poller.h"
+#include "dlt645_codec.h"
 #include "dlt698_codec.h"
 #include "driver_dlt698.h"
 #include "edge_driver.h"
@@ -2182,9 +2183,87 @@ static void test_piid_is_per_session(void** state) {
     net_buf_pool_destroy(&pool);
 }
 
+/* 主站 req_decode 黄金测试：OAD(4) | Get-Result CHOICE | ...，用 codec 组响应帧 */
+static void test_req_decode_get_response(void** state) {
+    (void)state;
+    net_buf_pool_t pool;
+    assert_int_equal(net_buf_pool_init(&pool, 6, 512, 0, NULL, NULL), 0);
+
+    const uint32_t oad = 0x20000200u;
+    alignas(max_align_t) uint8_t priv[REQ_DRV_PRIV_MAX];
+    memset(priv, 0, sizeof(priv));
+    assert_int_equal(dlt698_driver.req_prepare(priv, 1, oad, NULL, 0, NULL, 0, false, 0.0), 0);
+
+    dlt698_addr_t sa;
+    memset(&sa, 0, sizeof(sa));
+    dlt645_u64_to_bcd_addr(1, sa.addr);
+    sa.len = DLT698_SA_LEN;
+    sa.type = 0;
+
+    /* 成功：长无符号 2200 = A-XDR 0x12 0x08 0x98 */
+    const uint8_t axdr[] = {DLT698_TAG_LONG_UNSIGNED, 0x08, 0x98};
+    net_buf_t* out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    assert_int_equal(dlt698_encode_get_response(&sa, 0, oad, axdr, sizeof(axdr), out), 0);
+    size_t consumed = 123;
+    double val = -1.0;
+    assert_int_equal(dlt698_driver.req_decode(priv, NULL, out->b.data, out->b.len, &consumed, &val),
+                     0);
+    assert_int_equal(val, 2200.0);
+    assert_int_equal(consumed, out->b.len);
+    net_buf_unref(out);
+
+    /* DAR 响应（CHOICE 0）——表报错，必须拒绝，不能当成数据 */
+    out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    assert_int_equal(dlt698_encode_get_response_dar(&sa, 0, oad, DLT698_DAR_DENIED, out), 0);
+    val = -1.0;
+    assert_int_equal(dlt698_driver.req_decode(priv, NULL, out->b.data, out->b.len, &consumed, &val),
+                     -1);
+    assert_int_equal(val, -1.0);
+    net_buf_unref(out);
+
+    /* 别的表（SA 不匹配）——不是我们的应答，交回调用方继续扫描 */
+    dlt698_addr_t other = sa;
+    dlt645_u64_to_bcd_addr(2, other.addr);
+    out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    assert_int_equal(dlt698_encode_get_response(&other, 0, oad, axdr, sizeof(axdr), out), 0);
+    assert_int_equal(dlt698_driver.req_decode(priv, NULL, out->b.data, out->b.len, &consumed, &val),
+                     EDGE_ERR_INCOMPLETE);
+    net_buf_unref(out);
+
+    /* 别的 OAD —— 同样跳过 */
+    out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    assert_int_equal(dlt698_encode_get_response(&sa, 0, oad + 0x100u, axdr, sizeof(axdr), out), 0);
+    assert_int_equal(dlt698_driver.req_decode(priv, NULL, out->b.data, out->b.len, &consumed, &val),
+                     EDGE_ERR_INCOMPLETE);
+    net_buf_unref(out);
+
+    /* 垃圾帧：错误返回、跳 1 字节、不崩 */
+    const uint8_t garbage[16] = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+                                 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
+    consumed = 99;
+    assert_int_equal(dlt698_driver.req_decode(priv, NULL, garbage, sizeof(garbage), &consumed, &val),
+                     EDGE_ERR_INCOMPLETE);
+    assert_int_equal(consumed, 1);
+
+    /* 截断帧：未收全，不消耗 */
+    assert_int_equal(dlt698_encode_get_response(&sa, 0, oad, axdr, sizeof(axdr), out), 0);
+    consumed = 99;
+    assert_int_equal(dlt698_driver.req_decode(priv, NULL, out->b.data, 11, &consumed, &val),
+                     EDGE_ERR_INCOMPLETE);
+    assert_int_equal(consumed, 0);
+    net_buf_unref(out);
+
+    net_buf_pool_destroy(&pool);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_piid_is_per_session),
+        cmocka_unit_test(test_req_decode_get_response),
         cmocka_unit_test(test_get_request_layout),
         cmocka_unit_test(test_set_long_unsigned),
         cmocka_unit_test(test_set_double_long),

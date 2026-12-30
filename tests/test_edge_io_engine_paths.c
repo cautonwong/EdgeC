@@ -91,6 +91,7 @@ typedef struct {
     int slave_resp_byte;
     size_t slave_consume_max;
     int slave_incomplete_calls;
+    size_t slave_incomplete_consume;
     int slave_frame_leave_tail;
     size_t slave_rx_last_len;
     uint8_t slave_rx_first_byte;
@@ -210,6 +211,11 @@ static int fake_handle_rx(edge_driver_ctx_t *ctx, net_buf_t *in, net_buf_t *resp
     if (consumed) *consumed = 0;
     if (g_fs.slave_incomplete_calls > 0) {
         g_fs.slave_incomplete_calls--;
+        if (g_fs.slave_incomplete_consume > 0 && in) {
+            size_t take = g_fs.slave_incomplete_consume;
+            if (take > (size_t)in->b.len) take = (size_t)in->b.len;
+            if (consumed) *consumed = take;
+        }
         return EDGE_ERR_INCOMPLETE;
     }
     if (g_fs.slave_frame_leave_tail && in && in->b.len < 2) return EDGE_ERR_INCOMPLETE;
@@ -1560,6 +1566,26 @@ static void test_slave_rx_accumulator_compaction_and_error_recovery(void **state
     assert_int_equal(fio2.last_len, 1);
     assert_int_equal(fio2.last[0], 0x5a);
     assert_int_equal(fio1.writes, 0);
+
+    /* INCOMPLETE with consumed bytes: complete segment leaves the accumulator,
+     * the unconsumed remainder stays for the next chunk. */
+    g_fs.slave_resp_byte = -1;
+    g_fs.slave_rx_rc = 0;
+    g_fs.slave_rx_calls = 0;
+    g_fs.slave_incomplete_calls = 1;
+    g_fs.slave_incomplete_consume = 1;
+    uint8_t pair[2] = {0xAB, 0xCD};
+    _feed_rx(&fio2, pool, pair, sizeof(pair));
+    assert_int_equal(g_fs.slave_rx_calls, 1);
+    assert_int_equal(g_fs.slave_rx_last_len, 2);
+    g_fs.slave_incomplete_calls = 1;
+    g_fs.slave_incomplete_consume = 0;
+    uint8_t next_byte = 0xEF;
+    _feed_rx(&fio2, pool, &next_byte, 1);
+    assert_int_equal(g_fs.slave_rx_calls, 2);
+    assert_int_equal(g_fs.slave_rx_last_len, 2);
+    assert_int_equal(g_fs.slave_rx_first_byte, 0xCD);
+    g_fs.slave_incomplete_consume = 0;
 
     eng->detach(eng);
     _drain_loop(&loop);

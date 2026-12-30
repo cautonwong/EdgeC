@@ -81,16 +81,19 @@ static void test_dlms_access_violation_blocked(void** state) {
     net_buf_simple_add_u8(&aarq->b, DLMS_SERVICE_AARQ);
     net_buf_simple_add_mem(&aarq->b, "\x60\x85\x74\x05\x08\x01\x01", 7);
 
-    // 构造合法的 HDLC
+    // 构造合法的 HDLC（info 帧 f_len = 9 + 8 = 17 = 0x11，HCS 覆盖 format..ctrl，FCS 覆盖 format..info）
     net_buf_t* hdlc_aarq = net_buf_alloc(pool, 0);
     uint8_t aarq_raw[] = {
-        0x7E, 0xA0, 0x12, 0x03, 0x01, 0x11, 0x00, 0x00,  // HCS
+        0x7E, 0xA0, 0x11, 0x03, 0x01, 0x11, 0x00, 0x00,  // HCS
         0x60, 0x60, 0x85, 0x74, 0x05, 0x08, 0x01, 0x01,  // AARQ Tag + OID
         0x00, 0x00, 0x7E                                 // FCS
     };
     uint16_t hcs = edge_crc16_ccitt(aarq_raw + 1, 5);
     aarq_raw[6] = (uint8_t)(hcs & 0xFF);
     aarq_raw[7] = (uint8_t)(hcs >> 8);
+    uint16_t fcs_aarq = edge_crc16_ccitt(aarq_raw + 1, 15);
+    aarq_raw[16] = (uint8_t)(fcs_aarq & 0xFF);
+    aarq_raw[17] = (uint8_t)(fcs_aarq >> 8);
     net_buf_simple_add_mem(&hdlc_aarq->b, aarq_raw, sizeof(aarq_raw));
 
     net_buf_t* resp = net_buf_alloc(pool, 0);
@@ -100,12 +103,15 @@ static void test_dlms_access_violation_blocked(void** state) {
     dlms_driver.req_slave_exchange(NULL, ctx.priv, hdlc_aarq->b.data, hdlc_aarq->b.len, NULL,
                                    NULL, resp, &consumed);
 
-    // 2. 模拟请求敏感 OBIS (1.x.x.x)
+    // 2. 模拟请求敏感 OBIS (1.x.x.x)：tag | type=01 | invoke | class | OBIS | attr | selector
     net_buf_t* get_req = net_buf_alloc(pool, 0);
     net_buf_simple_add_u8(&get_req->b, DLMS_SERVICE_GET_REQUEST);
-    net_buf_simple_add_mem(&get_req->b, "\x01\xC1\x00\x01", 4);
+    net_buf_simple_add_u8(&get_req->b, 0x01);
+    net_buf_simple_add_u8(&get_req->b, 0xC1);
+    net_buf_simple_add_mem(&get_req->b, "\x00\x01", 2);
     net_buf_simple_add_mem(&get_req->b, "\x01\x01\x01\x01\x01\x01", 6);
     net_buf_simple_add_u8(&get_req->b, 0x02);
+    net_buf_simple_add_u8(&get_req->b, 0x00);
 
     net_buf_t* hdlc_get = net_buf_alloc(pool, 0);
     net_buf_simple_add_u8(&hdlc_get->b, 0x7E);
@@ -114,7 +120,16 @@ static void test_dlms_access_violation_blocked(void** state) {
     uint16_t hcs_get = edge_crc16_ccitt(get_head, sizeof(get_head));
     net_buf_simple_add_le16(&hdlc_get->b, hcs_get);
     net_buf_simple_add_mem(&hdlc_get->b, get_req->b.data, get_req->b.len);
-    net_buf_simple_add_mem(&hdlc_get->b, "\x00\x00\x7E", 3);
+    /* FCS 覆盖 format..info（7 + 13 = 20 字节 = 从 get_head 起到 payload 结束） */
+    uint8_t get_body[7 + 32];
+    size_t get_body_len = 7 + get_req->b.len;
+    memcpy(get_body, get_head, sizeof(get_head));
+    get_body[5] = (uint8_t)(hcs_get & 0xFF);
+    get_body[6] = (uint8_t)(hcs_get >> 8);
+    memcpy(get_body + 7, get_req->b.data, get_req->b.len);
+    uint16_t fcs_get = edge_crc16_ccitt(get_body, get_body_len);
+    net_buf_simple_add_le16(&hdlc_get->b, fcs_get);
+    net_buf_simple_add_u8(&hdlc_get->b, 0x7E);
 
     int rc = dlms_driver.req_slave_exchange(NULL, ctx.priv, hdlc_get->b.data, hdlc_get->b.len,
                                             NULL, NULL, resp, &consumed);
@@ -149,6 +164,20 @@ static void test_dlms_parse_short_get_rejected(void** state) {
     assert_int_equal(cid, 1);
     assert_int_equal(attr, 2);
     assert_int_equal(obis[0], 1);
+
+    /* SET 标签必须被 parse_get_request 拒绝 */
+    uint8_t set_apdu[12] = {DLMS_SERVICE_SET_REQUEST, 0x01, 0xC1, 0x00, 0x01,
+                            1, 2, 3, 4, 5, 6, 0x02};
+    net_buf_simple_init_with_data(&b, set_apdu, sizeof(set_apdu));
+    b.len = sizeof(set_apdu);
+    assert_int_equal(dlms_cosem_parse_get_request(&b, &cid, obis, &attr), -1);
+
+    /* 非 Normal choice 拒绝 */
+    uint8_t bad_choice[12] = {DLMS_SERVICE_GET_REQUEST, 0x02, 0xC1, 0x00, 0x01,
+                              1, 2, 3, 4, 5, 6, 0x02};
+    net_buf_simple_init_with_data(&b, bad_choice, sizeof(bad_choice));
+    b.len = sizeof(bad_choice);
+    assert_int_equal(dlms_cosem_parse_get_request(&b, &cid, obis, &attr), -1);
 }
 
 int main(void) {

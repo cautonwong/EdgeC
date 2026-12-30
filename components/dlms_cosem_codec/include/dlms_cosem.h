@@ -30,6 +30,8 @@ typedef struct {
     dlms_cosem_state_t state;
     dlms_security_level_t security_level;
     uint16_t max_pdu_send;
+    uint8_t invoke_id;   /**< 下一个请求的 invoke-id（低 4 位），reset 从 1 开始 */
+    uint8_t last_invoke; /**< 最近一次解析的请求 invoke-id-and-priority 字节，用于回复回显 */
     struct {
         bool active;
         uint32_t current_block;
@@ -51,8 +53,8 @@ int dlms_cosem_build_get_request(dlms_cosem_ctx_t *ctx, uint16_t class_id, const
 /**
  * @brief 构造 SET-Request（写一个属性）
  *
- * 结构与 GET-Request 同构，尾部把"选择访问"换成 value：
- *   `193 | 01 | invoke-id | class-id(2) | OBIS(6) | attr | 00 | value`
+ * 布局与 GET-Request 同构：
+ *   `193 | 01 | invoke-id-and-priority | class-id(2) | OBIS(6) | attr | 00 | value`
  *
  * `data` 是 **带类型标签**的 Data 编码（`DLMS_TYPE_LONG_UNSIGNED` /
  * `DLMS_TYPE_DOUBLE_LONG_UNSIGNED` …）——类型是点位模型的知识，codec 不猜。
@@ -76,8 +78,18 @@ int dlms_cosem_parse_aarq(dlms_cosem_ctx_t *ctx, struct net_buf_simple *in);
 int dlms_cosem_build_aare(dlms_cosem_ctx_t *ctx, net_buf_t *out);
 int dlms_cosem_parse_get_request(struct net_buf_simple *in, uint16_t *class_id, uint8_t *obis,
                                  uint8_t *attr_id);
+/**
+ * @brief 解析 GET/SET-Request 公共头部（tag|type|invoke|class|OBIS|attr）。
+ *
+ * `in` 解析后指向 access-selection 字节；`ctx` 非空时记录 `last_invoke`
+ * 供响应回显。返回 0 成功（tag 为 192/193 且 type==01），-1 否则。
+ */
+int dlms_cosem_parse_request(dlms_cosem_ctx_t *ctx, struct net_buf_simple *in, uint8_t *tag,
+                             uint16_t *class_id, uint8_t *obis, uint8_t *attr_id);
 int dlms_cosem_build_get_response(dlms_cosem_ctx_t *ctx, dlms_data_type_t type, const void *val,
                                   size_t val_len, net_buf_t *out);
+/** @brief 构造 SET-Response-Normal：`197 | 01 | invoke | result`（result 0=成功，其余为 DAR）。 */
+int dlms_cosem_build_set_response(dlms_cosem_ctx_t *ctx, uint8_t result, net_buf_t *out);
 
 /**
  * @brief 构造 Selective Access 描述符 (目前支持 Selector 1: Range Descriptor)

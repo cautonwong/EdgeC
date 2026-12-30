@@ -28,6 +28,35 @@
 
 typedef modbus_pdu_req_t modbus_rtu_req_t;
 
+/* 会话级配置：本机从站地址（跨请求存活；req_priv 每次请求清零） */
+typedef struct {
+    uint8_t slave_id;
+    bool configured;
+} modbus_rtu_session_t;
+
+static int mb_rtu_on_init(edge_driver_ctx_t *ctx) {
+    if (!ctx || !ctx->priv) return -1;
+    modbus_rtu_session_t *s = (modbus_rtu_session_t *)ctx->priv;
+    bool configured = s->configured;
+    uint8_t slave_id = s->slave_id;
+    memset(s, 0, sizeof(*s));
+    if (configured) {
+        s->configured = true;
+        s->slave_id = slave_id;
+    }
+    return 0;
+}
+
+static int mb_rtu_req_slave_set_address(void *session, const uint8_t *addr, size_t len) {
+    if (!session || !addr || len != 1) return -1;
+    /* Modbus 单播从站地址 1..247；0 是广播、>247 保留，不能配成本机单播地址 */
+    if (addr[0] == 0 || addr[0] > 247) return -1;
+    modbus_rtu_session_t *s = (modbus_rtu_session_t *)session;
+    s->slave_id = addr[0];
+    s->configured = true;
+    return 0;
+}
+
 /* ==================== 主站侧 ==================== */
 
 static int mb_rtu_req_prepare(void *priv, uint32_t slave_id, uint32_t point_id, const void *meta_list,
@@ -132,7 +161,6 @@ static int mb_rtu_req_slave_exchange_impl(void *priv, void *session, const uint8
                                           size_t in_len, const edge_slave_source_ops_t *src,
                                           void *src_ctx, net_buf_t *out, size_t *consumed,
                                           bool hi_crc) {
-    (void)session; /* 无跨帧状态：一问一答自成一体 */
     modbus_rtu_req_t *p = (modbus_rtu_req_t *)priv;
     if (!p || !in || !out || !consumed) return -1;
     *consumed = 0;
@@ -155,9 +183,21 @@ static int mb_rtu_req_slave_exchange_impl(void *priv, void *session, const uint8
 
     *consumed = (size_t)(data + data_len + 2 - in);
 
-    if (p->slave_id != 0 && slave != p->slave_id) return 1;
+    /* 过滤：会话配置优先，其次请求 scratch，未配置则接受任意地址。
+     * 广播地址 0 始终放行（写命令只执行不回帧）。 */
+    modbus_rtu_session_t *sess = (modbus_rtu_session_t *)session;
+    uint8_t want_id = 0;
+    if (sess && sess->configured) {
+        want_id = sess->slave_id;
+    } else if (p->slave_id != 0) {
+        want_id = p->slave_id;
+    }
+    if (slave != 0 && want_id != 0 && slave != want_id) return 1;
+    bool broadcast = (slave == 0);
+    bool suppress_resp = broadcast;
 
     if (fc == MODBUS_FC_READ_HOLDING_REGS || fc == MODBUS_FC_READ_INPUT_REGS) {
+        if (broadcast) return 0; /* 广播读：无应答 */
         if (data_len < 4) {
             modbus_rtu_encode_exception_ex(slave, fc, MODBUS_EX_ILLEGAL_DATA_VALUE, hi_crc, out);
             return 0;
@@ -194,10 +234,12 @@ static int mb_rtu_req_slave_exchange_impl(void *priv, void *session, const uint8
                             : -1;
         if (accept_rc < 0) {
             /* 回显是假成功：主站会以为写生效了。端口没接或拒绝时如实回异常。 */
-            modbus_rtu_encode_exception_ex(slave, fc, MODBUS_EX_ILLEGAL_DATA_ADDRESS, hi_crc, out);
+            if (!suppress_resp)
+                modbus_rtu_encode_exception_ex(slave, fc, MODBUS_EX_ILLEGAL_DATA_ADDRESS, hi_crc,
+                                               out);
             return 0;
         }
-        _seal_rtu(out, slave, fc, data, 4, hi_crc);
+        if (!suppress_resp) _seal_rtu(out, slave, fc, data, 4, hi_crc);
         return 0;
     }
 
@@ -218,14 +260,18 @@ static int mb_rtu_req_slave_exchange_impl(void *priv, void *session, const uint8
             }
         }
         if (rejected) {
-            modbus_rtu_encode_exception_ex(slave, fc, MODBUS_EX_ILLEGAL_DATA_ADDRESS, hi_crc, out);
+            if (!suppress_resp)
+                modbus_rtu_encode_exception_ex(slave, fc, MODBUS_EX_ILLEGAL_DATA_ADDRESS, hi_crc,
+                                               out);
             return 0;
         }
-        _seal_rtu(out, slave, fc, data, 4, hi_crc); /* 应答：地址 + 数量 */
+        if (!suppress_resp)
+            _seal_rtu(out, slave, fc, data, 4, hi_crc); /* 应答：地址 + 数量 */
         return 0;
     }
 
-    modbus_rtu_encode_exception_ex(slave, fc, MODBUS_EX_ILLEGAL_FUNCTION, hi_crc, out);
+    if (!suppress_resp)
+        modbus_rtu_encode_exception_ex(slave, fc, MODBUS_EX_ILLEGAL_FUNCTION, hi_crc, out);
     return 0;
 }
 
@@ -245,12 +291,14 @@ static int mb_rtu_req_slave_exchange_hi(void *priv, void *session, const uint8_t
 
 const edge_driver_t modbus_rtu_driver = {
     .name = "ModbusRTU",
-    .ctx_size = 0,
+    .ctx_size = sizeof(modbus_rtu_session_t),
+    .on_init = mb_rtu_on_init,
     .req_priv_size = sizeof(modbus_rtu_req_t),
     .req_prepare = mb_rtu_req_prepare,
     .req_encode = mb_rtu_req_encode,
     .req_decode = mb_rtu_req_decode,
     .req_slave_exchange = mb_rtu_req_slave_exchange,
+    .req_slave_set_address = mb_rtu_req_slave_set_address,
 };
 
 /* iems_v3 的默认 modbus_rtu 是 CRC 高字节先发（src/libmodbus/modbus-rtu.c:156-170），
@@ -258,12 +306,14 @@ const edge_driver_t modbus_rtu_driver = {
  * 到这两个名字，不改变 `ModbusRTU` 的既有语义。 */
 const edge_driver_t modbus_rtu_hicrc_driver = {
     .name = "ModbusRTUHiCRC",
-    .ctx_size = 0,
+    .ctx_size = sizeof(modbus_rtu_session_t),
+    .on_init = mb_rtu_on_init,
     .req_priv_size = sizeof(modbus_rtu_req_t),
     .req_prepare = mb_rtu_req_prepare,
     .req_encode = mb_rtu_req_encode_hi,
     .req_decode = mb_rtu_req_decode_hi,
     .req_slave_exchange = mb_rtu_req_slave_exchange_hi,
+    .req_slave_set_address = mb_rtu_req_slave_set_address,
 };
 
 
