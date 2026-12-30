@@ -32,6 +32,8 @@ static int _datahub_init_ring(datahub_t *hub, const char *name, uint32_t slots) 
 
     uv_mutex_init(&hub->sub_lock);
     hub->sub_lock_inited = true;
+    uv_mutex_init(&hub->listener_lock);
+    hub->listener_lock_inited = true;
     hub->next_sub_id = 1;
     memset(hub->subscribers, 0, sizeof(hub->subscribers));
 
@@ -81,6 +83,8 @@ int datahub_init_with_config(datahub_t *hub, uv_loop_t *loop, const datahub_conf
          * through datahub_destroy must not own an uninitialized mutex. */
         uv_mutex_init(&hub->sub_lock);
         hub->sub_lock_inited = true;
+        uv_mutex_init(&hub->listener_lock);
+        hub->listener_lock_inited = true;
         hub->next_sub_id = 1;
         hub->ops = backend_ops;
         hub->backend_type = config->backend_type;
@@ -102,6 +106,7 @@ void datahub_destroy(datahub_t *hub) {
     }
     shmring_destroy(&hub->ring);
     if (hub->sub_lock_inited) uv_mutex_destroy(&hub->sub_lock);
+    if (hub->listener_lock_inited) uv_mutex_destroy(&hub->listener_lock);
     if (hub->legacy_async_inited && hub->loop &&
         !uv_is_closing((uv_handle_t *)&hub->legacy_async)) {
         uv_close((uv_handle_t *)&hub->legacy_async, NULL);
@@ -179,10 +184,23 @@ int datahub_publish(datahub_t *hub, const pipe_msg_t *msg) {
     if (atomic_load_explicit(&hub->legacy_cb, memory_order_acquire)) {
         uv_async_send(&hub->legacy_async);
     }
-    // Notify registered listeners (e.g. StreamEngine compute thread)
-    int lc = atomic_load(&hub->listener_count);
+    // Notify registered listeners (e.g. StreamEngine compute thread). Snapshot
+    // under the listener lock, then invoke unlocked: a wakeup callback may
+    // re-enter add/remove_listener or publish without deadlocking.
+    edge_wakeup_fn wakeups[16];
+    void *wakeup_ctxs[16];
+    int lc = 0;
+    if (hub->listener_lock_inited) uv_mutex_lock(&hub->listener_lock);
+    lc = atomic_load(&hub->listener_count);
+    if (lc < 0) lc = 0;
+    if (lc > 16) lc = 16;
     for (int i = 0; i < lc; i++) {
-        if (hub->listeners[i].wakeup) hub->listeners[i].wakeup(hub->listeners[i].ctx);
+        wakeups[i] = hub->listeners[i].wakeup;
+        wakeup_ctxs[i] = hub->listeners[i].ctx;
+    }
+    if (hub->listener_lock_inited) uv_mutex_unlock(&hub->listener_lock);
+    for (int i = 0; i < lc; i++) {
+        if (wakeups[i]) wakeups[i](wakeup_ctxs[i]);
     }
     return 0;
 }
@@ -338,28 +356,34 @@ int datahub_register_ref(datahub_t *hub, uint32_t tag_id, int fd, size_t len) {
 
 int datahub_add_listener(datahub_t *hub, edge_wakeup_fn wakeup, void *ctx) {
     if (!hub || !wakeup) return -1;
-    int idx = atomic_fetch_add(&hub->listener_count, 1);
-    if (idx >= 16) {
-        atomic_fetch_sub(&hub->listener_count, 1);
+    if (hub->listener_lock_inited) uv_mutex_lock(&hub->listener_lock);
+    int idx = atomic_load(&hub->listener_count);
+    if (idx < 0 || idx >= 16) {
+        if (hub->listener_lock_inited) uv_mutex_unlock(&hub->listener_lock);
         return -1;
     }
     hub->listeners[idx].wakeup = wakeup;
     hub->listeners[idx].ctx = ctx;
+    atomic_store(&hub->listener_count, idx + 1);
+    if (hub->listener_lock_inited) uv_mutex_unlock(&hub->listener_lock);
     return 0;
 }
 
 int datahub_remove_listener(datahub_t *hub, edge_wakeup_fn wakeup, void *ctx) {
     if (!hub || !wakeup) return -1;
+    if (hub->listener_lock_inited) uv_mutex_lock(&hub->listener_lock);
     int lc = atomic_load(&hub->listener_count);
     for (int i = 0; i < lc; i++) {
         if (hub->listeners[i].wakeup == wakeup && hub->listeners[i].ctx == ctx) {
             hub->listeners[i] = hub->listeners[lc - 1];
             hub->listeners[lc - 1].wakeup = NULL;
             hub->listeners[lc - 1].ctx = NULL;
-            atomic_fetch_sub(&hub->listener_count, 1);
+            atomic_store(&hub->listener_count, lc - 1);
+            if (hub->listener_lock_inited) uv_mutex_unlock(&hub->listener_lock);
             return 0;
         }
     }
+    if (hub->listener_lock_inited) uv_mutex_unlock(&hub->listener_lock);
     return -1;
 }
 

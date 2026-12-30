@@ -10,6 +10,7 @@
 #include <pthread.h>
 #include <setjmp.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -203,12 +204,12 @@ static void test_opcua_validation_and_points(void **state) {
 
 typedef struct {
     opcua_server_t *server;
-    volatile int stop;
+    _Atomic int stop;
 } iter_thread_t;
 
 static void *_iterate_thread(void *arg) {
     iter_thread_t *it = (iter_thread_t *)arg;
-    while (!it->stop) {
+    while (!atomic_load_explicit(&it->stop, memory_order_acquire)) {
         opcua_server_iterate(it->server);
         usleep(1000);
     }
@@ -284,7 +285,8 @@ static void test_opcua_methods_and_writes(void **state) {
     assert_int_equal(opcua_server_add_method(server, "Fail", 1, method_fail, NULL), 0);
     assert_int_equal(opcua_server_add_method(server, "Four", 4, method_four, &four_cap), 0);
 
-    iter_thread_t it = {.server = server, .stop = 0};
+    iter_thread_t it = {.server = server};
+    atomic_init(&it.stop, 0);
     pthread_t tid;
     assert_int_equal(pthread_create(&tid, NULL, _iterate_thread, &it), 0);
     char url[64];
@@ -351,7 +353,7 @@ static void test_opcua_methods_and_writes(void **state) {
 
     UA_Client_disconnect(client);
     UA_Client_delete(client);
-    it.stop = 1;
+    atomic_store_explicit(&it.stop, 1, memory_order_release);
     pthread_join(tid, NULL);
     opcua_server_stop(server);
     free(storage);

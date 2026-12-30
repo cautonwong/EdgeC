@@ -2,6 +2,7 @@
 #define NORTHBOUND_MGR_H
 
 #include <stdalign.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -163,7 +164,9 @@ typedef struct {
     bool ipc_subscribed;
 
     north_driver_port_t driver_port;
-    north_driver_t* nb_driver;
+    /* Written by the north loop thread on attach (and by the caller on
+     * stop/destroy after join); readers may poll across threads. */
+    _Atomic(north_driver_t*) nb_driver;
     /* [ADR-002] 北向生产者端口：由组合根注入，驱动不碰 datahub。
      * 存指针而不是内嵌，避免根目录头文件依赖 edge_io 的 include 路径。 */
     const struct edge_north_source_ops_s* north_src;

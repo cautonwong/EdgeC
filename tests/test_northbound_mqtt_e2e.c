@@ -19,6 +19,7 @@
 #include <setjmp.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,15 +39,17 @@
 
 typedef struct {
     pipe_msg_t msgs[FAKE_QUEUE];
-    int head;
-    int tail;
+    _Atomic int head;
+    _Atomic int tail;
 } fake_source_t;
 
 static int fs_read_next(void *ctx, uint64_t *seq, pipe_msg_t *out) {
     fake_source_t *fs = (fake_source_t *)ctx;
-    if (fs->head == fs->tail) return 1;
-    *out = fs->msgs[fs->head];
-    fs->head = (fs->head + 1) % FAKE_QUEUE;
+    int head = atomic_load_explicit(&fs->head, memory_order_relaxed);
+    int tail = atomic_load_explicit(&fs->tail, memory_order_acquire);
+    if (head == tail) return 1;
+    *out = fs->msgs[head];
+    atomic_store_explicit(&fs->head, (head + 1) % FAKE_QUEUE, memory_order_release);
     if (seq) (*seq)++;
     return 0;
 }
@@ -58,8 +61,9 @@ static void fs_push(fake_source_t *fs, uint32_t tag, double val) {
     m.ts = 1;
     m.payload.val.f = val;
     m.type = PIPEMSG_TYPE_SCALAR;
-    fs->msgs[fs->tail] = m;
-    fs->tail = (fs->tail + 1) % FAKE_QUEUE;
+    int tail = atomic_load_explicit(&fs->tail, memory_order_relaxed);
+    fs->msgs[tail] = m;
+    atomic_store_explicit(&fs->tail, (tail + 1) % FAKE_QUEUE, memory_order_release);
 }
 
 static const char *tag_name(void *ctx, uint32_t tag_id) {
@@ -126,7 +130,7 @@ static int _wait_connected(nb_transport_ops_t *t, int ms) {
 
 /* ---- 订阅端记录 ---- */
 
-static volatile int g_hits;
+static _Atomic int g_hits;
 static char g_topic[128];
 static char g_payload[128];
 
@@ -136,7 +140,7 @@ static void _on_msg(void *user, const char *topic, const uint8_t *p, size_t len)
     size_t n = len < sizeof(g_payload) - 1 ? len : sizeof(g_payload) - 1;
     memcpy(g_payload, p, n);
     g_payload[n] = '\0';
-    __atomic_add_fetch(&g_hits, 1, __ATOMIC_SEQ_CST);
+    atomic_fetch_add_explicit(&g_hits, 1, memory_order_release);
 }
 
 static void test_publish_topic_and_payload(void **state) {
@@ -161,7 +165,7 @@ static void test_publish_topic_and_payload(void **state) {
     nb_transport_ops_t sub = mqtt_producer_create(url, "edge-e2e-sub");
     assert_non_null(sub.ctx);
     assert_int_equal(_wait_connected(&sub, WAIT_MS), 0);
-    g_hits = 0;
+    atomic_store(&g_hits, 0);
     assert_int_equal(sub.subscribe(sub.ctx, "edge/N1/NDATA", _on_msg, NULL), 0);
     usleep(200000); /* SUBACK */
 
@@ -170,6 +174,8 @@ static void test_publish_topic_and_payload(void **state) {
 
     fake_source_t fs;
     memset(&fs, 0, sizeof(fs));
+    atomic_init(&fs.head, 0);
+    atomic_init(&fs.tail, 0);
     nb_source_ops_t src = {.ctx = &fs, .read_next = fs_read_next};
     edge_north_source_ops_t ns = {0};
     ns.name = tag_name;
@@ -187,8 +193,12 @@ static void test_publish_topic_and_payload(void **state) {
     usleep(100000);
     fs_push(&fs, 1001, 231.7);
 
-    for (int i = 0; i < WAIT_MS / 10 && g_hits == 0; i++) usleep(10000);
-    assert_true(g_hits > 0);
+    for (int i = 0; i < WAIT_MS / 10 &&
+                    atomic_load_explicit(&g_hits, memory_order_acquire) == 0;
+         i++) {
+        usleep(10000);
+    }
+    assert_true(atomic_load_explicit(&g_hits, memory_order_acquire) > 0);
     assert_string_equal(g_topic, "edge/N1/NDATA");
     assert_string_equal(g_payload, "{\"p\":\"VOLTAGE_A\",\"v\":231.7}");
 

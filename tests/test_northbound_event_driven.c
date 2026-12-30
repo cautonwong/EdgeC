@@ -20,6 +20,7 @@
 #include "thread_port_uv.h"
 #include <setjmp.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <string.h>
 #include <time.h>
@@ -33,27 +34,31 @@
 
 #define FAKE_QUEUE 8
 
+typedef void (*fs_notify_fn)(void*);
+
 typedef struct {
     pipe_msg_t msgs[FAKE_QUEUE];
-    int head;
-    int tail;
-    void (*notify)(void*);
-    void* notify_user;
+    _Atomic int head;
+    _Atomic int tail;
+    _Atomic(fs_notify_fn) notify;
+    _Atomic(void*) notify_user;
 } fake_source_t;
 
 static int fs_read_next(void* ctx, uint64_t* seq, pipe_msg_t* out) {
     fake_source_t* fs = (fake_source_t*)ctx;
-    if (fs->head == fs->tail) return 1; /* 无数据 */
-    *out = fs->msgs[fs->head];
-    fs->head = (fs->head + 1) % FAKE_QUEUE;
+    int head = atomic_load_explicit(&fs->head, memory_order_relaxed);
+    int tail = atomic_load_explicit(&fs->tail, memory_order_acquire);
+    if (head == tail) return 1; /* 无数据 */
+    *out = fs->msgs[head];
+    atomic_store_explicit(&fs->head, (head + 1) % FAKE_QUEUE, memory_order_release);
     if (seq) (*seq)++;
     return 0;
 }
 
 static int fs_subscribe_notify(void* ctx, void (*on_data)(void*), void* user) {
     fake_source_t* fs = (fake_source_t*)ctx;
-    fs->notify = on_data;
-    fs->notify_user = user;
+    atomic_store_explicit(&fs->notify_user, user, memory_order_relaxed);
+    atomic_store_explicit(&fs->notify, on_data, memory_order_release);
     return 0;
 }
 
@@ -64,14 +69,15 @@ static void fs_push(fake_source_t* fs, uint32_t tag, double val) {
     m.ts = 1000;
     m.payload.val.f = val;
     m.type = PIPEMSG_TYPE_SCALAR;
-    fs->msgs[fs->tail] = m;
-    fs->tail = (fs->tail + 1) % FAKE_QUEUE;
+    int tail = atomic_load_explicit(&fs->tail, memory_order_relaxed);
+    fs->msgs[tail] = m;
+    atomic_store_explicit(&fs->tail, (tail + 1) % FAKE_QUEUE, memory_order_release);
 }
 
 /* ---- 假传输：只记第一次 publish 的时刻 ---- */
 
 typedef struct {
-    int published;
+    _Atomic int published;
     char address[128];
 } fake_transport_t;
 
@@ -88,9 +94,9 @@ static int ft_publish(void* ctx, const char* topic, const uint8_t* p, size_t l) 
     (void)p;
     (void)l;
     fake_transport_t* ft = (fake_transport_t*)ctx;
-    if (!ft->published) {
-        ft->published = 1;
+    if (!atomic_load_explicit(&ft->published, memory_order_relaxed)) {
         snprintf(ft->address, sizeof(ft->address), "%s", topic ? topic : "");
+        atomic_store_explicit(&ft->published, 1, memory_order_release);
     }
     return 0;
 }
@@ -104,8 +110,13 @@ static void test_notify_beats_polling(void** state) {
     (void)state;
     fake_source_t fs;
     memset(&fs, 0, sizeof(fs));
+    atomic_init(&fs.head, 0);
+    atomic_init(&fs.tail, 0);
+    atomic_init(&fs.notify, NULL);
+    atomic_init(&fs.notify_user, NULL);
     fake_transport_t ft;
     memset(&ft, 0, sizeof(ft));
+    atomic_init(&ft.published, 0);
 
     northbound_mgr_t mgr;
     nb_source_ops_t src = {
@@ -123,17 +134,22 @@ static void test_notify_beats_polling(void** state) {
     assert_int_equal(northbound_mgr_start(&mgr), 0);
 
     /* 等唤醒回调注册上（在线程入口里做） */
-    for (int i = 0; i < 200 && !fs.notify; i++) usleep(10000);
-    assert_non_null(fs.notify);
+    for (int i = 0; i < 200 && !atomic_load_explicit(&fs.notify, memory_order_acquire); i++) {
+        usleep(10000);
+    }
+    fs_notify_fn notify = atomic_load_explicit(&fs.notify, memory_order_acquire);
+    assert_non_null(notify);
 
     /* 塞一条数据 + 触发唤醒 */
     fs_push(&fs, 1001, 42.0);
-    fs.notify(fs.notify_user);
+    notify(atomic_load_explicit(&fs.notify_user, memory_order_acquire));
 
     /* 兜底轮询是 500ms；若 400ms 内没发出去，说明唤醒没生效 */
-    for (int i = 0; i < 200 && !ft.published; i++) usleep(2000);
+    for (int i = 0; i < 200 && !atomic_load_explicit(&ft.published, memory_order_acquire); i++) {
+        usleep(2000);
+    }
 
-    assert_int_equal(ft.published, 1);
+    assert_int_equal(atomic_load_explicit(&ft.published, memory_order_acquire), 1);
     double latency = _ms_since_start();
     assert_true(latency < 400.0);
     assert_string_equal(ft.address, "edge/N1/NDATA");
@@ -147,8 +163,13 @@ static void test_polling_fallback_still_works(void** state) {
     (void)state;
     fake_source_t fs;
     memset(&fs, 0, sizeof(fs));
+    atomic_init(&fs.head, 0);
+    atomic_init(&fs.tail, 0);
+    atomic_init(&fs.notify, NULL);
+    atomic_init(&fs.notify_user, NULL);
     fake_transport_t ft;
     memset(&ft, 0, sizeof(ft));
+    atomic_init(&ft.published, 0);
 
     northbound_mgr_t mgr;
     nb_source_ops_t src = {.ctx = &fs, .read_next = fs_read_next}; /* 故意不给 notify */
@@ -162,8 +183,10 @@ static void test_polling_fallback_still_works(void** state) {
     fs_push(&fs, 1002, 7.0);
 
     /* 靠 500ms 兜底轮询发出去 */
-    for (int i = 0; i < 400 && !ft.published; i++) usleep(5000);
-    assert_int_equal(ft.published, 1);
+    for (int i = 0; i < 400 && !atomic_load_explicit(&ft.published, memory_order_acquire); i++) {
+        usleep(5000);
+    }
+    assert_int_equal(atomic_load_explicit(&ft.published, memory_order_acquire), 1);
 
     northbound_mgr_stop(&mgr);
     northbound_mgr_destroy(&mgr);

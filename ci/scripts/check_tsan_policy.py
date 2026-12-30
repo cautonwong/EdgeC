@@ -2,12 +2,14 @@
 """check_tsan_policy.py - TSan must fail closed unless a named test is exempt.
 
 The shared test environment in tests/CMakeLists.txt must run TSan with
-``halt_on_error=1:exitcode=66`` so a data race turns the test red instead of
-being reported and ignored. Any ``TSAN_OPTIONS`` containing
-``halt_on_error=0`` or ``exitcode=0`` fails unless the enclosing
-``set_tests_properties(<name> ...)`` names only tests recorded in EXEMPT_TESTS
-below (with the reason). Exemptions are therefore bound to concrete test
-names, never a blanket file allowlist.
+``halt_on_error=1:exitcode=66`` plus the global ``ci/tsan.supp`` suppression
+file so a data race turns the test red instead of being reported and ignored
+while SQLite/third-party noise is filtered by a reviewed, narrow allowlist.
+Any ``TSAN_OPTIONS`` containing ``halt_on_error=0`` or ``exitcode=0`` fails
+unless the enclosing ``set_tests_properties(<name> ...)`` names only tests
+recorded in EXEMPT_TESTS below (with the reason); every fail-closed
+``TSAN_OPTIONS`` must also carry the canonical suppression path. Exemptions
+are therefore bound to concrete test names, never a blanket file allowlist.
 """
 
 import argparse
@@ -17,6 +19,7 @@ import sys
 
 MARKER = "TSAN_POLICY_VIOLATION"
 DEFAULT_VAR = "EDGE_TEST_ENV"
+REQUIRED_SUPPRESSIONS = "${CMAKE_SOURCE_DIR}/ci/tsan.supp"
 TSAN_OPT_RE = re.compile(r'TSAN_OPTIONS=([^"\'\s)]+)')
 COMMAND_RE = re.compile(r"\b(set_tests_properties|list)\s*\(")
 TOKEN_RE = re.compile(r'"[^"]*"|\S+')
@@ -119,19 +122,29 @@ def scan_file(path, rel, violations):
                 names = parse_names(body)
             elif kind == "list" and is_default_list(body):
                 default_entry = True
-        if default_entry:
-            if (not fail_open and options.get("halt_on_error") == "1"
-                    and options.get("exitcode") == "66"):
+        fail_closed = (
+            not fail_open
+            and options.get("halt_on_error") == "1"
+            and options.get("exitcode") == "66"
+        )
+        context = (
+            "tests=" + ",".join(names)
+            if names else ("default" if default_entry else "unattributed")
+        )
+        if fail_closed:
+            if options.get("suppressions") != REQUIRED_SUPPRESSIONS:
+                violations.append(
+                    f"{MARKER}: {rel}:{line_no}: fail-closed TSAN_OPTIONS missing "
+                    f"suppressions={REQUIRED_SUPPRESSIONS} for {context}: "
+                    f"TSAN_OPTIONS={match.group(1)}"
+                )
+            elif default_entry:
                 defaults += 1
         if fail_open:
             exempt = bool(names) and all(name in EXEMPT_TESTS for name in names)
             if exempt:
                 exemptions += 1
                 continue
-            context = (
-                "tests=" + ",".join(names)
-                if names else ("default" if default_entry else "unattributed")
-            )
             violations.append(
                 f"{MARKER}: {rel}:{line_no}: fail-open TSAN_OPTIONS "
                 f"(halt_on_error=0 or exitcode=0) for {context}: TSAN_OPTIONS={match.group(1)}"
@@ -169,7 +182,8 @@ def check(root):
         violations.append(
             f"{MARKER}: no fail-closed default in {DEFAULT_VAR}: the shared "
             "add_edge_test TSan policy must contain "
-            "TSAN_OPTIONS=halt_on_error=1:...:exitcode=66"
+            "TSAN_OPTIONS=halt_on_error=1:...:exitcode=66:suppressions="
+            f"{REQUIRED_SUPPRESSIONS}"
         )
     return violations, occurrences, defaults, exemptions, len(files)
 

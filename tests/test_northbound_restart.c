@@ -1,6 +1,7 @@
 #include <cmocka.h>
 #include "thread_port_uv.h"
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <unistd.h>
 
@@ -17,15 +18,15 @@ static void test_restart_reattaches_driver(void **state) {
 
     assert_int_equal(northbound_mgr_start(&mgr), 0);
     usleep(100000);
-    assert_non_null(mgr.nb_driver);
+    assert_non_null(atomic_load_explicit(&mgr.nb_driver, memory_order_acquire));
     northbound_mgr_stop(&mgr);
-    assert_null(mgr.nb_driver);
+    assert_null(atomic_load_explicit(&mgr.nb_driver, memory_order_acquire));
 
     assert_int_equal(northbound_mgr_start(&mgr), 0);
     usleep(100000);
-    assert_non_null(mgr.nb_driver);
+    assert_non_null(atomic_load_explicit(&mgr.nb_driver, memory_order_acquire));
     northbound_mgr_stop(&mgr);
-    assert_null(mgr.nb_driver);
+    assert_null(atomic_load_explicit(&mgr.nb_driver, memory_order_acquire));
 
     northbound_mgr_destroy(&mgr);
 }

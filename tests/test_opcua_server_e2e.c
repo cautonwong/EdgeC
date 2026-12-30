@@ -71,12 +71,12 @@ static int _on_write(void *ctx, uint32_t point_id, double value) {
 
 typedef struct {
     opcua_server_t *server;
-    volatile int stop;
+    _Atomic int stop;
 } iter_thread_t;
 
 static void *_iterate(void *arg) {
     iter_thread_t *it = (iter_thread_t *)arg;
-    while (!it->stop) {
+    while (!atomic_load_explicit(&it->stop, memory_order_acquire)) {
         opcua_server_iterate(it->server);
         usleep(1000);
     }
@@ -134,7 +134,8 @@ static void test_server_read_write_and_reject(void **state) {
     assert_true(opcua_server_port(server) > 0);
     assert_int_equal(opcua_server_add_point(server, "VOLTAGE_A", 1001), 0);
 
-    iter_thread_t it = {.server = server, .stop = 0};
+    iter_thread_t it = {.server = server};
+    atomic_init(&it.stop, 0);
     pthread_t tid;
     assert_int_equal(pthread_create(&tid, NULL, _iterate, &it), 0);
 
@@ -167,7 +168,7 @@ static void test_server_read_write_and_reject(void **state) {
     UA_Client_disconnect(client);
     UA_Client_delete(client);
 
-    it.stop = 1;
+    atomic_store_explicit(&it.stop, 1, memory_order_release);
     pthread_join(tid, NULL);
     opcua_server_stop(server);
     free(server);
@@ -220,7 +221,8 @@ static void test_server_history_read(void **state) {
     assert_int_equal(opcua_server_start_ex(server, &opts), 0);
     assert_int_equal(opcua_server_add_point(server, "VOLTAGE_A", 1001), 0);
 
-    iter_thread_t it = {.server = server, .stop = 0};
+    iter_thread_t it = {.server = server};
+    atomic_init(&it.stop, 0);
     pthread_t tid;
     assert_int_equal(pthread_create(&tid, NULL, _iterate, &it), 0);
 
@@ -243,7 +245,7 @@ static void test_server_history_read(void **state) {
 
     UA_Client_disconnect(client);
     UA_Client_delete(client);
-    it.stop = 1;
+    atomic_store_explicit(&it.stop, 1, memory_order_release);
     pthread_join(tid, NULL);
     opcua_server_stop(server);
     free(server);
@@ -268,7 +270,7 @@ static void _history_rig_start(history_rig_t *rig, opcua_history_sqlite_t *store
     assert_int_equal(opcua_server_start_ex(rig->server, &opts), 0);
     assert_int_equal(opcua_server_add_point(rig->server, "VOLTAGE_A", 1001), 0);
     rig->it.server = rig->server;
-    rig->it.stop = 0;
+    atomic_init(&rig->it.stop, 0);
     assert_int_equal(pthread_create(&rig->tid, NULL, _iterate, &rig->it), 0);
     char url[64];
     snprintf(url, sizeof(url), "opc.tcp://127.0.0.1:%d", opcua_server_port(rig->server));
@@ -279,7 +281,7 @@ static void _history_rig_start(history_rig_t *rig, opcua_history_sqlite_t *store
 static void _history_rig_stop(history_rig_t *rig) {
     UA_Client_disconnect(rig->client);
     UA_Client_delete(rig->client);
-    rig->it.stop = 1;
+    atomic_store_explicit(&rig->it.stop, 1, memory_order_release);
     pthread_join(rig->tid, NULL);
     opcua_server_stop(rig->server);
     free(rig->server);
@@ -447,7 +449,8 @@ static void test_server_secure_endpoint(void **state) {
     assert_int_equal(opcua_server_start_ex(server, &opts), 0);
     assert_int_equal(opcua_server_add_point(server, "VOLTAGE_A", 1001), 0);
 
-    iter_thread_t it = {.server = server, .stop = 0};
+    iter_thread_t it = {.server = server};
+    atomic_init(&it.stop, 0);
     pthread_t tid;
     assert_int_equal(pthread_create(&tid, NULL, _iterate, &it), 0);
 
@@ -483,7 +486,7 @@ static void test_server_secure_endpoint(void **state) {
 
     UA_Client_disconnect(client);
     UA_Client_delete(client);
-    it.stop = 1;
+    atomic_store_explicit(&it.stop, 1, memory_order_release);
     pthread_join(tid, NULL);
     opcua_server_stop(server);
     free(server);

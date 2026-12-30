@@ -1627,6 +1627,14 @@ TEST_MATRIX = [
         "expect_bad": "TSAN_POLICY_VIOLATION"
     },
     {
+        "guard_name": "check_tsan_policy.py (fail-closed default missing suppressions)",
+        "script": os.path.join(SCRIPTS_DIR, "check_tsan_policy.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_tsan_policy"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_tsan_policy_no_supp"),
+        "arg_flag": "--root",
+        "expect_bad": "TSAN_POLICY_VIOLATION"
+    },
+    {
         "guard_name": "check_codeowners.py",
         "script": os.path.join(SCRIPTS_DIR, "check_codeowners.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_codeowners"),

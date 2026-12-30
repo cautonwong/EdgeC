@@ -1,7 +1,7 @@
 macro(add_edge_test TEST_NAME)
     set(EDGE_TEST_ENV "EDGE_UDS_SOCK=/tmp/edgec_test_${TEST_NAME}.sock")
     if(ENABLE_TSAN)
-        list(APPEND EDGE_TEST_ENV "TSAN_OPTIONS=halt_on_error=1:suppress_equal_stacks=1:die_after_fork=0:exitcode=66")
+        list(APPEND EDGE_TEST_ENV "TSAN_OPTIONS=halt_on_error=1:suppress_equal_stacks=1:die_after_fork=0:exitcode=66:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
     endif()
     set_tests_properties(${TEST_NAME} PROPERTIES ENVIRONMENT "${EDGE_TEST_ENV}")
 endmacro()

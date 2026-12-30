@@ -91,7 +91,7 @@ macro(add_edge_test TEST_NAME)
         list(APPEND EDGE_TEST_ENV "ASAN_OPTIONS=detect_leaks=0:halt_on_error=1")
     endif()
     if(ENABLE_TSAN)
-        list(APPEND EDGE_TEST_ENV "TSAN_OPTIONS=halt_on_error=1:suppress_equal_stacks=1:die_after_fork=0:exitcode=66")
+        list(APPEND EDGE_TEST_ENV "TSAN_OPTIONS=halt_on_error=1:suppress_equal_stacks=1:die_after_fork=0:exitcode=66:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
     endif()
     if(ENABLE_UBSAN)
         list(APPEND EDGE_TEST_ENV "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1")
@@ -156,6 +156,17 @@ endif()
 if(ENABLE_ASAN)
     get_property(_edge_all_tests DIRECTORY PROPERTY TESTS)
     set_property(TEST ${_edge_all_tests} APPEND PROPERTY ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0:halt_on_error=1")
+endif()
+if(ENABLE_TSAN)
+    # Same default TSan policy for plain add_test() targets, including the
+    # global ci/tsan.supp (SQLite + third-party open62541). The two named
+    # fail-open Cyclone DDS exemptions must not receive a second, fail-closed
+    # TSAN_OPTIONS entry.
+    get_property(_edge_all_tests DIRECTORY PROPERTY TESTS)
+    list(REMOVE_ITEM _edge_all_tests test_datahub_dds_mesh test_dds_qos_matrix)
+    if(_edge_all_tests)
+        set_property(TEST ${_edge_all_tests} APPEND PROPERTY ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1:suppress_equal_stacks=1:die_after_fork=0:exitcode=66:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
+    endif()
 endif()
 
 # suites/core.cmake runs before suites/dcu.cmake defines test_dcu_mutex_marathon,

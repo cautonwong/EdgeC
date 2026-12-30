@@ -22,6 +22,7 @@
 #include <setjmp.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -95,7 +96,7 @@ static int _wait_disconnected(nb_transport_ops_t* t, int ms) {
 /* 收到消息就记下来 */
 static char g_topic[128];
 static char g_payload[128];
-static int g_hits = 0;
+static _Atomic int g_hits = 0;
 
 static void _on_msg(void* user, const char* topic, const uint8_t* p, size_t len) {
     (void)user;
@@ -103,7 +104,7 @@ static void _on_msg(void* user, const char* topic, const uint8_t* p, size_t len)
     size_t n = len < sizeof(g_payload) - 1 ? len : sizeof(g_payload) - 1;
     memcpy(g_payload, p, n);
     g_payload[n] = '\0';
-    g_hits++;
+    atomic_fetch_add_explicit(&g_hits, 1, memory_order_release);
 }
 
 static void test_subscribe_receives_message(void** state) {
@@ -113,7 +114,7 @@ static void test_subscribe_receives_message(void** state) {
     assert_non_null(t.subscribe);
     assert_int_equal(_wait_connected(&t, WAIT_MS), 0);
 
-    g_hits = 0;
+    atomic_store(&g_hits, 0);
     assert_int_equal(t.subscribe(t.ctx, "edge/test/NCMD", _on_msg, NULL), 0);
 
     /* 用同一个 client 发给自己，省掉第二个连接 */
@@ -121,9 +122,11 @@ static void test_subscribe_receives_message(void** state) {
     const char* body = "{\"p\":\"RELAY\",\"v\":1}";
     assert_int_equal(t.publish(t.ctx, "edge/test/NCMD", (const uint8_t*)body, strlen(body)), 0);
 
-    for (int i = 0; i < 100 && g_hits == 0; i++) usleep(20000);
+    for (int i = 0; i < 100 && atomic_load_explicit(&g_hits, memory_order_acquire) == 0; i++) {
+        usleep(20000);
+    }
 
-    assert_int_equal(g_hits, 1);
+    assert_int_equal(atomic_load_explicit(&g_hits, memory_order_acquire), 1);
     assert_string_equal(g_topic, "edge/test/NCMD");
     assert_string_equal(g_payload, body);
 
@@ -136,15 +139,17 @@ static void test_wildcard_subscription(void** state) {
     assert_non_null(t.ctx);
     assert_int_equal(_wait_connected(&t, WAIT_MS), 0);
 
-    g_hits = 0;
+    atomic_store(&g_hits, 0);
     /* 尾随 # 是最常见的下行写法：一个主题收全部命令 */
     assert_int_equal(t.subscribe(t.ctx, "edge/node7/#", _on_msg, NULL), 0);
     usleep(200000);
 
     assert_int_equal(t.publish(t.ctx, "edge/node7/NCMD", (const uint8_t*)"x", 1), 0);
-    for (int i = 0; i < 100 && g_hits == 0; i++) usleep(20000);
+    for (int i = 0; i < 100 && atomic_load_explicit(&g_hits, memory_order_acquire) == 0; i++) {
+        usleep(20000);
+    }
 
-    assert_int_equal(g_hits, 1);
+    assert_int_equal(atomic_load_explicit(&g_hits, memory_order_acquire), 1);
     assert_string_equal(g_topic, "edge/node7/NCMD");
 
     mqtt_producer_destroy(&t);
@@ -161,12 +166,14 @@ static void test_duplicate_subscribe_updates_callback(void** state) {
     assert_int_equal(t.subscribe(t.ctx, "edge/dup/NCMD", _on_msg, NULL), 0);
     usleep(200000);
 
-    g_hits = 0;
+    atomic_store(&g_hits, 0);
     assert_int_equal(t.publish(t.ctx, "edge/dup/NCMD", (const uint8_t*)"y", 1), 0);
-    for (int i = 0; i < 100 && g_hits == 0; i++) usleep(20000);
+    for (int i = 0; i < 100 && atomic_load_explicit(&g_hits, memory_order_acquire) == 0; i++) {
+        usleep(20000);
+    }
     usleep(300000); /* 再等一会，确认没有第二条 */
 
-    assert_int_equal(g_hits, 1);
+    assert_int_equal(atomic_load_explicit(&g_hits, memory_order_acquire), 1);
 
     mqtt_producer_destroy(&t);
 }
@@ -218,12 +225,14 @@ static void test_resubscribe_after_broker_restart(void** state) {
     /* connected=true is published only after the resubscribe is handed to
      * Paho, and the broker processes this connection's frames in order, so no
      * fixed sleep is needed before publishing. */
-    g_hits = 0;
+    atomic_store(&g_hits, 0);
     const char* topic = "ipc/E4B853F333/env/ems/emsctrl/Set/binaryFlow";
     assert_int_equal(t.publish(t.ctx, topic, (const uint8_t*)"x", 1), 0);
-    for (int i = 0; i < 100 && g_hits == 0; i++) usleep(20000);
+    for (int i = 0; i < 100 && atomic_load_explicit(&g_hits, memory_order_acquire) == 0; i++) {
+        usleep(20000);
+    }
 
-    assert_int_equal(g_hits, 1);
+    assert_int_equal(atomic_load_explicit(&g_hits, memory_order_acquire), 1);
     assert_string_equal(g_topic, topic);
     mqtt_producer_destroy(&t);
 }

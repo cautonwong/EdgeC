@@ -44,11 +44,13 @@ int north_protocol_attach(northbound_mgr_t* mgr) {
         LOG_ERROR(LOG_CAT_NB, "Northbound: driver port is not injected");
         return -1;
     }
-    if (mgr->driver_port.attach(mgr->driver_port.ctx, p->name, &mgr->nb_driver) != 0) {
+    north_driver_t* driver = NULL;
+    if (mgr->driver_port.attach(mgr->driver_port.ctx, p->name, &driver) != 0) {
         LOG_ERROR(LOG_CAT_NB, "Northbound: driver port cannot create '%s'", p->name);
-        mgr->nb_driver = NULL;
+        atomic_store_explicit(&mgr->nb_driver, NULL, memory_order_release);
         return -1;
     }
+    atomic_store_explicit(&mgr->nb_driver, driver, memory_order_release);
     return 0;
 }
 
