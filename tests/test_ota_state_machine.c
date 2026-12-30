@@ -17,6 +17,16 @@
 
 static const char *GOOD_HEX = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
+static uint32_t test_crc32(const uint8_t *data, size_t len) {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= data[i];
+        for (int bit = 0; bit < 8; bit++)
+            crc = (crc >> 1) ^ (0xEDB88320u & (uint32_t)-(int32_t)(crc & 1u));
+    }
+    return ~crc;
+}
+
 static edge_ota_config_t test_cfg(void) {
     edge_ota_config_t cfg = {
         .max_trial_boots = 2,
@@ -92,6 +102,8 @@ static void test_stage_rejections_change_nothing(void **state) {
     assert_int_equal(edge_ota_stage_begin(ota, EDGE_OTA_SLOT_B, &img),
                      EDGE_OTA_ERR_DIGEST_FORMAT);
     assert_int_equal(edge_ota_stage_begin(ota, 2, &img), EDGE_OTA_ERR_ARG);
+    img = image(0); /* 0 means "no version": never stageable/quarantinable */
+    assert_int_equal(edge_ota_stage_begin(ota, EDGE_OTA_SLOT_B, &img), EDGE_OTA_ERR_ARG);
     assert_int_equal(edge_ota_state(ota), EDGE_OTA_IDLE);
     assert_int_equal(edge_ota_staged_version(ota), 0u);
     assert_int_equal(edge_ota_active_version(ota), 10u);
@@ -300,6 +312,14 @@ static void test_pick_newer_two_copies(void **state) {
     alien[12] ^= 0x01; /* active_version differs; CRC now invalid too */
     assert_int_equal(edge_ota_pick_newer(older, sizeof(older), alien, sizeof(alien)), 0);
     free(other);
+    /* CRC-valid but malformed staged digest (non-IDLE): pick_newer must
+     * apply the same rule as deserialize and reject the copy. */
+    uint8_t forged[EDGE_OTA_BLOB_SIZE];
+    memcpy(forged, newer, sizeof(forged));
+    forged[56] = 'Z';
+    uint32_t crc = test_crc32(forged, 124);
+    for (int i = 0; i < 4; i++) forged[124 + i] = (uint8_t)(crc >> (8 * i));
+    assert_int_equal(edge_ota_pick_newer(older, sizeof(older), forged, sizeof(forged)), 0);
     free(ota);
 }
 

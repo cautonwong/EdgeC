@@ -33,8 +33,15 @@ static int _div_pow10_round(int64_t value, int exp, int64_t *out) {
         *out = value;
         return 0;
     }
-    if (exp > 18) {
-        /* 除数 >= 10^19 > 2*|value| 上限，结果恒为 0。 */
+    if (exp == 19) {
+        /* 除数 10^19，half = 5e18 < INT64_MAX：|value| >= 5e18 时
+         * half-away-from-zero 结果为 +-1，不是 0。 */
+        *out = value >= 5000000000000000000LL ? 1
+               : value <= -5000000000000000000LL ? -1 : 0;
+        return 0;
+    }
+    if (exp > 19) {
+        /* 除数 >= 10^20 > 2*|value| 上限，结果恒为 0。 */
         *out = 0;
         return 0;
     }

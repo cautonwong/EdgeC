@@ -132,7 +132,8 @@ int edge_ota_stage_begin(edge_ota_t *ota, uint32_t target_slot,
         return EDGE_OTA_ERR_SIZE;
     }
     if (!edge_ota_sha256_hex_valid(image->sha256_hex)) return EDGE_OTA_ERR_DIGEST_FORMAT;
-    if (image->version != 0 && image->version == ota->bad_version) {
+    if (image->version == 0) return EDGE_OTA_ERR_ARG; /* 0 表示无版本 */
+    if (image->version == ota->bad_version) {
         return EDGE_OTA_ERR_QUARANTINED;
     }
     if (!ota->cfg.allow_downgrade && image->version < ota->active_version) {
@@ -328,7 +329,17 @@ static bool blob_valid(const uint8_t *blob, size_t len) {
     if (blob[9] > EDGE_OTA_SLOT_B || blob[10] > EDGE_OTA_SLOT_B || blob[9] == blob[10]) {
         return false;
     }
-    return get_u32(blob + 124) == ota_crc32(blob, 124);
+    if (get_u32(blob + 124) != ota_crc32(blob, 124)) return false;
+    /* Staged digest must be well-formed whenever a trial is in flight;
+     * a CRC-valid blob with a malformed digest was not written by us.
+     * Same rule for deserialize and pick_newer. */
+    if (blob[6] != EDGE_OTA_IDLE) {
+        char hex[65];
+        memcpy(hex, blob + 56, 64);
+        hex[64] = '\0';
+        if (!edge_ota_sha256_hex_valid(hex)) return false;
+    }
+    return true;
 }
 
 edge_ota_t *edge_ota_deserialize_in(void *storage, size_t storage_size,

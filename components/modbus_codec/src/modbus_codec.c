@@ -244,7 +244,13 @@ int modbus_decode_regs_fixed(const uint16_t *regs, const modbus_write_desc_t *de
         *out_micro = raw * factor;
         return 0;
     }
-    if (-exp > 18) {
+    if (-exp == 19) {
+        /* 同 dlms_scaler_unit：half = 5e18 < INT64_MAX，大值结果 +-1。 */
+        *out_micro = raw >= 5000000000000000000LL ? 1
+                     : raw <= -5000000000000000000LL ? -1 : 0;
+        return 0;
+    }
+    if (-exp > 19) {
         *out_micro = 0;
         return 0;
     }

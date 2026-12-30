@@ -339,7 +339,10 @@ class SimModbusMeter(_Listener):
         super().__init__()
         self.degraded = False
         self.registers = {}
+        self.voltage_addr = None
         for binding in bindings:
+            if binding["name"] == "VOLTAGE_PHASE_A":
+                self.voltage_addr = binding["address"]["addr"]
             addr = binding["address"]
             raw = SIM_MODBUS_RAW[binding["name"]]
             if addr["count"] == 1:
@@ -358,7 +361,7 @@ class SimModbusMeter(_Listener):
             if pid != 0 or len(pdu) != 5 or pdu[0] != 3:
                 raise SampleError(f"modbus request mismatch: {pdu.hex()}")
             start, count = struct.unpack(">HH", pdu[1:5])
-            if self.degraded and start == 0:
+            if self.degraded and start == self.voltage_addr:
                 body = bytes([unit, 0x83, 0x02])  # exception, bad addr
             else:
                 regs = b"".join(
