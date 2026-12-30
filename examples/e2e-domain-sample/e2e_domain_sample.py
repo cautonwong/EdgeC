@@ -677,7 +677,8 @@ def run(mapping_path, dict_path, now_ms):
             any(topic != MQTT_TOPIC for topic, _ in broker.publishes):
         raise SampleError(f"broker publishes mismatch: {broker.publishes}")
     for peer, what in ((modbus_meter, "modbus meter"),
-                       (meter698, "698 meter"), (terminal, "698 terminal")):
+                       (meter698, "698 meter"), (terminal, "698 terminal"),
+                       (broker, "mqtt broker")):
         if peer.error is not None:
             raise SampleError(f"{what}: {peer.error}")
     evidence["bindings"] = [{

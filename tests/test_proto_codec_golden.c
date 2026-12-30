@@ -203,12 +203,16 @@ static void test_modbus_golden_rtu_tcp_and_fixed_decode(void **state) {
     desc.type = MODBUS_WRITE_U64;
     assert_int_equal(modbus_decode_regs_fixed(u64_big, &desc, 4, -6, &micro), -1);
     /* exp==19 边界：I64 raw=5e18，scale_exp=-25 -> micro=1；-26 -> 0。 */
-    const uint16_t i64_5e18[] = {0x4563, 0x9184, 0x44F4, 0x0000};
+    const uint16_t i64_5e18[] = {0x4563, 0x9182, 0x44F4, 0x0000};
     desc.type = MODBUS_WRITE_I64;
     desc.order = MODBUS_WORD_ORDER_ABCD;
     assert_int_equal(modbus_decode_regs_fixed(i64_5e18, &desc, 4, -25, &micro), 0);
     assert_int_equal(micro, 1);
     assert_int_equal(modbus_decode_regs_fixed(i64_5e18, &desc, 4, -26, &micro), 0);
+    assert_int_equal(micro, 0);
+    /* raw=5e18-1 未达 half，exp==19 时归零。 */
+    const uint16_t i64_5e18_minus_1[] = {0x4563, 0x9182, 0x44F3, 0xFFFF};
+    assert_int_equal(modbus_decode_regs_fixed(i64_5e18_minus_1, &desc, 4, -25, &micro), 0);
     assert_int_equal(micro, 0);
 
     free_pool(pool);
