@@ -1187,7 +1187,7 @@ int iems_node_update_bms_rack(iems_node_t *node, uint8_t rack_id, double voltage
         (node->bms_cluster.active_rack_count > 0u || !sample_valid)) {
         /* A sample rejected as invalid (NaN/Inf/out-of-range) must never be
          * published as normal-quality telemetry. */
-        const uint8_t quality = sample_valid ? 0u : 1u;
+        const uint8_t quality = sample_valid ? (uint8_t)0u : (uint8_t)1u;
         pipe_msg_t msg;
         pipe_msg_init_scalar(&msg, IEMS_TAG_BATTERY_SOC, node->bms_cluster.sys_avg_soc_pct, now_ns);
         msg.quality = quality;
