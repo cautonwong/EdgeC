@@ -78,8 +78,10 @@ typedef struct {
     int64_t drop_min_first_wh;    /* first-half energy floor for DROP */
     int32_t spike_ratio_permille; /* max interval / mean interval */
     int32_t spike_min_wh;
-    int32_t night_start_hour; /* [night_start_hour, night_end_hour) local */
-    int32_t night_end_hour;
+    int32_t night_start_hour; /* 0..23; window [start, end) local, may
+                               * cross midnight when start > end
+                               * (e.g. 22..5); start == end is invalid */
+    int32_t night_end_hour;   /* 0..24 */
     int32_t night_share_permille;
     int64_t night_min_total_wh;
     uint32_t stuck_min_intervals; /* equal non-zero run covering window */
