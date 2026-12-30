@@ -1,0 +1,7 @@
+{
+  "db_path": "/var/lib/edgec/iems.db",
+  "wal_path": "/var/lib/edgec/iems.wal",
+  "snap_path": "/var/lib/edgec/iems.snap",
+  "shm_name": "IEMS",
+  "log_conf": "/etc/edgec/zlog.conf"
+}

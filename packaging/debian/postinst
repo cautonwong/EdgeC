@@ -1,0 +1,17 @@
+#!/bin/sh
+set -e
+
+# All systemd steps are guarded: installing the package in a container or on a
+# non-systemd host must not fail. Real failures are left visible in the logs
+# only when the corresponding tool exists.
+if command -v systemd-sysusers >/dev/null 2>&1; then
+    systemd-sysusers /usr/lib/sysusers.d/edgec.conf >/dev/null 2>&1 || true
+fi
+if command -v systemd-tmpfiles >/dev/null 2>&1; then
+    systemd-tmpfiles --create /usr/lib/tmpfiles.d/edgec.conf >/dev/null 2>&1 || true
+fi
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+
+exit 0

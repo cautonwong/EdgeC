@@ -8,6 +8,11 @@ add_executable(edgeos-launcher
     ../../infra/platform/src/edge_sd_notify.c
     ../../infra/storage/edge_infra_storage/edge_fs_sync.c)
 
+# Installed under /usr/libexec/edgeos, so the shared-library directory is
+# ../../lib relative to $ORIGIN (not ../lib as for /usr/bin).
+set_target_properties(edgeos-launcher PROPERTIES
+    INSTALL_RPATH "$ORIGIN/../../lib")
+
 target_include_directories(edgeos-launcher PRIVATE
     ${CMAKE_SOURCE_DIR}/infra/platform/include
     ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include)

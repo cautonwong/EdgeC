@@ -448,6 +448,10 @@ jobs:
         run: |
           cd build && cpack -G TGZ && cpack -G DEB
 
+      - name: Verify Package Contents
+        if: matrix.config.package == true && needs.ci-plan.outputs.is_full == 'true'
+        run: python3 ci/scripts/check_package_contents.py --root . --build build
+
       - name: Upload Package Artifacts
         if: matrix.config.package == true && needs.ci-plan.outputs.is_full == 'true'
         uses: actions/upload-artifact@v4

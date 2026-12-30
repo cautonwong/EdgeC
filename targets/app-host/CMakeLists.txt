@@ -5,6 +5,11 @@ add_executable(app-host
     ${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c
 )
 
+# Installed under /usr/libexec/edgeos, so the shared-library directory is
+# ../../lib relative to $ORIGIN.
+set_target_properties(app-host PROPERTIES
+    INSTALL_RPATH "$ORIGIN/../../lib")
+
 target_include_directories(app-host PRIVATE ${CMAKE_SOURCE_DIR}/sdk/c)
 target_link_libraries(app-host PRIVATE iwasm::vmlib edge_common_interface)
 
