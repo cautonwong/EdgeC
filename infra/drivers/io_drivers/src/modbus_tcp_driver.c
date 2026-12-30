@@ -40,7 +40,30 @@ typedef modbus_pdu_req_t modbus_tcp_req_t;
  * 否则每帧 TID 都是 1，迟到的旧应答会被当成本次应答（modbus_tcp_driver.c:143）。 */
 typedef struct {
     uint16_t next_tid;
+    uint8_t slave_id;
+    bool configured;
 } modbus_tcp_session_t;
+
+static int mb_tcp_on_init(edge_driver_ctx_t *ctx) {
+    if (!ctx || !ctx->priv) return -1;
+    modbus_tcp_session_t *s = (modbus_tcp_session_t *)ctx->priv;
+    bool configured = s->configured;
+    uint8_t slave_id = s->slave_id;
+    memset(s, 0, sizeof(*s));
+    if (configured) {
+        s->configured = true;
+        s->slave_id = slave_id;
+    }
+    return 0;
+}
+
+static int mb_tcp_req_slave_set_address(void *session, const uint8_t *addr, size_t len) {
+    if (!session || !addr || len != 1) return -1;
+    modbus_tcp_session_t *s = (modbus_tcp_session_t *)session;
+    s->slave_id = addr[0];
+    s->configured = true;
+    return 0;
+}
 
 /* ==================== 主站侧 ==================== */
 
@@ -124,7 +147,6 @@ static int mb_tcp_req_decode(void *priv, void *session, const uint8_t *buf, size
 static int mb_tcp_req_slave_exchange(void *priv, void *session, const uint8_t *in, size_t in_len,
                                      const edge_slave_source_ops_t *src, void *src_ctx,
                                      net_buf_t *out, size_t *consumed) {
-    (void)session; /* 无跨帧状态：一问一答自成一体 */
     modbus_tcp_req_t *p = (modbus_tcp_req_t *)priv;
     if (!p || !in || !out || !consumed) return -1;
     *consumed = 0;
@@ -143,8 +165,15 @@ static int mb_tcp_req_slave_exchange(void *priv, void *session, const uint8_t *i
 
     *consumed = MODBUS_TCP_HEADER_LEN + pdu_len;
 
-    /* 只应答本机地址；地址不匹配就当不是给我的，跳过去 */
-    if (p->slave_id != 0 && slave != p->slave_id) return 1;
+    /* 只应答本机地址：会话配置优先，其次请求 scratch，未配置则接受任意地址。 */
+    modbus_tcp_session_t *sess = (modbus_tcp_session_t *)session;
+    uint8_t want_id = 0;
+    if (sess && sess->configured) {
+        want_id = sess->slave_id;
+    } else if (p->slave_id != 0) {
+        want_id = p->slave_id;
+    }
+    if (want_id != 0 && slave != want_id) return 1;
 
     net_buf_simple_pull(&nb, MODBUS_TCP_HEADER_LEN);
     if (pdu_len < 2) return -1;
@@ -240,11 +269,13 @@ static int mb_tcp_req_slave_exchange(void *priv, void *session, const uint8_t *i
 const edge_driver_t modbus_tcp_driver = {
     .name = "ModbusTCP",
     .ctx_size = sizeof(modbus_tcp_session_t), /* 小会话层：TID 跨请求递增 */
+    .on_init = mb_tcp_on_init,
     .req_priv_size = sizeof(modbus_tcp_req_t),
     .req_prepare = mb_tcp_req_prepare,
     .req_encode = mb_tcp_req_encode,
     .req_decode = mb_tcp_req_decode,
     .req_slave_exchange = mb_tcp_req_slave_exchange,
+    .req_slave_set_address = mb_tcp_req_slave_set_address,
 };
 
 

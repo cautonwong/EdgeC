@@ -133,6 +133,20 @@ int session_manager_add_session(session_manager_t *sm, const char *protocol, uin
     return -1;
 }
 
+int session_manager_set_slave_address(session_manager_t *sm, const char *protocol,
+                                      uint32_t device_id, const uint8_t *addr, size_t len) {
+    if (!sm || !protocol || !addr) return -1;
+    for (int i = 0; i < sm->max_sessions; i++) {
+        if (sm->sessions[i].in_use && sm->sessions[i].device_id == device_id &&
+            strcmp(sm->sessions[i].protocol, protocol) == 0) {
+            edge_driver_ctx_t *ctx = sm->sessions[i].ctx;
+            if (!ctx || !ctx->priv || !ctx->driver || !ctx->driver->req_slave_set_address) return -1;
+            return ctx->driver->req_slave_set_address(ctx->priv, addr, len);
+        }
+    }
+    return -1;
+}
+
 int session_manager_reset_sessions(session_manager_t *sm) {
     if (!sm) return -1;
     for (int i = 0; i < sm->max_sessions; i++) {
@@ -163,13 +177,15 @@ int session_manager_handle_rx(session_manager_t *sm, net_buf_t *rx, net_buf_t *r
                 int rc = ctx->driver->req_slave_exchange(sm->slave_scratch, ctx->priv, rx->b.data,
                                                          rx->b.len, &sm->slave_src,
                                                          sm->slave_src_ctx, resp_out, consumed);
-                if (rc != EDGE_ERR_INCOMPLETE) return rc;
+                /* 已消费字节（完整分帧）归属当前会话：即使还没凑齐整个 APDU，
+                 * 也不能再让后续会话看到同一批字节。 */
+                if (rc != EDGE_ERR_INCOMPLETE || *consumed > 0) return rc;
                 continue;
             }
 
             if (ctx->driver->handle_rx) {
                 int rc = ctx->driver->handle_rx(ctx, rx, resp_out, async_msgs, async_count, consumed);
-                if (rc != EDGE_ERR_INCOMPLETE) return rc;
+                if (rc != EDGE_ERR_INCOMPLETE || *consumed > 0) return rc;
             }
         }
     }

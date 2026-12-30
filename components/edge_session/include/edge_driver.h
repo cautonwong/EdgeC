@@ -241,6 +241,15 @@ struct edge_driver_s {
     int (*req_prepare_control)(void *priv, uint32_t slave_id, const void *meta_list,
                                uint32_t meta_list_len, const void *control_desc,
                                size_t control_desc_len);
+
+    /**
+     * @brief 可选：配置从站本机地址（设备级配置，存进持久会话）。
+     *
+     * `addr` 是协议原生从站地址字节（Modbus：1 字节 unit id；DLT698：SA 字节，
+     * len 1..6）。未配置 = 接受任意地址（显式默认；配置是产品的职责）。
+     * 返回 -1 表示地址/长度非法或没有会话存储。
+     */
+    int (*req_slave_set_address)(void *session, const uint8_t *addr, size_t len);
 };
 
 /**

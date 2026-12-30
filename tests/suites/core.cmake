@@ -301,6 +301,8 @@ target_link_libraries(test_driver_dlms_security PRIVATE crypto_backend_test_supp
 add_edge_test(test_dlms_set test_dlms_set.c)
 target_include_directories(test_dlms_set PRIVATE ${CMAKE_SOURCE_DIR}/components/edge_io/src)
 
+add_edge_test(test_protocol_master_loopback test_protocol_master_loopback.c)
+
 
 # 3. 执行引擎测试 (Execution Plane)
 add_edge_test(test_driver_manager test_driver_manager.c)

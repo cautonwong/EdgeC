@@ -158,13 +158,23 @@ static int dlt698_req_decode(void *priv, void *session, const uint8_t *buf, size
     }
     *consumed = (size_t)(payload + payload_len + 3 - buf);
 
-    if (svc != DLT698_SVC_GET_RES || payload_len < 5) return -1;
+    if (svc != DLT698_SVC_GET_RES || payload_len < 6) return -1;
+
+    /* 不是本表（SA 不匹配）：当没轮到，让调用方继续扫描其他会话 */
+    if (p->sa_len != 0 &&
+        (sa_rx.len != p->sa_len || memcmp(sa_rx.addr, p->sa_addr, p->sa_len) != 0)) {
+        return EDGE_ERR_INCOMPLETE;
+    }
 
     uint32_t oad_rx = _read_be32(payload);
     /* 不是本请求的对象：不认，让调用方继续找 */
     if (oad_rx != p->oad) return EDGE_ERR_INCOMPLETE;
 
-    uint16_t offset = 4;
+    /* Get-Result CHOICE：[0] DAR / [1] Data（payload = OAD(4) | choice | ...） */
+    if (payload[4] == 0x00) return -1; /* 表报错（DAR 在 payload[5]） */
+    if (payload[4] != 0x01) return -1;
+
+    uint16_t offset = 5;
     dlt698_data_t res;
     dlt698_data_t pool[64] = {0};
     if (dlt698_decode_data(payload, (uint16_t)payload_len, &offset, &res, pool, 64) != 0) return -1;
@@ -309,6 +319,9 @@ typedef struct {
 typedef struct {
     bool connected;
     uint8_t client_addr;
+    /* 本机从站 SA（设备级配置，跨 on_init 保留）；cfg_sa_len==0 表示未配置 */
+    uint8_t cfg_sa[DLT698_ADDR_LEN];
+    uint8_t cfg_sa_len;
     /* CONNECT 时主站用的 SA：主动上报没有入站帧可抄地址，必须记下来（ADR-0017）。 */
     uint8_t sa_addr[16];
     uint8_t sa_len;
@@ -522,15 +535,44 @@ static int _handle_connect(const dlt698_addr_t *sa, uint8_t piid, const uint8_t 
 
 static int _handle_release(const dlt698_addr_t *sa, uint8_t piid, void *session, net_buf_t *out) {
     dlt698_session_t *s = (dlt698_session_t *)session;
-    if (s) memset(s, 0, sizeof(*s));
+    if (s) {
+        uint8_t cfg_sa[DLT698_ADDR_LEN];
+        uint8_t cfg_sa_len = s->cfg_sa_len;
+        memcpy(cfg_sa, s->cfg_sa, sizeof(cfg_sa));
+        memset(s, 0, sizeof(*s));
+        if (cfg_sa_len <= DLT698_ADDR_LEN) {
+            memcpy(s->cfg_sa, cfg_sa, sizeof(cfg_sa));
+            s->cfg_sa_len = cfg_sa_len;
+        }
+    }
     if (!sa || !out) return -1;
     return dlt698_encode_release_response(sa, piid, out);
 }
 
+static int dlt698_req_slave_set_address(void *session, const uint8_t *addr, size_t len) {
+    if (!session || !addr || len == 0 || len > DLT698_ADDR_LEN) return -1;
+    dlt698_session_t *s = (dlt698_session_t *)session;
+    memset(s->cfg_sa, 0, sizeof(s->cfg_sa));
+    memcpy(s->cfg_sa, addr, len);
+    s->cfg_sa_len = (uint8_t)len;
+    return 0;
+}
+
 /* 会话建立/重建时清掉跨帧状态。`session_manager_reset_sessions` 在新连接接管时
- * 调它：旧的 connected / 待确认上报 / ACL 都不能带进新会话（ADR-0017）。 */
+ * 调它：旧的 connected / 待确认上报 / ACL 都不能带进新会话（ADR-0017）。
+ * 配置的本机 SA 是设备级状态，必须跨 memset 保留。 */
 static int dlt698_on_init(edge_driver_ctx_t *ctx) {
-    if (ctx && ctx->priv) memset(ctx->priv, 0, sizeof(dlt698_session_t));
+    if (ctx && ctx->priv) {
+        dlt698_session_t *s = (dlt698_session_t *)ctx->priv;
+        uint8_t cfg_sa[DLT698_ADDR_LEN];
+        uint8_t cfg_sa_len = s->cfg_sa_len;
+        memcpy(cfg_sa, s->cfg_sa, sizeof(cfg_sa));
+        memset(s, 0, sizeof(*s));
+        if (cfg_sa_len <= DLT698_ADDR_LEN) {
+            memcpy(s->cfg_sa, cfg_sa, sizeof(cfg_sa));
+            s->cfg_sa_len = cfg_sa_len;
+        }
+    }
     return 0;
 }
 
@@ -828,9 +870,22 @@ static int _req_slave_exchange(void *priv, void *session, const uint8_t *in, siz
     }
     *consumed = (size_t)(payload + payload_len + 3 - in);
 
-    /* 只应答本机地址 */
-    if (p->sa_len && (sa_rx.len != p->sa_len || memcmp(sa_rx.addr, p->sa_addr, p->sa_len) != 0)) {
-        return 1;
+    /* 只应答本机地址：优先会话配置（持久），其次请求 scratch（直接调用/测试），
+     * 都未配置则接受任意地址（显式默认）。 */
+    {
+        dlt698_session_t *sess = (dlt698_session_t *)session;
+        const uint8_t *want = NULL;
+        uint8_t want_len = 0;
+        if (sess && sess->cfg_sa_len) {
+            want = sess->cfg_sa;
+            want_len = sess->cfg_sa_len;
+        } else if (p->sa_len) {
+            want = p->sa_addr;
+            want_len = p->sa_len;
+        }
+        if (want_len && (sa_rx.len != want_len || memcmp(sa_rx.addr, want, want_len) != 0)) {
+            return 1;
+        }
     }
 
     /* 应答必须回**请求里的地址**（sa_rx），不能用 priv 里的 p->sa_addr：
@@ -1005,6 +1060,7 @@ const edge_driver_t dlt698_driver = {
     .req_decode = dlt698_req_decode,
     .req_slave_exchange = dlt698_req_slave_exchange,
     .req_tick = dlt698_req_tick,
+    .req_slave_set_address = dlt698_req_slave_set_address,
 };
 
 /* File-local prototypes. */

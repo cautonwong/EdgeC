@@ -1,6 +1,9 @@
 #ifndef SESSION_MANAGER_H
 #define SESSION_MANAGER_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include "edge_driver.h"
 #include "edge_driver_session_port.h"
 #include "edge_slave_plane.h"
@@ -48,6 +51,13 @@ void session_manager_close(session_manager_t* sm, const char* protocol, uint32_t
 
 int session_manager_add_session(session_manager_t* sm, const char* protocol, uint32_t device_id,
                                 void* user_data);
+
+/**
+ * @brief 配置会话的从站本机地址（协议原生地址字节，见驱动 req_slave_set_address）。
+ * @return 0 成功；-1 会话/驱动槽缺失或地址非法。
+ */
+int session_manager_set_slave_address(session_manager_t* sm, const char* protocol,
+                                      uint32_t device_id, const uint8_t* addr, size_t len);
 
 /**
  * @brief 传输会话重建：对每个活动会话重跑驱动 on_init，清掉跨帧状态。

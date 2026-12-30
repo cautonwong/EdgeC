@@ -39,6 +39,16 @@ typedef struct {
 // 逐点写授权在协议驱动 ACL（698 Class 20）或产品 accept 端口完成：只有那里能在
 // 组应答前拒绝。引擎在应答已发出后无法再给出协议拒绝，故不在这里做鉴权。
 
+static void _rx_acc_consume(slave_priv_t *priv, size_t consumed) {
+    if (consumed > 0) net_buf_simple_pull(&priv->rx_acc->b, consumed);
+    if (priv->rx_acc->b.len == 0) {
+        net_buf_simple_reset(&priv->rx_acc->b);
+    } else if (net_buf_simple_headroom(&priv->rx_acc->b) > 0) {
+        memmove(priv->rx_acc->b.__buf, priv->rx_acc->b.data, priv->rx_acc->b.len);
+        priv->rx_acc->b.data = priv->rx_acc->b.__buf;
+    }
+}
+
 static void _slave_io_cb(io_handle_t *h, io_event_t evt, void *payload, void *user_data) {
     (void)h;
     slave_priv_t *priv = (slave_priv_t *)user_data;
@@ -69,18 +79,14 @@ static void _slave_io_cb(io_handle_t *h, io_event_t evt, void *payload, void *us
 
             int rc = session_manager_handle_rx(priv->session_mgr, priv->rx_acc, resp, async_msgs, &async_count, &consumed);
             if (rc == EDGE_ERR_INCOMPLETE) {
-                /* Partial frame: keep accumulated bytes for the next chunk. */
+                /* 半帧：保留未消费部分；驱动已消费的完整分帧必须出队，
+                 * 否则下一块到达时会被重复喂给同一个会话。 */
+                _rx_acc_consume(priv, consumed);
             } else if (rc < 0) {
                 /* Bad frame: discard dirty bytes instead of pinning them forever. */
                 net_buf_simple_reset(&priv->rx_acc->b);
             } else {
-                if (consumed > 0) net_buf_simple_pull(&priv->rx_acc->b, consumed);
-                if (priv->rx_acc->b.len == 0) {
-                    net_buf_simple_reset(&priv->rx_acc->b);
-                } else if (net_buf_simple_headroom(&priv->rx_acc->b) > 0) {
-                    memmove(priv->rx_acc->b.__buf, priv->rx_acc->b.data, priv->rx_acc->b.len);
-                    priv->rx_acc->b.data = priv->rx_acc->b.__buf;
-                }
+                _rx_acc_consume(priv, consumed);
             }
 
             /* 契约：write_async 只接收已封口帧。rc<0 时驱动已清长度，这里再兜底，

@@ -44,6 +44,7 @@ typedef enum {
 typedef struct {
     dlms_hdlc_manager_t hdlc;
     dlms_cosem_ctx_t cosem;
+    net_buf_pool_t *pool; /* 解包重组用；on_init 时从 ctx->pool 取得 */
     dlms_session_state_t session_state;
     uint64_t last_step_ts;
     dlms_security_cfg_t sec;
@@ -61,8 +62,12 @@ typedef struct {
 } dlms_req_t;
 
 static int dlms_on_init(edge_driver_ctx_t *ctx) {
+    if (!ctx || !ctx->priv) return -1;
     dlms_session_t *priv = (dlms_session_t *)ctx->priv;
+    /* on_init 会 memset 整个会话；池是设备级配置，ctx->pool 为空时保留既有值 */
+    net_buf_pool_t *saved_pool = priv->pool;
     memset(priv, 0, sizeof(*priv));
+    priv->pool = ctx->pool ? ctx->pool : saved_pool;
 
     priv->hdlc.client_addr = 0x01;
     priv->hdlc.server_addr = 0x03;
@@ -204,38 +209,81 @@ static int dlms_req_decode(void *priv_v, void *session, const uint8_t *buf, size
     net_buf_simple_init_with_data(&nb, (void *)buf, len);
     nb.len = (uint16_t)len; /* init_with_data 只设 size */
 
-    /* HDLC 解包需要 pool；这里借用不到 ctx->pool，用调用方给的 out 缓冲的池
-     * —— req_decode 没有 pool 参数，但上层传进来的 buf 一定来自某个池。
-     * 简化：用栈上的临时池不可行，改为不分配（depacketize 传入 NULL 表示复用入参）。 */
     net_buf_t *apdu = NULL;
-    int rc = dlms_hdlc_depacketize(&priv->hdlc, &nb, NULL, &apdu);
-    if (rc == 1) {
-        *consumed = nb.len;
+    int rc = dlms_hdlc_depacketize(&priv->hdlc, &nb, priv->pool, &apdu);
+    *consumed = len - nb.len;
+    if (rc == 1) return EDGE_ERR_INCOMPLETE; /* 不完整/分帧：只消耗了标志与完整分帧 */
+    if (rc == 2) return EDGE_ERR_INCOMPLETE; /* 控制帧（如 UA）：tick 据 hdlc.state 推进 */
+    if (rc < 0) {
+        /* 坏帧：跳一格重找帧首，与 dlt698 一致 */
+        *consumed = len > 0 ? 1 : 0;
         return EDGE_ERR_INCOMPLETE;
     }
-    if (rc != 0 || !apdu) return -1;
-    *consumed = nb.len;
+    if (!apdu) return -1;
 
     if (priv->session_state == DLMS_SESSION_COSEM_ASSOCIATING) {
-        dlms_cosem_parse_aare(&priv->cosem, &apdu->b);
-        return -1; /* 关联应答不是测量值 */
+        int arc = dlms_cosem_parse_aare(&priv->cosem, &apdu->b);
+        *consumed = len - nb.len;
+        net_buf_unref(apdu);
+        if (arc != 0) priv->session_state = DLMS_SESSION_IDLE; /* 别空等 10s 超时 */
+        return EDGE_ERR_INCOMPLETE; /* 关联应答不是测量值 */
     }
 
     dlms_variant_t var;
-    if (dlms_cosem_decode_response(&priv->cosem, &apdu->b, &var) != 0) return -1;
+    int drc = dlms_cosem_decode_response(&priv->cosem, &apdu->b, &var);
+    *consumed = len - nb.len;
+    if (drc != 0) {
+        net_buf_unref(apdu);
+        return -1;
+    }
 
     double val = 0;
-    if (var.type == DLMS_TYPE_UINT16) {
+    if (var.type == DLMS_TYPE_UINT16 && var.length >= 2) {
         val = (double)((var.payload[0] << 8) | var.payload[1]);
-    } else if (var.type == DLMS_TYPE_UINT32) {
+    } else if (var.type == DLMS_TYPE_UINT32 && var.length >= 4) {
         val = (double)(((uint32_t)var.payload[0] << 24) | ((uint32_t)var.payload[1] << 16) |
                        ((uint32_t)var.payload[2] << 8) | var.payload[3]);
     }
+    net_buf_unref(apdu);
     if (out_value) *out_value = val; /* 标定归调用方 */
     return 0;
 }
 
 /* ==================== 从站：应答 ==================== */
+
+/* 解 SET 的 Data 值（支持整数类型；越界即失败）。 */
+static int _decode_set_value(struct net_buf_simple *b, double *out) {
+    if (b->len < 1) return -1;
+    uint8_t type = net_buf_simple_pull_u8(b);
+    switch (type) {
+        case DLMS_TYPE_UINT8:
+            if (b->len < 1) return -1;
+            *out = (double)net_buf_simple_pull_u8(b);
+            return 0;
+        case DLMS_TYPE_INT8:
+            if (b->len < 1) return -1;
+            *out = (double)(int8_t)net_buf_simple_pull_u8(b);
+            return 0;
+        case DLMS_TYPE_UINT16:
+            if (b->len < 2) return -1;
+            *out = (double)net_buf_simple_pull_be16(b);
+            return 0;
+        case DLMS_TYPE_INT16:
+            if (b->len < 2) return -1;
+            *out = (double)(int16_t)net_buf_simple_pull_be16(b);
+            return 0;
+        case DLMS_TYPE_UINT32:
+            if (b->len < 4) return -1;
+            *out = (double)net_buf_simple_pull_be32(b);
+            return 0;
+        case DLMS_TYPE_INT32:
+            if (b->len < 4) return -1;
+            *out = (double)(int32_t)net_buf_simple_pull_be32(b);
+            return 0;
+        default:
+            return -1;
+    }
+}
 
 static int dlms_req_slave_exchange(void *priv_v, void *session, const uint8_t *in, size_t in_len,
                                    const edge_slave_source_ops_t *src, void *src_ctx,
@@ -249,19 +297,29 @@ static int dlms_req_slave_exchange(void *priv_v, void *session, const uint8_t *i
     net_buf_simple_init_with_data(&nb, (void *)in, in_len);
     nb.len = (uint16_t)in_len;
 
+    net_buf_pool_t *pool = priv->pool ? priv->pool : out->pool;
     net_buf_t *apdu_in = NULL;
-    int rc = dlms_hdlc_depacketize(&priv->hdlc, &nb, out->pool, &apdu_in);
+    int rc = dlms_hdlc_depacketize(&priv->hdlc, &nb, pool, &apdu_in);
+    *consumed = in_len - nb.len;
     if (rc == 1) {
-        *consumed = nb.len;
-        dlms_hdlc_build_rr(&priv->hdlc, out);
+        /* 不完整/分帧：等更多字节，不再盲目回 RR */
         return EDGE_ERR_INCOMPLETE;
     }
-    if (rc != 0 || !apdu_in) return -1;
+    if (rc == 2) {
+        /* 控制帧：SNRM 回 UA；DISC/DM 重置 COSEM 且不应答 */
+        uint8_t cu = (uint8_t)(priv->hdlc.last_ctrl & 0xEFu);
+        if (cu == (0x93u & 0xEFu)) {
+            dlms_hdlc_build_ua(&priv->hdlc, out);
+        } else if (cu == (0x53u & 0xEFu) || cu == (0x1Fu & 0xEFu)) {
+            dlms_cosem_reset(&priv->cosem);
+        }
+        return 0;
+    }
+    if (rc < 0 || !apdu_in) return -1;
     if (apdu_in->b.len < 1) {
         net_buf_unref(apdu_in);
         return -1;
     }
-    *consumed = nb.len;
 
     uint8_t tag = apdu_in->b.data[0];
     bool secure = priv->cosem.security_level >= DLMS_SEC_AUTHENTICATED;
@@ -296,14 +354,24 @@ static int dlms_req_slave_exchange(void *priv_v, void *session, const uint8_t *i
         return -1;
     }
 
+    int build_rc = 0;
     if (tag == DLMS_SERVICE_AARQ) {
-        dlms_cosem_parse_aarq(&priv->cosem, &apdu_in->b);
-        dlms_cosem_build_aare(&priv->cosem, apdu_out);
+        if (dlms_cosem_parse_aarq(&priv->cosem, &apdu_in->b) != 0) {
+            net_buf_unref(apdu_in);
+            net_buf_unref(apdu_out);
+            return -1;
+        }
+        build_rc = dlms_cosem_build_aare(&priv->cosem, apdu_out);
     } else if (tag == DLMS_SERVICE_GET_REQUEST || tag == DLMS_SERVICE_SET_REQUEST) {
+        uint8_t req_tag = 0;
         uint16_t cid = 0;
         uint8_t obis[6] = {0};
         uint8_t attr = 0;
-        dlms_cosem_parse_get_request(&apdu_in->b, &cid, obis, &attr);
+        if (dlms_cosem_parse_request(&priv->cosem, &apdu_in->b, &req_tag, &cid, obis, &attr) != 0) {
+            net_buf_unref(apdu_in);
+            net_buf_unref(apdu_out);
+            return -1;
+        }
 
         /* 安全策略：OBIS 首字节为 1 表示受保护对象，未认证不给读 */
         if (obis[0] == 1 && priv->cosem.security_level < DLMS_SEC_AUTHENTICATED) {
@@ -319,7 +387,7 @@ static int dlms_req_slave_exchange(void *priv_v, void *session, const uint8_t *i
         pt.class_id = cid;
         pt.attribute_index = attr;
 
-        if (tag == DLMS_SERVICE_GET_REQUEST) {
+        if (req_tag == DLMS_SERVICE_GET_REQUEST) {
             edge_point_value_t v;
             memset(&v, 0, sizeof(v));
             uint16_t rv = 0;
@@ -327,16 +395,31 @@ static int dlms_req_slave_exchange(void *priv_v, void *session, const uint8_t *i
             if (src && src->resolve && src->resolve(src_ctx, 0, &pt, sizeof(pt), &v) == 0) {
                 rv = (uint16_t)v.raw;
             }
-            dlms_cosem_build_get_response(&priv->cosem, DLMS_TYPE_UINT16, &rv, 2, apdu_out);
+            build_rc = dlms_cosem_build_get_response(&priv->cosem, DLMS_TYPE_UINT16, &rv, 2,
+                                                     apdu_out);
         } else {
-            /* SET：从数据段取原始值交给端口（简化：跳过类型与长度，取前 2 字节） */
-            if (src && src->accept && apdu_in->b.len > 6) {
-                uint16_t raw = (uint16_t)(((uint8_t)apdu_in->b.data[5] << 8) |
-                                          (uint8_t)apdu_in->b.data[6]);
-                (void)src->accept(src_ctx, 0, (double)raw);
+            /* SET：访问选择字节后是 Data；selector 00 才接受写值 */
+            uint8_t result = 3; /* read-write-denied / 格式错误 */
+            if (apdu_in->b.len >= 1) {
+                uint8_t selector = net_buf_simple_pull_u8(&apdu_in->b);
+                if (selector == 0x00) {
+                    double val = 0.0;
+                    if (_decode_set_value(&apdu_in->b, &val) == 0) {
+                        int accept_rc = (src && src->accept)
+                                            ? src->accept(src_ctx, 0, val)
+                                            : -1;
+                        result = (accept_rc == 0) ? 0 : 3;
+                    }
+                }
             }
-            dlms_cosem_build_get_response(&priv->cosem, DLMS_TYPE_UINT16, NULL, 0, apdu_out);
+            build_rc = dlms_cosem_build_set_response(&priv->cosem, result, apdu_out);
         }
+    }
+
+    if (build_rc != 0) {
+        net_buf_unref(apdu_in);
+        net_buf_unref(apdu_out);
+        return -1;
     }
 
     if (apdu_out->b.len > 0) {
@@ -404,7 +487,10 @@ static int dlms_req_tick(void *priv_v, const edge_north_source_ops_t *src, void 
                 priv->last_step_ts = now;
                 return 0;
             }
-            if (now - priv->last_step_ts > 5000) priv->session_state = DLMS_SESSION_IDLE;
+            if (now - priv->last_step_ts > 5000) {
+                dlms_hdlc_reset(&priv->hdlc);
+                priv->session_state = DLMS_SESSION_IDLE;
+            }
             break;
 
         case DLMS_SESSION_COSEM_ASSOCIATING:
@@ -412,6 +498,8 @@ static int dlms_req_tick(void *priv_v, const edge_north_source_ops_t *src, void 
                 priv->session_state = DLMS_SESSION_READY;
                 LOG_INFO(LOG_CAT_IO, "DLMS: 会话就绪");
             } else if (now - priv->last_step_ts > 10000) {
+                dlms_hdlc_reset(&priv->hdlc);
+                dlms_cosem_reset(&priv->cosem);
                 priv->session_state = DLMS_SESSION_IDLE;
             }
             break;
