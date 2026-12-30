@@ -26,11 +26,27 @@ static int _iems_node_tag_map(void *ctx, uint32_t tag_id, uint32_t device_id) {
 /* Per-write completion context: verified_kw is only advanced by the callback
  * of the write that actually reached the driver with CMD_STATUS_SUCCESS. */
 #define IEMS_NODE_PW_SLOTS 16
+/* BMS samples older than this are stale and fail the SOC gate closed. It
+ * matches the control loop aggregate's bms_stale_ms (3 s, 3 poll cycles). */
+#define IEMS_NODE_BMS_SAMPLE_TTL_NS (3000ULL * 1000000ULL)
 typedef struct iems_node_pending_write_s {
     iems_node_t *node;
     atomic_bool in_use;
     _Atomic double kw;
 } iems_node_pending_write_t;
+
+typedef struct {
+    bool valid;
+    uint64_t ts_ns;
+    double value;
+} iems_node_bms_raw_scalar_t;
+
+typedef struct {
+    bool any_ingested;
+    iems_node_bms_raw_scalar_t soc;
+    iems_node_bms_raw_scalar_t current;
+    iems_node_bms_raw_scalar_t power;
+} iems_node_bms_raw_rack_t;
 
 struct iems_node_s {
     uv_loop_t *loop;
@@ -70,7 +86,18 @@ struct iems_node_s {
     _Atomic uint64_t verified_timeout;
     _Atomic double verified_kw;
     _Atomic uint64_t verified_ts_ms;
+    _Atomic uint64_t verified_failed_ts_ms;
+    _Atomic uint64_t verified_timeout_ts_ms;
+    _Atomic uint32_t verified_event;
     iems_node_pending_write_t pending_writes[IEMS_NODE_PW_SLOTS];
+
+    /* Production BMS sampling seam state: raw tags accepted by
+     * iems_node_ingest_sample plus per-rack freshness/provenance. */
+    iems_node_bms_raw_rack_t bms_raw[IEMS_MAX_BMS_RACKS];
+    uint64_t bms_rack_ts_ns[IEMS_MAX_BMS_RACKS];
+    uint64_t bms_rack_soc_ts_ns[IEMS_MAX_BMS_RACKS];
+    uint64_t bms_rack_direct_ts_ns[IEMS_MAX_BMS_RACKS];
+    bool safety_zero_latched;
 
     bool running;
 };
@@ -98,6 +125,14 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
         atomic_init(&node->pending_writes[i].kw, 0.0);
         node->pending_writes[i].node = node;
     }
+    atomic_init(&node->verified_ok, 0u);
+    atomic_init(&node->verified_failed, 0u);
+    atomic_init(&node->verified_timeout, 0u);
+    atomic_init(&node->verified_kw, 0.0);
+    atomic_init(&node->verified_ts_ms, 0u);
+    atomic_init(&node->verified_failed_ts_ms, 0u);
+    atomic_init(&node->verified_timeout_ts_ms, 0u);
+    atomic_init(&node->verified_event, IEMS_PCS_VERIFY_EVENT_NONE);
     if (!node->cfg.product_name) node->cfg.product_name = "IEMS";
     if (!node->cfg.shm_name) node->cfg.shm_name = "IEMS";
     if (!node->cfg.datahub_capacity) node->cfg.datahub_capacity = 1024;
@@ -468,6 +503,210 @@ static int _iems_node_store_sample(iems_node_t *node, uint32_t device_id, uint32
     return datahub_publish(node->hub, &view);
 }
 
+static bool _iems_node_ts_fresh(uint64_t now_ns, uint64_t ts_ns) {
+    return ts_ns != 0u && ts_ns <= now_ns && now_ns - ts_ns <= IEMS_NODE_BMS_SAMPLE_TTL_NS;
+}
+
+static int _iems_node_apply_bms_telemetry(iems_node_t *node, uint8_t rack_id,
+                                          const iems_bms_rack_telemetry_t *telemetry,
+                                          uint64_t update_ts_ns, uint64_t soc_ts_ns) {
+    char sn[16];
+    snprintf(sn, sizeof(sn), "RACK_%u", (unsigned int)rack_id);
+    int rc = iems_bms_update_rack_ex(&node->bms_cluster, rack_id, sn, telemetry);
+    if (rc == 0) {
+        node->bms_rack_ts_ns[rack_id - 1u] = update_ts_ns;
+        node->bms_rack_soc_ts_ns[rack_id - 1u] = soc_ts_ns;
+        (void)iems_bms_evaluate_cluster_safety(&node->bms_cluster);
+    }
+    return rc;
+}
+
+static iems_node_bms_raw_scalar_t *_bms_raw_scalar(iems_node_bms_raw_rack_t *raw,
+                                                   uint32_t tag_id) {
+    if (tag_id == IEMS_TAG_BATTERY_SOC) return &raw->soc;
+    if (tag_id == IEMS_TAG_BATTERY_CURRENT) return &raw->current;
+    if (tag_id == IEMS_TAG_BATTERY_POWER) return &raw->power;
+    return NULL;
+}
+
+/* Record the accepted BMS raw tags at the product sampling seam. device_id 0
+ * and 1 address the first rack; device ids 2..IEMS_MAX_BMS_RACKS address the
+ * matching rack, any other inventory id falls back to rack 1. */
+static void _iems_node_record_bms_raw(iems_node_t *node, uint32_t device_id, uint32_t tag_id,
+                                      double value, uint64_t sample_ts) {
+    uint8_t rack_id =
+        (device_id >= 2u && device_id <= IEMS_MAX_BMS_RACKS) ? (uint8_t)device_id : 1u;
+    iems_node_bms_raw_rack_t *raw = &node->bms_raw[rack_id - 1u];
+    iems_node_bms_raw_scalar_t *scalar = _bms_raw_scalar(raw, tag_id);
+    if (!scalar) return;
+    raw->any_ingested = true;
+    if (!scalar->valid || sample_ts >= scalar->ts_ns) {
+        scalar->valid = true;
+        scalar->ts_ns = sample_ts;
+        scalar->value = value;
+    }
+}
+
+static bool _iems_node_read_latest_fresh(iems_node_t *node, uint32_t tag_id, uint32_t device_id,
+                                         uint64_t now_ns, pipe_msg_t *out) {
+    if (!out) return false;
+    int rc = -1;
+    if (device_id != 0u && node->latest_value.read_device) {
+        rc = node->latest_value.read_device(node->latest_value.ctx, tag_id, device_id, out);
+    } else if (node->latest_value.read) {
+        rc = node->latest_value.read(node->latest_value.ctx, tag_id, out);
+    }
+    if (rc != 0) return false;
+    if (out->ts == 0u || out->ts > now_ns) return false;
+    if (now_ns - out->ts > IEMS_NODE_BMS_SAMPLE_TTL_NS) return false;
+    /* quality 1 = bad; quality 2 = uncertain/stale from the store. */
+    if (out->quality != 0u) return false;
+    return true;
+}
+
+static bool _iems_node_read_rack_tag_fresh(iems_node_t *node, uint8_t rack_id, uint32_t tag_id,
+                                           uint64_t now_ns, pipe_msg_t *out) {
+    if (rack_id > 1u) {
+        return _iems_node_read_latest_fresh(node, tag_id, rack_id, now_ns, out);
+    }
+    if (_iems_node_read_latest_fresh(node, tag_id, 0u, now_ns, out)) return true;
+    return _iems_node_read_latest_fresh(node, tag_id, 1u, now_ns, out);
+}
+
+/* Feed fresh product BMS samples into the cluster engine. Only fields that
+ * were actually sampled are marked valid: pack voltage is derived from real
+ * power/current when both are fresh; an unmeasured temperature is left
+ * unknown instead of fabricated. Returns true when at least one online rack
+ * carries a fresh, finite, valid SOC sample. */
+static bool _iems_node_refresh_bms(iems_node_t *node, uint64_t now_ns) {
+    bool any_raw = false;
+    for (uint8_t i = 0; i < IEMS_MAX_BMS_RACKS; i++) {
+        if (node->bms_raw[i].any_ingested) {
+            any_raw = true;
+            break;
+        }
+    }
+    bool changed = false;
+    for (uint8_t rack_id = 1u; rack_id <= IEMS_MAX_BMS_RACKS; rack_id++) {
+        const uint8_t idx = (uint8_t)(rack_id - 1u);
+        iems_bms_rack_telemetry_t telemetry;
+        memset(&telemetry, 0, sizeof(telemetry));
+        uint64_t soc_ts = 0u;
+        uint64_t update_ts = 0u;
+        bool fresh_soc = false;
+        pipe_msg_t soc_msg = {0};
+        pipe_msg_t cur_msg = {0};
+        pipe_msg_t pow_msg = {0};
+        bool have_cur = false;
+        bool have_pow = false;
+
+        if (any_raw) {
+            iems_node_bms_raw_rack_t *raw = &node->bms_raw[idx];
+            if (raw->any_ingested && raw->soc.valid &&
+                _iems_node_ts_fresh(now_ns, raw->soc.ts_ns)) {
+                fresh_soc = true;
+                soc_ts = raw->soc.ts_ns;
+                if (raw->soc.ts_ns > update_ts) update_ts = raw->soc.ts_ns;
+                telemetry.valid_mask |= BMS_RACK_FIELD_SOC;
+                telemetry.soc = raw->soc.value;
+            }
+            if (raw->any_ingested && raw->current.valid &&
+                _iems_node_ts_fresh(now_ns, raw->current.ts_ns)) {
+                have_cur = true;
+                if (raw->current.ts_ns > update_ts) update_ts = raw->current.ts_ns;
+                telemetry.valid_mask |= BMS_RACK_FIELD_CURRENT;
+                telemetry.i_a = raw->current.value;
+            }
+            if (raw->any_ingested && raw->power.valid &&
+                _iems_node_ts_fresh(now_ns, raw->power.ts_ns)) {
+                have_pow = true;
+                if (raw->power.ts_ns > update_ts) update_ts = raw->power.ts_ns;
+                telemetry.valid_mask |= BMS_RACK_FIELD_VOLTAGE;
+                telemetry.u_v = raw->power.value; /* placeholder replaced below */
+            }
+        } else {
+            if (_iems_node_read_rack_tag_fresh(node, rack_id, IEMS_TAG_BATTERY_SOC, now_ns,
+                                               &soc_msg)) {
+                fresh_soc = true;
+                soc_ts = soc_msg.ts;
+                if (soc_msg.ts > update_ts) update_ts = soc_msg.ts;
+                telemetry.valid_mask |= BMS_RACK_FIELD_SOC;
+                telemetry.soc = soc_msg.payload.val.f;
+            }
+            if (_iems_node_read_rack_tag_fresh(node, rack_id, IEMS_TAG_BATTERY_CURRENT, now_ns,
+                                               &cur_msg)) {
+                have_cur = true;
+                if (cur_msg.ts > update_ts) update_ts = cur_msg.ts;
+                telemetry.valid_mask |= BMS_RACK_FIELD_CURRENT;
+                telemetry.i_a = cur_msg.payload.val.f;
+            }
+            if (_iems_node_read_rack_tag_fresh(node, rack_id, IEMS_TAG_BATTERY_POWER, now_ns,
+                                               &pow_msg)) {
+                have_pow = true;
+                if (pow_msg.ts > update_ts) update_ts = pow_msg.ts;
+                telemetry.valid_mask |= BMS_RACK_FIELD_VOLTAGE;
+                telemetry.u_v = pow_msg.payload.val.f; /* placeholder replaced below */
+            }
+        }
+
+        if (fresh_soc) {
+            if (have_pow && !isfinite(telemetry.u_v)) {
+                /* Keep the non-finite input visible so the engine fails closed. */
+                telemetry.valid_mask |= BMS_RACK_FIELD_VOLTAGE;
+            } else if (have_cur && have_pow) {
+                const double power_kw = telemetry.u_v;
+                const double current_a = telemetry.i_a;
+                if (current_a != 0.0) {
+                    const double voltage_v = power_kw * 1000.0 / current_a;
+                    if (isfinite(voltage_v) && voltage_v > 0.0) {
+                        telemetry.u_v = voltage_v;
+                    } else {
+                        telemetry.valid_mask &= ~BMS_RACK_FIELD_VOLTAGE;
+                        telemetry.u_v = 0.0;
+                    }
+                } else {
+                    telemetry.valid_mask &= ~BMS_RACK_FIELD_VOLTAGE;
+                    telemetry.u_v = 0.0;
+                }
+            } else {
+                telemetry.valid_mask &= ~BMS_RACK_FIELD_VOLTAGE;
+                telemetry.u_v = 0.0;
+            }
+            const uint64_t direct_ts = node->bms_rack_direct_ts_ns[idx];
+            const bool direct_newer = direct_ts != 0u && update_ts <= direct_ts;
+            if (!direct_newer && update_ts >= node->bms_rack_ts_ns[idx]) {
+                (void)_iems_node_apply_bms_telemetry(node, rack_id, &telemetry, update_ts, soc_ts);
+                changed = true;
+            }
+        } else {
+            const uint64_t soc_sample_ts = node->bms_rack_soc_ts_ns[idx];
+            if (node->bms_cluster.racks[idx].is_online &&
+                (soc_sample_ts == 0u || !_iems_node_ts_fresh(now_ns, soc_sample_ts))) {
+                node->bms_cluster.racks[idx].is_online = false;
+                node->bms_cluster.racks[idx].sample_valid = false;
+                node->bms_cluster.racks[idx].valid_fields = 0u;
+                changed = true;
+            }
+        }
+    }
+    if (changed) (void)iems_bms_evaluate_cluster_safety(&node->bms_cluster);
+
+    for (uint8_t i = 0; i < IEMS_MAX_BMS_RACKS; i++) {
+        const iems_bms_rack_t *rack = &node->bms_cluster.racks[i];
+        if (!rack->is_online || !rack->sample_valid) continue;
+        if ((rack->valid_fields & BMS_RACK_FIELD_SOC) == 0u) continue;
+        if (!isfinite(rack->soc_pct)) continue;
+        if (!_iems_node_ts_fresh(now_ns, node->bms_rack_soc_ts_ns[i])) continue;
+        return true;
+    }
+    return false;
+}
+
+bool iems_node_bms_fresh(iems_node_t *node) {
+    if (!node) return false;
+    return _iems_node_refresh_bms(node, uv_hrtime());
+}
+
 int iems_node_write_tag(iems_node_t *node, int bus_id, uint32_t slave_id, uint32_t device_id,
                         uint32_t tag_id, double value, const char *proto,
                         iems_write_done_fn on_done, void *on_done_user) {
@@ -561,7 +800,8 @@ int iems_node_dispatch_power(iems_node_t *node, double target_kw, double *out_ac
         return -2;
     }
 
-    /* 2. BMS 热失控安全不变量检查 (Thermal Runaway Invariant) */
+    /* 2. BMS 遥测刷新 + 热失控安全不变量检查 (Thermal Runaway Invariant) */
+    const bool bms_soc_fresh = _iems_node_refresh_bms(node, uv_hrtime());
     iems_bms_alarm_level_t highest_alarm = BMS_ALARM_NONE;
     if (node->bms_cluster.is_emergency_trip) {
         highest_alarm = BMS_ALARM_LEVEL_3;
@@ -596,6 +836,12 @@ int iems_node_dispatch_power(iems_node_t *node, double target_kw, double *out_ac
     if (iems_coordinator_get_soc_policy(&node->coordinator, &policy) != 0 ||
         !iems_soc_policy_valid(&policy)) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS Dispatch: SOC policy unavailable, failing closed");
+        permitted_kw = 0.0;
+    } else if (!bms_soc_fresh) {
+        /* No fresh BMS SOC is not 0% (which would allow charging): it is
+         * unknown, so both charge and discharge are refused. */
+        LOG_WARN(LOG_CAT_CORE, "IEMS Dispatch: no fresh BMS SOC, failing closed (target=%.3f kW)",
+                 permitted_kw);
         permitted_kw = 0.0;
     } else if (permitted_kw < 0.0 &&
                !iems_soc_policy_charge_allowed(&policy, node->bms_cluster.sys_avg_soc_pct)) {
@@ -663,12 +909,17 @@ static void _iems_pcs_write_done(void *user, iems_write_done_status_t status) {
         atomic_fetch_add(&node->verified_ok, 1u);
         atomic_store(&node->verified_kw, kw);
         atomic_store(&node->verified_ts_ms, ts_ms);
+        atomic_store(&node->verified_event, IEMS_PCS_VERIFY_EVENT_OK);
         LOG_INFO(LOG_CAT_CORE, "[IEMS-AUDIT] kind=pcs_write_result status=verified kw=%.3f", kw);
     } else if (status == IEMS_WRITE_DONE_TIMEOUT) {
         atomic_fetch_add(&node->verified_timeout, 1u);
+        atomic_store(&node->verified_timeout_ts_ms, ts_ms);
+        atomic_store(&node->verified_event, IEMS_PCS_VERIFY_EVENT_TIMEOUT);
         LOG_ERROR(LOG_CAT_CORE, "[IEMS-AUDIT] kind=pcs_write_result status=timeout kw=%.3f", kw);
     } else {
         atomic_fetch_add(&node->verified_failed, 1u);
+        atomic_store(&node->verified_failed_ts_ms, ts_ms);
+        atomic_store(&node->verified_event, IEMS_PCS_VERIFY_EVENT_FAILED);
         LOG_ERROR(LOG_CAT_CORE, "[IEMS-AUDIT] kind=pcs_write_result status=failed kw=%.3f", kw);
     }
 }
@@ -837,6 +1088,7 @@ int iems_node_emergency_trip(iems_node_t *node, const char *reason) {
     node->fire_safety.is_hv_breaker_tripped = true;
     node->fire_safety.current_stage = FIRE_STAGE_3_RELEASE;
     node->write_enable = false; /* close the strategy gate immediately */
+    node->safety_zero_latched = true;
     /* Zero the active power while still in GRID_PQ (exec_pq_control rejects any
      * other mode), then latch the controller into FAULT. */
     iems_pcs_set_mode(&node->pcs_ctrl, PCS_MODE_GRID_PQ);
@@ -866,28 +1118,78 @@ int iems_node_emergency_trip(iems_node_t *node, const char *reason) {
     return 0;
 }
 
+int iems_node_safety_zero(iems_node_t *node, const char *reason) {
+    if (!node) return -1;
+    if (node->execution.shadow_mode) {
+        LOG_WARN(LOG_CAT_CORE,
+                 "IEMS shadow gate: path=safety-zero denied tag %u reason=%s rc=%d",
+                 IEMS_TAG_PCS_CONTROL, reason ? reason : "Unknown", IEMS_WRITE_DENIED_SHADOW);
+        return IEMS_WRITE_DENIED_SHADOW;
+    }
+    node->write_enable = false; /* close the write gate on the same beat */
+    if (node->safety_zero_latched) return 0;
+    uint64_t t_start = uv_hrtime();
+    LOG_ERROR(LOG_CAT_CORE, "[IEMS-AUDIT] kind=safety_zero reason=%s", reason ? reason : "Unknown");
+    /* Zero the controller and issue SAFETY 0 through the one 8005 sink. Keep
+     * the controller in GRID_PQ so a healthy recovery beat can resume. */
+    iems_pcs_set_mode(&node->pcs_ctrl, PCS_MODE_GRID_PQ);
+    (void)iems_pcs_exec_pq_control(&node->pcs_ctrl, 0.0, 0.0);
+    iems_pcs_command_t cmd = {
+        .source = IEMS_PCS_SOURCE_SAFETY,
+        .seq = ++node->pcs_cmd_seq,
+        .ts_ms = _iems_node_monotonic_ms(),
+        .p_kw = 0.0,
+        .valid_mask = IEMS_PCS_COMMAND_VALID_P,
+        .ttl_ms = 0,
+        .group_result = IEMS_STRAT_OK,
+    };
+    int rc = 0;
+    if (node->safety_bus < 0) {
+        LOG_ERROR(LOG_CAT_CORE,
+                  "[IEMS-AUDIT] kind=pcs_safety_stop status=no_route; refusing to guess");
+        rc = IEMS_WRITE_DENIED_NO_ROUTE;
+    } else {
+        rc = iems_node_apply_pcs_command(node, &cmd, node->safety_bus, node->safety_slave,
+                                         node->safety_proto);
+    }
+    /* Latch only after the SAFETY zero was accepted by the sink: a missing
+     * route or a failed write keeps the edge unlatched so the next beat
+     * retries instead of permanently leaving the PCS without a stop. */
+    if (rc == 0) node->safety_zero_latched = true;
+    _iems_node_record_cycle(node, t_start);
+    return rc < 0 ? rc : 0;
+}
+
+void iems_node_safety_zero_reset(iems_node_t *node) {
+    if (!node) return;
+    node->safety_zero_latched = false;
+}
+
 int iems_node_update_bms_rack(iems_node_t *node, uint8_t rack_id, double voltage_v,
                               double current_a, double soc_pct, double max_temp_c) {
-    if (!node) return -1;
-    char sn[16];
-    snprintf(sn, sizeof(sn), "RACK_%u", (unsigned int)rack_id);
-    double cell_v = voltage_v > 0.0 ? (voltage_v / 240.0) : 3.2;
-    int rc = iems_bms_update_rack(&node->bms_cluster, rack_id, sn, voltage_v, current_a, soc_pct,
-                                  100.0, cell_v + 0.01, cell_v - 0.01, max_temp_c, max_temp_c - 2.0,
-                                  0.1, 500.0);
-    if (rc == 0) {
-        iems_bms_evaluate_cluster_safety(&node->bms_cluster);
-        if (node->hub) {
-            pipe_msg_t msg;
-            pipe_msg_init_scalar(&msg, IEMS_TAG_BATTERY_SOC, node->bms_cluster.sys_avg_soc_pct,
-                                 uv_hrtime());
-            (void)node->latest_value.write(node->latest_value.ctx, &msg);
-            datahub_publish(node->hub, &msg);
-            pipe_msg_init_scalar(&msg, IEMS_TAG_BATTERY_POWER, node->bms_cluster.sys_total_power_kw,
-                                 uv_hrtime());
-            (void)node->latest_value.write(node->latest_value.ctx, &msg);
-            datahub_publish(node->hub, &msg);
-        }
+    if (!node || rack_id == 0 || rack_id > IEMS_MAX_BMS_RACKS) return -1;
+    /* Only the four caller-supplied measurements are real. soh/cell spread/
+     * min temp/dT/dt/insulation are left unknown instead of fabricated. */
+    iems_bms_rack_telemetry_t telemetry = {
+        .valid_mask = BMS_RACK_FIELD_VOLTAGE | BMS_RACK_FIELD_CURRENT | BMS_RACK_FIELD_SOC |
+                      BMS_RACK_FIELD_TEMP_MAX,
+        .u_v = voltage_v,
+        .i_a = current_a,
+        .soc = soc_pct,
+        .t_max = max_temp_c,
+    };
+    const uint64_t now_ns = uv_hrtime();
+    int rc = _iems_node_apply_bms_telemetry(node, rack_id, &telemetry, now_ns, now_ns);
+    if (rc == 0) node->bms_rack_direct_ts_ns[rack_id - 1u] = now_ns;
+    if (rc == 0 && node->hub && node->bms_cluster.active_rack_count > 0u) {
+        pipe_msg_t msg;
+        pipe_msg_init_scalar(&msg, IEMS_TAG_BATTERY_SOC, node->bms_cluster.sys_avg_soc_pct, now_ns);
+        (void)node->latest_value.write(node->latest_value.ctx, &msg);
+        datahub_publish(node->hub, &msg);
+        pipe_msg_init_scalar(&msg, IEMS_TAG_BATTERY_POWER, node->bms_cluster.sys_total_power_kw,
+                             now_ns);
+        (void)node->latest_value.write(node->latest_value.ctx, &msg);
+        datahub_publish(node->hub, &msg);
     }
     return rc;
 }
@@ -901,7 +1203,14 @@ int iems_node_ingest_sample(iems_node_t *node, uint32_t device_id, uint32_t tag_
      * 设备自己的新采样仍要落槽,即使视图被另一台设备更新得更晚。
      * 守卫只放在 IEMS ingest 边界:DataHub 是各写入方(CLI 毫秒 ts、反腐蚀 ts=0)
      * 共用的入口,在那里比较新旧会误拒合法写入。 */
-    return _iems_node_store_sample(node, device_id, tag_id, value, sample_ts, true);
+    const int rc = _iems_node_store_sample(node, device_id, tag_id, value, sample_ts, true);
+    if (rc == 0 &&
+        (tag_id == IEMS_TAG_BATTERY_SOC || tag_id == IEMS_TAG_BATTERY_CURRENT ||
+         tag_id == IEMS_TAG_BATTERY_POWER)) {
+        _iems_node_record_bms_raw(node, device_id, tag_id, value, sample_ts);
+        (void)_iems_node_refresh_bms(node, uv_hrtime());
+    }
+    return rc;
 }
 
 int iems_node_set_watchdog_budget(iems_node_t *node, uint64_t budget_us) {
@@ -949,5 +1258,8 @@ int iems_node_get_pcs_command_stats(iems_node_t *node, iems_pcs_command_stats_t 
     out->verified_timeout = atomic_load(&node->verified_timeout);
     out->last_verified_kw = atomic_load(&node->verified_kw);
     out->last_verified_ts_ms = atomic_load(&node->verified_ts_ms);
+    out->last_failed_ts_ms = atomic_load(&node->verified_failed_ts_ms);
+    out->last_timeout_ts_ms = atomic_load(&node->verified_timeout_ts_ms);
+    out->last_verify_event = atomic_load(&node->verified_event);
     return 0;
 }

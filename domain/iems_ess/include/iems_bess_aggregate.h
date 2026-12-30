@@ -175,8 +175,17 @@ int iems_bess_set_connect(iems_bess_t *bess, bool grid_connected, uint64_t reque
  * Clearing the mask does not clear the latch. */
 int iems_bess_set_site_fault(iems_bess_t *bess, uint32_t fault_bits);
 
-/* Clears the sticky fault set of one cabinet (1..cabinet_count). */
+/* Clears the sticky fault set of one cabinet (1..cabinet_count). Refuses with
+ * IEMS_BESS_INVALID while the cabinet still has an active fault after a fresh
+ * collection; the latch is not cleared. */
 int iems_bess_reset_faults(iems_bess_t *bess, uint8_t cabinet_id);
+
+/* true when any cabinet or the site carries a latched fault/trip. */
+bool iems_bess_has_latched_faults(const iems_bess_t *bess);
+
+/* Refresh one collection and report whether every cabinet's active fault
+ * bits are clear (so a reset is allowed). */
+int iems_bess_check_faults_clear(iems_bess_t *bess, bool *all_clear);
 
 /* Clears the site trip only when the fault mask is already zero; returns
  * IEMS_BESS_TRIPPED while bits remain. */

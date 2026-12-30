@@ -128,36 +128,66 @@ static void _on_persist_timer(uv_timer_t *timer) {
     (void)iems_app_persist_compact(store, app->snap_path, app->wal_path);
 }
 
+static bool _fire_healthy(iems_app_t *app) {
+    if (!app || !app->node || app->fire_trip_latched) return false;
+    iems_fire_safety_interlock_t *fire = iems_node_get_fire_safety(app->node);
+    if (!fire) return false;
+    if (fire->is_pcs_emergency_stop || fire->is_hv_breaker_tripped ||
+        fire->current_stage >= FIRE_STAGE_2_ALARM) {
+        return false;
+    }
+    return fire->unavailable_ticks <= IEMS_FIRE_UNAVAILABLE_MAX_TICKS;
+}
+
+static bool _watchdog_healthy(iems_app_t *app) {
+    if (!app || !app->node) return false;
+    iems_loop_watchdog_stats_t wd;
+    if (iems_node_get_watchdog_stats(app->node, &wd) != 0) return false;
+    return !wd.watchdog_degraded;
+}
+
 static void _on_observe_timer(uv_timer_t *timer) {
     iems_app_t *app = (iems_app_t *)timer->data;
     if (!app) return;
     const uint64_t now_ms = (uint64_t)sched_mono_now();
     /* Fire safety runs even when no EMS config produced an observe host. */
     _fire_tick(app, now_ms);
-    if (!app->observe_host) {
-        /* No EMS strategy host: the write gate must still follow site config
-         * + watchdog/fire health, or northbound writes can never open in a
-         * minimal deployment. */
-        const bool gate_open =
-            iems_control_loop_gate_open(app->node, app->site.pcs_write_enable);
-        (void)iems_node_set_write_enable(app->node, gate_open);
-        return;
-    }
-    iems_observe_result_t result;
-    const iems_observe_status_t observe_status =
-        iems_observe_tick(&app->observe, now_ms, _local_minute_of_day(), &result);
-    if (observe_status == IEMS_OBSERVE_BAD_INPUT) return;
 
-    /* W2-03 closed loop: only a fresh, accepted strategy beat may write, and
-     * only while the site gate is open. The BESS aggregate allocates per
-     * cabinet; its PCS port resolves the slave route and drives the one 8005
-     * sink. A closed gate also closes node->write_enable so any late caller is
-     * refused before the execution port. */
-    const bool gate_open = iems_control_loop_gate_open(app->node, app->site.pcs_write_enable);
-    (void)iems_node_set_write_enable(app->node, gate_open);
-    if (gate_open && observe_status == IEMS_OBSERVE_OK && app->bess) {
-        (void)iems_control_loop_apply(&app->control_loop, app->bess, &result.output);
+    iems_observe_result_t result;
+    memset(&result, 0, sizeof(result));
+    iems_observe_status_t observe_status = IEMS_OBSERVE_OK;
+    if (app->observe_host) {
+        observe_status = iems_observe_tick(&app->observe, now_ms, _local_minute_of_day(), &result);
+        if (observe_status == IEMS_OBSERVE_BAD_INPUT) return;
     }
+
+    /* W2-03 fail-closed: any health failure (fire unavailable/trip, watchdog,
+     * observe sample invalid) must revoke the existing PCS target on the same
+     * beat through the SAFETY zero sink, not merely close the write gate.
+     * iems_node_safety_zero is edge-latched so sustained conditions do not
+     * re-send every beat; a healthy beat re-arms it. */
+    const bool fire_ok = _fire_healthy(app);
+    const bool watchdog_ok = _watchdog_healthy(app);
+    const bool observe_ok = observe_status == IEMS_OBSERVE_OK;
+    const bool health_ok = fire_ok && watchdog_ok && observe_ok;
+    const bool gate_open = iems_control_loop_gate_open(app->node, app->site.pcs_write_enable);
+    if (!health_ok) {
+        const char *reason = !fire_ok        ? "fire_unavailable_or_trip"
+                             : !watchdog_ok  ? "watchdog_degraded"
+                                             : "observe_invalid";
+        (void)iems_node_set_write_enable(app->node, false);
+        (void)iems_node_safety_zero(app->node, reason);
+    } else {
+        iems_node_safety_zero_reset(app->node);
+        (void)iems_node_set_write_enable(app->node, gate_open);
+        if (gate_open && observe_ok && app->bess) {
+            (void)iems_control_loop_apply(&app->control_loop, app->bess, &result.output);
+        }
+    }
+    if (app->bess) {
+        (void)iems_control_loop_recovery_tick(&app->control_loop, app->bess, observe_ok);
+    }
+    if (!app->observe_host) return;
     if (!result.log_now) return;
     /* The tick carries load, not the raw battery sample; battery power is
      * load - grid - pv + p_ev, so the line keeps the ticket fields without

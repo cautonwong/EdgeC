@@ -46,7 +46,23 @@ typedef struct {
     uint64_t last_clock_ns; /* last now_ns the aggregate asked for */
     double last_q_kvar;     /* last Q accepted by the sink */
     bool q_applied;         /* last_q_kvar is valid */
+    uint32_t healthy_beats; /* consecutive healthy beats for recovery reset */
+    uint64_t last_probe_ms; /* last zero-power PCS probe attempt (monotonic ms) */
+    bool last_probe_failed; /* last probe was rejected synchronously */
 } iems_control_loop_ctx_t;
+
+/* Consecutive healthy observe beats required before an automatic fault reset
+ * is attempted. */
+#define IEMS_CONTROL_LOOP_HEALTHY_RESET_BEATS 3u
+
+/* Result of iems_control_loop_apply when the PCS has no verified, fresh status:
+ * this beat established (or throttled) a zero-power probe and deliberately sent
+ * no non-zero command. */
+#define IEMS_CONTROL_LOOP_NOT_READY (-90)
+
+/* Retry cadence for a failed/timed-out PCS probe; matches the aggregate's
+ * command_timeout_ms so a probe is not re-spammed faster than a command timeout. */
+#define IEMS_CONTROL_LOOP_PROBE_RETRY_MS 2000u
 
 void iems_control_loop_init(iems_control_loop_ctx_t *ctx, iems_node_t *node, sqlite_svc_t *db,
                             uint8_t cabinet_count, double site_rating_kw);
@@ -66,12 +82,28 @@ iems_bess_t *iems_control_loop_bess_create(iems_control_loop_ctx_t *ctx,
                                            const iems_site_config_t *site);
 
 /* Apply one strategy beat. Returns 0 when the aggregate accepted and its PCS
- * ports submitted; <0 when the gate is closed or the request was rejected. */
+ * ports submitted; <0 when the gate is closed, the PCS is not yet verified/
+ * fresh (IEMS_CONTROL_LOOP_NOT_READY), or the request was rejected. */
 int iems_control_loop_apply(iems_control_loop_ctx_t *ctx, iems_bess_t *bess,
                             const iems_strategy_host_output_t *out);
 
 /* Feed a fire/site fault bit mask into the aggregate (latches its trip). */
 void iems_control_loop_site_fault(iems_bess_t *bess, uint32_t fault_bits);
+
+/* Read the aggregate PCS status port directly (diagnostics and tests). */
+int iems_control_loop_read_pcs_status(iems_control_loop_ctx_t *ctx, uint8_t cabinet_id,
+                                      iems_bess_pcs_status_t *out);
+
+/* Product-level fault reset entry. Requires healthy fire/watchdog inputs and a
+ * fresh BMS sample; refuses and keeps the latch while any cabinet fault is
+ * still active. Logs the reset attempt. */
+int iems_control_loop_reset_faults(iems_control_loop_ctx_t *ctx, iems_bess_t *bess);
+
+/* Lifecycle recovery hook: count healthy beats and attempt an automatic
+ * reset after IEMS_CONTROL_LOOP_HEALTHY_RESET_BEATS. sample_ok is false when
+ * the observe beat had no fresh strategy sample. */
+int iems_control_loop_recovery_tick(iems_control_loop_ctx_t *ctx, iems_bess_t *bess,
+                                    bool sample_ok);
 
 #ifdef __cplusplus
 }

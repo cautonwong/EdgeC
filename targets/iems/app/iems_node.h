@@ -130,7 +130,28 @@ int iems_node_dispatch_power(iems_node_t *node, double target_kw, double *out_ac
 int iems_node_emergency_trip(iems_node_t *node, const char *reason);
 
 /**
+ * @brief 瞬时健康失效时的 SAFETY 零功率停机（可恢复、边沿锁存）
+ *
+ * 关闭写闸、把控制器有功/无功清零并经唯一 8005 sink 以 SAFETY 来源下发 0。
+ * 与 emergency_trip 不同，不把消防/故障标志永久锁存：条件恢复后调用
+ * iems_node_safety_zero_reset() 允许下一次故障再次下发。仅在下发成功
+ * （rc==0）时锁存：无路由/写失败保持未锁存，下一拍继续重试，避免 SAFETY 0
+ * 从未到达 PCS。重复调用在锁存期间不会每拍重发。影子模式下拒绝。
+ */
+int iems_node_safety_zero(iems_node_t *node, const char *reason);
+
+/** @brief 健康恢复后解除 safety_zero 边沿锁存（不改写闸）。 */
+void iems_node_safety_zero_reset(iems_node_t *node);
+
+/** @brief 是否仍有新鲜、有限、有效的 BMS SOC 采样（先按当前时钟刷新）。 */
+bool iems_node_bms_fresh(iems_node_t *node);
+
+/**
  * @brief 更新单簇 BMS 遥测数据并触发系统聚合与不变量校验
+ *
+ * 只有 voltage_v/current_a/soc_pct/max_temp_c 四个输入是真实测量；
+ * soh/单体电压极值/最低温度/dT/dt/绝缘电阻没有数据源，标记为未测量字段，
+ * 不伪造假值参与告警。非有限输入按最高告警（L3）处理。
  */
 int iems_node_update_bms_rack(iems_node_t *node, uint8_t rack_id, double voltage_v,
                               double current_a, double soc_pct, double max_temp_c);
@@ -289,6 +310,11 @@ typedef struct {
 #define IEMS_PCS_COMMAND_HEARTBEAT_MS 1000u
 
 /* 每源 accepted/rejected/dropped 与 winner 追踪 (source/seq/ts)。 */
+#define IEMS_PCS_VERIFY_EVENT_NONE 0u
+#define IEMS_PCS_VERIFY_EVENT_OK 1u
+#define IEMS_PCS_VERIFY_EVENT_FAILED 2u
+#define IEMS_PCS_VERIFY_EVENT_TIMEOUT 3u
+
 typedef struct {
     uint64_t accepted;
     uint64_t rejected;
@@ -311,6 +337,14 @@ typedef struct {
     uint64_t verified_timeout;
     double last_verified_kw;
     uint64_t last_verified_ts_ms;
+    /* Timestamps of the most recent failed/timeout completion, so the PCS
+     * status port can tell whether a failure is newer than the last verified
+     * response instead of treating the counters as permanent faults. */
+    uint64_t last_failed_ts_ms;
+    uint64_t last_timeout_ts_ms;
+    /* Kind of the most recent completion event, to order same-millisecond
+     * failure/success pairs. */
+    uint32_t last_verify_event;
 } iems_pcs_command_stats_t;
 
 /**

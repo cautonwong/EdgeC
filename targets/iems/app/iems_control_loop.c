@@ -13,6 +13,12 @@
 #include "edge_log.h"
 #include "iems_driver_adapter.h"
 
+/* PCS status fault bits published by this adapter (bits 0..30 are reserved
+ * for device-fault sources; bit 31 belongs to the aggregate's command latch). */
+#define IEMS_PCS_STATUS_FAULT_WRITE_FAILED (1u << 0)
+#define IEMS_PCS_STATUS_FAULT_WRITE_TIMEOUT (1u << 1)
+#define IEMS_PCS_STATUS_STALE_MS 3000ULL
+
 static uint64_t _loop_now_ns(void *ctx_v) {
     iems_control_loop_ctx_t *ctx = (iems_control_loop_ctx_t *)ctx_v;
     const uint64_t now = uv_hrtime();
@@ -47,6 +53,10 @@ static iems_bess_port_status_t _bms_read_all(void *ctx_v, iems_bess_bms_sample_t
     iems_bms_cluster_engine_t *bms = iems_node_get_bms(ctx->node);
     if (!bms) return IEMS_BESS_PORT_NO_DATA;
 
+    /* Refresh the cluster from the product sample seam/fresh timestamps before
+     * exporting BMS samples; stale racks become offline. */
+    (void)iems_node_bms_fresh(ctx->node);
+
     uint8_t count = ctx->cabinet_count;
     if (count > capacity) count = capacity;
     /* The aggregate took `now` before calling this port; stamping the sample
@@ -62,8 +72,15 @@ static iems_bess_port_status_t _bms_read_all(void *ctx_v, iems_bess_bms_sample_t
         if (i + 1u > IEMS_MAX_BMS_RACKS) continue;
         const iems_bms_rack_t *rack = &bms->racks[i];
         if (!rack->is_online) continue;
+        if ((rack->valid_fields & BMS_RACK_FIELD_SOC) == 0u) continue;
+        if (!rack->sample_valid || !isfinite(rack->soc_pct)) {
+            sample->online = true;
+            sample->valid = false;
+            sample->fault_bits |= 1u;
+            continue;
+        }
         sample->online = true;
-        sample->valid = isfinite(rack->soc_pct);
+        sample->valid = true;
         sample->soc_pct = rack->soc_pct;
         sample->max_charge_kw = per_cabinet_kw;
         sample->max_discharge_kw = per_cabinet_kw;
@@ -118,18 +135,56 @@ static iems_bess_port_status_t _pcs_read_status(void *ctx_v, uint8_t cabinet_id,
     if (cabinet_id == 0 || cabinet_id > ctx->cabinet_count) return IEMS_BESS_PORT_NO_DATA;
 
     iems_pcs_command_stats_t stats;
-    if (iems_node_get_pcs_command_stats(ctx->node, &stats) != 0) return IEMS_BESS_PORT_NO_DATA;
+    if (iems_node_get_pcs_command_stats(ctx->node, &stats) != 0) {
+        return IEMS_BESS_PORT_NO_DATA;
+    }
     memset(out, 0, sizeof(*out));
-    out->online = true;
-    out->onoff_acked = true;
-    out->valid = true;
+    out->max_charge_kw = ctx->cabinet_rating_kw;
+    out->max_discharge_kw = ctx->cabinet_rating_kw;
     /* Report the last value whose driver response was verified; a submit that
      * timed out/failed never becomes "measured". */
     out->measured_active_kw = stats.last_verified_kw;
-    out->max_charge_kw = ctx->cabinet_rating_kw;
-    out->max_discharge_kw = ctx->cabinet_rating_kw;
-    out->sample_ts_ns = ctx->last_clock_ns ? ctx->last_clock_ns : uv_hrtime();
+
+    const uint64_t now_ns = ctx->last_clock_ns ? ctx->last_clock_ns : uv_hrtime();
+    const bool have_verified = stats.last_verified_ts_ms != 0u;
+    const uint64_t verified_ns = stats.last_verified_ts_ms * 1000000ULL;
+    /* Never stamp "now": the sample timestamp is the verified response time. */
+    out->sample_ts_ns = have_verified ? verified_ns : 0u;
+
+    bool failed_newer = false;
+    bool timeout_newer = false;
+    if (have_verified) {
+        if (stats.last_verify_event == IEMS_PCS_VERIFY_EVENT_FAILED &&
+            stats.last_failed_ts_ms >= stats.last_verified_ts_ms) {
+            failed_newer = true;
+        } else if (stats.last_verify_event == IEMS_PCS_VERIFY_EVENT_TIMEOUT &&
+                   stats.last_timeout_ts_ms >= stats.last_verified_ts_ms) {
+            timeout_newer = true;
+        } else {
+            failed_newer = stats.last_failed_ts_ms > stats.last_verified_ts_ms;
+            timeout_newer = stats.last_timeout_ts_ms > stats.last_verified_ts_ms;
+        }
+    } else {
+        failed_newer = stats.last_failed_ts_ms != 0u;
+        timeout_newer = stats.last_timeout_ts_ms != 0u;
+    }
+    if (failed_newer) out->fault_bits |= IEMS_PCS_STATUS_FAULT_WRITE_FAILED;
+    if (timeout_newer) out->fault_bits |= IEMS_PCS_STATUS_FAULT_WRITE_TIMEOUT;
+
+    const bool verified_fresh =
+        have_verified && verified_ns <= now_ns &&
+        now_ns - verified_ns <= IEMS_PCS_STATUS_STALE_MS * 1000000ULL;
+    out->online = have_verified && !(failed_newer || timeout_newer);
+    out->onoff_acked = out->online;
+    out->valid = verified_fresh;
     return IEMS_BESS_PORT_OK;
+}
+
+int iems_control_loop_read_pcs_status(iems_control_loop_ctx_t *ctx, uint8_t cabinet_id,
+                                      iems_bess_pcs_status_t *out) {
+    if (!ctx || !out) return IEMS_BESS_PORT_REJECTED;
+    ctx->last_clock_ns = ctx->last_clock_ns ? ctx->last_clock_ns : uv_hrtime();
+    return _pcs_read_status((void *)ctx, cabinet_id, out);
 }
 
 void iems_control_loop_init(iems_control_loop_ctx_t *ctx, iems_node_t *node, sqlite_svc_t *db,
@@ -234,6 +289,79 @@ int iems_control_loop_apply(iems_control_loop_ctx_t *ctx, iems_bess_t *bess,
     }
     if (out->group_result != IEMS_STRAT_OK) return -2;
     if (!isfinite(out->pcs_p_kw)) return -3;
+
+    /* PCS bootstrap: the aggregate only dispatches once the PCS status is
+     * valid and fresh, while status is valid only after a verified response.
+     * Without a first zero-power probe the loop can never leave that
+     * deadlock. The probe uses the STRATEGY source: it is an ordinary
+     * zero-power control write subject to the same write gate/TTL/deadband
+     * rules, not an emergency stop (SAFETY would bypass those gates and
+     * pollute the safety-stop counters). It is sent only when the loop is
+     * otherwise healthy (fresh BMS, resolvable route) and is throttled: not
+     * resent inside the same stale window, and retried at the aggregate's
+     * command_timeout cadence after a failed/timed-out attempt. */
+    ctx->last_clock_ns = uv_hrtime();
+    const uint64_t now_ms = ctx->last_clock_ns / 1000000ULL;
+    iems_pcs_command_stats_t pcs_stats;
+    iems_bess_pcs_status_t pcs_status;
+    bool probe_needed = false;
+    if (iems_node_get_pcs_command_stats(ctx->node, &pcs_stats) == 0 &&
+        _pcs_read_status((void *)ctx, 1u, &pcs_status) == IEMS_BESS_PORT_OK &&
+        !pcs_status.valid) {
+        if (pcs_stats.last_verified_ts_ms == 0u) {
+            /* Never verified: bootstrap probe, even after a failed attempt. */
+            probe_needed = true;
+        } else {
+            /* Verified but stale: probe only when no newer failure/timeout is
+             * reporting a live fault (that case is handled by the fault path). */
+            probe_needed = (pcs_status.fault_bits &
+                            (IEMS_PCS_STATUS_FAULT_WRITE_FAILED |
+                             IEMS_PCS_STATUS_FAULT_WRITE_TIMEOUT)) == 0u;
+        }
+    }
+    if (probe_needed) {
+        const bool failed_recently =
+            (pcs_status.fault_bits &
+             (IEMS_PCS_STATUS_FAULT_WRITE_FAILED | IEMS_PCS_STATUS_FAULT_WRITE_TIMEOUT)) != 0u ||
+            ctx->last_probe_failed;
+        const uint64_t retry_ms =
+            failed_recently ? IEMS_CONTROL_LOOP_PROBE_RETRY_MS : IEMS_PCS_STATUS_STALE_MS;
+        const bool probe_due =
+            ctx->last_probe_ms == 0u || now_ms >= ctx->last_probe_ms + retry_ms;
+        if (probe_due && !iems_node_bms_fresh(ctx->node)) {
+            /* No fresh BMS data: keep failing closed without touching the PCS. */
+            return IEMS_CONTROL_LOOP_NOT_READY;
+        }
+        if (probe_due) {
+            iems_device_route_t probe_route;
+            if (_resolve_route(ctx, &probe_route) != 0) {
+                LOG_WARN(LOG_CAT_CORE,
+                         "[IEMS-CTRL] no unique route for tag %u; probe refused",
+                         IEMS_TAG_PCS_CONTROL);
+                return IEMS_WRITE_DENIED_NO_ROUTE;
+            }
+            iems_bess_pcs_command_t probe = {
+                .cabinet_id = 1u,
+                .active_power_kw = 0.0,
+                .reactive_power_kvar = 0.0,
+                .mode = IEMS_BESS_PCS_MODE_PQ,
+                .command_seq = (uint32_t)++ctx->next_request_id,
+                .issued_ts_ns = ctx->last_clock_ns,
+            };
+            iems_bess_pcs_ack_t probe_ack;
+            memset(&probe_ack, 0, sizeof(probe_ack));
+            iems_bess_port_status_t probe_rc = _pcs_submit((void *)ctx, &probe, &probe_ack);
+            ctx->last_probe_ms = now_ms;
+            ctx->last_probe_failed = probe_rc != IEMS_BESS_PORT_OK;
+            LOG_WARN(LOG_CAT_CORE,
+                     "[IEMS-CTRL] PCS unverified; zero-power probe submitted rc=%d",
+                     (int)probe_rc);
+        }
+        /* Never issue a non-zero command in the same beat as the probe: wait
+         * until the next beat observes the verified status. */
+        return IEMS_CONTROL_LOOP_NOT_READY;
+    }
+
     const uint64_t request_id = ++ctx->next_request_id;
     iems_bess_result_t result;
     int rc = iems_bess_request_power(bess, out->pcs_p_kw, request_id, &result);
@@ -282,4 +410,65 @@ int iems_control_loop_apply(iems_control_loop_ctx_t *ctx, iems_bess_t *bess,
 
 void iems_control_loop_site_fault(iems_bess_t *bess, uint32_t fault_bits) {
     if (bess) (void)iems_bess_set_site_fault(bess, fault_bits);
+}
+
+int iems_control_loop_reset_faults(iems_control_loop_ctx_t *ctx, iems_bess_t *bess) {
+    if (!ctx || !ctx->node || !bess) return -1;
+    if (!iems_control_loop_gate_open(ctx->node, true)) {
+        LOG_WARN(LOG_CAT_CORE, "[IEMS-AUDIT] kind=fault_reset status=refused reason=unhealthy_gate");
+        return -1;
+    }
+    if (!iems_node_bms_fresh(ctx->node)) {
+        LOG_WARN(LOG_CAT_CORE, "[IEMS-AUDIT] kind=fault_reset status=refused reason=stale_bms");
+        return -1;
+    }
+    if (!iems_bess_has_latched_faults(bess)) return 0;
+
+    bool all_clear = false;
+    if (iems_bess_check_faults_clear(bess, &all_clear) != 0 || !all_clear) {
+        LOG_WARN(LOG_CAT_CORE,
+                 "[IEMS-AUDIT] kind=fault_reset status=refused reason=active_fault");
+        return IEMS_BESS_INVALID;
+    }
+
+    /* Health is confirmed: clear the site fault mask and trip latch, then the
+     * per-cabinet latches. */
+    (void)iems_bess_set_site_fault(bess, 0u);
+    int rc = iems_bess_reset_site_faults(bess);
+    if (rc != 0) {
+        LOG_WARN(LOG_CAT_CORE, "[IEMS-AUDIT] kind=fault_reset status=refused reason=site rc=%d",
+                 rc);
+        return rc;
+    }
+    uint8_t reset_count = 0;
+    for (uint8_t id = 1u; id <= ctx->cabinet_count && id <= IEMS_BESS_MAX_CABINETS; id++) {
+        int cab_rc = iems_bess_reset_faults(bess, id);
+        if (cab_rc != 0) {
+            LOG_WARN(LOG_CAT_CORE,
+                     "[IEMS-AUDIT] kind=fault_reset status=refused cabinet=%u rc=%d",
+                     (unsigned)id, cab_rc);
+            return cab_rc;
+        }
+        reset_count++;
+    }
+    LOG_INFO(LOG_CAT_CORE, "[IEMS-AUDIT] kind=fault_reset status=ok cabinets=%u",
+             (unsigned)reset_count);
+    return 0;
+}
+
+int iems_control_loop_recovery_tick(iems_control_loop_ctx_t *ctx, iems_bess_t *bess,
+                                    bool sample_ok) {
+    if (!ctx || !bess) return -1;
+    const bool health_ok = sample_ok && iems_control_loop_gate_open(ctx->node, true) &&
+                           iems_node_bms_fresh(ctx->node);
+    if (!health_ok) {
+        ctx->healthy_beats = 0u;
+        return 0;
+    }
+    if (ctx->healthy_beats < IEMS_CONTROL_LOOP_HEALTHY_RESET_BEATS) {
+        ctx->healthy_beats++;
+    }
+    if (ctx->healthy_beats < IEMS_CONTROL_LOOP_HEALTHY_RESET_BEATS) return 0;
+    if (!iems_bess_has_latched_faults(bess)) return 0;
+    return iems_control_loop_reset_faults(ctx, bess);
 }

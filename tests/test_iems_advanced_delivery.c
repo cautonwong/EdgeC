@@ -98,6 +98,27 @@ static void test_iems_multi_pcs_capacity_clamp_and_invalid(void** state) {
     assert_true(disp.units[1].target_power_kw == 0.0);
 }
 
+static void test_iems_multi_pcs_nan_temperature_derates_zero(void** state) {
+    (void)state;
+    iems_multi_pcs_dispatcher_t disp;
+    iems_pcs_dispatcher_init(&disp, 1000.0);
+    assert_int_equal(iems_pcs_dispatcher_register_unit(&disp, 1, "PCS_01", 250.0), 0);
+    assert_int_equal(iems_pcs_dispatcher_register_unit(&disp, 2, "PCS_02", 250.0), 0);
+
+    assert_int_equal(iems_pcs_dispatcher_update_status(&disp, 1, true, false, 0.0, NAN), 0);
+    assert_true(disp.units[0].is_fault);
+    assert_float_equal(disp.units[0].derating_factor, 0.0, 1e-9);
+    assert_int_equal(iems_pcs_dispatcher_update_status(&disp, 2, true, false, 0.0, INFINITY), 0);
+    assert_true(disp.units[1].is_fault);
+    assert_float_equal(disp.units[1].derating_factor, 0.0, 1e-9);
+
+    /* No healthy unit remains: dispatch rejects and zeroes targets. */
+    assert_int_equal(iems_pcs_dispatcher_dispatch(&disp, 100.0, 1.0), -2);
+    assert_float_equal(disp.last_total_dispatched_kw, 0.0, 1e-9);
+    assert_float_equal(disp.units[0].target_power_kw, 0.0, 1e-9);
+    assert_float_equal(disp.units[1].target_power_kw, 0.0, 1e-9);
+}
+
 static void test_iems_fire_safety_3_stages(void** state) {
     (void)state;
 
@@ -322,6 +343,7 @@ int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_iems_multi_pcs_load_sharing),
         cmocka_unit_test(test_iems_multi_pcs_capacity_clamp_and_invalid),
+        cmocka_unit_test(test_iems_multi_pcs_nan_temperature_derates_zero),
         cmocka_unit_test(test_iems_fire_safety_3_stages),
         cmocka_unit_test(test_iems_fire_safety_non_finite_fails_safe),
         cmocka_unit_test(test_iems_fire_safety_latches_release_and_reset),

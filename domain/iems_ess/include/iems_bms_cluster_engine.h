@@ -23,11 +23,42 @@ typedef enum {
     BMS_ALARM_LEVEL_3 = 3   // 紧急跳闸保护 (Thermal runaway dT/dt > 1.0C/min or Temp > 55C)
 } iems_bms_alarm_level_t;
 
+/* Which telemetry fields a rack sample actually carries. A production seam may
+ * only have SOC/current/power; unmeasured fields must not be fabricated and
+ * must not be evaluated as if they were measurements. */
+#define BMS_RACK_FIELD_VOLTAGE (1u << 0)
+#define BMS_RACK_FIELD_CURRENT (1u << 1)
+#define BMS_RACK_FIELD_SOC (1u << 2)
+#define BMS_RACK_FIELD_SOH (1u << 3)
+#define BMS_RACK_FIELD_CELL_VMAX (1u << 4)
+#define BMS_RACK_FIELD_CELL_VMIN (1u << 5)
+#define BMS_RACK_FIELD_TEMP_MAX (1u << 6)
+#define BMS_RACK_FIELD_TEMP_MIN (1u << 7)
+#define BMS_RACK_FIELD_DT_RATE (1u << 8)
+#define BMS_RACK_FIELD_R_ISO (1u << 9)
+#define BMS_RACK_FIELD_ALL ((1u << 10) - 1u)
+
+typedef struct {
+    uint32_t valid_mask;  /* BMS_RACK_FIELD_* bits */
+    double u_v;
+    double i_a;
+    double soc;
+    double soh;
+    double v_max;
+    double v_min;
+    double t_max;
+    double t_min;
+    double dt_rate;
+    double r_iso;
+} iems_bms_rack_telemetry_t;
+
 typedef struct {
     uint8_t rack_id;
     char rack_sn[24];
     bool is_online;
     bool is_breaker_closed;
+    bool sample_valid;   /* false when a supplied field was non-finite/out of range */
+    uint32_t valid_fields; /* which fields below are real measurements */
 
     double total_voltage_v;  // 簇端电压 (V, e.g. 768.0 V)
     double current_a;        // 簇电流 (A, 正放负充)
@@ -81,6 +112,16 @@ void iems_bms_cluster_init(iems_bms_cluster_engine_t* engine);
 int iems_bms_update_rack(iems_bms_cluster_engine_t* engine, uint8_t rack_id, const char* sn,
                          double u_v, double i_a, double soc, double soh, double v_max, double v_min,
                          double t_max, double t_min, double dt_rate, double r_iso);
+
+/**
+ * @brief 以带有效位掩码的真实遥测更新单个电池簇
+ *
+ * 只有 valid_mask 置位的字段参与校验与告警判定；未测量的字段不伪造、不评估。
+ * 任一已提供字段非有限（或 SOC 越界）时 sample_valid=false 且 alarm_level
+ * 置为 BMS_ALARM_LEVEL_3，不允许判成 NONE。
+ */
+int iems_bms_update_rack_ex(iems_bms_cluster_engine_t* engine, uint8_t rack_id, const char* sn,
+                            const iems_bms_rack_telemetry_t* telemetry);
 
 /**
  * @brief 执行全堆簇级多源汇聚计算、环流抑制与热失控安全研判
