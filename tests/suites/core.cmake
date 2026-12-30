@@ -335,6 +335,8 @@ add_edge_test(test_modbus_write_desc test_modbus_write_desc.c)
 
 add_edge_test(test_fuzz_modbus test_fuzz_modbus.c)
 
+add_edge_test(test_proto_codec_golden test_proto_codec_golden.c)
+
 add_edge_test(test_io_http test_io_http.c)
 target_link_libraries(test_io_http PRIVATE CURL::libcurl)
 

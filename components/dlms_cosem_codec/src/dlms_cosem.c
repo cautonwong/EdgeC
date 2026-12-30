@@ -127,6 +127,7 @@ int dlms_cosem_build_set_request(dlms_cosem_ctx_t *ctx, uint16_t class_id, const
 
 int dlms_cosem_decode_response(dlms_cosem_ctx_t *ctx, struct net_buf_simple *apdu,
                                dlms_variant_t *out) {
+    (void)ctx; /* 保留签名与 decode_response_semantic 对齐，当前不读会话态 */
     if (apdu->len < 1) return -1;
     uint8_t service_tag = net_buf_simple_pull_u8(apdu);
 

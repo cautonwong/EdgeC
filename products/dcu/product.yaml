@@ -6,6 +6,9 @@ domains: [common, dcu_grid, app_governance]
 # `stream_ring` are the product-facing names for components/data_plane/point_store
 # and components/data_plane/stream_ring.
 components:
+  - dlt698_codec
+  - dlms_cosem_codec
+  - modbus_codec
   - point_store
   - stream_ring
   - edge_io

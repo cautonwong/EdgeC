@@ -64,26 +64,16 @@ add_library(edge_crypto STATIC
 )
 target_include_directories(edge_crypto PUBLIC include)
 
-# edge_codec: pure byte-level protocol codecs. No logging, no DataHub, no IO.
+# edge_codec: remaining pure byte-level protocol codecs. No logging, no
+# DataHub, no IO. The DL/T 698.45, DLMS/COSEM and Modbus codecs were
+# extracted into consumable CBBs under components/ (Stage 9):
+# edge_dlt698_codec, edge_dlms_cosem_codec, edge_modbus_codec.
 set(EDGE_CODEC_SOURCES
     src/protocol/can_codec.c
     src/protocol/dlt645_codec.c
-    src/protocol/dlt698_codec.c
     src/protocol/ipc_binary_flow_codec.c
     src/protocol/ydt1363_codec.c
 )
-if(CONFIG_EDGEC_PROTO_MODBUS)
-    list(APPEND EDGE_CODEC_SOURCES src/protocol/modbus_codec.c)
-endif()
-if(CONFIG_EDGEC_PROTO_DLMS)
-    list(APPEND EDGE_CODEC_SOURCES
-        src/protocol/dlms_codec.c
-        src/protocol/dlms_cosem.c
-        src/protocol/dlms_gbt.c
-        src/protocol/dlms_hdlc.c
-        src/protocol/dlms_security.c
-    )
-endif()
 if(CONFIG_EDGEC_PROTO_IEC104)
     list(APPEND EDGE_CODEC_SOURCES
         src/protocol/iec_asdu_codec.c

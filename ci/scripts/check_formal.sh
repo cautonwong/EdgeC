@@ -121,7 +121,9 @@ record() { # owner artifact mode status count seconds
 }
 
 INCLUDE_ARGS=(-I"$ROOT_DIR/foundation/include" -I"$ROOT_DIR/domain/common/include"
-              -I"$ROOT_DIR/components/data_plane/point_store/include")
+              -I"$ROOT_DIR/components/data_plane/point_store/include"
+              -I"$ROOT_DIR/components/dlt698_codec/include"
+              -I"$ROOT_DIR/components/modbus_codec/include")
 for dep_include in "$ROOT_DIR/.local/linux-x86_64/include" "$ROOT_DIR/.local/linux-aarch64/include"; do
     [ -d "$dep_include" ] && INCLUDE_ARGS+=(-I"$dep_include")
 done

@@ -171,7 +171,7 @@ initializer；C 标准要求未指定的成员零初始化，所以把两个函�
 
 - `include/edge_slave_plane.h`
 - `infra/drivers/io_drivers/src/driver_dlt698.c`
-- `foundation/include/dlt698_codec.h`
+- `components/dlt698_codec/include/dlt698_codec.h`
 - `docs/design/DCU_698_OBJECT_MODEL.md` 4.2、4.5
 - `docs/design/slave_plane_architecture.md`
 - `docs/adr/0010-eliminate-global-contracts-and-tagid.md`

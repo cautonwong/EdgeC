@@ -34,7 +34,7 @@ DCU 是台区侧配电终端，向北对配网主站讲 DL/T 698.45（服务端�
 
 | 项 | 状态 | 依据 |
 | --- | --- | --- |
-| 帧校验（HCS 与 FCS） | 已实现 | `foundation/src/protocol/dlt698_codec.c:230-236` |
+| 帧校验（HCS 与 FCS） | 已实现 | `components/dlt698_codec/src/dlt698_codec.c:230-236` |
 | GET-Request-Normal | 已实现，失败回 DAR | `adapters/io_drivers/src/driver_dlt698.c:348` |
 | GET-Request-NormalList | 已实现，逐项回 DAR | 同文件 `:297` |
 | SET-Request | 已实现，A-XDR 写入并回 DAR | 同文件 `:386` |

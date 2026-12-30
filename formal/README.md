@@ -6,7 +6,7 @@
 
 | 工件 | 覆盖 | 属性 |
 | --- | --- | --- |
-| `formal/cbmc/modbus_decode.c` | `foundation/src/protocol/modbus_codec.c` 的 `modbus_rtu_decode_frame_ex` | 有界输入(0..260 字节，全符号化)不越界；返回值只在 `{0, 1, -1, -2}`；成功时 `data_out` / `data_len` 在输入缓冲内且不覆盖 CRC 字段；CRC 不符被拒绝 |
+| `formal/cbmc/modbus_decode.c` | `components/modbus_codec/src/modbus_codec.c` 的 `modbus_rtu_decode_frame_ex` | 有界输入(0..260 字节，全符号化)不越界；返回值只在 `{0, 1, -1, -2}`；成功时 `data_out` / `data_len` 在输入缓冲内且不覆盖 CRC 字段；CRC 不符被拒绝 |
 | `formal/cbmc/negative/modbus_guard_mutation.sh` | 同上，删掉临时副本里的 `in->len < resp_len` 守卫 | CBMC 在 `_get_crc.pointer_dereference.*` 报 `pointer outside object bounds: FAILURE` |
 | `formal/tla/Arbiter.tla` / `Arbiter.cfg` | `arbiter.c` 的 `arbiter_submit_cmd`、`_dispatch_next_locked`、`arbiter_on_io_done`、`arbiter_check_timeouts`；`master_engine.c` 的 `_master_run_command`、`_master_on_timeout`、`_process_req_result` | `NoDoubleSettle`、`NoDispatchWhileOwner`、`NoDispatchInRecovery`、`LateResponseNotAssignedToNext` |
 | `formal/tla/negative/ArbiterNoRecovery.cfg` | 同上，只把 `RecoveryGate` 翻成 `FALSE` | TLC 报 `NoDispatchInRecovery` 反例；不复制 `.tla` |

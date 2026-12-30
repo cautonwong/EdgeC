@@ -15,24 +15,6 @@
 #define HDLC_CTRL_UI 0x03
 #define HDLC_CTRL_FRMR 0x97
 
-// --- 辅助：编码变长地址 (1, 2, 4 字节) ---
-static int _encode_hdlc_addr(uint32_t addr, uint8_t *out) {
-    if (addr <= 0x7F) {
-        out[0] = (uint8_t)((addr << 1) | 1);
-        return 1;
-    } else if (addr <= 0x3FFF) {
-        out[0] = (uint8_t)(addr >> 7 << 1);
-        out[1] = (uint8_t)((addr & 0x7F) << 1 | 1);
-        return 2;
-    } else {
-        out[0] = (uint8_t)(addr >> 21 << 1);
-        out[1] = (uint8_t)((addr >> 14 & 0x7F) << 1);
-        out[2] = (uint8_t)((addr >> 7 & 0x7F) << 1);
-        out[3] = (uint8_t)((addr & 0x7F) << 1 | 1);
-        return 4;
-    }
-}
-
 /**
  * @brief 构建基础 HDLC 帧头部 (包含 7E, Format, Addr, Ctrl)
  */

@@ -911,6 +911,7 @@ target_include_directories(test_iems_north_accept_block PRIVATE
     ${CMAKE_SOURCE_DIR}/infra/core/include
     ${CMAKE_SOURCE_DIR}/components/edge_north/include
     ${CMAKE_SOURCE_DIR}/infra/drivers/io_drivers/include
+    ${CMAKE_SOURCE_DIR}/components/modbus_codec/include
 )
 target_link_libraries(test_iems_north_accept_block PRIVATE libuv::uv_a pthread dl rt m)
 add_test(NAME test_iems_north_accept_block COMMAND test_iems_north_accept_block)

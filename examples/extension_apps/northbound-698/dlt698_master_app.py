@@ -10,7 +10,7 @@ decoded voltage through the host SDK.
 CI runs it against a loopback terminal simulator
 (catalog/eapp_harness.py); that is explicitly not real hardware and
 makes no claim about a real meter/terminal.  Frame layout mirrors
-foundation/include/dlt698_codec.h; the sample is self-contained and
+components/dlt698_codec/include/dlt698_codec.h; the sample is self-contained and
 does not link platform code.  Peer address comes from
 EDGEC_698_HOST / EDGEC_698_PORT and must be allowlisted in
 manifest.json capabilities.egress for deployment.

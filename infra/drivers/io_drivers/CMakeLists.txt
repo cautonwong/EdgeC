@@ -33,6 +33,9 @@ target_include_directories(edge_io_drivers PUBLIC
 target_link_libraries(edge_io_drivers PUBLIC
     edge_core
     edge_codec
+    edge_dlt698_codec
+    edge_dlms_cosem_codec
+    edge_modbus_codec
     edge_log
     edge_common_interface
 )

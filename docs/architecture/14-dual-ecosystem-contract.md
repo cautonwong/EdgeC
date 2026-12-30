@@ -46,7 +46,7 @@ modular-001 固件、且点表需双端同源生成）时，再为 hx 增加固�
   iec_cp56time、cia402 例外）。即 .c 再纯，包含其头就拖入
   pthread 声明面。`foundation/src/net_buf.c` 本身用 calloc、
   pthread 互斥/条件变量与 clock_gettime，明确不可共享。
-- `foundation/src/protocol/protocol_log.h` 把诊断宏展开为
+- `foundation/include/protocol_log.h` 把诊断宏展开为
   fprintf(stderr, ...)：dlms_codec、dlms_cosem、dlms_gbt、
   dlms_hdlc、iec_asdu 五个 .c 包含它。固件侧无 stderr，
   抽取时须换成消费者端口式日志钩子或编译期关闭。
@@ -68,7 +68,7 @@ modular-001 固件、且点表需双端同源生成）时，再为 hx 增加固�
 | T1 | `foundation/src/protocol/dlt645_codec.c`（142 行，含 CS 校验、BCD 转换） | .c 用 math.h 的 pow 做小数位缩放；头含 net_buf.h | pow 换整数查表；span 化 |
 | T1 | dlms_hdlc（198 行，HDLC 帧/FCS）、dlms_codec（126 行，A-XDR 基础编解码） | 含 protocol_log.h；dlms_codec 另含 assert.h；头含 net_buf.h | 日志钩子端口化；assert 改返回值；span 化 |
 | T2 需专项 | modbus_codec（530 行，含 CRC16 表与 RTU/TCP 帧） | 3 处 fprintf(stderr) 直写；float.h/math.h；头含 net_buf.h | 日志端口化；浮点转换确认固件 FPU/软浮点预算；span 化 |
-| T2 | `foundation/src/protocol/dlt698_codec.c`（1138 行，698 帧/FCS/A-XDR） | 包含 stdio.h/stdlib.h（无实际调用，属冗余包含）；头含 net_buf.h 且引用 23 处 | 删冗余包含；span 化；体积最大，最后抽 |
+| T2 | `components/dlt698_codec/src/dlt698_codec.c`（1138 行，698 帧/FCS/A-XDR） | 包含 stdio.h/stdlib.h（无实际调用，属冗余包含）；头含 net_buf.h 且引用 23 处 | 删冗余包含；span 化；体积最大，最后抽 |
 | T2 | dlms_cosem（306 行）+ dlms_gbt（44 行）+ dlms_security（176 行） | 含 protocol_log.h/stdio.h；security 依赖 hal_crypto 消费者端口 | 日志端口化；hal_crypto 端口契约本身可共享（消费者定义端口正是双生态纪律），实现不共享 |
 | T2 | iec104_apci（333 行）+ iec_asdu（291 行）+ iec_cp56time（43 行） | .c 直调 clock_gettime(CLOCK_MONOTONIC/REALTIME)；apci 头已包含时钟端口头但 .c 未走端口 | 时钟改走消费者端口注入；span 化 |
 | T2 | sparkplug_b 头（88 行，含 varint 编码） | varint 直接写 net_buf_simple，头含 net_buf.h | varint 改 span 写入后可升 T0 |
@@ -127,3 +127,21 @@ sparkplug_b 头内且与 net_buf 耦合（上表 T2）。
 
 四道门由 examples/dual-ecosystem-contract/run_checks.sh 一键执行，
 任一失败非零退出。
+
+## 5. Stage 9：三协议 codec 剥离为 CBB（2026-12-30）
+
+`dlt698-codec`、`dlms-cosem-codec`、`modbus-codec` 已从 foundation
+`edge_codec` 剥离为独立可消费组件（`components/dlt698_codec/`、
+`components/dlms_cosem_codec/`、`components/modbus_codec/`，各带
+`component.meta` provides/requires 与独立 CMake 目标
+`edge_dlt698_codec` / `edge_dlms_cosem_codec` / `edge_modbus_codec`）。
+既有 API 与线缆行为不变，消费者（io_drivers、dcu、iems、tests、fuzz）
+直连新目标；`edge_codec` 只保留其余编解码。消费者端口仍是
+`net_buf`（调用方分配）与 DLMS 安全关联的 `hal_crypto`；§2 的
+span 化/日志端口化前置未做，不在本批范围。新增面只有两处定点换算：
+DLMS `scaler_unit`（A-XDR 解码 + micro 定点互转）与 Modbus
+`modbus_decode_regs_fixed`（字序定点解码，与既有写编码互逆），
+均为整数+溢出检查。黄金向量与畸形包 fuzz 在
+`tests/test_proto_codec_golden.c`，`fuzz/fuzz_protocol_decoder.c`
+改打真实解码入口。语义字典单源与 hx 点表（方案 B）不变，
+未新增任何点表生成器。

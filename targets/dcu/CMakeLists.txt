@@ -105,6 +105,8 @@ target_link_libraries(dcu_app_lib PUBLIC
     edge_linux_platform
     edge_core
     edge_codec
+    edge_dlt698_codec
+    edge_modbus_codec
     edge_runtime
     edge_infra
     edge_infra_security

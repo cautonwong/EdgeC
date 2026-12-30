@@ -6,7 +6,7 @@ Accepted（2026-12-03，实现已合入）。
 
 ## 上下文
 
-D1-15a 已把 GetRecord/RSD 的编解码放进 `foundation/src/protocol/dlt698_codec.c`。驱动现在能把请求解成 `dlt698_record_sel_t` 与 `dlt698_rcsd_t`，也能按表74 逐行编码响应；缺的是"产品怎么把记录行交给驱动"。
+D1-15a 已把 GetRecord/RSD 的编解码放进 `components/dlt698_codec/src/dlt698_codec.c`。驱动现在能把请求解成 `dlt698_record_sel_t` 与 `dlt698_rcsd_t`，也能按表74 逐行编码响应；缺的是"产品怎么把记录行交给驱动"。
 
 标准依据：
 

@@ -421,6 +421,9 @@ if(EDGEC_PRODUCT)
     set(_edgec_modules ${EDGEC_PRODUCT_MODULE_DIRS})
 else()
     set(_edgec_modules
+        components/dlt698_codec
+        components/dlms_cosem_codec
+        components/modbus_codec
         components/edge_core
         components/edge_runtime
         infra/crypto
@@ -517,6 +520,7 @@ endif()
 # if(TARGET) keeps single-product builds (subset of directories) working.
 foreach(_edgec_size_lib
         edge_foundation edge_log edge_math edge_netbuf edge_crypto edge_codec
+        edge_dlt698_codec edge_dlms_cosem_codec edge_modbus_codec
         edge_domain_common edge_domain_dcu_grid edge_domain_iems_ess
         edge_domain_app_governance edge_domain_dist_terminal
         edge_mcp edge_mcp_industry edge_runtime edge_session
