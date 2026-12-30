@@ -131,7 +131,9 @@ Canonical manifest v2 schema (enforced by both `edge_mgmt` and `edgeos-launcher`
 ## Non-blocking reactor APIs
 
 Native apps that multiplex the inherited ABI fd (`fd 3`), `EDGEC_DEVICE_FDS`
-(`fd 4..15`), or timers use the per-language reactor helpers instead of
+(`fd 4..15`; the egress proxy and point-shm segment fds are excluded and
+exported as `EDGEC_EGRESS_PROXY_FD` / `EDGEC_POINT_SHM_*_FD`), or timers
+use the per-language reactor helpers instead of
 blocking inside a host call:
 
 - **C**: `edge_app_sdk_fd(sdk)` and `edge_app_sdk_poll_step(sdk, timeout_ms)`
