@@ -291,6 +291,26 @@ static void test_rest_raw_io_env_parse(void **state) {
     assert_false(enabled);
 }
 
+/* IEMS_REST_CONTROL：未设/0=关，1=开，其它值拒绝启动。 */
+static void test_rest_control_env_parse(void **state) {
+    (void)state;
+    bool enabled = true;
+
+    assert_int_equal(iems_app_rest_control_parse(NULL, &enabled), 0);
+    assert_false(enabled);
+
+    assert_int_equal(iems_app_rest_control_parse("0", &enabled), 0);
+    assert_false(enabled);
+
+    assert_int_equal(iems_app_rest_control_parse("1", &enabled), 0);
+    assert_true(enabled);
+
+    assert_int_equal(iems_app_rest_control_parse("2", &enabled), -1);
+    assert_int_equal(iems_app_rest_control_parse("01", &enabled), -1);
+    assert_int_equal(iems_app_rest_control_parse("TRUE", &enabled), -1);
+    assert_int_equal(iems_app_rest_control_parse("", &enabled), -1);
+}
+
 /* --- REST 管理面：写策略由组合根注入，适配器不读 env --- */
 
 static const edge_tag_meta_t k_rest_meta[] = {
@@ -362,16 +382,31 @@ static void test_shadow_rest_control_writes_denied(void **state) {
     g_raw_io_calls = 0;
     g_write_tag_calls = 0;
 
-    char *resp = rest_dispatch(f->svc, "POST", "/api/v1/io/raw",
-                               "{\"bus_id\":0,\"payload\":\"0106000c002ac816\"}");
+    int status = 0;
+    char *resp = rest_dispatch_ex(f->svc, "POST", "/api/v1/io/raw",
+                                  "{\"bus_id\":0,\"payload\":\"0106000c002ac816\"}", &status);
     assert_non_null(resp);
+    assert_int_equal(status, 403);
     assert_non_null(strstr(resp, "\"status\":\"error\""));
     assert_non_null(strstr(resp, "\"reason\":\"denied_shadow\""));
     free(resp);
 
-    resp = rest_dispatch(f->svc, "POST", "/api/v1/actor/set",
-                         "{\"dev_id\":\"pcs_01\",\"tag\":1003,\"value\":42.0}");
+    status = 0;
+    resp = rest_dispatch_ex(f->svc, "POST", "/api/v1/actor/set",
+                            "{\"dev_id\":\"pcs_01\",\"tag\":1003,\"value\":42.0}", &status);
     assert_non_null(resp);
+    assert_int_equal(status, 403);
+    assert_non_null(strstr(resp, "\"status\":\"error\""));
+    assert_non_null(strstr(resp, "\"reason\":\"denied_shadow\""));
+    free(resp);
+
+    status = 0;
+    resp = rest_dispatch_ex(f->svc, "POST", "/api/v1/control",
+                            "{\"bus_id\":0,\"protocol\":\"ModbusRTU\",\"slave_id\":1,"
+                            "\"control_desc_hex\":\"01\"}",
+                            &status);
+    assert_non_null(resp);
+    assert_int_equal(status, 403);
     assert_non_null(strstr(resp, "\"status\":\"error\""));
     assert_non_null(strstr(resp, "\"reason\":\"denied_shadow\""));
     free(resp);
@@ -381,21 +416,25 @@ static void test_shadow_rest_control_writes_denied(void **state) {
 
     /* 同一边界在策略允许时必须进入 edge_api：证明注入缝能看见调用。 */
     f->control.control_write_denial = allow_policy;
-    resp = rest_dispatch(f->svc, "POST", "/api/v1/io/raw",
-                         "{\"bus_id\":0,\"payload\":\"0106000c002ac816\"}");
+    status = 0;
+    resp = rest_dispatch_ex(f->svc, "POST", "/api/v1/io/raw",
+                            "{\"bus_id\":0,\"payload\":\"0106000c002ac816\"}", &status);
     assert_non_null(resp);
+    assert_int_equal(status, 200);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
     free(resp);
-    resp = rest_dispatch(f->svc, "POST", "/api/v1/actor/set",
-                         "{\"dev_id\":\"pcs_01\",\"tag\":1003,\"value\":42.0}");
+    status = 0;
+    resp = rest_dispatch_ex(f->svc, "POST", "/api/v1/actor/set",
+                            "{\"dev_id\":\"pcs_01\",\"tag\":1003,\"value\":42.0}", &status);
     assert_non_null(resp);
+    assert_int_equal(status, 200);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
     free(resp);
     assert_int_equal(g_raw_io_calls, 1);
     assert_int_equal(g_write_tag_calls, 1);
 }
 
-/* 组合根策略：raw IO 默认关闭，显式开启且非影子才允许；actor/set 始终关闭；影子优先。 */
+/* 组合根策略：raw IO/control 默认关闭，显式开启且非影子才允许；actor/set 始终关闭；影子优先。 */
 static void test_rest_write_policy_defaults_closed(void **state) {
     (void)state;
     iems_control_ctx_t ctx = {0};
@@ -404,16 +443,28 @@ static void test_rest_write_policy_defaults_closed(void **state) {
     assert_non_null(port.control_write_denial);
     assert_string_equal(port.control_write_denial(port.ctx, "/api/v1/io/raw"),
                         "write_disabled");
+    assert_string_equal(port.control_write_denial(port.ctx, "/api/v1/control"),
+                        "write_disabled");
     assert_string_equal(port.control_write_denial(port.ctx, "/api/v1/actor/set"),
                         "write_disabled");
 
     ctx.rest_raw_io_enabled = true;
+    assert_null(port.control_write_denial(port.ctx, "/api/v1/io/raw"));
+    assert_string_equal(port.control_write_denial(port.ctx, "/api/v1/control"),
+                        "write_disabled");
+    assert_string_equal(port.control_write_denial(port.ctx, "/api/v1/actor/set"),
+                        "write_disabled");
+
+    ctx.rest_control_enabled = true;
+    assert_null(port.control_write_denial(port.ctx, "/api/v1/control"));
     assert_null(port.control_write_denial(port.ctx, "/api/v1/io/raw"));
     assert_string_equal(port.control_write_denial(port.ctx, "/api/v1/actor/set"),
                         "write_disabled");
 
     ctx.shadow_mode = true;
     assert_string_equal(port.control_write_denial(port.ctx, "/api/v1/io/raw"),
+                        "denied_shadow");
+    assert_string_equal(port.control_write_denial(port.ctx, "/api/v1/control"),
                         "denied_shadow");
     assert_string_equal(port.control_write_denial(port.ctx, "/api/v1/actor/set"),
                         "denied_shadow");
@@ -471,6 +522,7 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_normal_mode_write_reaches_port_once, setup, teardown),
         cmocka_unit_test_setup_teardown(test_shadow_mode_env_parse, setup, teardown),
         cmocka_unit_test(test_rest_raw_io_env_parse),
+        cmocka_unit_test(test_rest_control_env_parse),
         cmocka_unit_test_setup_teardown(test_shadow_rest_control_writes_denied, rest_setup,
                                         rest_teardown),
         cmocka_unit_test(test_rest_write_policy_defaults_closed),

@@ -54,10 +54,6 @@ struct service_s {
     // S11: 自动发现报告
     char *last_discovery_report;
 
-    // S12: 远程隧道
-    uv_tcp_t *tunnel_server;
-    int tunnel_bus_id;
-
     // S10: 时间管理
     uint64_t time_offset_ms;
 
@@ -132,9 +128,6 @@ void service_delete(service_t *svc) {
     if (svc->ipc_pipe && !uv_is_closing((uv_handle_t *)svc->ipc_pipe)) {
         uv_close((uv_handle_t *)svc->ipc_pipe, free_uv_handle);
     }
-    if (svc->tunnel_server && !uv_is_closing((uv_handle_t *)svc->tunnel_server)) {
-        uv_close((uv_handle_t *)svc->tunnel_server, free_uv_handle);
-    }
     if (svc->contract_path) free(svc->contract_path);
     if (svc->last_discovery_report) free(svc->last_discovery_report);
 
@@ -188,76 +181,6 @@ size_t service_forward_drain(service_t *svc) {
 }
 
 // --- Utils ---
-
-static void _on_tunnel_alloc(uv_handle_t *h, size_t suggested, uv_buf_t *buf) {
-    (void)h;
-    buf->base = malloc(suggested);
-    buf->len = buf->base ? (unsigned int)suggested : 0;
-}
-
-static void _on_tunnel_cmd_cleanup(cmd_msg_t *cmd) {
-    if (cmd->params) free(cmd->params);
-}
-
-static void _on_tunnel_read(uv_stream_t *client, ssize_t nread, const uv_buf_t *buf) {
-    service_t *svc = client->data;
-    if (nread > 0) {
-        cmd_msg_t *cmd = calloc(1, sizeof(cmd_msg_t));
-        if (!cmd) {
-            free(buf->base);
-            return;
-        }
-        cmd->action = CMD_ACTION_RAW;
-        cmd->priority = ARBITER_PRIO_EMERGENCY;
-        cmd->signature = 0x55AA;
-        cmd->on_cleanup = _on_tunnel_cmd_cleanup;
-        cmd->params = malloc((size_t)nread);
-        if (!cmd->params) {
-            free(cmd);
-            free(buf->base);
-            return;
-        }
-        memcpy(cmd->params, buf->base, (size_t)nread);
-        cmd->value = (double)nread;
-        if (service_post_cmd(svc, cmd) != 0) {
-            _on_tunnel_cmd_cleanup(cmd);
-            free(cmd);
-        }
-    }
-    if (nread < 0) {
-        if (!uv_is_closing((uv_handle_t *)client)) {
-            uv_close((uv_handle_t *)client, free_uv_handle);
-        }
-    }
-    if (buf->base) free(buf->base);
-}
-
-static void _on_new_tunnel_conn(uv_stream_t *server, int status) {
-    if (status < 0) return;
-    service_t *svc = server->data;
-    uv_tcp_t *client = malloc(sizeof(uv_tcp_t));
-    if (!client) return;
-    uv_tcp_init(server->loop, client);
-    client->data = svc;
-    if (uv_accept(server, (uv_stream_t *)client) == 0) {
-        uv_read_start((uv_stream_t *)client, _on_tunnel_alloc, _on_tunnel_read);
-    } else {
-        uv_close((uv_handle_t *)client, free_uv_handle);
-    }
-}
-
-void service_create_tunnel(service_t *svc, int tcp_port, int bus_id) {
-    if (!svc || !svc->datahub_port.ctx) return;
-    svc->tunnel_server = malloc(sizeof(uv_tcp_t));
-    if (!svc->tunnel_server) return;
-    uv_tcp_init(svc->datahub_port.get_loop(svc->datahub_port.ctx), svc->tunnel_server);
-    svc->tunnel_server->data = svc;
-    svc->tunnel_bus_id = bus_id;
-    struct sockaddr_in addr;
-    uv_ip4_addr("0.0.0.0", tcp_port, &addr);
-    uv_tcp_bind(svc->tunnel_server, (const struct sockaddr *)&addr, 0);
-    uv_listen((uv_stream_t *)svc->tunnel_server, 128, _on_new_tunnel_conn);
-}
 
 void service_sync_time(service_t *svc, uint64_t calendar_ms) {
     if (!svc || !svc->datahub_port.ctx) return;

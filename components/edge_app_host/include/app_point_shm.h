@@ -6,10 +6,12 @@
  * product ports ctx. The layout contract lives in sdk/c/edge_app_point_shm.h
  * so the app SDK and the host share exactly one definition.
  *
- * The host is the only writer of the read segment (the app maps it
- * PROT_READ); the publish ring is app-writable and therefore untrusted:
- * drain re-validates sequence, checksum and generation here, and the
- * caller re-authorizes handle/ownership/rate before applying an entry.
+ * The host is the only writer of the read segment; the app receives an
+ * O_RDONLY fd (inode write bits stripped) and maps it PROT_READ, so neither
+ * mmap(PROT_WRITE) nor pwrite can forge a slot. The publish ring is
+ * app-writable and therefore untrusted: drain re-validates sequence, checksum
+ * and generation here, and the caller re-authorizes handle/ownership/rate
+ * before applying an entry.
  */
 #ifndef APP_POINT_SHM_H
 #define APP_POINT_SHM_H
@@ -56,9 +58,10 @@ void app_point_shm_refresh(app_point_shm_t *shm, uint32_t handle, uint32_t dense
 /** Find the dense handle for a projected slot; 0 when present. */
 int app_point_shm_slot_dense(const app_point_shm_t *shm, uint32_t handle, uint32_t *dense);
 
-/** Visit every used slot (dirty-drain mirror). cb may refresh the slot. */
-typedef void (*app_point_shm_slot_cb_t)(void *ctx, uint32_t handle, uint32_t dense,
-                                        uint8_t access);
+/** Visit every used slot (dirty-drain mirror). cb may refresh the slot.
+ * Only the handle is exported: dense and access are derived by the host,
+ * never trusted from the shared slot. Seqlock/checksum-valid slots only. */
+typedef void (*app_point_shm_slot_cb_t)(void *ctx, uint32_t handle);
 void app_point_shm_foreach_slot(app_point_shm_t *shm, app_point_shm_slot_cb_t cb, void *ctx);
 
 /**

@@ -20,6 +20,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -31,6 +32,19 @@
 #include "edge_app_point_shm.h"
 #include "edge_app_sdk_v2.h"
 #include "point_store.h"
+
+#ifndef F_SEAL_SEAL
+#define F_SEAL_SEAL 0x0001
+#endif
+#ifndef F_SEAL_SHRINK
+#define F_SEAL_SHRINK 0x0002
+#endif
+#ifndef F_SEAL_GROW
+#define F_SEAL_GROW 0x0004
+#endif
+#ifndef F_SEAL_FUTURE_WRITE
+#define F_SEAL_FUTURE_WRITE 0x0010
+#endif
 
 /* Outside the tag id space: app handles are [base, base+4096). */
 #define TEST_APP_BASE 131072u
@@ -254,6 +268,219 @@ static void test_partial_env_offer_ignored(void **state) {
     assert_true(fcntl(pair[1], F_GETFD) >= 0);
     edge_app_sdk_destroy(sdk);
     close(pair[1]);
+}
+
+static void test_read_segment_readonly_fd(void **state) {
+    (void)state;
+    app_point_shm_t *shm = app_point_shm_create();
+    assert_non_null(shm);
+    int fd = app_point_shm_read_fd(shm);
+    assert_true(fd >= 0);
+    size_t size = edge_app_point_shm_read_size(EDGE_APP_POINT_SHM_SLOT_CAP);
+
+    /* A malicious app mmap PROT_WRITE on the inherited read fd must fail. */
+    errno = 0;
+    void *writable = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    assert_ptr_equal(writable, MAP_FAILED);
+    assert_true(errno == EACCES || errno == EPERM);
+
+    /* pwrite on the read fd must fail. */
+    errno = 0;
+    ssize_t written = pwrite(fd, "x", 1, 0);
+    assert_int_equal(written, -1);
+    assert_int_equal(errno, EBADF);
+
+    /* The read segment carries all four seals; F_SEAL_FUTURE_WRITE was added
+     * after the host's own writable mapping, so host writes still work while
+     * every future writable mapping or pwrite is denied. */
+    int seals = fcntl(fd, F_GET_SEALS);
+    assert_true(seals >= 0);
+    assert_int_equal(seals & (F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_FUTURE_WRITE | F_SEAL_SEAL),
+                     F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_FUTURE_WRITE | F_SEAL_SEAL);
+
+    /* The fd carries no write permission bits on the inode either. */
+    struct stat st;
+    assert_int_equal(fstat(fd, &st), 0);
+    assert_int_equal(st.st_mode & 0222, 0);
+
+    /* Even fchmod()-ing the read fd back to 0600 and reopening it O_RDWR (root
+     * with CAP_DAC_OVERRIDE can do this) must not produce a writable handle. */
+    char proc_path[64];
+    int n = snprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", fd);
+    assert_true(n > 0 && (size_t)n < sizeof(proc_path));
+    assert_int_equal(fchmod(fd, 0600), 0);
+    errno = 0;
+    int reopened = open(proc_path, O_RDWR | O_CLOEXEC);
+    assert_true(reopened >= 0);
+    errno = 0;
+    void *remap = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, reopened, 0);
+    assert_ptr_equal(remap, MAP_FAILED);
+    assert_int_equal(errno, EPERM);
+    errno = 0;
+    written = pwrite(reopened, "x", 1, 0);
+    assert_int_equal(written, -1);
+    assert_int_equal(errno, EPERM);
+    close(reopened);
+
+    /* Publish segment stays both-ways writable for the ring protocol. */
+    int pfd = app_point_shm_publish_fd(shm);
+    size_t psize = edge_app_point_shm_publish_size(EDGE_APP_POINT_SHM_RING_CAP);
+    void *pmap = mmap(NULL, psize, PROT_READ | PROT_WRITE, MAP_SHARED, pfd, 0);
+    assert_ptr_not_equal(pmap, MAP_FAILED);
+    munmap(pmap, psize);
+    /* Host still owns a private RW description of the read segment. */
+    app_point_shm_note_resolved(shm, TEST_TAG_ID, 0, APP_HOST_ACCESS_READ, 7);
+    app_host_sample_t sample = float_sample(123.0);
+    app_point_shm_refresh(shm, TEST_TAG_ID, 0, &sample, 7, app_host_product_now_ms(), 0);
+    app_point_shm_destroy(shm);
+}
+
+static const app_host_tag_t kMirrorTags[] = {{.id = TEST_TAG_ID, .name = "U_A"}};
+static const product_profile_t kMirrorProfile = {.profile = "test@1",
+                                                  .points = NULL,
+                                                  .count = 0};
+
+static int mirror_tag_map(void *ctx, uint32_t tag_id, uint32_t *dense) {
+    (void)ctx;
+    if (tag_id != TEST_TAG_ID) return -1;
+    *dense = 0;
+    return 0;
+}
+
+typedef struct {
+    point_store_t store;
+    point_slot_t *slots;
+    void *grant_storage;
+    app_grant_cache_t *grants;
+    app_host_product_ports_t product;
+    app_host_ports_t ports;
+    app_host_product_ctx_t ctx;
+    app_point_shm_t *shm;
+    edge_app_sdk_t *sdk;
+} mirror_fixture_t;
+
+static void mirror_write(point_store_t *store, uint32_t dense, double value) {
+    point_slot_t slot;
+    memset(&slot, 0, sizeof(slot));
+    slot.handle = dense;
+    slot.value_type = (uint8_t)EDGE_VAL_F64;
+    slot.quality = (uint8_t)EDGE_QUAL_GOOD;
+    slot.flags = EDGE_POINT_FLAG_VALID;
+    slot.val.f64 = value;
+    slot.source_ts_ns = 7000ULL * 1000000ULL;
+    assert_int_equal(point_store_write(store, dense, &slot), 0);
+}
+
+static void mirror_begin(mirror_fixture_t *f) {
+    memset(f, 0, sizeof(*f));
+    uint32_t total = TEST_APP_BASE + APP_HOST_APP_SLOT_TOTAL;
+    f->slots = aligned_alloc(64, (size_t)total * sizeof(point_slot_t));
+    assert_non_null(f->slots);
+    assert_int_equal(point_store_init(&f->store, f->slots, TEST_APP_BASE,
+                                      APP_HOST_APP_SLOT_TOTAL, NULL, NULL),
+                     0);
+    f->grant_storage = malloc(app_grant_cache_storage_size());
+    assert_non_null(f->grant_storage);
+    f->grants = app_grant_cache_init_in(f->grant_storage, app_grant_cache_storage_size());
+    assert_non_null(f->grants);
+    app_grant_cache_grant_t grant;
+    memset(&grant, 0, sizeof(grant));
+    snprintf(grant.app_id, sizeof(grant.app_id), "demo");
+    snprintf(grant.capability, sizeof(grant.capability), "tags.read");
+    snprintf(grant.scope, sizeof(grant.scope), "U_A");
+    assert_int_equal(app_grant_cache_set(f->grants, &grant, 1, NULL, 0, 1), 0);
+
+    f->shm = app_point_shm_create();
+    assert_non_null(f->shm);
+    f->product = (app_host_product_ports_t){
+        .ctx = f,
+        .profile = &kMirrorProfile,
+        .app_base = TEST_APP_BASE,
+        .tags = kMirrorTags,
+        .tag_count = 1,
+        .store = &f->store,
+        .tag_map = mirror_tag_map,
+    };
+    f->ctx = (app_host_product_ctx_t){
+        .app_id = "demo",
+        .product = &f->product,
+        .grants = f->grants,
+        .point_shm = f->shm,
+    };
+    app_host_product_ports_init(&f->ports, &f->ctx);
+
+    int pair[2];
+    assert_int_equal(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
+    close(pair[1]);
+    f->sdk = edge_app_sdk_create(pair[0]);
+    assert_non_null(f->sdk);
+    assert_int_equal(edge_app_sdk_attach_point_shm(f->sdk, dup(app_point_shm_read_fd(f->shm)),
+                                                   dup(app_point_shm_publish_fd(f->shm)),
+                                                   dup(app_point_shm_wake_fd(f->shm))),
+                     0);
+}
+
+static void mirror_end(mirror_fixture_t *f) {
+    app_host_product_ports_detach(&f->ctx);
+    edge_app_sdk_destroy(f->sdk);
+    app_point_shm_destroy(f->shm);
+    free(f->grant_storage);
+    free(f->slots);
+}
+
+/* Read-only view of the read segment (exactly what an app may do). */
+static double slot_f64_for_handle(const app_point_shm_t *shm, uint32_t handle) {
+    size_t size = edge_app_point_shm_read_size(EDGE_APP_POINT_SHM_SLOT_CAP);
+    const char *map = mmap(NULL, size, PROT_READ, MAP_SHARED, app_point_shm_read_fd(shm), 0);
+    assert_ptr_not_equal(map, MAP_FAILED);
+    const edge_app_point_shm_slot_t *slots =
+        (const edge_app_point_shm_slot_t *)(map + sizeof(edge_app_point_shm_read_header_t));
+    double value = -1.0;
+    for (uint32_t i = 0; i < EDGE_APP_POINT_SHM_SLOT_CAP; i++) {
+        edge_app_point_shm_slot_t copy = slots[i];
+        if ((copy.flags & EDGE_APP_POINT_SHM_SLOT_USED) && copy.handle == handle &&
+            copy.checksum == edge_app_point_shm_slot_checksum(&copy)) {
+            value = copy.val.f64;
+            break;
+        }
+    }
+    munmap((void *)map, size);
+    return value;
+}
+
+/* A slot claiming a forged dense handle must not make the host mirror read
+ * some other point_store index; the host recomputes dense from the tag map. */
+static void test_mirror_recomputes_dense(void **state) {
+    (void)state;
+    mirror_fixture_t f;
+    mirror_begin(&f);
+    mirror_write(&f.store, 0, 1.0);
+    mirror_write(&f.store, 1, 999.0);
+    assert_true(point_store_drain_dirty(&f.store) >= 0);
+
+    /* Simulate a corrupted/forged slot: authorized handle, forged dense=1. */
+    app_point_shm_note_resolved(f.shm, TEST_TAG_ID, 1, APP_HOST_ACCESS_READ, 1);
+    mirror_write(&f.store, 1, 999.5);
+    assert_true(point_store_drain_dirty(&f.store) >= 0);
+
+    edge_app_sample_t sample;
+    memset(&sample, 0, sizeof(sample));
+    /* Forged dense must not be mirrored under the authorized handle. */
+    assert_non_null(edge_app_point_read(f.sdk, TEST_TAG_ID, &sample));
+
+    /* The legitimate dense (0) still mirrors through the recomputed path. */
+    mirror_write(&f.store, 0, 231.7);
+    assert_true(point_store_drain_dirty(&f.store) >= 0);
+    assert_null(edge_app_point_read(f.sdk, TEST_TAG_ID, &sample));
+    assert_true(sample.value.number == 231.7);
+
+    /* A forged access flag in the slot must be ignored too: access is
+     * derived from the handle and its grant authorization, not the slot. */
+    app_point_shm_note_resolved(f.shm, TEST_TAG_ID, 0, APP_HOST_ACCESS_PUBLISH, 1);
+    mirror_write(&f.store, 0, 245.0);
+    assert_true(point_store_drain_dirty(&f.store) >= 0);
+    assert_true(slot_f64_for_handle(f.shm, TEST_TAG_ID) == 245.0);
+    mirror_end(&f);
 }
 
 /* ---- full stack: server + product ports (parent) vs SDK (child) ---- */
@@ -569,6 +796,8 @@ int main(void) {
         cmocka_unit_test(test_attach_rejects_unsealed),
         cmocka_unit_test(test_publish_burst_pending),
         cmocka_unit_test(test_partial_env_offer_ignored),
+        cmocka_unit_test(test_read_segment_readonly_fd),
+        cmocka_unit_test(test_mirror_recomputes_dense),
         cmocka_unit_test(test_full_stack_hot_path),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

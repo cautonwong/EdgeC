@@ -49,6 +49,7 @@ typedef struct {
     /* REST 下行写策略输入：组合根注入，适配器不读 env。影子优先于显式允许。 */
     bool shadow_mode;
     bool rest_raw_io_enabled;
+    bool rest_control_enabled;
     edge_app_platform_runtime_ops_t runtime_ops;
     edge_app_platform_lifecycle_t lifecycle;
 } iems_control_ctx_t;

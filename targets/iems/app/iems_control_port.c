@@ -331,13 +331,17 @@ static char *_control_registry_snapshot(void *ctx) {
     return json;
 }
 
-/* REST 下行写策略：影子优先；raw IO 还要组合根显式开启；其余入口保持关闭。 */
+/* REST 下行写策略：影子优先；raw IO / control 还要组合根显式开启；其余入口保持关闭。 */
 static const char *_control_write_denial(void *ctx_v, const char *endpoint) {
     const iems_control_ctx_t *ctx = (const iems_control_ctx_t *)ctx_v;
     if (!ctx) return "write_disabled";
     if (ctx->shadow_mode) return "denied_shadow";
     if (ctx->rest_raw_io_enabled && endpoint &&
         strcmp(endpoint, "/api/v1/io/raw") == 0) {
+        return NULL;
+    }
+    if (ctx->rest_control_enabled && endpoint &&
+        strcmp(endpoint, "/api/v1/control") == 0) {
         return NULL;
     }
     return "write_disabled";
@@ -356,6 +360,7 @@ void iems_control_port_init(rest_control_port_t *port, iems_control_ctx_t *ctx,
     ctx->app_runtime = NULL;
     ctx->shadow_mode = false;
     ctx->rest_raw_io_enabled = false;
+    ctx->rest_control_enabled = false;
     memset(ctx->consumers, 0, sizeof(ctx->consumers));
     ctx->consumer_count = 0;
     iems_ctrl_load_package_keyring(ctx);

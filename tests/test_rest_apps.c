@@ -27,12 +27,32 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 #include "edge_time_trust.h"
 #include "app_points_sqlite.h"
 #include "edge_app_mgr.h"
+#include "edgeos/edge_eapp.h"
+#include "edge_api.h"
 #include "iems_app_manager_adapter.h"
 #include "edge_service.h"
 #include "rest_server.h"
 #include "sqlite_service.h"
 #include "stream_engine.h"
 #include "datahub_priv.h"
+
+static int g_edge_api_control_calls;
+
+int __real_edge_api_control(edge_api_t *api, int bus_id, const char *protocol, uint32_t slave_id,
+                            const void *control_desc, size_t control_desc_len,
+                            edge_control_on_complete_cb cb, void *user_data);
+int __wrap_edge_api_control(edge_api_t *api, int bus_id, const char *protocol, uint32_t slave_id,
+                            const void *control_desc, size_t control_desc_len,
+                            edge_control_on_complete_cb cb, void *user_data);
+int __wrap_edge_api_control(edge_api_t *api, int bus_id, const char *protocol, uint32_t slave_id,
+                            const void *control_desc, size_t control_desc_len,
+                            edge_control_on_complete_cb cb, void *user_data) {
+    g_edge_api_control_calls++;
+    return __real_edge_api_control(api, bus_id, protocol, slave_id, control_desc,
+                                   control_desc_len, cb, user_data);
+}
+
+static char *hex_of_bytes(const uint8_t *data, size_t len);
 
 static const char *test_device_key_path(void *ctx) {
     (void)ctx;
@@ -161,6 +181,54 @@ static char *_upgrade_body(const char *manifest, const char *payload_hex,
     return body;
 }
 
+static const uint8_t kRestTestSeed[32] = {
+    11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
+    27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42};
+
+static void rest_test_enable_package_key(void) {
+    EVP_PKEY *key =
+        EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, kRestTestSeed, sizeof(kRestTestSeed));
+    assert_non_null(key);
+    uint8_t pub[32];
+    size_t pub_len = sizeof(pub);
+    assert_int_equal(EVP_PKEY_get_raw_public_key(key, pub, &pub_len), 1);
+    EVP_PKEY_free(key);
+    char *pubhex = hex_of_bytes(pub, sizeof(pub));
+    assert_non_null(pubhex);
+    setenv("EDGEC_PACKAGE_PUBKEY", pubhex, 1);
+    free(pubhex);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+}
+
+static void rest_test_disable_package_key(void) {
+    unsetenv("EDGEC_PACKAGE_PUBKEY");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+}
+
+static char *_signed_package_hex(const char *manifest, const uint8_t *wasm, size_t wasm_len) {
+    void *pkg = NULL;
+    size_t pkg_len = 0;
+    char reason[EDGE_EAPP_REASON_SIZE];
+    assert_int_equal(edge_eapp_build(manifest, wasm, wasm_len, kRestTestSeed, &pkg, &pkg_len,
+                                     reason, sizeof(reason)),
+                     0);
+    char *hex = hex_of_bytes(pkg, pkg_len);
+    free(pkg);
+    assert_non_null(hex);
+    return hex;
+}
+
+static char *_package_body(const char *app_id, const char *package_hex, const char *idem) {
+    cJSON *root = cJSON_CreateObject();
+    if (!root) return NULL;
+    if (app_id) cJSON_AddStringToObject(root, "app_id", app_id);
+    cJSON_AddStringToObject(root, "package_hex", package_hex);
+    if (idem) cJSON_AddStringToObject(root, "idempotency_key", idem);
+    char *body = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    return body;
+}
+
 static void test_rest_apps_api_endpoints(void **state) {
     uv_loop_t *loop = (uv_loop_t *)*state;
     const char *db_path = "test_rest_apps.db";
@@ -184,6 +252,7 @@ static void test_rest_apps_api_endpoints(void **state) {
 
     service_t *svc = service_new(loop, hub, arb, NULL, NULL);
     assert_non_null(svc);
+    rest_test_enable_package_key();
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
     iems_control_port_init(&control, &control_ctx, app_mgr, NULL, db, NULL);
@@ -198,7 +267,7 @@ static void test_rest_apps_api_endpoints(void **state) {
     assert_non_null(strstr(resp, "/api/v1/apps/package"));
     free(resp);
 
-    // Enabled explicitly for migration, the manifest-backed upload path still works.
+    // Enabled explicitly for migration, the unsigned upload is still rejected.
     g_legacy_state.legacy_upload = true;
     unlink(TEST_APPS_DIR "/voltage-guard/app.wasm");
     char *body = _upload_body("voltage-guard", valid_manifest, "0061736d01000000", NULL);
@@ -206,22 +275,46 @@ static void test_rest_apps_api_endpoints(void **state) {
     resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
     free(body);
     assert_non_null(resp);
+    assert_non_null(strstr(resp, "signed_package_required"));
+    free(resp);
+    assert_int_not_equal(access(TEST_APPS_DIR "/voltage-guard/app.wasm", F_OK), 0);
+
+    // 1a. Unsigned install and upgrade endpoints return 4xx and never call install_app.
+    body = _upload_body("voltage-guard", valid_manifest, "0061736d01000000", NULL);
+    assert_non_null(body);
+    status = 0;
+    resp = rest_dispatch_ex(svc, "POST", "/api/v1/apps", body, &status);
+    free(body);
+    assert_non_null(resp);
+    assert_int_equal(status, 400);
+    assert_non_null(strstr(resp, "signed_package_required"));
+    free(resp);
+
+    body = _upgrade_body(valid_manifest, "0061736d01000000", NULL);
+    assert_non_null(body);
+    status = 0;
+    resp = rest_dispatch_ex(svc, "POST", "/api/v1/apps/upgrade", body, &status);
+    free(body);
+    assert_non_null(resp);
+    assert_int_equal(status, 400);
+    assert_non_null(strstr(resp, "signed_package_required"));
+    free(resp);
+
+    // 1b. Signed .eapp install is the single accepted path.
+    static const uint8_t wasm[] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+    char *pkg_hex = _signed_package_hex(valid_manifest, wasm, sizeof(wasm));
+    body = _package_body(NULL, pkg_hex, "rest-pkg-install-1");
+    free(pkg_hex);
+    assert_non_null(body);
+    status = 0;
+    resp = rest_dispatch_ex(svc, "POST", "/api/v1/apps", body, &status);
+    free(body);
+    assert_non_null(resp);
+    assert_int_equal(status, 200);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
     free(resp);
     _drain_app_jobs(app_mgr, loop);
     assert_int_equal(access(TEST_APPS_DIR "/voltage-guard/app.wasm", F_OK), 0);
-
-    // 1b. Invalid field types and odd-length hex must be rejected, not crash.
-    resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload",
-                         "{\"name\":\"bad\",\"payload_hex\":123}");
-    assert_non_null(resp);
-    assert_non_null(strstr(resp, "invalid_payload"));
-    free(resp);
-    resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload",
-                         "{\"name\":\"bad\",\"payload_hex\":\"abc\"}");
-    assert_non_null(resp);
-    assert_non_null(strstr(resp, "invalid_payload"));
-    free(resp);
 
     // 2. Test GET /api/v1/apps/list
     resp = rest_dispatch(svc, "GET", "/api/v1/apps/list", "");
@@ -320,9 +413,13 @@ static void test_rest_apps_api_endpoints(void **state) {
     free(resp);
 
     char *manifest_up = _upgrade_manifest("1.1.0", "[\"U_A\"]");
-    char *upgrade_up = _upgrade_body(manifest_up, NULL, NULL);
-    resp = rest_dispatch(svc, "POST", "/api/v1/apps/upgrade", upgrade_up);
+    pkg_hex = _signed_package_hex(manifest_up, wasm, sizeof(wasm));
+    char *upgrade_up = _package_body("voltage-guard", pkg_hex, NULL);
+    free(pkg_hex);
+    status = 0;
+    resp = rest_dispatch_ex(svc, "POST", "/api/v1/apps/upgrade", upgrade_up, &status);
     assert_non_null(resp);
+    assert_int_equal(status, 200);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
     free(resp);
     free(upgrade_up);
@@ -339,9 +436,13 @@ static void test_rest_apps_api_endpoints(void **state) {
     free(resp);
 
     manifest_up = _upgrade_manifest("1.2.0", "[\"U_A\",\"U_B\"]");
-    upgrade_up = _upgrade_body(manifest_up, NULL, NULL);
-    resp = rest_dispatch(svc, "POST", "/api/v1/apps/upgrade", upgrade_up);
+    pkg_hex = _signed_package_hex(manifest_up, wasm, sizeof(wasm));
+    upgrade_up = _package_body("voltage-guard", pkg_hex, NULL);
+    free(pkg_hex);
+    status = 0;
+    resp = rest_dispatch_ex(svc, "POST", "/api/v1/apps/upgrade", upgrade_up, &status);
     assert_non_null(resp);
+    assert_int_equal(status, 200);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
     free(resp);
     free(upgrade_up);
@@ -356,12 +457,16 @@ static void test_rest_apps_api_endpoints(void **state) {
     /* A downgrade is accepted for execution and rejected by the worker; the
      * registry stays on 1.2.0. */
     manifest_up = _upgrade_manifest("1.1.0", "[\"U_A\"]");
-    upgrade_up = _upgrade_body(manifest_up, NULL, NULL);
-    resp = rest_dispatch(svc, "POST", "/api/v1/apps/upgrade", upgrade_up);
+    pkg_hex = _signed_package_hex(manifest_up, wasm, sizeof(wasm));
+    upgrade_up = _package_body("voltage-guard", pkg_hex, NULL);
+    free(pkg_hex);
+    status = 0;
+    resp = rest_dispatch_ex(svc, "POST", "/api/v1/apps/upgrade", upgrade_up, &status);
     assert_non_null(resp);
     /* Upgrade is synchronous and transactional now: a rejected downgrade is
      * reported to the caller instead of failing after an accepted queue. */
     assert_non_null(strstr(resp, "\"status\":\"error\""));
+    assert_int_equal(status, 400);
     free(resp);
     free(upgrade_up);
     free(manifest_up);
@@ -471,12 +576,74 @@ static void test_rest_apps_api_endpoints(void **state) {
     assert_non_null(strstr(resp, "\"converged\":true"));
     free(resp);
 
+    rest_test_disable_package_key();
     service_delete(svc);
     edge_app_mgr_destroy(app_mgr);
     free(app_mgr_mem);
     sqlite_svc_destroy(db);
     free(hub);
     unlink(db_path);
+}
+
+static const char *return_denied_shadow(void *ctx, const char *endpoint) {
+    (void)ctx;
+    (void)endpoint;
+    return "denied_shadow";
+}
+
+static const char *allow_control_write(void *ctx, const char *endpoint) {
+    (void)ctx;
+    (void)endpoint;
+    return NULL;
+}
+
+static void test_rest_control_write_gate(void **state) {
+    uv_loop_t *loop = (uv_loop_t *)*state;
+    datahub_t *hub = calloc(1, sizeof(datahub_t));
+    assert_non_null(hub);
+    service_t *svc = service_new(loop, hub, (arbiter_t *)0x1234, NULL, NULL);
+    assert_non_null(svc);
+    rest_control_port_t control;
+    memset(&control, 0, sizeof(control));
+    service_set_control_port(svc, &control);
+
+    const char *body =
+        "{\"bus_id\":0,\"protocol\":\"ModbusRTU\",\"slave_id\":1,\"control_desc_hex\":\"01\"}";
+
+    /* No denial callback: fail closed with the same error shape as writes. */
+    g_edge_api_control_calls = 0;
+    int status = 0;
+    char *resp = rest_dispatch_ex(svc, "POST", "/api/v1/control", body, &status);
+    assert_non_null(resp);
+    assert_int_equal(status, 403);
+    assert_non_null(strstr(resp, "\"status\":\"error\""));
+    assert_non_null(strstr(resp, "\"reason\":\"write_disabled\""));
+    assert_int_equal(g_edge_api_control_calls, 0);
+    free(resp);
+
+    /* Product policy denial (shadow mode): rejected, driver never invoked. */
+    control.control_write_denial = return_denied_shadow;
+    g_edge_api_control_calls = 0;
+    status = 0;
+    resp = rest_dispatch_ex(svc, "POST", "/api/v1/control", body, &status);
+    assert_non_null(resp);
+    assert_int_equal(status, 403);
+    assert_non_null(strstr(resp, "\"status\":\"error\""));
+    assert_non_null(strstr(resp, "\"reason\":\"denied_shadow\""));
+    assert_int_equal(g_edge_api_control_calls, 0);
+    free(resp);
+
+    /* Allowed policy still reaches edge_api_control (no regression). */
+    control.control_write_denial = allow_control_write;
+    g_edge_api_control_calls = 0;
+    resp = rest_dispatch(svc, "POST", "/api/v1/control", body);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "control_rejected"));
+    assert_int_equal(g_edge_api_control_calls, 1);
+    free(resp);
+
+    service_delete(svc);
+    free(hub);
 }
 
 static void test_raw_wasm_and_legacy_abi_rejected(void **state) {
@@ -722,23 +889,27 @@ static void test_rest_apps_upgrade_swap_rollback(void **state) {
     datahub_t *hub = calloc(1, sizeof(datahub_t));
     service_t *svc = service_new(loop, hub, (arbiter_t *)0x1234, NULL, NULL);
     assert_non_null(svc);
+    rest_test_enable_package_key();
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
     iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
-    g_legacy_state.legacy_upload = true;
 
     const unsigned char bytes_a[] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00,
                                      0x00, 0x00, 0x00, 0x01, 'A'};
     const unsigned char bytes_b[] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00,
                                      0x00, 0x00, 0x00, 0x01, 'B'};
+    const unsigned char bytes_c[] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00,
+                                     0x00, 0x00, 0x00, 0x01, 'C'};
     unsigned char got[16];
 
     char *manifest_v1 = _manifest_for("swap-app", "1.0.0");
     assert_non_null(manifest_v1);
-    char *body = _upload_body("swap-app", manifest_v1, "0061736d01000000000141", "install-key-1");
+    char *pkg_hex = _signed_package_hex(manifest_v1, bytes_a, sizeof(bytes_a));
+    char *body = _package_body(NULL, pkg_hex, "install-key-1");
+    free(pkg_hex);
     assert_non_null(body);
-    char *resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
+    char *resp = rest_dispatch(svc, "POST", "/api/v1/apps/package", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
@@ -748,8 +919,10 @@ static void test_rest_apps_upgrade_swap_rollback(void **state) {
     assert_memory_equal(got, bytes_a, sizeof(bytes_a));
 
     char *manifest_v2 = _manifest_for("swap-app", "1.1.0");
-    body = _upgrade_body(manifest_v2, "0061736d01000000000142", "upgrade-key-1");
-    resp = rest_dispatch(svc, "POST", "/api/v1/apps/upgrade", body);
+    pkg_hex = _signed_package_hex(manifest_v2, bytes_b, sizeof(bytes_b));
+    body = _package_body("swap-app", pkg_hex, "upgrade-key-1");
+    free(pkg_hex);
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/swap-app/upgrade", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
@@ -765,8 +938,10 @@ static void test_rest_apps_upgrade_swap_rollback(void **state) {
 
     /* Replaying the key must not execute the 1.2.0 upgrade again. */
     char *manifest_v3 = _manifest_for("swap-app", "1.2.0");
-    body = _upgrade_body(manifest_v3, "0061736d01000000000143", "upgrade-key-1");
-    resp = rest_dispatch(svc, "POST", "/api/v1/apps/upgrade", body);
+    pkg_hex = _signed_package_hex(manifest_v3, bytes_c, sizeof(bytes_c));
+    body = _package_body("swap-app", pkg_hex, "upgrade-key-1");
+    free(pkg_hex);
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/swap-app/upgrade", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
@@ -809,11 +984,13 @@ static void test_rest_apps_upgrade_swap_rollback(void **state) {
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
     free(resp);
 
-    body = _upload_body("swap-app", manifest_v1, "0061736d0100000041", "install-fail-1");
-    resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
+    pkg_hex = _signed_package_hex(manifest_v1, bytes_a, sizeof(bytes_a));
+    body = _package_body(NULL, pkg_hex, "install-fail-1");
+    free(pkg_hex);
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/package", body);
     free(body);
     assert_non_null(resp);
-    assert_non_null(strstr(resp, "install_failed"));
+    assert_non_null(strstr(resp, "package_rejected"));
     free(resp);
     assert_int_equal(edge_app_mgr_get_app(mgr, "swap-app", &m), 0);
     assert_string_equal(m.version, "1.0.0");
@@ -822,6 +999,7 @@ static void test_rest_apps_upgrade_swap_rollback(void **state) {
     free(manifest_v2);
     free(manifest_v3);
     unlink(wasm_path);
+    rest_test_disable_package_key();
     service_delete(svc);
     edge_app_mgr_destroy(mgr);
     free(mgr_mem);
@@ -927,6 +1105,55 @@ static void test_rest_apps_package(void **state) {
     assert_non_null(resp);
     assert_non_null(strstr(resp, "app_manager_unavailable"));
     free(resp);
+
+    /* A request-supplied trust anchor is rejected before any install/upgrade
+     * callback runs: only the process keyring may authorize a signer. */
+    service_set_control_port(svc, &control);
+    const char *pubhex =
+        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    const uint8_t signed_wasm[] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+    char *signed_hex = _signed_package_hex(valid_manifest, signed_wasm, sizeof(signed_wasm));
+    int status = 0;
+    const char *routes[] = {"/api/v1/apps", "/api/v1/apps/package",
+                            "/api/v1/apps/swap-app/upgrade"};
+    for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); i++) {
+        cJSON *body = cJSON_CreateObject();
+        assert_non_null(body);
+        if (i == 2) cJSON_AddStringToObject(body, "app_id", "swap-app");
+        cJSON_AddStringToObject(body, "package_hex", signed_hex);
+        cJSON_AddStringToObject(body, "pubkey_hex", pubhex);
+        char *body_json = cJSON_PrintUnformatted(body);
+        cJSON_Delete(body);
+        assert_non_null(body_json);
+        int calls_before = capture.calls;
+        int upgrades_before = capture.upgrade_calls;
+        status = 0;
+        resp = rest_dispatch_ex(svc, "POST", routes[i], body_json, &status);
+        free(body_json);
+        assert_non_null(resp);
+        assert_int_equal(status, 400);
+        assert_non_null(strstr(resp, "pubkey_override_rejected"));
+        free(resp);
+        assert_int_equal(capture.calls, calls_before);
+        assert_int_equal(capture.upgrade_calls, upgrades_before);
+    }
+    cJSON *key_id_req = cJSON_CreateObject();
+    assert_non_null(key_id_req);
+    cJSON_AddStringToObject(key_id_req, "package_hex", signed_hex);
+    cJSON_AddStringToObject(key_id_req, "key_id", "acme");
+    char *key_id_body = cJSON_PrintUnformatted(key_id_req);
+    cJSON_Delete(key_id_req);
+    assert_non_null(key_id_body);
+    int calls_before = capture.calls;
+    status = 0;
+    resp = rest_dispatch_ex(svc, "POST", "/api/v1/apps/package", key_id_body, &status);
+    free(key_id_body);
+    assert_non_null(resp);
+    assert_int_equal(status, 400);
+    assert_non_null(strstr(resp, "key_id_not_supported"));
+    free(resp);
+    assert_int_equal(capture.calls, calls_before);
+    free(signed_hex);
 
     service_delete(svc);
     free(hub);
@@ -1072,16 +1299,19 @@ static void test_rest_apps_uninstall_purge(void **state) {
     datahub_t *hub = calloc(1, sizeof(datahub_t));
     service_t *svc = service_new(loop, hub, (arbiter_t *)0x1234, NULL, NULL);
     assert_non_null(svc);
+    rest_test_enable_package_key();
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
     iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
-    g_legacy_state.legacy_upload = true;
 
+    static const uint8_t payload[] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00,
+                                      0x00, 0x00, 0x00, 0x01, 0x41};
     char *manifest = _manifest_for("purge-app", "1.0.0");
-    char *body = _upload_body("purge-app", manifest, "0061736d01000000000141", "purge-install");
+    char *pkg_hex = _signed_package_hex(manifest, payload, sizeof(payload));
+    char *body = _package_body(NULL, pkg_hex, "purge-install");
     assert_non_null(body);
-    char *resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
+    char *resp = rest_dispatch(svc, "POST", "/api/v1/apps/package", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
@@ -1151,14 +1381,15 @@ static void test_rest_apps_uninstall_purge(void **state) {
 
     const char *export_path = "test_rest_apps_export.tar";
     unlink(export_path);
-    body = _upload_body("purge-app", manifest, "0061736d01000000000141", "export-install");
+    body = _package_body(NULL, pkg_hex, "export-install");
     assert_non_null(body);
-    resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/package", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
     free(resp);
     _drain_app_jobs(mgr, loop);
+    free(pkg_hex);
 
     char export_body[256];
     snprintf(export_body, sizeof(export_body),
@@ -1175,6 +1406,7 @@ static void test_rest_apps_uninstall_purge(void **state) {
     assert_int_equal(m.state, APP_STATE_UNINSTALLED);
     unlink(export_path);
 
+    rest_test_disable_package_key();
     service_delete(svc);
     edge_app_mgr_destroy(mgr);
     free(mgr_mem);
@@ -1205,21 +1437,24 @@ static void test_rest_apps_uninstall_data_dir(void **state) {
     datahub_t *hub = calloc(1, sizeof(datahub_t));
     service_t *svc = service_new(loop, hub, (arbiter_t *)0x1234, NULL, NULL);
     assert_non_null(svc);
+    rest_test_enable_package_key();
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
     iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
-    g_legacy_state.legacy_upload = true;
 
     char root_tmpl[] = "/tmp/edgec-iems-appdata-XXXXXX";
     char *data_root = mkdtemp(root_tmpl);
     assert_non_null(data_root);
     assert_int_equal(setenv("EDGEC_APP_DATA_ROOT", data_root, 1), 0);
 
+    static const uint8_t payload[] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00,
+                                      0x00, 0x00, 0x00, 0x01, 0x41};
     char *manifest = _manifest_for("data-app", "1.0.0");
-    char *body = _upload_body("data-app", manifest, "0061736d01000000000141", "data-keep-1");
+    char *pkg_hex = _signed_package_hex(manifest, payload, sizeof(payload));
+    char *body = _package_body(NULL, pkg_hex, "data-keep-1");
     assert_non_null(body);
-    char *resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
+    char *resp = rest_dispatch(svc, "POST", "/api/v1/apps/package", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
@@ -1257,14 +1492,15 @@ static void test_rest_apps_uninstall_data_dir(void **state) {
     assert_int_equal(access(datafile, F_OK), 0);
     assert_int_equal(access(outside, F_OK), 0);
 
-    body = _upload_body("data-app", manifest, "0061736d01000000000141", "data-keep-2");
+    body = _package_body(NULL, pkg_hex, "data-keep-2");
     assert_non_null(body);
-    resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/package", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
     free(resp);
     _drain_app_jobs(mgr, loop);
+    free(pkg_hex);
 
     resp = rest_dispatch(svc, "POST", "/api/v1/apps/uninstall",
                          "{\"app_id\":\"data-app\",\"disposition\":\"purge\"}");
@@ -1279,6 +1515,7 @@ static void test_rest_apps_uninstall_data_dir(void **state) {
     snprintf(cleanup, sizeof(cleanup), "rm -rf %s", data_root);
     assert_int_equal(system(cleanup), 0);
     unsetenv("EDGEC_APP_DATA_ROOT");
+    rest_test_disable_package_key();
     service_delete(svc);
     edge_app_mgr_destroy(mgr);
     free(mgr_mem);
@@ -1309,16 +1546,19 @@ static void test_rest_apps_install_requires_trusted_clock(void **state) {
     datahub_t *hub = calloc(1, sizeof(datahub_t));
     service_t *svc = service_new(loop, hub, (arbiter_t *)0x1234, NULL, NULL);
     assert_non_null(svc);
+    rest_test_enable_package_key();
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
     iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
-    g_legacy_state.legacy_upload = true;
 
+    static const uint8_t payload[] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00,
+                                      0x00, 0x00, 0x00, 0x01, 0x41};
     char *manifest = _manifest_for("clock-app", "1.0.0");
-    char *body = _upload_body("clock-app", manifest, "0061736d01000000000141", "clock-key-1");
+    char *pkg_hex = _signed_package_hex(manifest, payload, sizeof(payload));
+    char *body = _package_body(NULL, pkg_hex, "clock-key-1");
     assert_non_null(body);
-    char *resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
+    char *resp = rest_dispatch(svc, "POST", "/api/v1/apps/package", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"status\":\"error\""));
@@ -1330,25 +1570,27 @@ static void test_rest_apps_install_requires_trusted_clock(void **state) {
 
     _clear_untrusted_clock(db);
     _trust_clock(db);
-    body = _upload_body("clock-app", manifest, "0061736d01000000000141", "clock-key-2");
+    body = _package_body(NULL, pkg_hex, "clock-key-2");
     assert_non_null(body);
-    resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/package", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
     free(resp);
     _drain_app_jobs(mgr, loop);
     assert_int_equal(edge_app_mgr_get_app(mgr, "clock-app", &m), 0);
+    free(pkg_hex);
 
     const char *storage_manifest =
         "{\"abi\":1,\"id\":\"storage-app\",\"version\":\"1.0.0\",\"language\":\"c\","
         "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
         "\"limits\":{\"heapKb\":64,\"storageKb\":64,\"cpuMsPerSec\":50},"
         "\"capabilities\":{\"tags\":{\"read\":[\"U_A\"],\"write\":[]},\"log\":true}}";
-    body = _upload_body("storage-app", storage_manifest, "0061736d01000000000141",
-                        "clock-key-3");
+    pkg_hex = _signed_package_hex(storage_manifest, payload, sizeof(payload));
+    body = _package_body(NULL, pkg_hex, "clock-key-3");
+    free(pkg_hex);
     assert_non_null(body);
-    resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/package", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
@@ -1356,6 +1598,7 @@ static void test_rest_apps_install_requires_trusted_clock(void **state) {
     _drain_app_jobs(mgr, loop);
     assert_int_equal(edge_app_mgr_get_app(mgr, "storage-app", &m), 0);
 
+    rest_test_disable_package_key();
     service_delete(svc);
     edge_app_mgr_destroy(mgr);
     free(mgr_mem);
@@ -1405,6 +1648,8 @@ static void test_rest_server_state_isolation(void **state) {
     char *resp = rest_dispatch_with_state(svc, &a, "POST", "/api/v1/apps/upload", "{}", &status);
     assert_non_null(resp);
     assert_null(strstr(resp, "legacy_upload_disabled"));
+    assert_non_null(strstr(resp, "signed_package_required"));
+    assert_int_equal(status, 410);
     free(resp);
 
     resp = rest_dispatch_with_state(svc, &b, "POST", "/api/v1/apps/upload", "{}", &status);
@@ -1660,6 +1905,7 @@ int main(void) {
     assert_int_equal(test_crypto_install_device_key(key_path, sizeof(key_path)), 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_rest_apps_api_endpoints, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_rest_control_write_gate, setup, teardown),
         cmocka_unit_test_setup_teardown(test_raw_wasm_and_legacy_abi_rejected, setup, teardown),
         cmocka_unit_test_setup_teardown(test_rest_apps_secret_admin, setup, teardown),
         cmocka_unit_test_setup_teardown(test_rest_apps_upgrade_swap_rollback, setup, teardown),

@@ -136,11 +136,6 @@ void service_sync_time(service_t *svc, uint64_t calendar_ms);
  */
 uint64_t service_get_now_ms(service_t *svc);
 
-/**
- * @brief [S12] 创建远程维护隧道 (TCP 端口映射到物理总线)
- */
-void service_create_tunnel(service_t *svc, int tcp_port, int bus_id);
-
 int service_run(service_t *svc);
 void service_stop(service_t *svc);
 

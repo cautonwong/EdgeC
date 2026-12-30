@@ -7,15 +7,18 @@
 #endif
 
 #include "app_point_shm.h"
+#include "edge_fs_sync.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -34,12 +37,16 @@
 #ifndef F_SEAL_GROW
 #define F_SEAL_GROW 0x0004
 #endif
+#ifndef F_SEAL_FUTURE_WRITE
+#define F_SEAL_FUTURE_WRITE 0x0010
+#endif
 
 /* One service pass applies at most this many entries. */
 #define APP_POINT_SHM_DRAIN_MAX 64u
 
 struct app_point_shm {
-    int read_fd;
+    int read_fd;    /* O_RDONLY copy handed to the app */
+    int read_rw_fd; /* host-owned RW description, never inherited */
     int publish_fd;
     int wake_fd;
     void *read_map;
@@ -71,16 +78,11 @@ static edge_app_point_shm_publish_entry_t *publish_ring(const app_point_shm_t *s
                                                   sizeof(edge_app_point_shm_publish_header_t));
 }
 
-static int make_segment(const char *name, size_t size, int *fd_out, void **map_out) {
+static int make_segment(const char *name, size_t size, int read_only_fd, int *fd_out,
+                        int *rw_fd_out, void **map_out) {
     int fd = (int)syscall(SYS_memfd_create, name, MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (fd < 0) return -1;
     if (ftruncate(fd, (off_t)size) != 0) {
-        close(fd);
-        return -1;
-    }
-    /* Seal before mapping: neither side can shrink/grow the segment under
-     * the other, and the SDK attach path refuses unsealed segments. */
-    if (fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) != 0) {
         close(fd);
         return -1;
     }
@@ -90,7 +92,43 @@ static int make_segment(const char *name, size_t size, int *fd_out, void **map_o
         return -1;
     }
     memset(map, 0, size);
-    *fd_out = fd;
+    /* Seal after the host's own writable mapping exists: F_SEAL_FUTURE_WRITE
+     * keeps that mapping writable while denying pwrite() and any new writable
+     * mapping (the app's inherited read fd can do neither). The publish ring
+     * is intentionally app-writable, so it only gets the size/immutability
+     * seals; the SDK maps it PROT_WRITE after handoff. Seal failure is
+     * fail-closed: no segment is handed out unless the seals landed. */
+    int seals = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL;
+    if (read_only_fd) seals |= F_SEAL_FUTURE_WRITE;
+    if (fcntl(fd, F_ADD_SEALS, seals) != 0) {
+        munmap(map, size);
+        close(fd);
+        return -1;
+    }
+    if (read_only_fd) {
+        /* The host keeps the RW mapping above; the fd handed to the app must
+         * be an O_RDONLY description of the same segment. Strip the inode
+         * write bits too, so the app cannot reopen /proc/self/fd/N O_RDWR. */
+        int ro = edge_fs_reopen_readonly(fd);
+        if (ro < 0) {
+            munmap(map, size);
+            close(fd);
+            return -1;
+        }
+        if (fchmod(fd, 0400) != 0) {
+            close(ro);
+            munmap(map, size);
+            close(fd);
+            return -1;
+        }
+        /* Host's own RW description stays private (never inherited). */
+        if (rw_fd_out) *rw_fd_out = fd;
+        else close(fd);
+        *fd_out = ro;
+    } else {
+        if (rw_fd_out) *rw_fd_out = -1;
+        *fd_out = fd;
+    }
     *map_out = map;
     return 0;
 }
@@ -99,6 +137,7 @@ app_point_shm_t *app_point_shm_create(void) {
     app_point_shm_t *shm = calloc(1, sizeof(*shm));
     if (!shm) return NULL;
     shm->read_fd = -1;
+    shm->read_rw_fd = -1;
     shm->publish_fd = -1;
     shm->wake_fd = -1;
     if (pthread_mutex_init(&shm->slot_lock, NULL) != 0) {
@@ -107,8 +146,9 @@ app_point_shm_t *app_point_shm_create(void) {
     }
     shm->read_size = edge_app_point_shm_read_size(EDGE_APP_POINT_SHM_SLOT_CAP);
     shm->publish_size = edge_app_point_shm_publish_size(EDGE_APP_POINT_SHM_RING_CAP);
-    if (make_segment("edgec-point-read", shm->read_size, &shm->read_fd, &shm->read_map) != 0 ||
-        make_segment("edgec-point-publish", shm->publish_size, &shm->publish_fd,
+    if (make_segment("edgec-point-read", shm->read_size, 1, &shm->read_fd, &shm->read_rw_fd,
+                     &shm->read_map) != 0 ||
+        make_segment("edgec-point-publish", shm->publish_size, 0, &shm->publish_fd, NULL,
                      &shm->publish_map) != 0) {
         app_point_shm_destroy(shm);
         return NULL;
@@ -138,6 +178,7 @@ void app_point_shm_destroy(app_point_shm_t *shm) {
     if (shm->read_map) munmap(shm->read_map, shm->read_size);
     if (shm->publish_map) munmap(shm->publish_map, shm->publish_size);
     if (shm->read_fd >= 0) close(shm->read_fd);
+    if (shm->read_rw_fd >= 0) close(shm->read_rw_fd);
     if (shm->publish_fd >= 0) close(shm->publish_fd);
     if (shm->wake_fd >= 0) close(shm->wake_fd);
     pthread_mutex_destroy(&shm->slot_lock);
@@ -260,28 +301,37 @@ int app_point_shm_slot_dense(const app_point_shm_t *shm, uint32_t handle, uint32
     return rc;
 }
 
+/* Copy one slot with a stable even seqlock and a matching checksum. Returns
+ * 1 on a valid used slot, 0 when torn/invalid/empty. */
+static int slot_snapshot(const edge_app_point_shm_slot_t *slot,
+                         edge_app_point_shm_slot_t *out) {
+    for (int attempt = 0; attempt < 8; attempt++) {
+        uint64_t seq = atomic_load_explicit(&slot->seq, memory_order_acquire);
+        if (seq & 1u) continue;
+        memcpy(out, slot, sizeof(*out));
+        atomic_thread_fence(memory_order_acquire);
+        if (atomic_load_explicit(&slot->seq, memory_order_acquire) != seq) continue;
+        if (out->checksum != edge_app_point_shm_slot_checksum(out)) return 0;
+        return (out->flags & EDGE_APP_POINT_SHM_SLOT_USED) && out->handle != 0;
+    }
+    return 0;
+}
+
 void app_point_shm_foreach_slot(app_point_shm_t *shm, app_point_shm_slot_cb_t cb, void *ctx) {
     if (!shm || !cb) return;
-    /* Snapshot under the lock, call back unlocked: cb refreshes slots,
-     * which re-takes slot_lock. */
-    struct {
-        uint32_t handle;
-        uint32_t dense;
-        uint8_t access;
-    } used[EDGE_APP_POINT_SHM_SLOT_CAP];
+    /* Snapshot validated handles under the lock, call back unlocked: cb
+     * refreshes slots, which re-takes slot_lock. dense/access are deliberately
+     * not exported: the product layer recomputes both from the handle. */
+    uint32_t used[EDGE_APP_POINT_SHM_SLOT_CAP];
     size_t count = 0;
     pthread_mutex_lock(&shm->slot_lock);
     edge_app_point_shm_slot_t *slots = read_slots(shm);
     for (uint32_t i = 0; i < EDGE_APP_POINT_SHM_SLOT_CAP; i++) {
-        if (slots[i].flags & EDGE_APP_POINT_SHM_SLOT_USED) {
-            used[count].handle = slots[i].handle;
-            used[count].dense = slots[i].dense;
-            used[count].access = slots[i].access;
-            count++;
-        }
+        edge_app_point_shm_slot_t snap;
+        if (slot_snapshot(&slots[i], &snap)) used[count++] = snap.handle;
     }
     pthread_mutex_unlock(&shm->slot_lock);
-    for (size_t i = 0; i < count; i++) cb(ctx, used[i].handle, used[i].dense, used[i].access);
+    for (size_t i = 0; i < count; i++) cb(ctx, used[i]);
 }
 
 size_t app_point_shm_drain_publish(app_point_shm_t *shm, app_point_shm_apply_fn apply, void *ctx) {

@@ -83,6 +83,8 @@ if [[ ! -x "$WEBD_BIN" ]]; then
     }
 fi
 
+# WebUI 用例走真实操作员 /api/v1/control；显式开启该写入口（默认关闭）。
+export IEMS_REST_CONTROL=1
 export IEMS_RUN_DIR="$RUN/iems-run"
 export DCU_RUN_DIR="$RUN/dcu-run"
 export IEMS_BIN="$BUILD/products/iems/bin/iems"

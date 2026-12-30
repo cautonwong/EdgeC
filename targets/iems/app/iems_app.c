@@ -238,6 +238,19 @@ int iems_app_rest_raw_io_parse(const char* raw, bool* out_enabled) {
     return 0;
 }
 
+int iems_app_rest_control_parse(const char* raw, bool* out_enabled) {
+    if (!out_enabled) return -1;
+    if (!raw || strcmp(raw, "0") == 0) {
+        *out_enabled = false;
+        return 0;
+    }
+    if (strcmp(raw, "1") == 0) {
+        *out_enabled = true;
+        return 0;
+    }
+    return -1;
+}
+
 /* 北向控制写的取数与路由都在产品侧：driver 不认识点位模型。 */
 static void _iems_north_bind(iems_north_ctx_t* adapter, void* north, sqlite_svc_t* db) {
     atomic_store_explicit(&adapter->north, north, memory_order_release);
@@ -937,6 +950,7 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     app->control_ctx.alarm_store = app->alarm_store;
     app->control_ctx.shadow_mode = app->exec_config.shadow_mode;
     app->control_ctx.rest_raw_io_enabled = cfg && cfg->rest_raw_io_enabled;
+    app->control_ctx.rest_control_enabled = cfg && cfg->rest_control_enabled;
     service_set_control_port(app->svc, &app->control);
     if (_assemble_app_runtime(app, loop, cfg) != 0) {
         iems_app_destroy(app);

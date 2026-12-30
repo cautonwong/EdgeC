@@ -57,11 +57,9 @@ typedef struct {
                          const char *export_path);
 
     /**
-     * Install and start an app, then attach its wasm stage to the pipeline.
-     * manifest_json may be NULL; name/trigger_tag/entry_func build the default
-     * manifest in that case. wasm may be NULL for a metadata-only install.
-     * idempotency_key may be NULL; a replay of a terminal task is answered from
-     * the ledger without running the operation again.
+     * Deprecated: unsigned manifest+payload install. Kept for internal port
+     * users/tests; the REST management plane no longer calls it. Every REST
+     * install must use install_package() (signed .eapp, edge_eapp_validate).
      */
     int (*install_app)(void *ctx, const char *manifest_json, const char *name,
                        uint32_t trigger_tag, const char *entry_func,
@@ -99,10 +97,9 @@ typedef struct {
     int (*revoke_grant)(void *ctx, const char *app_id, const char *capability);
 
     /**
-     * Upgrade an installed app from a manifest JSON string and, when wasm is
-     * present, swap the package. Grant inheritance runs inside. idempotency_key
-     * may be NULL. Returns 0 on success or when a replayed task says the same
-     * request already succeeded / is still running, negative otherwise.
+     * Deprecated: unsigned manifest+wasm upgrade. Kept for internal port
+     * users/tests; the REST management plane no longer calls it. Every REST
+     * upgrade must use upgrade_package() (signed .eapp, edge_eapp_validate).
      */
     int (*upgrade_app)(void *ctx, const char *manifest_json, const void *wasm, size_t wasm_len,
                        const char *idempotency_key);

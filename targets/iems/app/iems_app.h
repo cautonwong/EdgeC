@@ -62,6 +62,9 @@ typedef struct {
     // P1-08a c1 round2: REST /api/v1/io/raw 原始帧写入口。默认关闭；只有
     // IEMS_REST_RAW_IO=1 显式开启且非影子模式才放行。由组合根读一次传进来。
     bool rest_raw_io_enabled;
+    // REST /api/v1/control 聚合根控制入口。默认关闭；只有 IEMS_REST_CONTROL=1
+    // 显式开启且非影子模式才放行。由组合根读一次传进来。
+    bool rest_control_enabled;
 } iems_app_config_t;
 
 /**
@@ -83,6 +86,15 @@ int iems_app_shadow_mode_parse(const char *raw, bool *out_shadow);
  * @return 0（非法值按关闭处理，不拒绝启动）
  */
 int iems_app_rest_raw_io_parse(const char *raw, bool *out_enabled);
+
+/**
+ * @brief 解析 IEMS_REST_CONTROL：未设/"0" 关闭，"1" 开启，其它值拒绝启动。
+ *
+ * @param raw 环境变量原值（可为 NULL）
+ * @param out_enabled 出参：是否开启 REST /api/v1/control 写入口
+ * @return 0 合法，-1 非法
+ */
+int iems_app_rest_control_parse(const char *raw, bool *out_enabled);
 
 /**
  * @brief Replay the point_store WAL. A missing file is not an error.
