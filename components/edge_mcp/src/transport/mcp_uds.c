@@ -90,6 +90,7 @@ static void uds_process_line(uds_client_t *client, const char *line) {
         return;
     }
 
+    client->sec_ctx.request_timestamp_ns = uv_hrtime();
     char *resp = mcp_bus_dispatch_with_security(client->trans->hub, line, &client->sec_ctx);
     if (!resp) {
         return;

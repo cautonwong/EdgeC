@@ -20,6 +20,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -31,6 +32,19 @@
 #include "edge_app_point_shm.h"
 #include "edge_app_sdk_v2.h"
 #include "point_store.h"
+
+#ifndef F_SEAL_SEAL
+#define F_SEAL_SEAL 0x0001
+#endif
+#ifndef F_SEAL_SHRINK
+#define F_SEAL_SHRINK 0x0002
+#endif
+#ifndef F_SEAL_GROW
+#define F_SEAL_GROW 0x0004
+#endif
+#ifndef F_SEAL_FUTURE_WRITE
+#define F_SEAL_FUTURE_WRITE 0x0010
+#endif
 
 /* Outside the tag id space: app handles are [base, base+4096). */
 #define TEST_APP_BASE 131072u
@@ -276,21 +290,37 @@ static void test_read_segment_readonly_fd(void **state) {
     assert_int_equal(written, -1);
     assert_int_equal(errno, EBADF);
 
-    /* The fd carries no write permission bits on the inode either. A
-     * non-root process cannot upgrade /proc/self/fd/N back to O_RDWR; root
-     * (CAP_DAC_OVERRIDE) is checked only via the fd-level assertions above. */
+    /* The read segment carries all four seals; F_SEAL_FUTURE_WRITE was added
+     * after the host's own writable mapping, so host writes still work while
+     * every future writable mapping or pwrite is denied. */
+    int seals = fcntl(fd, F_GET_SEALS);
+    assert_true(seals >= 0);
+    assert_int_equal(seals & (F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_FUTURE_WRITE | F_SEAL_SEAL),
+                     F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_FUTURE_WRITE | F_SEAL_SEAL);
+
+    /* The fd carries no write permission bits on the inode either. */
     struct stat st;
     assert_int_equal(fstat(fd, &st), 0);
     assert_int_equal(st.st_mode & 0222, 0);
-    if (geteuid() != 0) {
-        char path[64];
-        int n = snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
-        assert_true(n > 0 && (size_t)n < sizeof(path));
-        errno = 0;
-        int rw = open(path, O_RDWR | O_CLOEXEC);
-        assert_int_equal(rw, -1);
-        assert_true(errno == EACCES || errno == EPERM);
-    }
+
+    /* Even fchmod()-ing the read fd back to 0600 and reopening it O_RDWR (root
+     * with CAP_DAC_OVERRIDE can do this) must not produce a writable handle. */
+    char proc_path[64];
+    int n = snprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", fd);
+    assert_true(n > 0 && (size_t)n < sizeof(proc_path));
+    assert_int_equal(fchmod(fd, 0600), 0);
+    errno = 0;
+    int reopened = open(proc_path, O_RDWR | O_CLOEXEC);
+    assert_true(reopened >= 0);
+    errno = 0;
+    void *remap = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, reopened, 0);
+    assert_ptr_equal(remap, MAP_FAILED);
+    assert_int_equal(errno, EPERM);
+    errno = 0;
+    written = pwrite(reopened, "x", 1, 0);
+    assert_int_equal(written, -1);
+    assert_int_equal(errno, EPERM);
+    close(reopened);
 
     /* Publish segment stays both-ways writable for the ring protocol. */
     int pfd = app_point_shm_publish_fd(shm);

@@ -37,6 +37,9 @@
 #ifndef F_SEAL_GROW
 #define F_SEAL_GROW 0x0004
 #endif
+#ifndef F_SEAL_FUTURE_WRITE
+#define F_SEAL_FUTURE_WRITE 0x0010
+#endif
 
 /* One service pass applies at most this many entries. */
 #define APP_POINT_SHM_DRAIN_MAX 64u
@@ -83,18 +86,25 @@ static int make_segment(const char *name, size_t size, int read_only_fd, int *fd
         close(fd);
         return -1;
     }
-    /* Seal before mapping: neither side can shrink/grow the segment under
-     * the other, and the SDK attach path refuses unsealed segments. */
-    if (fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) != 0) {
-        close(fd);
-        return -1;
-    }
     void *map = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (map == MAP_FAILED) {
         close(fd);
         return -1;
     }
     memset(map, 0, size);
+    /* Seal after the host's own writable mapping exists: F_SEAL_FUTURE_WRITE
+     * keeps that mapping writable while denying pwrite() and any new writable
+     * mapping (the app's inherited read fd can do neither). The publish ring
+     * is intentionally app-writable, so it only gets the size/immutability
+     * seals; the SDK maps it PROT_WRITE after handoff. Seal failure is
+     * fail-closed: no segment is handed out unless the seals landed. */
+    int seals = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL;
+    if (read_only_fd) seals |= F_SEAL_FUTURE_WRITE;
+    if (fcntl(fd, F_ADD_SEALS, seals) != 0) {
+        munmap(map, size);
+        close(fd);
+        return -1;
+    }
     if (read_only_fd) {
         /* The host keeps the RW mapping above; the fd handed to the app must
          * be an O_RDONLY description of the same segment. Strip the inode

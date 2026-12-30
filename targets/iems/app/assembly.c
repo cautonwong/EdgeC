@@ -63,6 +63,15 @@ int iems_assembly_run(void) {
         0) {
         return -1;
     }
+    /* IEMS_REST_CONTROL=1 显式开启 REST /api/v1/control;默认关闭,影子模式仍拒绝,
+     * 非法值拒绝启动 */
+    bool rest_control_enabled = false;
+    if (iems_app_rest_control_parse(iems_config_get("IEMS_REST_CONTROL"),
+                                    &rest_control_enabled) != 0) {
+        fprintf(stderr,
+                "FATAL: invalid IEMS_REST_CONTROL (accepted: unset, 0, 1). Boot aborted.\n");
+        return -1;
+    }
     /* P1-08a c1: IEMS_SHADOW_MODE 只在这里读一次;未设/0=正常,1=影子,其它值拒绝启动 */
     bool shadow_mode = false;
     if (iems_app_shadow_mode_parse(iems_config_get("IEMS_SHADOW_MODE"), &shadow_mode) != 0) {
@@ -83,7 +92,8 @@ int iems_assembly_run(void) {
         .launch_config_dir = iems_config_get("IEMS_LAUNCH_CONFIG_DIR"),
         .alarm_lang = config_or(file_cfg->alarm_lang, "IEMS_ALARM_LANG"),
         .shadow_mode = shadow_mode,
-        .rest_raw_io_enabled = rest_raw_io_enabled};
+        .rest_raw_io_enabled = rest_raw_io_enabled,
+        .rest_control_enabled = rest_control_enabled};
 
     g_app = iems_app_assemble(loop, &cfg);
     if (!g_app) {

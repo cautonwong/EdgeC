@@ -216,6 +216,7 @@ paths:
                   type: string
                 pubkey_hex:
                   type: string
+                  description: Rejected with 400; signer trust comes from the server keyring.
                 manifest:
                   type: string
                 name:

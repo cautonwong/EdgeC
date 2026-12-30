@@ -485,24 +485,20 @@ static int cmd_install(int argc, char **argv) {
     if (read_file(pos[0], &package, &package_len) != 0) return 1;
 
     uint8_t pubkey[32];
-    int have_pubkey = 0;
     if (values[0]) {
+        /* The server now verifies only against its built-in keyring; keep
+         * --key accepted for CLI compatibility but never send the key in the
+         * request body (a request-supplied trust anchor is rejected). */
         if (load_public_key(values[0], pubkey) != 0) {
             free(package);
             return 1;
         }
-        have_pubkey = 1;
     }
 
     sb_t body = {0};
     sb_adds(&body, "{\"package_hex\":\"");
     sb_add_hex(&body, package, package_len);
     sb_adds(&body, "\"");
-    if (have_pubkey) {
-        sb_adds(&body, ",\"pubkey_hex\":\"");
-        sb_add_hex(&body, pubkey, sizeof(pubkey));
-        sb_adds(&body, "\"");
-    }
     if (values[1]) {
         sb_adds(&body, ",\"idempotency_key\":");
         sb_add_json_string(&body, values[1]);

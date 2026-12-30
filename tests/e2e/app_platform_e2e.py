@@ -316,8 +316,9 @@ def main():
             text=True,
         )
         pub_a = (root / "keys/edgec-eapp.pub").read_text().strip()
-        pub_b = (root / "keys_b/edgec-eapp.pub").read_text().strip()
-        (root / "keyring").write_text(f"acme 2 1 {pub_a}\nbeta 1 0 {pub_b}\n")
+        # Only acme is in the product trust anchor; package_b is signed by
+        # keys_b (never in the keyring) so it must be rejected as unknown_key.
+        (root / "keyring").write_text(f"acme 2 1 {pub_a}\n")
         manifest_v2 = json.loads(manifest.read_text())
         manifest_v2["version"] = "1.1.0"
         manifest_v2_path = root / "manifest-v2.json"

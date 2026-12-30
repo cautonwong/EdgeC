@@ -612,8 +612,10 @@ static void test_rest_control_write_gate(void **state) {
 
     /* No denial callback: fail closed with the same error shape as writes. */
     g_edge_api_control_calls = 0;
-    char *resp = rest_dispatch(svc, "POST", "/api/v1/control", body);
+    int status = 0;
+    char *resp = rest_dispatch_ex(svc, "POST", "/api/v1/control", body, &status);
     assert_non_null(resp);
+    assert_int_equal(status, 403);
     assert_non_null(strstr(resp, "\"status\":\"error\""));
     assert_non_null(strstr(resp, "\"reason\":\"write_disabled\""));
     assert_int_equal(g_edge_api_control_calls, 0);
@@ -622,8 +624,10 @@ static void test_rest_control_write_gate(void **state) {
     /* Product policy denial (shadow mode): rejected, driver never invoked. */
     control.control_write_denial = return_denied_shadow;
     g_edge_api_control_calls = 0;
-    resp = rest_dispatch(svc, "POST", "/api/v1/control", body);
+    status = 0;
+    resp = rest_dispatch_ex(svc, "POST", "/api/v1/control", body, &status);
     assert_non_null(resp);
+    assert_int_equal(status, 403);
     assert_non_null(strstr(resp, "\"status\":\"error\""));
     assert_non_null(strstr(resp, "\"reason\":\"denied_shadow\""));
     assert_int_equal(g_edge_api_control_calls, 0);
@@ -1101,6 +1105,55 @@ static void test_rest_apps_package(void **state) {
     assert_non_null(resp);
     assert_non_null(strstr(resp, "app_manager_unavailable"));
     free(resp);
+
+    /* A request-supplied trust anchor is rejected before any install/upgrade
+     * callback runs: only the process keyring may authorize a signer. */
+    service_set_control_port(svc, &control);
+    const char *pubhex =
+        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    const uint8_t signed_wasm[] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+    char *signed_hex = _signed_package_hex(valid_manifest, signed_wasm, sizeof(signed_wasm));
+    int status = 0;
+    const char *routes[] = {"/api/v1/apps", "/api/v1/apps/package",
+                            "/api/v1/apps/swap-app/upgrade"};
+    for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); i++) {
+        cJSON *body = cJSON_CreateObject();
+        assert_non_null(body);
+        if (i == 2) cJSON_AddStringToObject(body, "app_id", "swap-app");
+        cJSON_AddStringToObject(body, "package_hex", signed_hex);
+        cJSON_AddStringToObject(body, "pubkey_hex", pubhex);
+        char *body_json = cJSON_PrintUnformatted(body);
+        cJSON_Delete(body);
+        assert_non_null(body_json);
+        int calls_before = capture.calls;
+        int upgrades_before = capture.upgrade_calls;
+        status = 0;
+        resp = rest_dispatch_ex(svc, "POST", routes[i], body_json, &status);
+        free(body_json);
+        assert_non_null(resp);
+        assert_int_equal(status, 400);
+        assert_non_null(strstr(resp, "pubkey_override_rejected"));
+        free(resp);
+        assert_int_equal(capture.calls, calls_before);
+        assert_int_equal(capture.upgrade_calls, upgrades_before);
+    }
+    cJSON *key_id_req = cJSON_CreateObject();
+    assert_non_null(key_id_req);
+    cJSON_AddStringToObject(key_id_req, "package_hex", signed_hex);
+    cJSON_AddStringToObject(key_id_req, "key_id", "acme");
+    char *key_id_body = cJSON_PrintUnformatted(key_id_req);
+    cJSON_Delete(key_id_req);
+    assert_non_null(key_id_body);
+    int calls_before = capture.calls;
+    status = 0;
+    resp = rest_dispatch_ex(svc, "POST", "/api/v1/apps/package", key_id_body, &status);
+    free(key_id_body);
+    assert_non_null(resp);
+    assert_int_equal(status, 400);
+    assert_non_null(strstr(resp, "key_id_not_supported"));
+    free(resp);
+    assert_int_equal(capture.calls, calls_before);
+    free(signed_hex);
 
     service_delete(svc);
     free(hub);

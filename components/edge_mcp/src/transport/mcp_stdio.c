@@ -60,6 +60,7 @@ static void stdio_alloc_cb(uv_handle_t *handle, size_t suggested_size, uv_buf_t 
 static void process_line(mcp_transport_t *trans, const char *line) {
     if (!line || strlen(line) == 0) return;
     stdio_priv_t *priv = (stdio_priv_t *)trans->priv;
+    priv->sec_ctx.request_timestamp_ns = uv_hrtime();
     char *resp = mcp_bus_dispatch_with_security(trans->hub, line, &priv->sec_ctx);
     if (resp) {
         /* In stdio transport, write response line directly to stdout followed by \n */

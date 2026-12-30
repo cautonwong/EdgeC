@@ -226,9 +226,12 @@ static char *handle_alarm_action(service_t *svc, const char *path, const char *b
 
 /* Control writes go through the edge_api control entry, which stamps the
  * command as CMD_ACTION_CONTROL; /io/raw is never a fallback. */
-static char *handle_control(service_t *svc, const char *body) {
+static char *handle_control(service_t *svc, const char *body, int *status) {
     const char *denied = control_write_denial(svc, "/api/v1/control");
-    if (denied) return control_write_denied_json(denied);
+    if (denied) {
+        if (status) *status = 403;
+        return control_write_denied_json(denied);
+    }
 
     cJSON *root = cJSON_Parse(body);
     if (!root) return strdup("{\"status\":\"error\",\"reason\":\"invalid_json\"}");
@@ -260,6 +263,18 @@ static char *handle_control(service_t *svc, const char *body) {
 static char *rest_install_app(service_t *svc, const char *body, int *status) {
     cJSON *root = cJSON_Parse(body);
     if (!root) return strdup("{\"status\":\"error\",\"reason\":\"invalid_json\"}");
+    const char *key_reject = rest_rejected_key_selection(root);
+    if (key_reject) {
+        cJSON_Delete(root);
+        if (status) *status = 400;
+        cJSON *out = cJSON_CreateObject();
+        if (!out) return strdup("{\"status\":\"error\",\"reason\":\"out_of_memory\"}");
+        cJSON_AddStringToObject(out, "status", "error");
+        cJSON_AddStringToObject(out, "reason", key_reject);
+        char *json = cJSON_PrintUnformatted(out);
+        cJSON_Delete(out);
+        return json ? json : strdup("{\"status\":\"error\",\"reason\":\"out_of_memory\"}");
+    }
     cJSON *package_item = cJSON_GetObjectItemCaseSensitive(root, "package_hex");
     if (!cJSON_IsString(package_item) || !package_item->valuestring[0]) {
         /* Unsigned manifest+payload install is gone: only the signed .eapp
@@ -281,22 +296,12 @@ static char *rest_install_app(service_t *svc, const char *body, int *status) {
         if (status) *status = 400;
         return strdup("{\"status\":\"error\",\"reason\":\"invalid_payload\"}");
     }
-    uint8_t pubkey[32];
-    int have_pubkey = 0;
-    cJSON *key_item = cJSON_GetObjectItemCaseSensitive(root, "pubkey_hex");
-    if (cJSON_IsString(key_item)) {
-        size_t key_len = 0;
-        uint8_t *decoded = rest_hex_decode(key_item->valuestring, &key_len);
-        if (decoded && key_len == sizeof(pubkey)) {
-            memcpy(pubkey, decoded, sizeof(pubkey));
-            have_pubkey = 1;
-        }
-        free(decoded);
-    }
     cJSON *idem_item = cJSON_GetObjectItemCaseSensitive(root, "idempotency_key");
+    /* Trust anchor is the process built-in keyring only; the request cannot
+     * supply or select a signer key. */
     int rc = port->install_package(port->ctx, package, len,
                                    cJSON_IsString(idem_item) ? idem_item->valuestring : NULL,
-                                   have_pubkey ? pubkey : NULL);
+                                   NULL);
     free(package);
     cJSON_Delete(root);
     if (rc != 0 && status) *status = 400;
@@ -315,7 +320,7 @@ static void wipe_json_secret_value(cJSON *root) {
 
 /* Resolve /api/v1/apps/<id>/<action> into the legacy body-shaped handler. */
 static char *handle_app_path(service_t *svc, const char *method, const char *path,
-                             const char *body) {
+                             const char *body, int *status) {
     const char *base = "/api/v1/apps/";
     size_t base_len = strlen(base);
     if (strncmp(path, base, base_len) != 0 || path[base_len] == '\0') return NULL;
@@ -350,7 +355,7 @@ static char *handle_app_path(service_t *svc, const char *method, const char *pat
     } else if (strcmp(action, "uninstall") == 0 && strcmp(method, "POST") == 0) {
         result = handle_apps_uninstall(svc, merged);
     } else if (strcmp(action, "upgrade") == 0 && strcmp(method, "POST") == 0) {
-        result = rest_apps_upgrade_package(svc, merged);
+        result = rest_apps_upgrade_package(svc, merged, status);
     } else if (strcmp(action, "rollback") == 0 && strcmp(method, "POST") == 0) {
         result = handle_apps_rollback(svc, merged);
     } else if (strcmp(action, "grants") == 0 && strcmp(method, "PUT") == 0) {
@@ -408,9 +413,12 @@ static char *control_write_denied_json(const char *reason) {
     return out;
 }
 
-static char *handle_data_write(service_t *svc, const char *body) {
+static char *handle_data_write(service_t *svc, const char *body, int *status) {
     const char *denied = control_write_denial(svc, "/api/v1/actor/set");
-    if (denied) return control_write_denied_json(denied);
+    if (denied) {
+        if (status) *status = 403;
+        return control_write_denied_json(denied);
+    }
 
     cJSON *root = cJSON_Parse(body);
     if (!root) return strdup("{\"status\":\"error\",\"reason\":\"invalid_json\"}");
@@ -504,9 +512,13 @@ static void on_raw_io_complete(int status, net_buf_t *rx_buf, void *user_data) {
     bridge_release(bridge);
 }
 
-static char *handle_io_raw(service_t *svc, rest_server_state_t *state, const char *body) {
+static char *handle_io_raw(service_t *svc, rest_server_state_t *state, const char *body,
+                           int *status) {
     const char *denied = control_write_denial(svc, "/api/v1/io/raw");
-    if (denied) return control_write_denied_json(denied);
+    if (denied) {
+        if (status) *status = 403;
+        return control_write_denied_json(denied);
+    }
 
     cJSON *root = cJSON_Parse(body);
     if (!root) return strdup("{\"status\":\"error\",\"reason\":\"invalid_json\"}");
@@ -740,7 +752,7 @@ static char *handle_apps_upgrade(service_t *svc, const char *body, int *status) 
         return strdup("{\"status\":\"error\",\"reason\":\"missing_app_id\"}");
     }
     cJSON_Delete(root);
-    char *resp = rest_apps_upgrade_package(svc, body);
+    char *resp = rest_apps_upgrade_package(svc, body, status);
     if (status && resp && strstr(resp, "\"status\":\"error\"")) *status = 400;
     return resp;
 }
@@ -1176,11 +1188,13 @@ static char *rest_dispatch_route(service_t *svc, const edge_latest_value_port_t 
     body = body ? body : "";
 
     if (strcmp(method, "POST") == 0) {
-        if (path_is(path, "/api/v1/control")) return handle_control(svc, body);
+        if (path_is(path, "/api/v1/control")) return handle_control(svc, body, status);
         if (path_is(path, "/api/v1/apps")) return rest_install_app(svc, body, status);
         if (strncmp(path, "/api/v1/system/time", 19) == 0) return handle_system_time_set(svc, body);
-        if (strncmp(path, "/api/v1/actor/set", 17) == 0) return handle_data_write(svc, body);
-        if (strncmp(path, "/api/v1/io/raw", 14) == 0) return handle_io_raw(svc, state, body);
+        if (strncmp(path, "/api/v1/actor/set", 17) == 0)
+            return handle_data_write(svc, body, status);
+        if (strncmp(path, "/api/v1/io/raw", 14) == 0)
+            return handle_io_raw(svc, state, body, status);
         if (strncmp(path, "/api/v1/alarms/", 15) == 0)
             return handle_alarm_action(svc, path, body, actor, status);
         if (path_is(path, "/api/v1/apps/upload")) {
@@ -1192,7 +1206,7 @@ static char *rest_dispatch_route(service_t *svc, const edge_latest_value_port_t 
             return handle_apps_upload(svc, body, status);
         }
         if (path_is(path, "/api/v1/apps/package"))
-            return rest_apps_package(svc, body);
+            return rest_apps_package(svc, body, status);
         if (path_is(path, "/api/v1/apps/task/status"))
             return handle_apps_task_status(svc, body);
         if (path_is(path, "/api/v1/apps/task/finish"))
@@ -1206,7 +1220,7 @@ static char *rest_dispatch_route(service_t *svc, const edge_latest_value_port_t 
         if (path_is(path, "/api/v1/apps/rollback"))
             return handle_apps_rollback(svc, body);
         if (path_is(path, "/api/v1/apps/upgrade_package"))
-            return rest_apps_upgrade_package(svc, body);
+            return rest_apps_upgrade_package(svc, body, status);
         if (path_is(path, "/api/v1/apps/upgrade")) return handle_apps_upgrade(svc, body, status);
         if (path_is(path, "/api/v1/apps/settings/set"))
             return rest_apps_settings_set(svc, body);
@@ -1225,12 +1239,12 @@ static char *rest_dispatch_route(service_t *svc, const edge_latest_value_port_t 
         if (path_is(path, "/api/v1/apps/uninstall"))
             return handle_apps_uninstall(svc, body);
         if (strncmp(path, "/api/v1/apps/", 13) == 0) {
-            char *routed = handle_app_path(svc, "POST", path, body);
+            char *routed = handle_app_path(svc, "POST", path, body, status);
             if (routed) return routed;
         }
     }
     if (strcmp(method, "PUT") == 0 || strcmp(method, "DELETE") == 0) {
-        char *routed = handle_app_path(svc, method, path, body);
+        char *routed = handle_app_path(svc, method, path, body, status);
         if (routed) return routed;
         if (status) *status = 405;
         return strdup("{\"status\":\"error\",\"reason\":\"method_not_allowed\"}");

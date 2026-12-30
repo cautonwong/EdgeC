@@ -799,6 +799,10 @@ def main() -> int:
     for _k in ("MQTT_NODE_ID", "MQTT_GROUP_ID", "MQTT_PROTOCOL"):
         if os.environ.get(_k):
             env[_k] = os.environ[_k]
+    # WebUI 验收通过外层 export 显式打开 REST /api/v1/control；env 是白名单，
+    # 不转发则产品进程看不到该开关。
+    if "IEMS_REST_CONTROL" in os.environ:
+        env["IEMS_REST_CONTROL"] = os.environ["IEMS_REST_CONTROL"]
     if args.transport == "uart":
         # 产品默认 9600,这里显式给:验的是"按 OMNIS_BUS_n_BAUD 打开设备",不是默认值。
         env["OMNIS_BUS_0_BAUD"] = "9600"

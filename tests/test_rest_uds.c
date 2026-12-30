@@ -478,6 +478,28 @@ static void test_uds_management_channel(void **state) {
     assert_non_null(strstr(response, "\"code\":\"MISSING_HANDLES\""));
     free(response);
 
+    /* Gate denial maps to HTTP 403 like the other control write endpoints. */
+    control.control_write_denial = NULL;
+    response = http_request(&loop, path, "POST", "/api/v1/control",
+                            "{\"bus_id\":0,\"protocol\":\"ModbusRTU\",\"slave_id\":1,"
+                            "\"control_desc_hex\":\"01\"}",
+                            "req-ctl-denied");
+    assert_non_null(strstr(response, "HTTP/1.1 403"));
+    assert_non_null(strstr(response, "\"code\":\"WRITE_DISABLED\""));
+    free(response);
+    response = http_request(&loop, path, "POST", "/api/v1/actor/set",
+                            "{\"dev_id\":\"pcs_01\",\"tag\":1003,\"value\":42.0}",
+                            "req-actor-denied");
+    assert_non_null(strstr(response, "HTTP/1.1 403"));
+    assert_non_null(strstr(response, "\"code\":\"WRITE_DISABLED\""));
+    free(response);
+    response = http_request(&loop, path, "POST", "/api/v1/io/raw",
+                            "{\"bus_id\":0,\"payload\":\"0106\"}", "req-raw-denied");
+    assert_non_null(strstr(response, "HTTP/1.1 403"));
+    assert_non_null(strstr(response, "\"code\":\"WRITE_DISABLED\""));
+    free(response);
+    control.control_write_denial = fake_allow_control;
+
     /* /control reaches edge_api_control; without an orchestrator it fails
      * closed with the error envelope (never a silent ok). */
     response = http_request(&loop, path, "POST", "/api/v1/control",
@@ -502,6 +524,17 @@ static void test_uds_management_channel(void **state) {
     free(response);
     assert_int_equal(fake.install_calls, installs_before + 1);
     assert_string_equal(fake.key, "hdr-install-1");
+
+    /* Request-supplied pubkey_hex is rejected with 400 before the port call. */
+    int installs_after = fake.install_calls;
+    response = http_request(&loop, path, "POST", "/api/v1/apps",
+                            "{\"package_hex\":\"45444745\",\"pubkey_hex\":"
+                            "\"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"}",
+                            "req-pubkey-reject");
+    assert_non_null(strstr(response, "HTTP/1.1 400"));
+    assert_non_null(strstr(response, "pubkey_override_rejected"));
+    free(response);
+    assert_int_equal(fake.install_calls, installs_after);
 
     response = http_request_idem(&loop, path, "POST", "/api/v1/apps/demo/upgrade",
                                  "{\"package_hex\":\"45444745\"}", "req-hdr-upgrade",
@@ -615,9 +648,7 @@ static void test_uds_management_channel(void **state) {
     assert_int_equal(fake.package_len, sizeof(payload));
     assert_memory_equal(fake.package, payload, sizeof(payload));
     assert_string_equal(fake.key, "req-1");
-    assert_int_equal(fake.have_expected_pubkey, 1);
-    assert_int_equal(fake.expected_pubkey[0], 0x00);
-    assert_int_equal(fake.expected_pubkey[31], 0x1f);
+    assert_int_equal(fake.have_expected_pubkey, 0);
 
     char *start_args[] = {"appctl", "start", "demo", NULL};
     assert_int_equal(run_appctl(&loop, path, start_args, &output), 0);
