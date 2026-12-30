@@ -81,35 +81,29 @@ void dlms_decoder_init(dlms_decoder_t *dec, struct net_buf_simple *buf) {
     dec->buf = buf;
 }
 
+static const uint8_t k_fixed_type_len[DLMS_TYPE_FLOAT64 + 1] = {
+    [DLMS_TYPE_INT32] = 4,
+    [DLMS_TYPE_UINT32] = 4,
+    [DLMS_TYPE_INT8] = 1,
+    [DLMS_TYPE_INT16] = 2,
+    [DLMS_TYPE_UINT8] = 1,
+    [DLMS_TYPE_UINT16] = 2,
+    [DLMS_TYPE_INT64] = 8,
+    [DLMS_TYPE_UINT64] = 8,
+    [DLMS_TYPE_ENUM] = 1,
+};
+
 int dlms_decode_variant(dlms_decoder_t *dec, dlms_variant_t *out) {
     if (dec->buf->len == 0) return -1;
     out->type = (dlms_data_type_t)net_buf_simple_pull_u8(dec->buf);
+    if ((unsigned)out->type <= DLMS_TYPE_FLOAT64 && k_fixed_type_len[out->type] != 0) {
+        uint8_t len = k_fixed_type_len[out->type];
+        if (dec->buf->len < len) return -1;
+        out->length = len;
+        out->payload = net_buf_simple_pull(dec->buf, len);
+        return 0;
+    }
     switch (out->type) {
-        case DLMS_TYPE_UINT8:
-        case DLMS_TYPE_INT8:
-        case DLMS_TYPE_ENUM:
-            if (dec->buf->len < 1) return -1;
-            out->length = 1;
-            out->payload = net_buf_simple_pull(dec->buf, 1);
-            break;
-        case DLMS_TYPE_UINT16:
-        case DLMS_TYPE_INT16:
-            if (dec->buf->len < 2) return -1;
-            out->length = 2;
-            out->payload = net_buf_simple_pull(dec->buf, 2);
-            break;
-        case DLMS_TYPE_UINT32:
-        case DLMS_TYPE_INT32:
-            if (dec->buf->len < 4) return -1;
-            out->length = 4;
-            out->payload = net_buf_simple_pull(dec->buf, 4);
-            break;
-        case DLMS_TYPE_UINT64:
-        case DLMS_TYPE_INT64:
-            if (dec->buf->len < 8) return -1;
-            out->length = 8;
-            out->payload = net_buf_simple_pull(dec->buf, 8);
-            break;
         case DLMS_TYPE_OCTET_STRING:
         case DLMS_TYPE_VISIBLE_STRING:
         case DLMS_TYPE_STRUCTURE:
