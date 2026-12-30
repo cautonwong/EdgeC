@@ -42,3 +42,12 @@ six-language SDK conformance vectors.
   (HCS/FCS/OAD/A-XDR data) and publishes the decoded voltage via the
   host SDK. Peer from `EDGEC_698_HOST`/`EDGEC_698_PORT`. CI runs it
   against a loopback terminal simulator — not real hardware.
+
+## End-to-end domain sample
+
+`examples/e2e-domain-sample/` closes the loop the two northbound
+samples above leave open: Modbus TCP + DL/T 698.45 simulated meters
+southbound, unified through the hx `edge_point_mapping` table and
+the semantic dictionary, then MQTT publish and a 698 master-station
+GET northbound, with value/quality/source_ts asserted and a degraded
+cycle answering DAR. Loopback simulators only — not real hardware.
