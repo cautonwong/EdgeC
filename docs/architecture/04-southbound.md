@@ -87,7 +87,7 @@ DAR 2，映射命中但真实 DO 未接线回 DAR 5。
 
 ## 7. 编解码器与协议边界
 
-线缆编解码器在 foundation：`foundation/src/protocol/modbus_codec.c`、`dlt645_codec.c`、`dlt698_codec.c`、`iec104_apci.c`、`iec_asdu_codec.c`、`can_codec.c`、`dlms_*.c`。驱动只是薄适配器，包含这些头文件（`modbus_rtu_driver.c:20`、`driver_dlt645.c:29`、`driver_dlt698.c:19-20`、`driver_iec104.c:36-37`）。
+线缆编解码器在 foundation：`components/modbus_codec/src/modbus_codec.c`、`dlt645_codec.c`、`dlt698_codec.c`、`iec104_apci.c`、`iec_asdu_codec.c`、`can_codec.c`、`dlms_*.c`。驱动只是薄适配器，包含这些头文件（`modbus_rtu_driver.c:20`、`driver_dlt645.c:29`、`driver_dlt698.c:19-20`、`driver_iec104.c:36-37`）。
 
 协议 ID、点表与业务语义在 `cmd/`：
 

@@ -19,7 +19,7 @@ import sys
 
 PREFIX = "[HOT_PATH_REGRESSION]"
 FILES = {
-    "modbus": "foundation/src/protocol/modbus_codec.c",
+    "modbus": "components/modbus_codec/src/modbus_codec.c",
     "event": "targets/dcu/app/dcu_event_monitor.c",
     "report": "targets/dcu/app/dcu_698_report.c",
     "node": "targets/dcu/app/dcu_node.c",

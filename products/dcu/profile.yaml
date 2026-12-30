@@ -7,6 +7,9 @@ product: dcu
 license: Apache-2.0
 assembly:
   components:
+    - dlt698_codec
+    - dlms_cosem_codec
+    - modbus_codec
     - point_store
     - stream_ring
     - edge_io

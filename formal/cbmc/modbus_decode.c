@@ -1,5 +1,5 @@
 /*
- * CBMC harness for modbus_rtu_decode_frame_ex (foundation/src/protocol/modbus_codec.c).
+ * CBMC harness for modbus_rtu_decode_frame_ex (components/modbus_codec/src/modbus_codec.c).
  *
  * Bounds: input length 0..260, every input byte symbolic. The buffer is a VLA of
  * exactly `len` bytes so a read past in->len is a real out-of-bounds access for
@@ -10,7 +10,7 @@
  * overridden only by the negative check with a mutated temporary copy.
  */
 #ifndef MODBUS_CODEC_SOURCE
-#define MODBUS_CODEC_SOURCE "../../foundation/src/protocol/modbus_codec.c"
+#define MODBUS_CODEC_SOURCE "../../components/modbus_codec/src/modbus_codec.c"
 #endif
 #include MODBUS_CODEC_SOURCE
 

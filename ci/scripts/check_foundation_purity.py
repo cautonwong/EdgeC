@@ -25,20 +25,16 @@ ALLOWED = frozenset(
     edge_clock_port.h
     edge_log.h
     hal_crypto.h
+    protocol_log.h
     edge_thread_port.h
     can_codec.h
     cia402.h
-    dlms_codec.h
-    dlms_cosem.h
-    dlms_hdlc.h
     dlt645_codec.h
-    dlt698_codec.h
     iec101_link.h
     iec104_apci.h
     iec_asdu.h
     iec_cp56time.h
     ipc_binary_flow_codec.h
-    modbus_codec.h
     sparkplug_b.h
     ydt1363_codec.h
     simd_cdd_codec.h

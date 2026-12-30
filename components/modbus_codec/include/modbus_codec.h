@@ -114,6 +114,28 @@ typedef struct {
 int modbus_encode_write_regs(double value, const modbus_write_desc_t *desc, uint16_t quantity,
                              uint16_t *regs);
 
+/**
+ * @brief 按点位描述把寄存器序列定点解码（modbus_encode_write_regs 的逆）。
+ *
+ * 类型/字序语义与写描述完全一致（同一 modbus_write_desc_t，读侧复用
+ * 同一布局，消费方只维护一份点位知识）；`desc == NULL` 走旧默认
+ * （quantity 1 → u16，2 → u32 ABCD，其余拒绝）。仅整数类型可定点
+ * 解码，F32/F64 返回 -1（浮点值走既有 double 通道，不冒充定点）。
+ *
+ * 结果落到 micro 单位：out_micro = raw × 10^(scale_exp+6)，全程整数、
+ * 溢出检查，除法四舍五入（half away from zero）。scale_exp 是点表
+ * 倍率的 10 指数（如寄存器值 2317、scale_exp=-1 → 231.7 → 231700000）。
+ *
+ * @param regs      寄存器序列，至少 `quantity` 个
+ * @param desc      类型+字序描述；NULL 走旧默认
+ * @param quantity  本次寄存器数量，必须与类型宽度一致
+ * @param scale_exp 点表倍率指数（物理值 = raw × 10^scale_exp）
+ * @param out_micro 输出 micro 定点值
+ * @return 0 成功；-1 参数非法、浮点类型或结果溢出 int64
+ */
+int modbus_decode_regs_fixed(const uint16_t *regs, const modbus_write_desc_t *desc,
+                             uint16_t quantity, int8_t scale_exp, int64_t *out_micro);
+
 /* --- CRC16 Modbus --- */
 uint16_t modbus_calculate_crc(const uint8_t *buf, size_t len);
 

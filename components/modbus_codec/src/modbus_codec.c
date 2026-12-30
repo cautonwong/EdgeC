@@ -162,6 +162,105 @@ int modbus_encode_write_regs(double value, const modbus_write_desc_t *desc, uint
     return 0;
 }
 
+/* 定点解码的 10 幂表：10^0..10^18，10^19 超出 int64 上限。 */
+static const int64_t k_modbus_pow10[19] = {
+    1LL,                   10LL,                  100LL,
+    1000LL,                10000LL,               100000LL,
+    1000000LL,             10000000LL,            100000000LL,
+    1000000000LL,          10000000000LL,         100000000000LL,
+    1000000000000LL,       10000000000000LL,      100000000000000LL,
+    1000000000000000LL,    10000000000000000LL,   100000000000000000LL,
+    1000000000000000000LL,
+};
+
+int modbus_decode_regs_fixed(const uint16_t *regs, const modbus_write_desc_t *desc,
+                             uint16_t quantity, int8_t scale_exp, int64_t *out_micro) {
+    if (!regs || !out_micro) return -1;
+
+    uint8_t type;
+    uint8_t order;
+    if (desc) {
+        type = desc->type;
+        order = desc->order;
+        if (_write_type_regs(type) != quantity) return -1;
+        if (order > MODBUS_WORD_ORDER_DCBA) return -1;
+    } else {
+        order = MODBUS_WORD_ORDER_ABCD;
+        if (quantity == 1) {
+            type = MODBUS_WRITE_U16;
+        } else if (quantity == 2) {
+            type = MODBUS_WRITE_U32;
+        } else {
+            return -1;
+        }
+    }
+    if (type == MODBUS_WRITE_F32 || type == MODBUS_WRITE_F64) return -1;
+
+    /* _order_write_regs 是对合（字内交换与字序反转各自自逆且可交换），
+     * 解码用同一变换还原规范大端字序。 */
+    uint16_t canon[4];
+    int n = _write_type_regs(type);
+    for (int i = 0; i < n; i++) canon[i] = regs[i];
+    _order_write_regs(canon, n, order);
+
+    uint64_t bits = 0;
+    for (int i = 0; i < n; i++) bits = (bits << 16) | canon[i];
+
+    int64_t raw;
+    switch (type) {
+        case MODBUS_WRITE_U16:
+            raw = (uint16_t)bits;
+            break;
+        case MODBUS_WRITE_I16:
+            raw = (int16_t)bits;
+            break;
+        case MODBUS_WRITE_U32:
+            raw = (uint32_t)bits;
+            break;
+        case MODBUS_WRITE_I32:
+            raw = (int32_t)bits;
+            break;
+        case MODBUS_WRITE_I64:
+            raw = (int64_t)bits;
+            break;
+        case MODBUS_WRITE_U64:
+            /* u64 超出 int64 的部分无法落 micro 定点，直接拒绝不回绕。 */
+            if (bits > (uint64_t)INT64_MAX) return -1;
+            raw = (int64_t)bits;
+            break;
+        default:
+            return -1;
+    }
+
+    int exp = (int)scale_exp + 6;
+    if (raw == 0) {
+        *out_micro = 0;
+        return 0;
+    }
+    if (exp >= 0) {
+        if (exp > 18) return -1;
+        int64_t factor = k_modbus_pow10[exp];
+        if (raw > INT64_MAX / factor || raw < INT64_MIN / factor) return -1;
+        *out_micro = raw * factor;
+        return 0;
+    }
+    if (-exp > 18) {
+        *out_micro = 0;
+        return 0;
+    }
+    int64_t divisor = k_modbus_pow10[-exp];
+    int64_t quot = raw / divisor;
+    int64_t rem = raw % divisor;
+    int64_t half = divisor / 2;
+    if (rem >= half) {
+        quot++;
+    } else if (rem <= -half) {
+        quot--;
+    }
+    *out_micro = quot;
+    return 0;
+}
+
 /* 标准 Modbus 低字节先发；hi_crc 是从 iems_v3 默认 modbus_rtu 继承的高字节先发 */
 static void _put_crc(uint8_t *p, size_t body_len, bool hi_crc) {
     uint16_t crc = modbus_calculate_crc(p, body_len);

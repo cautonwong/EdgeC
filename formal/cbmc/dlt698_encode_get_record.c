@@ -10,7 +10,7 @@
  */
 #define NDEBUG 1
 #ifndef DLT698_CODEC_SOURCE
-#define DLT698_CODEC_SOURCE "../../foundation/src/protocol/dlt698_codec.c"
+#define DLT698_CODEC_SOURCE "../../components/dlt698_codec/src/dlt698_codec.c"
 #endif
 #include DLT698_CODEC_SOURCE
 #include "../../foundation/src/net_buf.c"

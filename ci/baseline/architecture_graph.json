@@ -3630,6 +3630,48 @@
       "sources": [
         "plane_isolation"
       ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "io_drivers",
+      "to_component": "dlt698_codec",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "Stage 9 protocol CBB extraction: io_drivers consumes the dlt698_codec pure codec component (was foundation edge_codec).",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "io_drivers",
+      "to_component": "dlms_cosem_codec",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "Stage 9 protocol CBB extraction: io_drivers consumes the dlms_cosem_codec pure codec component (was foundation edge_codec).",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "io_drivers",
+      "to_component": "modbus_codec",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "Stage 9 protocol CBB extraction: io_drivers consumes the modbus_codec pure codec component (was foundation edge_codec).",
+      "sources": [
+        "plane_isolation"
+      ]
     }
   ],
   "forbidden_edges": [
@@ -4057,7 +4099,7 @@
     {
       "kind": "include-ambiguous",
       "file": "infra/core/include/datahub_ops.h",
-      "detail": "datahub_ops.h: acq/control/edge_api/edge_app_host/edge_core/edge_io/edge_mcp/edge_mgmt/edge_north/edge_runtime/edge_session/event/ota_state_machine/paramset/time/wal_ring_store",
+      "detail": "datahub_ops.h: acq/control/dlms_cosem_codec/dlt698_codec/edge_api/edge_app_host/edge_core/edge_io/edge_mcp/edge_mgmt/edge_north/edge_runtime/edge_session/event/modbus_codec/ota_state_machine/paramset/time/wal_ring_store",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
     },
     {

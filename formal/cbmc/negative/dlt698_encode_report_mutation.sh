@@ -6,7 +6,7 @@ set -euo pipefail
 : "${CBMC_BIN:?CBMC_BIN is required}"
 : "${ARTIFACT:?ARTIFACT is required}"
 
-SOURCE="foundation/src/protocol/dlt698_codec.c"
+SOURCE="components/dlt698_codec/src/dlt698_codec.c"
 LOG_DIR="$FORMAL_OUT_DIR/negative"
 LOG="$LOG_DIR/$(basename "${BASH_SOURCE[0]}" .sh).log"
 mkdir -p "$LOG_DIR"
@@ -26,7 +26,7 @@ if text.count(guard) != 1:
 open(path, "w", encoding="utf-8").write(text.replace(guard, replace, 1))
 PY
 
-INCLUDES=(-I"$ROOT_DIR/foundation/include")
+INCLUDES=(-I"$ROOT_DIR/foundation/include" -I"$ROOT_DIR/components/dlt698_codec/include")
 for dep_include in "$ROOT_DIR/.local/linux-x86_64/include" "$ROOT_DIR/.local/linux-aarch64/include"; do
     [ -d "$dep_include" ] && INCLUDES+=(-I"$dep_include")
 done

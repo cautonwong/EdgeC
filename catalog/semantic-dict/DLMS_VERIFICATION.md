@@ -73,7 +73,7 @@ generate_dict.py --check -> 本文件更新计数账。已核条目自动从
 - 批次 3 矩阵外手列 **7** 条：正/反向有功最大需量（↔0x1010/0x1020，
   单位两源皆无 -> null）、分相有功功率 L1-L3（↔0x2004，相别在
   name_en）、表号（↔0x4002）、时钟/日期时间（↔0x4000，生产代码
-  foundation/src/protocol/dlms_cosem.c 的 clock_obis 佐证）。
+  components/dlms_cosem_codec/src/dlms_cosem.c 的 clock_obis 佐证）。
 - 批次 3 未入表 14 条（不硬凑）：中性线电流（698 无零线电流对象）、
   编程次数/事件计数/负荷曲线 2/断路控制（698 为事件记录非计数对象）、
   费率 3/4（不在矩阵）、IDIS profile 6 条（无 698 对应）。

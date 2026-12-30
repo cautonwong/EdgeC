@@ -148,6 +148,7 @@ target_link_libraries(iems_app_lib PUBLIC
     edge_iec104_transport
     edge_core
     edge_codec
+    edge_modbus_codec
     edge_stream
     edge_infra
     edge_infra_security
@@ -202,6 +203,7 @@ target_link_libraries(iems PRIVATE
     edge_runtime
     edge_core
     edge_codec
+    edge_modbus_codec
     SQLite::SQLite3
     PahoMQTT::PahoMQTT
     -Wl,--end-group
@@ -228,6 +230,7 @@ target_link_libraries(iems-cli PRIVATE
     edge_runtime
     edge_core
     edge_codec
+    edge_modbus_codec
     SQLite::SQLite3
     PahoMQTT::PahoMQTT
     -Wl,--end-group

@@ -60,7 +60,7 @@ CI 入口是 `.github/workflows/ci.yml`。本地镜像入口是 `ci/scripts/run_
 已证明的内容：
 
 - IEMS：CBMC 有界验证 Modbus RTU 解码（0 到 260 字节、缓冲区内、返回码 `{0,1,-1,-2}`、CRC 拒绝）；TLA+ 验证仲裁器不变量 `NoDoubleSettle`、`NoDispatchWhileOwner`、`NoDispatchInRecovery`、`LateResponseNotAssignedToNext`（`arbiter.c` 与 `master_engine.c`）。
-- DCU：20 条 CBMC 记录，覆盖 7 个工件，包括 698 解码、GetRecord、REPORT 编码、GetList、GetList 多对象、GetRecord 编码与响应编码（`foundation/src/protocol/dlt698_codec.c`）。
+- DCU：20 条 CBMC 记录，覆盖 7 个工件，包括 698 解码、GetRecord、REPORT 编码、GetList、GetList 多对象、GetRecord 编码与响应编码（`components/dlt698_codec/src/dlt698_codec.c`）。
 
 `ci/scripts/check_formal.sh` 校验清单、CBMC 版本与 SHA、TLC jar 的 SHA 与版本、Java 17，并按模式运行。`--strict` 把缺失工具变成失败。`check_formal_negative.sh` 跑清单声明的负例，例如删掉 `in->len < resp_len` 守卫或 TLC 不变量，断言证明变红。`check_formal_sync.py` 检查覆盖符号存在、同步提交是祖先、每个受跟踪的 `formal/` 文件都已声明。`check_formal_isolation.py` 禁止产品引用 `formal/`。
 

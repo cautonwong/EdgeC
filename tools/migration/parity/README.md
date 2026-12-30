@@ -25,8 +25,8 @@ cmake --build build --target edge_codec edge_netbuf -j"$(nproc)"
 cc -std=gnu11 -O2 -Wall -Wextra \
   -o tools/migration/parity/edgec_target/edgec_modbus_target \
   tools/migration/parity/edgec_target/edgec_modbus_target.c \
-  -Ifoundation/include -I.local/linux-x86_64/include \
-  build/foundation/libedge_codec.a build/foundation/libedge_netbuf.a \
+  -Ifoundation/include -Icomponents/modbus_codec/include -I.local/linux-x86_64/include \
+  build/components/modbus_codec/libedge_modbus_codec.a build/foundation/libedge_codec.a build/foundation/libedge_netbuf.a \
   .local/linux-x86_64/lib/libuv.a -lm --coverage
 
 python3 tools/migration/parity/run_parity.py selftest

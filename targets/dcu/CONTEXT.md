@@ -119,7 +119,7 @@ classDiagram
 
 | 服务 | 状态 | 依据 |
 |---|---|---|
-| 帧校验（HCS 与 FCS） | 已实现（含 CBMC 证明） | `foundation/src/protocol/dlt698_codec.c`（`dlt698_decode_frame_ex`、`dlt698_calculate_fcs`） |
+| 帧校验（HCS 与 FCS） | 已实现（含 CBMC 证明） | `components/dlt698_codec/src/dlt698_codec.c`（`dlt698_decode_frame_ex`、`dlt698_calculate_fcs`） |
 | GET-Request-Normal | 已实现（优先 `resolve_axdr`，标量回落 `resolve`） | `adapters/io_drivers/src/driver_dlt698.c`（`_handle_get_request`）、`cmd/dcu/dcu_698_axdr.c`（`dcu_north_resolve_axdr`） |
 | GET-Request-NormalList | 已实现，逐项 ACL 校验与结果/DAR 应答 | `adapters/io_drivers/src/driver_dlt698.c`（`_handle_get_request`、`DLT698_CHOICE_GET_NORMAL_LIST`） |
 | GET-Request-Record（RSD / RCSD） | 已实现，支持记录分页流式应答 | `adapters/io_drivers/src/driver_dlt698.c`（`_handle_get_record`）、`cmd/dcu/dcu_698_record.c`（`dcu_698_record_begin` / `dcu_698_record_row` / `dcu_698_record_end`） |
@@ -136,7 +136,7 @@ classDiagram
 
 - 清单：`formal/manifest/dcu.tsv`
 - 线束：`formal/cbmc/dlt698_decode.c`（CBMC 5.12，`--unwind 33`，`max_len 32`）
-- 覆盖目标：`foundation/src/protocol/dlt698_codec.c` 的 `dlt698_decode_frame_ex` 与 `dlt698_calculate_fcs`
+- 覆盖目标：`components/dlt698_codec/src/dlt698_codec.c` 的 `dlt698_decode_frame_ex` 与 `dlt698_calculate_fcs`
 - 验证模式：`proof`（缓冲区越界与契约码，2740 properties）、`cover`（合法帧解码路径可达，防空洞证明）、`function`（`fcs_reject` 入口验证合法帧接受且损坏 HCS/FCS 必拒绝）
 - 负例变异：`formal/cbmc/negative/dlt698_guard_mutation.sh`（由 `ci/scripts/check_formal.sh` 与 `ci/scripts/check_formal_negative.sh` 校验）
 
