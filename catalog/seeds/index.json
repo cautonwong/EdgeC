@@ -295,9 +295,9 @@
   },
   {
    "name": "rt-control-loop",
-   "notes": "逻辑骨架真构建运行断言;不声称实时能力,PREEMPT_RT/目标机延迟证据仍待 docs/rt/RT_CHECKLIST.md E1/E2",
+   "notes": "逻辑骨架真构建运行断言(含死区/限幅/slew/抗积分饱和/NaN 与连续 deadline miss 保护);不声称实时能力,PREEMPT_RT/目标机延迟证据仍待 docs/rt/RT_CHECKLIST.md E1/E2",
    "path": "catalog/seeds/rt-control-loop",
-   "purpose": "RT 控制环种子:确定性控制环骨架(周期/抖动/deadline 记账)",
+   "purpose": "RT 控制环种子:确定性控制环骨架(周期/抖动/deadline 记账+限幅/死区/保护)",
    "status": "runnable",
    "type": "eapp-native",
    "verify": [
@@ -310,9 +310,43 @@
       "RT_CONTROL_LOOP_HOST_TEST"
      ],
      "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
      "sources": [
       "catalog/seeds/rt-control-loop/rt_control_loop.c"
      ]
+    }
+   ]
+  },
+  {
+   "name": "iems-demand-control",
+   "notes": "eapp-host-run 真构建对 fake host 四 tick 断言(谷充/需量爬坡/防逆流上限/坏质量待机)+gcc-run 决策核手算断言;默认时段表/限值为示例,上站须按电价表与 PCS 额定重整定;entry_sha256 占位打包填充;不声称替代 iems 协调器真机闭环",
+   "path": "catalog/seeds/iems-demand-control",
+   "purpose": "IEMS 领域 .eapp:需量控制/防逆流/峰谷调度(不进 iems 主二进制)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/iems-demand-control/manifest.json"
+    },
+    {
+     "defines": [
+      "IEMS_DEMAND_CONTROL_HOST_TEST"
+     ],
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/iems-demand-control/demand_control.c",
+      "catalog/seeds/iems-demand-control/iems_demand_control.c"
+     ]
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "iems-demand-control"
     }
    ]
   }
@@ -320,7 +354,7 @@
  "status_legend": {
   "manifest-only": "legacy status, no longer accepted by check_catalog.py",
   "planned": "legacy status, no longer accepted by check_catalog.py",
-  "runnable": "declaration evidence (manifest-schema for .eapp/sidecar, profile-run for profile/library) AND real build/run evidence (gcc-run, clang-wasm, python-run, eapp-host-run or profile-run) pass; enforced by check_catalog.py; all 15 seeds must be runnable",
+  "runnable": "declaration evidence (manifest-schema for .eapp/sidecar, profile-run for profile/library) AND real build/run evidence (gcc-run, clang-wasm, python-run, eapp-host-run or profile-run) pass; enforced by check_catalog.py; all 16 seeds must be runnable",
   "validated": "legacy status, no longer accepted by check_catalog.py"
  }
 }

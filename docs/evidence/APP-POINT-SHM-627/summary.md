@@ -29,7 +29,8 @@
   通道。launcher 沙箱路径暂不传段 fd——沙箱把 fd 3 之后每个继承 fd
   列进 `EDGEC_DEVICE_FDS`，段 fd 会污染 device-fd 契约，待沙箱学会
   排除后再接；launcher app 继续走 JSON，行为不变。通道创建失败
-  只记 warn，JSON 照常。
+  只记 warn，JSON 照常。（后续：沙箱透传已补齐，见
+  docs/evidence/IEMS-EAPP-DEMAND-CONTROL/summary.md。）
 - 并发：host slot 写者有两条线程（loop 线程 refresh、dirty drain
   线程镜像），用通道内 mutex 串行化 seqlock 写；drain 每 pass 有界
   64 条，service 循环至多 16 pass 且余量 re-wake（仅在有进展时，

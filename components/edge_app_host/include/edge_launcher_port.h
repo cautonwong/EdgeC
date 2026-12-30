@@ -30,6 +30,19 @@
  * the launcher adds a host-side egress proxy fd in 4..15 and exports its
  * number in EDGEC_EGRESS_PROXY_FD; apps talk only to the proxy (CONNECT host
  * port), and the launcher enforces the per-app manifest host list at runtime.
+ *
+ * Point-shm hot path (#627): with EDGEC_LAUNCH_FLAG_POINT_SHM the last three
+ * client fds are the point-shm read segment, publish ring and wake eventfd
+ * (in that order, after any device fds). The sandbox excludes them from
+ * EDGEC_DEVICE_FDS and exports their mapped numbers as
+ * EDGEC_POINT_SHM_READ_FD / EDGEC_POINT_SHM_PUBLISH_FD /
+ * EDGEC_POINT_SHM_WAKE_FD, exactly like the direct-spawn path, so the C SDK
+ * attaches identically under the sandbox. The egress proxy fd, when present,
+ * is appended by the daemon after the shm trio. Clients may not set any of
+ * these env names themselves (edge_launcher_env_entry_valid denies them);
+ * only the sandbox mints them from the fd layout it mapped. A client that
+ * cannot fit the trio inside the fd budget simply omits the flag and the
+ * app stays on the JSON/UDS path (fail-closed, never a launch failure).
  */
 
 #include <stddef.h>
@@ -81,7 +94,13 @@ typedef enum {
 
 /** flags bit: production mode refuses to start when a hardening step fails. */
 #define EDGEC_LAUNCH_FLAG_REQUIRE_ISOLATION (1u << 0)
-#define EDGEC_LAUNCH_FLAG_ALL EDGEC_LAUNCH_FLAG_REQUIRE_ISOLATION
+/** flags bit: last EDGEC_LAUNCH_POINT_SHM_FD_COUNT client fds are the
+ * point-shm read/publish/wake trio (see file header). Requires
+ * fd_count >= 1 + EDGEC_LAUNCH_POINT_SHM_FD_COUNT. */
+#define EDGEC_LAUNCH_FLAG_POINT_SHM (1u << 1)
+#define EDGEC_LAUNCH_FLAG_ALL \
+    (EDGEC_LAUNCH_FLAG_REQUIRE_ISOLATION | EDGEC_LAUNCH_FLAG_POINT_SHM)
+#define EDGEC_LAUNCH_POINT_SHM_FD_COUNT 3u
 
 typedef enum {
     EDGEC_LAUNCH_SECCOMP_OFF = 0,

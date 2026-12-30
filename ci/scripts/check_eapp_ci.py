@@ -9,7 +9,9 @@ One command proves, on every CI run:
      with a schema-valid manifest, built and run against the fake host
      in catalog/eapp_harness.py with publish assertions;
   3. northbound MQTT and DL/T 698.45 master-station .eapp samples run
-     against loopback fake peers (explicitly not real hardware/broker).
+     against loopback fake peers (explicitly not real hardware/broker);
+  4. the iems-demand-control domain .eapp (需量/防逆流/峰谷) built and
+     run against the fake host with per-tick target assertions.
 
 A missing toolchain is a named failure, never a silent skip: this gate
 exists because JS/Rust v2 conformance sat red on main (ABI 2.1.0 bump
@@ -111,6 +113,7 @@ def samples(root):
     ] + [
         "examples/extension_apps/northbound-mqtt/manifest.json",
         "examples/extension_apps/northbound-698/manifest.json",
+        "catalog/seeds/iems-demand-control/manifest.json",
     ]
     for manifest in manifests:
         errors = check_catalog.manifest_schema_errors(
@@ -122,7 +125,8 @@ def samples(root):
             print(f"  ok manifest {manifest}")
     for name in ("lang-c", "lang-cpp", "lang-go", "lang-js",
                  "lang-python", "lang-rust",
-                 "northbound-mqtt", "northbound-698"):
+                 "northbound-mqtt", "northbound-698",
+                 "iems-demand-control"):
         try:
             detail = eapp_harness.run_scenario(root, name)
             print(f"  ok {name}: {detail}")
@@ -178,7 +182,8 @@ def main():
         print("❌ [EAPP_CI] six-language conformance / .eapp samples failed")
         return 1
     print("✅ [EAPP_CI] 6/6 language conformance green; 6 language .eapp "
-          "samples + MQTT/698 northbound samples built, ran, asserted")
+          "samples + MQTT/698 northbound + iems-demand-control samples "
+          "built, ran, asserted")
     return 0
 
 

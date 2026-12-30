@@ -11,7 +11,7 @@ python3 catalog/check_catalog.py --root .
 
 ## 状态口径（不夸大）
 
-当前 15 个种子**全部 `runnable`**，校验器强制：任何种子不是
+当前 16 个种子**全部 `runnable`**，校验器强制：任何种子不是
 `runnable` 即失败。`runnable` 是硬规则，不是标签：
 
 - `.eapp` / sidecar 种子：必须有 `manifest-schema` 校验，且有真实
@@ -26,7 +26,9 @@ python3 catalog/check_catalog.py --root .
 接受。校验器对缺失前置条件（gcc/clang/Go 工具链、头文件目录、
 PyYAML）报失败并点名，不静默跳过。
 
-诚实边界（写在各种子 notes 里）：rt-control-loop 只是逻辑骨架，
+诚实边界（写在各种子 notes 里）：iems-demand-control 默认时段表/
+限值为示例，上站须按电价表与 PCS 额定重整定，不声称替代 iems
+协调器真机闭环；rt-control-loop 只是逻辑骨架，
 不声称实时能力（真机证据待 `docs/rt/RT_CHECKLIST.md` E1/E2）；
 example-bms-mapping 地址/scale 为未核占位；custom-inverter-driver
 冒烟是模拟 poll，非真机 Modbus；ref 应用 `entry_sha256` 为占位，

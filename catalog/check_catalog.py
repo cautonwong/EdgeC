@@ -2,7 +2,7 @@
 """Validate catalog/seeds/index.json against the repo and run verifies.
 
 Checks:
-- index parses; 10-15 seeds; names unique; type/status in vocabulary
+- index parses; 10-16 seeds; names unique; type/status in vocabulary
 - every non-planned seed path exists; planned seeds must have path null
 - every seed is "runnable"; runnable is a hard rule, not a label: it
   requires declaration evidence (manifest-schema for .eapp/sidecar
@@ -317,8 +317,8 @@ def check(root, index):
     seeds = index.get("seeds")
     if not isinstance(seeds, list):
         return ["index.seeds is not a list"]
-    if not 10 <= len(seeds) <= 15:
-        errors.append(f"seed count {len(seeds)} outside 10-15")
+    if not 10 <= len(seeds) <= 16:
+        errors.append(f"seed count {len(seeds)} outside 10-16")
     names = [s.get("name") for s in seeds]
     if len(set(names)) != len(names):
         errors.append("duplicate seed names")

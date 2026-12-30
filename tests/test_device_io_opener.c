@@ -28,6 +28,7 @@
 typedef struct {
     int spawn_calls;
     uint32_t fd_count;
+    uint32_t flags;
     int inherit[EDGEC_LAUNCH_FD_MAX];
     int fail;
 } fake_launch_t;
@@ -43,6 +44,7 @@ static int fake_spawn(const char *socket_path, const launch_spec_t *spec,
     fake_launch_t *fake = g_fake;
     fake->spawn_calls++;
     fake->fd_count = spec->fd_count;
+    fake->flags = spec->flags;
     for (uint32_t i = 0; i < spec->fd_count && i < EDGEC_LAUNCH_FD_MAX; i++) {
         fake->inherit[i] = inherit_fds[i];
     }
@@ -547,8 +549,12 @@ static void test_runtime_closes_device_fds_on_spawn_error(void **state) {
                                        APP_EXECUTION_PROFILE_SIDECAR);
     assert_int_not_equal(rc, 0);
     assert_int_equal(fake.spawn_calls, 1);
-    assert_int_equal(fake.fd_count, 2);
+    /* ABI + 1 device + point-shm trio under the sandbox flag. */
+    assert_int_equal(fake.fd_count, 5);
+    assert_true((fake.flags & EDGEC_LAUNCH_FLAG_POINT_SHM) != 0);
     assert_true(fake.inherit[0] >= 0);
+    for (int i = 2; i < 5; i++) assert_true(fake.inherit[i] >= 0);
+    assert_true(fake.inherit[2] != fake.inherit[3] && fake.inherit[3] != fake.inherit[4]);
     int device_fd = fake.inherit[1];
     assert_true(device_fd >= 0);
     errno = 0;
@@ -667,11 +673,78 @@ static void test_runtime_rejects_low_device_fd_without_closing(void **state) {
     assert_int_equal(rmdir(root), 0);
 }
 
+static int fake_many_device_open(void *ctx, const app_host_device_open_request_t *req,
+                                 int *out_fds, size_t max_fds, char *reason,
+                                 size_t reason_size) {
+    (void)ctx;
+    (void)req;
+    (void)reason;
+    (void)reason_size;
+    if (max_fds < 9 || !out_fds) return -1;
+    for (int i = 0; i < 9; i++) {
+        int pipefd[2];
+        if (pipe(pipefd) != 0) return -1;
+        close(pipefd[0]);
+        out_fds[i] = pipefd[1];
+    }
+    return 9;
+}
+
+/* 1 ABI + 9 device + 3 shm would leave no slot for the egress proxy:
+ * the trio is dropped (JSON fallback), never a launch failure. */
+static void test_runtime_drops_point_shm_over_fd_budget(void **state) {
+    (void)state;
+    char root[] = "/tmp/device-io-budget-XXXXXX";
+    assert_non_null(mkdtemp(root));
+    char manifest_path[320];
+    write_devapp_manifest(root, manifest_path, sizeof(manifest_path));
+    char app_dir[256];
+    int n = snprintf(app_dir, sizeof(app_dir), "%s/devapp", root);
+    assert_true(n > 0 && (size_t)n < sizeof(app_dir));
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    fake_launch_t fake;
+    memset(&fake, 0, sizeof(fake));
+    fake.fail = 1;
+    g_fake = &fake;
+    product_profile_t profile = {.profile = "test@1", .points = NULL, .count = 0};
+    app_host_product_ports_t product;
+    memset(&product, 0, sizeof(product));
+    product.profile = &profile;
+    app_host_runtime_config_t cfg = {
+        .product = &product,
+        .app_host_path = "/bin/true",
+        .apps_root = root,
+        .launcher_ops = &kFakeLauncherOps,
+        .use_launcher = 1,
+        .require_isolation = 0,
+        .device_open_port = fake_many_device_open,
+        .device_open_port_ctx = NULL,
+    };
+    app_host_runtime_t *rt = app_host_runtime_create(&loop, &cfg);
+    assert_non_null(rt);
+    int rc = app_host_runtime_start_ex(rt, "devapp", "unused", 64, 64, 8, 0, 0, 0, 0,
+                                       APP_EXECUTION_PROFILE_SIDECAR);
+    assert_int_not_equal(rc, 0);
+    assert_int_equal(fake.spawn_calls, 1);
+    assert_int_equal(fake.fd_count, 10);
+    assert_true((fake.flags & EDGEC_LAUNCH_FLAG_POINT_SHM) == 0);
+    app_host_runtime_destroy(rt);
+    g_fake = NULL;
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    assert_int_equal(uv_loop_close(&loop), 0);
+    assert_int_equal(unlink(manifest_path), 0);
+    assert_int_equal(rmdir(app_dir), 0);
+    assert_int_equal(rmdir(root), 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_iems_device_opener_policy),
         cmocka_unit_test(test_dcu_device_opener_policy),
         cmocka_unit_test(test_runtime_closes_device_fds_on_spawn_error),
+        cmocka_unit_test(test_runtime_drops_point_shm_over_fd_budget),
         cmocka_unit_test(test_runtime_rejects_denied_opener_before_spawn),
         cmocka_unit_test(test_runtime_rejects_low_device_fd_without_closing),
     };

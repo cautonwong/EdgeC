@@ -1,0 +1,36 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true,
+  "points": {
+   "publish": [
+    "app.iems-demand-control.pcs_target_kw"
+   ],
+   "reason": "publishes signed PCS target (positive discharge, negative charge)"
+  },
+  "tags": {
+   "read": [
+    "GRID_KW",
+    "DEMAND_KW",
+    "SOC_PCT",
+    "SECOND_OF_DAY"
+   ],
+   "reason": "grid/demand/SOC/clock inputs for demand, anti-reverse and TOU control",
+   "write": []
+  }
+ },
+ "entry": "bin/iems-demand-control",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "iems-demand-control",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 4,
+  "publishPerSec": 10,
+  "storage_kb": 16
+ },
+ "version": "1.0.0"
+}

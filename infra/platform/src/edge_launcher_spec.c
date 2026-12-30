@@ -72,6 +72,12 @@ int edge_launcher_validate_spec(const launch_spec_t *spec) {
     if ((spec->flags & ~EDGEC_LAUNCH_FLAG_ALL) != 0 || spec->reserved != 0) {
         return EDGEC_LAUNCH_ERR_ARG;
     }
+    /* The shm trio rides after the ABI fd; a flag without room for the
+     * trio would make the sandbox mislabel device fds as segments. */
+    if ((spec->flags & EDGEC_LAUNCH_FLAG_POINT_SHM) != 0 &&
+        spec->fd_count < 1u + EDGEC_LAUNCH_POINT_SHM_FD_COUNT) {
+        return EDGEC_LAUNCH_ERR_ARG;
+    }
     if (spec->cgroup_path[0] != '\0' &&
         (!valid_relative_path(spec->cgroup_path, sizeof(spec->cgroup_path)) ||
          strcmp(spec->cgroup_path, "daemon") == 0 ||
@@ -94,7 +100,9 @@ int edge_launcher_env_entry_valid(const char *entry) {
     static const char *deny_exact[] = {
         "PATH", "HOME", "TMPDIR", "IFS", "ENV", "BASH_ENV", "SHELLOPTS",
         "RUBYOPT", "NODE_OPTIONS", "TZDIR", "HOSTALIASES",
-        "EDGEC_DEVICE_FDS", "EDGEC_EGRESS_PROXY_FD", NULL
+        "EDGEC_DEVICE_FDS", "EDGEC_EGRESS_PROXY_FD",
+        "EDGEC_POINT_SHM_READ_FD", "EDGEC_POINT_SHM_PUBLISH_FD",
+        "EDGEC_POINT_SHM_WAKE_FD", NULL
     };
     if (!entry) return EDGEC_LAUNCH_ERR_ARG;
     const char *eq = strchr(entry, '=');
