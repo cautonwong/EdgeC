@@ -10,9 +10,12 @@ the same conformance vectors.
 - Function names, wasm symbols and status are generated from
   `sdk/abi/functions.json` into each language's ABI table. The framing and JSON
   codecs remain hand-written.
-- `sdk/c/edge_app_sdk.h` and `sdk/c/edge_app_sdk.c` are hand-written.
-  `ci/scripts/check_sdk_wit.py` hashes the WIT file and fails when the hash
-  embedded in the header as `EDGE_APP_WIT_SHA256` differs.
+- `sdk/c/edge_app_sdk.h` is generated from `sdk/wit/app.v1.wit` by
+  `tools/gen_app_sdk.py` (the header is not hand-written).
+  `ci/scripts/check_sdk_wit.py` regenerates the header bytes in memory and
+  compares every byte with the committed file; a manual edit, stale hash or
+  WIT change that was not regenerated fails the guard. `sdk/c/edge_app_sdk.c`
+  remains hand-written.
 - Native sidecars (C, Python, Go) connect over an inherited socketpair. The JS
   adapter is intended for the in-process QuickJS host; its runner uses a Unix
   socket to exercise the same framing.
@@ -207,5 +210,6 @@ build tree. They also honor `EDGEC_SOURCE_DIR` for out-of-tree runs (such as
 `run_sanitizer_gate.py` from `/tmp`); the C test binary embeds the source path
 at configure time.
 
-After editing the WIT file, update `EDGE_APP_WIT_SHA256` in
-`sdk/c/edge_app_sdk.h`; the guard fails until the header and contract match.
+After editing the WIT file, regenerate `sdk/c/edge_app_sdk.h` with
+`python3 tools/gen_app_sdk.py --root .` (this also updates `EDGE_APP_WIT_SHA256`);
+the guard fails until the committed header matches the WIT-derived bytes.

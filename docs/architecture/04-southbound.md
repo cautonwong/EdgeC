@@ -87,15 +87,15 @@ DAR 2，映射命中但真实 DO 未接线回 DAR 5。
 
 ## 7. 编解码器与协议边界
 
-线缆编解码器在 foundation：`components/modbus_codec/src/modbus_codec.c`、`dlt645_codec.c`、`dlt698_codec.c`、`iec104_apci.c`、`iec_asdu_codec.c`、`can_codec.c`、`dlms_*.c`。驱动只是薄适配器，包含这些头文件（`modbus_rtu_driver.c:20`、`driver_dlt645.c:29`、`driver_dlt698.c:19-20`、`driver_iec104.c:36-37`）。
+线缆编解码器在 `components/*_codec/`（698/645/Modbus/DLMS）与 `foundation/`（IEC104/CAN 等）：`components/modbus_codec/src/modbus_codec.c`、`components/dlt698_codec/src/dlt698_codec.c`、`components/dlms_cosem_codec/`、`foundation/src/protocol/`。驱动只是薄适配器，包含这些头文件（`modbus_rtu_driver.c:20`、`driver_dlt645.c:29`、`driver_dlt698.c:19-20`、`driver_iec104.c:36-37`）。
 
-协议 ID、点表与业务语义在 `cmd/`：
+协议 ID、点表与业务语义在 `targets/`：
 
 - `targets/dcu/app/dcu_698_rules.c:12-26` 维护 OAD 到 DI、寄存器与缩放的映射。
 - `targets/dcu/mappings/dcu_698_object_model.c`、`dcu_698_axdr.c`、`dcu_698_class_*.c` 是对象模型。
 - `targets/dcu/app/dcu_driver_adapter.c:83-111` 把 OAD 映射为协议 ID。
 
-`check_protocol_id_isolation.py` 只检查名字前缀与声明（`ci/scripts/check_protocol_id_isolation.py:22-44`、`:56-71`）。裸数字 ID、`DLT645_CTRL_*`（`foundation/include/dlt645_codec.h:14-19`）和 698 A-XDR 类型码（`infra/drivers/io_drivers/src/driver_dlt698.h:12-17`）在 cmd 之外也能通过。隔离是语法级的，不是语义级的。这是 D-06。
+`check_protocol_id_isolation.py` 只检查名字前缀与声明（`ci/scripts/check_protocol_id_isolation.py:22-44`、`:56-71`）。裸数字 ID、`DLT645_CTRL_*`（`foundation/include/dlt645_codec.h:14-19`）和 698 A-XDR 类型码（`infra/drivers/io_drivers/src/driver_dlt698.h:12-17`）在 targets 之外也能通过。隔离是语法级的，不是语义级的。这是 D-06。
 
 ## 8. NetBuf 与内存
 

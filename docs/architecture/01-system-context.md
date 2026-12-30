@@ -1,6 +1,6 @@
 # 01 系统上下文
 
-状态：2026-12-07，基线 `main@e1b9617e`。本文描述当前实现。目标态内容按行标记。
+状态：2026-12-30 复核（基线 `ec7050f6`）。本文描述当前实现。目标态内容按行标记。
 
 ## 1. 系统定位与产品
 EdgeC（产品名 EdgeOS）运行在嵌入式 Linux 上，面向电力、储能与配电场景。它负责南向设备接入、北向主站通信、本地数据面、存储与应用托管。
@@ -8,10 +8,10 @@ EdgeC（产品名 EdgeOS）运行在嵌入式 Linux 上，面向电力、储能�
 
 | 产品 | 角色 | 入口 | 运行时形态 |
 |---|---|---|---|
-| DCU | 配网智能融合终端。DL/T 698.45 从站、四遥、线损、停电与 SOE | `targets/dcu/app/main.c:11` | 非 root 常驻进程；可选应用平台 |
-| IEMS | 工商业储能与微电网。PCS、BMS、防逆流、峰谷套利 | `targets/iems/app/main.c:16` | 非 root 常驻进程；可选应用平台 |
-| FTU | 馈线终端。IEC 104 多主站、定值区、SOE | `targets/dist_terminal/app/main.c:75` | 单二进制；当前非 selftest 路径打印 `[DIST-READY]` 后退出 |
-| DTU | 站所终端。多间隔、多开关、辅助 IO | `targets/dist_terminal/app/main.c:75` | 与 FTU 同二进制，角色由 `EDGEC_DIST_ROLE` 选择 |
+| DCU | 配网智能融合终端。DL/T 698.45 从站、四遥、停电与 SOE | `targets/dcu/app/main.c:11` | 非 root 常驻进程；`products/dcu/product.yaml` 声明 `features.app_platform: true`（部署缺口见下） |
+| IEMS | 工商业储能与微电网。PCS、BMS、防逆流、峰谷套利 | `targets/iems/app/main.c:16` | 非 root 常驻进程；`products/iems/product.yaml` 声明 `features.app_platform: true`（部署缺口见下） |
+| FTU | 馈线终端。IEC 104 多主站、定值区、SOE | `targets/dist_terminal/app/main.c:75` | 单二进制；当前非 selftest 路径打印 `[DIST-READY]` 后退出；`features.app_platform: false` |
+| DTU | 站所终端。多间隔、多开关、辅助 IO | `targets/dist_terminal/app/main.c:75` | 与 FTU 同二进制，角色由 `EDGEC_DIST_ROLE` 选择；`features.app_platform: false` |
 辅助交付物：
 
 | 交付物 | 作用 | 入口 |
@@ -29,7 +29,7 @@ EdgeC（产品名 EdgeOS）运行在嵌入式 Linux 上，面向电力、储能�
 |---|---|---|
 | `edgeos-launcher.service` | root，组 `edge-launcher` | 常驻特权服务，监听 `/run/edgeos/launcher.sock` |
 | `edge-iems.service` | `edge-iems`，附加组 `edge-launcher` | IEMS 产品进程，监听 `/run/edgec/iems.sock` |
-| `edge-dcu.service` | `edge-dcu` | DCU 产品进程，监听 `/run/edgec/dcu.sock` |
+| `edge-dcu.service` | `edge-dcu`，组 `edgec`（未加入 `edge-launcher`） | DCU 产品进程，监听 `/run/edgec/dcu.sock` |
 | `edge-webd@<product>.service` | `edge-web` | 每个产品一个 Web 网关实例 |
 
 | 部署 | 常驻进程 | 按需进程 | 稳态进程数 |
@@ -71,10 +71,10 @@ app-host 与 edge-webd 无直连；所有跨域数据经产品中转。
 - WAMR 不是独立进程。`app-host` 链接 `iwasm::vmlib`，每个应用一个进程，应用代码不进入产品进程。
 
 ### 已知部署缺口
-以下按 `main@e1b9617e` 的代码与 unit 文件核对，属于当前实现缺口，不是目标态。
-- DCU 单元未加入 `edge-launcher` 组，也没有 `After=edgeos-launcher`；launcher 套接字为 `0660 root:edge-launcher`，`edge-dcu` 无法连接。
+以下按 `ec7050f6` 的代码与 unit 文件复核，属于当前实现缺口，不是目标态。
+- DCU 单元未加入 `edge-launcher` 组，也没有 `After=edgeos-launcher.service`；launcher 套接字为 `0660 root:edge-launcher`，`edge-dcu` 无法连接（`targets/dcu/systemd/edge-dcu.service:4,11`）。
 - DCU 安装只验包，不保存 `<apps>/<app_id>/package.eapp`；launcher 每次 spawn 重新验包，会因包缺失失败。
-- 单产品 DCU 构建不包含 launcher 与 app-host；默认 `use_launcher=true`，按当前打包拉不起应用。
+- 单产品 DCU 构建不包含 launcher 与 app-host（`CMakeLists.txt:486-489` 只在 `EDGEC_PRODUCT=iems` 时加入）；默认 `use_launcher=true`，按当前打包拉不起应用。
 - IEMS 的 launcher 要求 `<apps>/<id>/app-host` 归 root，产品以非 root 创建该目录，仓库内没有 chown 步骤。
 - `edge-webd@.service` 传 `/run/edgec/%i-ctl.sock`，产品默认 `/run/edgec/<product>.sock`，需要外部 `EDGE_UDS_SOCK` 对齐；unit 未传 `--www`，静态 UI 不由该 unit 提供。
 - FTU/DTU 的 `edge-ftu`/`edge-dtu` 当前不是常驻守护；验收由 `acceptance/dist_terminal/dist_terminal_product.py` 维持监听。
@@ -119,4 +119,4 @@ app-host 与 edge-webd 无直连；所有跨域数据经产品中转。
 - 本文集不覆盖硬件、BSP 与内核驱动。
 - FTU/DTU 的硬实时协处理器在仓库内只有模拟器（`infra/rt_coprocessor`）；真实 MCU/DSP/FPGA 链接与录波文件打包不在本仓库验证。
 - 合成测试只能标记 `Tested (synthetic)`。真机与型式试验证据不在 CI 内。
-- 现场 systemd 安装、`/etc/edgeos/launcher-peers.conf` 与密钥材料不在仓库内，本文只描述代码与 unit 文件的事实。
+- systemd 单元与默认 `/etc/edgeos/launcher-peers.conf` 已入库并随 CPack 包安装（`cmake/EdgePackaging.cmake`、`packaging/etc/edgeos/launcher-peers.conf`）；现场部署与密钥材料（如 `/etc/edgeos/launcher-ed25519.pub`）不在仓库内，本文只描述代码与 unit 文件的事实。

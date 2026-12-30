@@ -5,8 +5,10 @@
 
 ## 代码与构建
 
-- [ ] 发布 commit 钉死（完整 40 位 hash），module-registry
-      `cbb-edge-dcu` 条目同步更新该 commit
+- [ ] 发布 commit 钉死（完整 40 位 hash）；外部 module-registry 的
+      `cbb-edge-dcu` 条目同步更新该 commit（外部账本：本仓没有 module-registry
+      账本/联合 BOM 文件，CI 没有 `hx cbb resolve` 步骤，本仓无法核验该条目；
+      发布前需在外部 registry 更新并提供证据）
 - [ ] Clean Release build 零新增告警（`check_build_warnings.py`）
 - [ ] 全量 CTest 绿（排除项注明原因）；DCU focused 测试全绿
 - [ ] 守卫绿：`check_dcu_698_registry.py`、`check_dcu_698_catalog.py`、
@@ -31,5 +33,5 @@
 
 ## 发布后
 
-- [ ] module-registry BOM 更新（candidate → released 仅在发布级验证后）
+- [ ] module-registry BOM 更新（外部账本；本仓 CI 未验证 `hx cbb resolve`；candidate → released 仅在发布级验证后）
 - [ ] 已知问题清单随发布说明发出

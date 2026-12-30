@@ -4,14 +4,14 @@
 
 ## 1. 产品与边界
 
-两个产品各有独立可执行文件与组合根，共享 foundation、DataHub、IO、北向与流组件。它们不是一个二进制加配置，而是两个根（`CMakeLists.txt:293-294`）。
+两个产品各有独立可执行文件与组合根，共享 foundation、DataHub、IO、北向与流组件。它们不是一个二进制加配置，而是两个根（`CMakeLists.txt:494-496`）。
 
 | 产品 | 代码落点 | 运行形态 |
 |---|---|---|
 | DCU | `targets/dcu/app` | 单进程，698 从站，轮询采集 |
 | IEMS | `targets/iems/app` | 单进程，应用宿主，多协议北向 |
 
-产品差异目前落在代码里，不落在配置里。两个 `prj.conf` 只有注释不同，构建默认还固定使用 IEMS 配置（`CMakeLists.txt:54-56`，D-01）。仓库没有客户分叉分支，部署差异靠现场 manifest 与环境变量。
+产品差异目前落在代码里，不落在配置里。单产品构建按 `-DEDGEC_PRODUCT` 选各自 `prj.conf`；全产品默认构建仍使用 `targets/iems/prj.conf`（`CMakeLists.txt:95-103`）。仓库没有客户分叉分支，部署差异靠现场 manifest 与环境变量。
 
 ## 2. DCU
 
@@ -128,7 +128,7 @@ SOC 限制出现在四个地方：
 | IO 与北向 | `components/edge_io`、`components/edge_north` | 两产品都用 |
 | 应用管理 | `components/edge_mgmt` | 只有 IEMS |
 | 会话 | `components/edge_session` | 只被 `edge_io` 链接，产品不直接用 |
-| 电力与电池算法 | `modules/edge_power`、`modules/edge_battery` | nm 确认零产品符号引用，W0-02 已解除产品链接 |
+| 电力与电池算法 | 已删除并解除产品链接（旧稿，W0-02） | nm 确认零产品符号引用 |
 
 真正共享的是 DataHub、流、IO、北向与 foundation。按产品复制的是测点与槽位映射、事件与 SOE、断路器与消防联锁、SOC 限制、点表元数据。这是"共享内核没有点模型端口"的结果。
 
@@ -140,7 +140,7 @@ SOC 限制出现在四个地方：
 |---|---|---|
 | 测点映射 | OAD 哈希，步长 32（`targets/dcu/app/dcu_router.c:14-37`） | 密集映射，步长 16（`iems_driver_adapter.c:425-432`） |
 | 北向 | 698 从站加 MQTT | Modbus、104、MQTT、REST、UDS |
-| 应用宿主 | 无 | 有 |
+| 应用宿主 | 有应用平台代码（`targets/dcu/app/dcu_app_platform.c`）；单产品构建/unit 部署缺口见 01 | 有（`targets/iems/app/iems_app_manager_adapter.c`） |
 | 控制 | OI 8000 遥控 fail-closed，其他 ACTION 已接线但标准一致性见 AUDIT-02..04 | 观察态，写总开关关闭 |
 
 ## 6. 问题清单
@@ -169,6 +169,6 @@ python3 ci/scripts/check_iems_control_slave.py --root .
 ## 8. 相关文档
 
 - 领域上下文：`docs/design/DOMAIN_CONTEXT_MAP.md`
-- 产品上下文：`targets/dcu/app/CONTEXT.md`、`targets/iems/app/CONTEXT.md`（IEMS 有未实现声明，见 D-42）
+- 产品上下文：`targets/dcu/CONTEXT.md`、`targets/iems/CONTEXT.md`
 - 698 对象模型：`docs/design/DCU_698_OBJECT_MODEL.md`
 - 策略分类：`docs/design/strategy-classification.tsv`（部分名字无代码，见 D-38）

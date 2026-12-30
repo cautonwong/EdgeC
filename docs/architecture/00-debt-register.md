@@ -30,7 +30,7 @@
 | D-01 | high | 【已修复 2026-11-30，PLAT-03 merge `3996c78e`】`EDGEC_PRODUCT` 按 `cmd/*/prj.conf` 选择产品，`CONF_FILE` 默认 `cmd/<p>/prj.conf`（显式优先），只加入选中 `cmd` 子目录 | `CMakeLists.txt:4-16`、`:68-74`、`:289-307`；commit `c2b453ac`；验证：`-DEDGEC_PRODUCT=iems/dcu` configure+build、bogus 值 configure 失败 | 残余：单产品仍编译全部共享模块/平台工具；产品模式不含测试 |
 | D-02 | medium | 【已修复 2026-11-30，PLAT-12 merge `f961547e`（code `4ae4c5c8`，evidence `25893e41`）】`build.sh` 已改用 `ENABLE_WEB_BUILD`；cmocka 的 `find_package` 移入默认测试分支（`CMakeLists.txt:301`），单产品模式不要求；CI 的 `ENABLE_UI` 已改 `ENABLE_WEB_BUILD` | `build.sh:49-51`；`CMakeLists.txt:301`；`.github/workflows/ci.yml:338`；commits `b09d5dcc`、`4ae4c5c8`；验证：默认 `./build.sh` exit 0、单产品 `CMAKE_DISABLE_FIND_PACKAGE_cmocka=ON` configure rc=0、默认同 disable rc=1、441 ctest 全绿 | 默认全产品构建仍要求 cmocka（测试需要），刻意保留；单产品/生产构建不要求 |
 | D-03 | medium | 安装规则不一致：只有 DCU 用 `install_edge_product`，IEMS 直接装二进制 | `targets/dcu/CMakeLists.txt:130`；`targets/iems/CMakeLists.txt:167`、`:193` | 打包产物不一致 |
-| D-04 | medium | 运行路径硬编码，仓库无 systemd 单元 | `targets/dcu/app/main.c:96`；`targets/iems/app/iems_app_runtime.c:160`、`:171-174`；`infra/platform/src/edge_launcher_client.c:43` | 部署不可移植；监督方式只有目标态文档 |
+| D-04 | medium | 运行路径硬编码；systemd 单元现已存在（`deploy/systemd/`、`targets/*/systemd/`），部署缺口见 01 | `targets/dcu/app/main.c:96`；`targets/iems/app/iems_app_runtime.c:160`、`:171-174`；`infra/platform/src/edge_launcher_client.c:43`；`targets/dcu/systemd/edge-dcu.service` | 部署不可移植；DCU/IEMS 单元与应用平台仍有 01 所列缺口 |
 | D-07 | high | 【部分修复 2026-12-03，W0-02：`edge_algo_stream`、`edge_security_policy`、`nexus_lab` 已删除】smoke 脚本仍引用不存在的 `device_simulator` | `scripts/smoke_test.sh:6` | smoke 脚本死路径 |
 | D-08 | high | 【日志一半已修复 2026-12-03，W1-01：`edge_log` 已是纯 C11 sink 端口，zlog 移到 `infra/platform`】foundation 仍被声明只用标准库；组合根 `calloc` DataHub 却声称运行时零分配 | `foundation/CMakeLists.txt:1`；`targets/common/assembly/src/edge_composition_root.c:113`、`:221` | 纯度与零分配声明不可信，二开裁剪困难 |
 | D-09 | medium | Docker 入口传 `--config`，IEMS 丢弃 argv | `docker/Dockerfile.prod:72`；`targets/iems/app/main.c:32-33` | 镜像参数静默无效 |
@@ -78,7 +78,7 @@
 | 编号 | 严重度 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
 | D-41 | high | SnF 只有 IEMS 接线；DCU 传 NULL | `targets/iems/app/iems_app.c:251-253`；`targets/dcu/app/dcu_north_adapter.c:177` | 断网数据丢失 |
-| D-42 | medium | 北向声明与实现不一致：DCU 下行接受为空；`app-platform` README 与 `cmd/*/CONTEXT.md` 声明未实现能力 | `targets/dcu/app/dcu_north_source.c:84`；`docs/design/app-platform/README.md:59` | 评审与二开基于错前提 |
+| D-42 | medium | 北向声明与实现不一致：DCU 下行接受为空；`app-platform` README 与 `targets/*/CONTEXT.md` 仍有旧口径（产品 CONTEXT 已按当前实现复核） | `targets/dcu/app/dcu_north_source.c:84`；`docs/design/app-platform/README.md:59` | 评审与二开基于错前提 |
 
 ## 8. 应用平台、API 与 Web
 
@@ -96,12 +96,12 @@
 
 | 编号 | 严重度 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
-| D-26 | high | 【部分修复 2026-11-30，PLAT-04 merge `bb8f81ae`】文档门禁已从单篇扩到 `docs/design/DCU_698_OBJECT_MODEL.md` 与 `docs/architecture/*.md` | `ci/scripts/check_doc_references.py:14-15`、`:76-85` | `docs/design` 其它文件与根文档仍未覆盖 |
+| D-26 | high | 【部分修复 2026-11-30，PLAT-04 merge `bb8f81ae`；2026-12-30 F 批（未提交文档批）继续扩面】现覆盖根 `README.md`、`QUALITY.md`、`CONTEXT.md`、`CONTEXT-MAP.md`，产品 `targets/dcu/CONTEXT.md`、`targets/iems/CONTEXT.md`，`catalog/semantic-dict/README.md`、`formal/README.md`、`sdk/README.md`、`docs/design/DCU_RELEASE_CHECKLIST.md`，以及原有 `ENDSTATE.md`、`docs/design/DCU_698_OBJECT_MODEL.md`、`docs/adr/*.md`、`docs/architecture/*.md`、`docs/design/app-platform/*.md`；`python3 ci/scripts/check_doc_references.py --root .` rc=0 | `ci/scripts/check_doc_references.py:25-43`（`TARGET_DOCS`/`TARGET_DIRS`）、`:131`（标记豁免） | 仍未覆盖：`docs/design/` 其余文件（如 `docs/design/strategy-classification.md`、`docs/design/DCU_698_COVERAGE_AUDIT.md`）、`docs/plans/`、`docs/evidence/`、`docs/EDGEOS_DEV_HANDBOOK.md`、`docs/migration/`、`tools/free/README.md`（本批已改但未入扫描）及其它分散 README |
 | D-28 | medium | 【已修复 2026-12-03】行号 SHA256 基线改为符号+路径存在性校验；覆盖 ENDSTATE 与 ADR/架构/应用平台设计文档；行偏移不再误报 | `ci/scripts/check_doc_references.py`；夹具登记 `ci/scripts/run_guard_selftest.py`（4 组正反条目） | 语义错配与相对简写仍可能通过 |
 | D-29 | medium | 多个基线账本可能落后于树；live 检查只靠守卫自测 | `ci/baseline/` | 门禁可能放行已漂移状态 |
 | D-30 | medium | `build.sh:55` 的 tag 一致性检查依赖已不存在的生成物，空跑通过 | `scripts/check_tag_consistency.sh:22-73`；`build.sh:55` | 假绿 |
 | D-37 | medium | 【已修复 2026-12-03】ADR 目录缺 0006（已在索引注明空缺），两个 0011（DataHub 归属改 0019），0002/0008 已标 Superseded→0010，0013–0017 已标 Accepted；索引见 `docs/adr/README.md` | `docs/adr/` | 决策历史不可信 |
-| D-38 | high | 文档漂移：handbook 仍教 `contracts.h` 与 Go 契约编译器；QUALITY 说 206+ 测试；README 说 327；698 计数三套；`strategy-classification.tsv` 名字无代码 | `docs/EDGEOS_DEV_HANDBOOK.md:55`、`:155`；`QUALITY.md`；`README.md:82`；`docs/design/DCU_698_OBJECT_MODEL.md:66`（698 计数已由 D-43 收口）；`docs/design/strategy-classification.tsv:7` | 新人先学错事实 |
+| D-38 | high | 【部分修复 2026-12-30，F 批（未提交文档批）】已对账：`QUALITY.md:49` 改为 439 个 `test_*.c` 并标明静态注册口径（`add_edge_test` 338 处、`add_test` 78 处，非 ctest 实跑数）；`README.md:33`、`:46`、`:62`、`:131` 统一为 793 条语义字典（698 514 + 645 15 + DLMS 264；DLMS 240 按 Blue Book Ed.14、24 仓内交叉，均非真机核验）；698 计数统一 514/150（`docs/design/DCU_698_COVERAGE_AUDIT.md`、`docs/design/DCU_698_OBJECT_MODEL.md:103-104`、`docs/design/DCU_RELEASE_CHECKLIST.md:20`，由 D-43 生成的单一注册表派生）。`strategy-classification.tsv` 复核：`ci/scripts/check_iems_strategy_classification.py --root .` rc=0（13 forms/6 classes/10 families，`--selftest` 已登记 `run_guard_selftest.py`）；`kind` 是 CONTRACT §1.2 的 v3 入口名，生产代码中无这些符号（仅 `tools/migration/parity/iems_v3_target/` 对拍副本出现 `Strategy_SocKeep_Check`、`ems_anti_backflow_with_pv_handler`），`decision_owner` 中的已实现符号（如 `iems_td_evaluate`、`iems_soc_keep_evaluate`、`iems_microgrid_coordinator`）确有生产实现，`docs/design/strategy-classification.md` §2 已写明已实现/计划符号约定 | 残余未修：`docs/EDGEOS_DEV_HANDBOOK.md:13`、`:55`、`:155`、`:181`、`:332` 仍教 Go 契约编译器与 `contracts.h`/`contracts.c`（本批未改）；`docs/design/strategy-classification.tsv` 的 `kind` 名称仍无生产代码（属 c1 计划符号设计，非计数漂移，但新人须按该文档理解）；`docs/architecture/06-product-domains.md:174` 仍保留指向 D-38 的旧提示 | 新人先学错事实 |
 | D-39 | high | 文档事实源分裂：316k 行文档，无单一架构权威；多份重构计划并存 | `docs/`；`CONSUMER_DRIVEN_REFACTOR_PLAN.md`；`docs/MODULAR_REFACTOR_PLAN.md`；`docs/plans/` | 每个计划都像真的 |
 | D-40 | medium | `components/edge_core` 只读门禁曾冻结重构；白名单含过期路径；产品把本该共享的点模型放在 `cmd` | `AGENTS.md:66`；`contracts/schema/core_readonly_whitelist.txt`；`scripts/check_core_readonly.sh:17-31` | 共享能力落位困难 |
 
