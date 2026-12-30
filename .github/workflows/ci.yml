@@ -85,18 +85,102 @@ jobs:
               });
               const names = files.map(f => f.filename);
               const covered = new Set();
+              const coveredBasenames = new Set();
+              const includeInputs = new Set();
+              const workspace = process.env.GITHUB_WORKSPACE || '.';
+              const fileCache = new Map();
+              const existsCache = new Map();
+              const readRepoFile = async (relPath) => {
+                if (fileCache.has(relPath)) return fileCache.get(relPath);
+                let text = null;
+                try {
+                  text = fs.readFileSync(path.join(workspace, relPath), 'utf8');
+                } catch (err) {
+                  try {
+                    const res = await github.rest.repos.getContent({
+                      owner: context.repo.owner,
+                      repo: context.repo.repo,
+                      path: relPath,
+                      ref: context.sha,
+                    });
+                    if (res.data && res.data.content) {
+                      text = Buffer.from(res.data.content, 'base64').toString('utf8');
+                    }
+                  } catch (apiErr) {
+                    core.warning(`formal dependency unreadable: ${relPath} (${apiErr.message})`);
+                  }
+                }
+                fileCache.set(relPath, text);
+                return text;
+              };
+              const repoFileExists = async (relPath) => {
+                if (existsCache.has(relPath)) return existsCache.get(relPath);
+                let exists = false;
+                try {
+                  exists = fs.statSync(path.join(workspace, relPath)).isFile();
+                } catch (err) {
+                  try {
+                    const res = await github.rest.repos.getContent({
+                      owner: context.repo.owner,
+                      repo: context.repo.repo,
+                      path: relPath,
+                      ref: context.sha,
+                    });
+                    exists = !Array.isArray(res.data);
+                  } catch (apiErr) {
+                    exists = false;
+                  }
+                }
+                existsCache.set(relPath, exists);
+                return exists;
+              };
               try {
-                const manifestDir = path.join(process.env.GITHUB_WORKSPACE || '.', 'formal', 'manifest');
+                const manifestDir = path.join(workspace, 'formal', 'manifest');
                 for (const file of fs.readdirSync(manifestDir)) {
                   if (!file.endsWith('.tsv')) continue;
                   const rows = fs.readFileSync(path.join(manifestDir, file), 'utf8').split('\n');
                   for (const row of rows.slice(1)) {
                     if (!row.trim()) continue;
-                    for (const cover of (row.split('\t')[2] || '').split(';')) {
+                    const cols = row.split('\t');
+                    const artifact = (cols[0] || '').trim();
+                    if (artifact) includeInputs.add(artifact);
+                    for (const cover of (cols[2] || '').split(';')) {
                       const source = cover.split(':')[0].trim();
-                      if (source) covered.add(source);
+                      if (source) {
+                        covered.add(source);
+                        includeInputs.add(source);
+                      }
                     }
                   }
+                }
+                let readFailed = false;
+                const includeRe = /^\s*#\s*include\s+"([^"]+)"/gm;
+                for (const src of includeInputs) {
+                  const text = await readRepoFile(src);
+                  if (text === null) {
+                    readFailed = true;
+                    continue;
+                  }
+                  let match;
+                  includeRe.lastIndex = 0;
+                  while ((match = includeRe.exec(text)) !== null) {
+                    const inc = match[1];
+                    if (!inc || inc.startsWith('/')) continue;
+                    const resolved = path.posix.normalize(
+                      path.posix.join(path.posix.dirname(src), inc)
+                    );
+                    if (!inc.includes('/')) {
+                      coveredBasenames.add(path.posix.basename(inc));
+                    } else if (!resolved.startsWith('..') && await repoFileExists(resolved)) {
+                      covered.add(resolved);
+                    } else {
+                      coveredBasenames.add(path.posix.basename(inc));
+                    }
+                  }
+                }
+                if (readFailed) {
+                  core.warning('formal dependency include scan incomplete; running formal for this PR');
+                  runFormal = true;
                 }
               } catch (err) {
                 // Without the manifest we cannot tell which PRs touch proof-covered
@@ -109,7 +193,9 @@ jobs:
               );
               if (!runFormal) {
                 runFormal = names.some(n =>
-                  /^(formal\/|ci\/scripts\/(?:check_formal|formal_))/.test(n) || covered.has(n)
+                  /^(formal\/|ci\/scripts\/(?:check_formal|formal_))/.test(n)
+                  || covered.has(n)
+                  || coveredBasenames.has(path.posix.basename(n))
                 );
               }
               core.info(`PR #${pr.number}: ${names.length} changed files -> is_full=${isFull}, run_webui=${runWebui}, run_formal=${runFormal}`);
@@ -383,6 +469,8 @@ jobs:
           python3 ci/scripts/check_foundation_purity.py --root .
           python3 ci/scripts/check_port_bindings.py --root .
           python3 ci/scripts/check_management_plane.py --root .
+          python3 ci/scripts/check_tsan_policy.py --root .
+          python3 ci/scripts/check_codeowners.py --root .
           python3 ci/scripts/check_plaintext_secrets.py --root .
           python3 ci/scripts/check_global_state_placement.py --root . --build build
           python3 ci/scripts/check_uds_bind_security.py --root .
@@ -432,7 +520,7 @@ jobs:
           # the metadata guards; the dedicated formal job is strict.
           ./ci/scripts/check_formal.sh ${FORMAL_STRICT:+--strict}
           ./ci/scripts/check_formal_negative.sh ${FORMAL_STRICT:+--strict}
-          python3 ci/scripts/check_formal_sync.py --root .
+          python3 ci/scripts/check_formal_sync.py --root . --strict
           python3 ci/scripts/check_formal_isolation.py --root .
 
       - name: CI Log Diagnostics & Summary Analysis (Fast-DDS style)
@@ -530,7 +618,7 @@ jobs:
         run: |
           ./ci/scripts/check_formal.sh --strict
           ./ci/scripts/check_formal_negative.sh --strict
-          python3 ci/scripts/check_formal_sync.py --root .
+          python3 ci/scripts/check_formal_sync.py --root . --strict
           python3 ci/scripts/check_formal_isolation.py --root .
 
       - name: Upload formal logs

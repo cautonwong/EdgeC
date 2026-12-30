@@ -1603,6 +1603,38 @@ TEST_MATRIX = [
         "expect_bad": "GO_SHM_REFERENCE"
     },
     {
+        "guard_name": "check_management_plane.py (empty scan root)",
+        "script": os.path.join(SCRIPTS_DIR, "check_management_plane.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_management_plane"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_management_plane_empty"),
+        "arg_flag": "--root",
+        "expect_bad": "MANAGEMENT_PLANE_SCAN_EMPTY"
+    },
+    {
+        "guard_name": "check_tsan_policy.py (default fail-open)",
+        "script": os.path.join(SCRIPTS_DIR, "check_tsan_policy.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_tsan_policy"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_tsan_policy_failopen"),
+        "arg_flag": "--root",
+        "expect_bad": "TSAN_POLICY_VIOLATION"
+    },
+    {
+        "guard_name": "check_tsan_policy.py (unlisted named test fail-open)",
+        "script": os.path.join(SCRIPTS_DIR, "check_tsan_policy.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_tsan_policy"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_tsan_policy_named"),
+        "arg_flag": "--root",
+        "expect_bad": "TSAN_POLICY_VIOLATION"
+    },
+    {
+        "guard_name": "check_codeowners.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_codeowners.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_codeowners"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_codeowners"),
+        "arg_flag": "--root",
+        "expect_bad": "CODEOWNERS_PATH_MISSING"
+    },
+    {
         "guard_name": "check_foundation_purity.py (allowlist)",
         "script": os.path.join(SCRIPTS_DIR, "check_foundation_purity.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_foundation_purity"),
@@ -1960,6 +1992,8 @@ LIVE_CHECK_SCRIPTS = [
     "check_no_edge_io_tombstones.py",
     "check_guard_path_independence.py",
     "check_management_plane.py",
+    "check_tsan_policy.py",
+    "check_codeowners.py",
     "check_foundation_purity.py",
     "check_port_bindings.py",
     "check_ci_gate_parity.py",
@@ -1987,6 +2021,7 @@ LIVE_CHECK_EXEMPTIONS = {
 SCAN_SURFACE_EXEMPTIONS = {
     "check_baseline_caps.py": "reads ci/baseline caps, not source",
     "check_ci_gate_parity.py": "compares CI workflow files",
+    "check_codeowners.py": "reads .github/CODEOWNERS rule paths, not source files",
     "check_dcu_698_catalog.py": "delegates the doc comparison to scripts/extract_dcu_698_catalog.py",
     "check_dcu_698_registry.py": "delegates schema verification to the external hx compiler",
     "check_dcu_product_line.py": "reads registry YAML, vector index and product profile, not source",

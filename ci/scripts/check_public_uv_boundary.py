@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""check_public_uv_boundary.py - Decision A3: <uv.h> lives only in private adapters.
+"""check_public_uv_boundary.py - Decision A3: <uv.h> lives only in private implementation layers.
 
 ENDSTATE v2.3 Decision A3 (2026-12-03) is the authority this guard encodes:
 
-  * foundation/, every public header scanned here (foundation | modules |
-    adapters | sdk include trees) and pure domain code contain ZERO <uv.h> and
-    ZERO zlog. Module, adapter and sdk public headers may forward-declare
-    uv_loop_t and pass it by pointer; foundation/include may not name uv at all.
-  * Private implementation files under adapters/*/src/ (the future infra/ layer)
-    ARE the legal home for <uv.h>. This guard does not scan them, and no unit
-    may ban them: that placement is the decision, not a leak.
+  * foundation/, every public header scanned here (foundation |
+    components | domain | infra | sdk include trees) and pure domain code
+    contain ZERO <uv.h> and ZERO zlog. Component, infra and sdk public headers
+    may forward-declare uv_loop_t and pass it by pointer; foundation/include
+    may not name uv at all.
+  * Private implementation files under infra/*/src/ ARE the legal home for
+    <uv.h>. This guard does not scan them, and no unit may ban them: that
+    placement is the decision, not a leak.
   * foundation must link neither libuv nor zlog.
-  * No modules/*/CMakeLists.txt may link libuv as PUBLIC; PRIVATE is the only
+  * No component CMakeLists.txt may link libuv as PUBLIC; PRIVATE is the only
     legal visibility for a component's private libuv use.
   * uv_default_loop() is forbidden in foundation/, components/ and infra/ and
     in every target outside targets/*/app/: libraries and support code must
@@ -45,8 +46,6 @@ HEADER_GLOBS = (
     "domain/**/include/**/*.h",
     "infra/**/include/**/*.h",
     "sdk/**/*.h",
-    "modules/*/include/**/*.h",
-    "adapters/*/include/**/*.h",
 )
 FOUNDATION_ARCHIVES = (
     "libedge_foundation.a",
@@ -133,7 +132,7 @@ def _scan_foundation_cmake(path, rel, found):
 
 
 def _scan_module_cmake(path, rel, found):
-    """No modules/*/CMakeLists.txt may link libuv as PUBLIC.
+    """No component/domain/infra CMakeLists.txt may link libuv as PUBLIC.
 
     A call with no visibility keyword is the old CMake signature, whose
     dependencies are PUBLIC by definition, so it is treated as PUBLIC until a
@@ -206,7 +205,6 @@ def scan(root, build_dir=None):
         rel = os.path.relpath(path, root).replace(os.sep, "/")
         _scan_foundation_cmake(path, rel, raw)
     cmake_globs = (
-        os.path.join(root, "modules", "*", "CMakeLists.txt"),
         os.path.join(root, "components", "*", "CMakeLists.txt"),
         os.path.join(root, "infra", "**", "CMakeLists.txt"),
         os.path.join(root, "domain", "**", "CMakeLists.txt"),

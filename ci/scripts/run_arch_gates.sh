@@ -88,6 +88,8 @@ python3 ci/scripts/check_systemd_units.py --root .
 python3 ci/scripts/check_foundation_purity.py --root .
 python3 ci/scripts/check_port_bindings.py --root .
 python3 ci/scripts/check_management_plane.py --root .
+python3 ci/scripts/check_tsan_policy.py --root .
+python3 ci/scripts/check_codeowners.py --root .
 python3 ci/scripts/check_plaintext_secrets.py --root .
 python3 ci/scripts/check_global_state_placement.py --root . --build "$BUILD_DIR"
 python3 ci/scripts/check_uds_bind_security.py --root .
@@ -143,5 +145,5 @@ STRICT_CORE_GATE=1 ./scripts/check_core_readonly.sh "$BASE_REF"
 ./scripts/check_binary_sizes.sh | tee "$BUILD_DIR/size_report.txt"
 ./ci/scripts/check_formal.sh ${FORMAL_STRICT:+--strict}
 ./ci/scripts/check_formal_negative.sh ${FORMAL_STRICT:+--strict}
-python3 ci/scripts/check_formal_sync.py --root .
+python3 ci/scripts/check_formal_sync.py --root . --strict
 python3 ci/scripts/check_formal_isolation.py --root .

@@ -22,7 +22,6 @@ def check_app_isolation(target_dir):
     violations = []
     algorithm_components = ("edge_ai", "edge_runtime")
     algo_dirs = [os.path.join(target_dir, "components", name) for name in algorithm_components]
-    algo_dirs += [os.path.join(target_dir, "modules", name) for name in algorithm_components]
     algo_dirs = [path for path in algo_dirs if os.path.isdir(path)]
     if not algo_dirs:
         # Support legacy fixtures that place a module under the scan root.

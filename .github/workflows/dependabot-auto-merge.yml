@@ -13,7 +13,41 @@ jobs:
     if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
+      - name: Check non-major semver bump
+        id: semver
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          python3 - "$PR_TITLE" >> "$GITHUB_OUTPUT" <<'PY'
+          import re
+          import sys
+
+          title = sys.argv[1]
+          match = re.match(r'^Bump\s+.+?\s+from\s+(\S+)\s+to\s+(\S+)', title)
+
+          def major(value):
+              parsed = re.match(r'^v?(\d+)', value)
+              return int(parsed.group(1)) if parsed else None
+
+          old_major = major(match.group(1)) if match else None
+          new_major = major(match.group(2)) if match else None
+          enable = (
+              old_major is not None
+              and new_major is not None
+              and old_major == new_major
+          )
+          print(f"enable={'true' if enable else 'false'}")
+          PY
+
+      - name: Label full CI
+        if: steps.semver.outputs.enable == 'true'
+        run: gh pr edit --add-label ci:full "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Enable auto-merge
+        if: steps.semver.outputs.enable == 'true'
         run: gh pr merge --auto --merge "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}

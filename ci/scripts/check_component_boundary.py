@@ -64,7 +64,7 @@ def load_rules(root):
 
 def header_owners(root):
     owners = {}
-    for base in ("modules", "components", "domain", "infra"):
+    for base in ("components", "domain", "infra"):
         directory = os.path.join(root, base)
         if not os.path.isdir(directory):
             continue
@@ -119,7 +119,6 @@ def scan(root):
         candidates = (
             os.path.join(root, "components", component),
             os.path.join(root, "components", "data_plane", component),
-            os.path.join(root, "modules", component),
         )
         base = next((path for path in candidates if os.path.isdir(path)), None)
         if base is None:

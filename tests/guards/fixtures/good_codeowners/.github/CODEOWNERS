@@ -1,0 +1,6 @@
+# Good fixture: every pattern points at an existing path.
+*       @cautonwong
+/components/edge_core/      @cautonwong
+/components/edge_core/include/contract_data_types.h @cautonwong
+/contracts/schema/          @cautonwong
+/docs/*.md                  @cautonwong

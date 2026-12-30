@@ -207,15 +207,18 @@ def run_clang_tidy_check(files: List[str], compile_commands_dir: str = "build") 
                 cmd.extend([
                     "--",
                     "-I.",
-                    "-Iinclude",
                     "-Icomponents/edge_core/include",
                     "-Icomponents/data_plane/stream_ring/include",
                     "-Icomponents/edge_io/include",
-                    "-Iinfra/core/include",
-                    "-Icomponents/edge_ai/include",
-                    "-Imodules/edge_battery/include",
-                    "-Imodules/edge_power/include",
+                    "-Icomponents/edge_api/include",
+                    "-Icomponents/edge_mgmt/include",
                     "-Icomponents/edge_runtime/include",
+                    "-Iinfra/core/include",
+                    "-Iinfra/uds_rpc/include",
+                    "-Idomain/common/include",
+                    "-Idomain/iems_ess/include",
+                    "-Idomain/dcu_grid/include",
+                    "-Ifoundation/include",
                     "-Itests",
                 ])
             p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60)

@@ -77,7 +77,7 @@ if(ENABLE_TSAN)
     foreach(tsan_sqlite_test test_dcu_node test_dcu_node_pipeline test_dcu_control_path
             test_dcu_runtime_health test_dcu_storage)
         set_tests_properties(${tsan_sqlite_test} PROPERTIES ENVIRONMENT
-            "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
+            "TSAN_OPTIONS=halt_on_error=1:suppress_equal_stacks=1:die_after_fork=0:exitcode=66:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
     endforeach()
 endif()
 target_include_directories(test_dcu_runtime_health PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app")
@@ -94,7 +94,7 @@ if(ENABLE_ASAN)
 endif()
 if(ENABLE_TSAN)
     set_tests_properties(test_dcu_runtime_health_concurrent PROPERTIES
-        ENVIRONMENT "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
+        ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1:suppress_equal_stacks=1:die_after_fork=0:exitcode=66:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
 endif()
 
 
@@ -341,7 +341,7 @@ if(ENABLE_TSAN)
     # The suppression covers only SQLite's pthreadMutexEnter wrapper; first-party
     # pthread lock order is still reported.
     set_tests_properties(test_dcu_mutex_marathon PROPERTIES ENVIRONMENT
-        "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
+        "TSAN_OPTIONS=halt_on_error=1:suppress_equal_stacks=1:die_after_fork=0:exitcode=66:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
 endif()
 
 

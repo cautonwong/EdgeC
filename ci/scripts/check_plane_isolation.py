@@ -10,10 +10,10 @@ Two rule families run together:
    does not exist in the tree, which is what keeps the refutation fixture
    `tests/guards/fixtures/bad_plane_isolation` meaningful.
 
-2. CROSS_CONTEXT rules (owner-aware). Every header under `modules/<m>/include/**`
-   is owned by module `<m>`; every header under `include/**` is shared (ROOT).
-   A source file in `modules/<m>/` may only include headers it owns, headers
-   owned by a module listed for `<m>` in `ci/baseline/architecture_graph.json`,
+2. CROSS_CONTEXT rules (owner-aware). Every header under `components/<c>/include/**`
+   is owned by component `<c>`; every header under `sdk/c/include/**` is shared (ROOT).
+   A source file in `components/<c>/` may only include headers it owns, headers
+   owned by a component listed for `<c>` in `ci/baseline/architecture_graph.json`,
    or shared ROOT headers.
 
 Rule 2 is what the previous version of this guard could not see: the codebase
@@ -120,7 +120,7 @@ def _component_of(rel):
 def _build_owner_map(repo_root):
     """basename -> set(owner component | 'ROOT')"""
     owner = {}
-    for base in ("modules", "components", "domain", "adapters", "infra"):
+    for base in ("components", "domain", "infra"):
         directory = os.path.join(repo_root, base)
         if not os.path.isdir(directory):
             continue
@@ -129,7 +129,7 @@ def _build_owner_map(repo_root):
             comp = _component_of(rel)
             if comp:
                 owner.setdefault(os.path.basename(h), set()).add(comp)
-    for base in ("include", os.path.join("sdk", "c", "include")):
+    for base in (os.path.join("sdk", "c", "include"),):
         for h in glob.glob(os.path.join(repo_root, base, "**", "*.h"), recursive=True):
             owner.setdefault(os.path.basename(h), set()).add("ROOT")
     return owner

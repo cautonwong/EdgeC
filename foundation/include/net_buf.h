@@ -109,15 +109,18 @@ void net_buf_simple_reset(struct net_buf_simple *buf);
 // --- 补强：大端/小端双向操作接口 ---
 
 static inline void net_buf_simple_add_u8(struct net_buf_simple *buf, uint8_t val) {
-    *(uint8_t *)net_buf_simple_add(buf, 1) = val;
+    uint8_t *p = (uint8_t *)net_buf_simple_add(buf, 1);
+    if (p) *p = val;
 }
 static inline void net_buf_simple_push_u8(struct net_buf_simple *buf, uint8_t val) {
-    *(uint8_t *)net_buf_simple_push(buf, 1) = val;
+    uint8_t *p = (uint8_t *)net_buf_simple_push(buf, 1);
+    if (p) *p = val;
 }
 
 static inline void net_buf_simple_add_be16(struct net_buf_simple *buf, uint16_t val) {
     uint16_t v = htobe16(val);
-    memcpy(net_buf_simple_add(buf, 2), &v, 2);
+    void *p = net_buf_simple_add(buf, 2);
+    if (p) memcpy(p, &v, 2);
 }
 static inline uint16_t net_buf_simple_pull_be16(struct net_buf_simple *buf) {
     uint16_t v;
@@ -127,7 +130,8 @@ static inline uint16_t net_buf_simple_pull_be16(struct net_buf_simple *buf) {
 
 static inline void net_buf_simple_add_le16(struct net_buf_simple *buf, uint16_t val) {
     uint16_t v = htole16(val);
-    memcpy(net_buf_simple_add(buf, 2), &v, 2);
+    void *p = net_buf_simple_add(buf, 2);
+    if (p) memcpy(p, &v, 2);
 }
 static inline uint16_t net_buf_simple_pull_le16(struct net_buf_simple *buf) {
     uint16_t v;
@@ -137,7 +141,8 @@ static inline uint16_t net_buf_simple_pull_le16(struct net_buf_simple *buf) {
 
 static inline void net_buf_simple_add_be32(struct net_buf_simple *buf, uint32_t val) {
     uint32_t v = htobe32(val);
-    memcpy(net_buf_simple_add(buf, 4), &v, 4);
+    void *p = net_buf_simple_add(buf, 4);
+    if (p) memcpy(p, &v, 4);
 }
 static inline uint32_t net_buf_simple_pull_be32(struct net_buf_simple *buf) {
     uint32_t v;
@@ -147,7 +152,8 @@ static inline uint32_t net_buf_simple_pull_be32(struct net_buf_simple *buf) {
 
 static inline void net_buf_simple_add_le32(struct net_buf_simple *buf, uint32_t val) {
     uint32_t v = htole32(val);
-    memcpy(net_buf_simple_add(buf, 4), &v, 4);
+    void *p = net_buf_simple_add(buf, 4);
+    if (p) memcpy(p, &v, 4);
 }
 
 static inline uint32_t net_buf_simple_pull_le32(struct net_buf_simple *buf) {
@@ -158,7 +164,8 @@ static inline uint32_t net_buf_simple_pull_le32(struct net_buf_simple *buf) {
 
 static inline void net_buf_simple_add_be64(struct net_buf_simple *buf, uint64_t val) {
     uint64_t v = htobe64(val);
-    memcpy(net_buf_simple_add(buf, 8), &v, 8);
+    void *p = net_buf_simple_add(buf, 8);
+    if (p) memcpy(p, &v, 8);
 }
 static inline uint64_t net_buf_simple_pull_be64(struct net_buf_simple *buf) {
     uint64_t v;

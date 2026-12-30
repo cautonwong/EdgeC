@@ -1,3 +1,5 @@
+/* 本文件用 cmocka 断言宏；#undef NDEBUG 仍保留，防止头文件/内联 C assert 被 Release 抹掉。 */
+#undef NDEBUG
 #include <cmocka.h>
 #include <setjmp.h>
 #include <stdarg.h>
