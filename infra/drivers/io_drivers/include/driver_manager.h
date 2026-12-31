@@ -62,6 +62,8 @@ typedef struct {
     uint32_t queue_depth;       /**< 当前待调度任务排队深度 */
     bool is_circuit_broken;     /**< 是否已触发熔断保护 */
     uint64_t visit_fail_count;  /**< 整表访问失败次数 (success_rate 分母是 success+visit_fail) */
+    uint64_t zombie_recycled_count; /**< 宽限期满后强制回收的僵尸槽数（源永不回调时释放槽位） */
+    uint64_t queue_deferred_count;  /**< 因待调度队列已达 max_queue_depth 而延后到后续批次的合格项计数 */
 } edge_poll_stats_t;
 
 /**

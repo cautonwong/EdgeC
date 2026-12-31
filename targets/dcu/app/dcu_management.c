@@ -63,6 +63,7 @@ static char *dcu_poll_stats_json(void *ctx) {
     }
     uint64_t total_success = 0, total_visit_fail = 0, total_timeout = 0;
     uint64_t total_poll = 0, total_fails = 0;
+    uint64_t total_zombie = 0, total_deferred = 0;
     uint32_t total_in_flight = 0, total_queue = 0, broken_channels = 0;
     for (uint32_t ch = 0; ch < DCU_MAX_CHANNELS; ch++) {
         edge_poll_stats_t st;
@@ -91,6 +92,8 @@ static char *dcu_poll_stats_json(void *ctx) {
         cJSON_AddNumberToObject(row, "consecutive_fails", (double)st.consecutive_fails);
         cJSON_AddNumberToObject(row, "in_flight", st.in_flight);
         cJSON_AddNumberToObject(row, "queue_depth", st.queue_depth);
+        cJSON_AddNumberToObject(row, "zombie_recycled_count", (double)st.zombie_recycled_count);
+        cJSON_AddNumberToObject(row, "queue_deferred_count", (double)st.queue_deferred_count);
         cJSON_AddBoolToObject(row, "circuit_broken", st.is_circuit_broken);
         cJSON_AddNumberToObject(row, "max_in_flight", pol.max_in_flight);
         cJSON_AddNumberToObject(row, "timeout_ms", pol.timeout_ms);
@@ -104,6 +107,8 @@ static char *dcu_poll_stats_json(void *ctx) {
         total_fails += st.consecutive_fails;
         total_in_flight += st.in_flight;
         total_queue += st.queue_depth;
+        total_zombie += st.zombie_recycled_count;
+        total_deferred += st.queue_deferred_count;
         if (st.is_circuit_broken) broken_channels++;
     }
     double sum_success_rate =
@@ -116,6 +121,8 @@ static char *dcu_poll_stats_json(void *ctx) {
     cJSON_AddNumberToObject(totals, "consecutive_fails", (double)total_fails);
     cJSON_AddNumberToObject(totals, "in_flight", total_in_flight);
     cJSON_AddNumberToObject(totals, "queue_depth", total_queue);
+    cJSON_AddNumberToObject(totals, "zombie_recycled_count", (double)total_zombie);
+    cJSON_AddNumberToObject(totals, "queue_deferred_count", (double)total_deferred);
     cJSON_AddNumberToObject(totals, "circuit_broken_channels", broken_channels);
     char *json = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
