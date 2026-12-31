@@ -37,13 +37,19 @@ RUN mkdir -p build && cd build && \
         cmake .. -GNinja -DCMAKE_BUILD_TYPE=Release \
                  -DCMAKE_INSTALL_PREFIX=/app/runtime; \
     fi && \
+    cmake --build . --target edgec_sbom && \
     cmake --build . --target install && \
-    mkdir -p /app/runtime/lib && \
+    mkdir -p /app/runtime/lib /app/runtime/share/doc/edgec/third-party/open62541 && \
     if [ "$TARGETARCH" = "arm64" ]; then \
         cp -a /build/.local/linux-aarch64/lib/*.so* /app/runtime/lib/; \
     else \
         cp -a /build/.local/linux-x86_64/lib/*.so* /app/runtime/lib/; \
-    fi
+    fi && \
+    cp /build/LICENSE /build/NOTICE /build/README.md /app/runtime/share/doc/edgec/ && \
+    cp /build/third-party/open62541/LICENSE /build/third-party/open62541/LICENSE-CC0 \
+       /app/runtime/share/doc/edgec/third-party/open62541/ && \
+    cp /build/build/sbom/sbom.spdx.json /build/build/sbom/sbom.cyclonedx.json \
+       /app/runtime/share/doc/edgec/
 
 # ========================================== 
 # Stage 2: Production Runtime

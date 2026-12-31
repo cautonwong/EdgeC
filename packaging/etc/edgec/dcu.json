@@ -1,0 +1,5 @@
+{
+  "db_path": "/var/lib/edgec/dcu_runtime.db",
+  "data_dir": "/var/lib/edgec",
+  "log_conf": "/etc/edgec/zlog.conf"
+}

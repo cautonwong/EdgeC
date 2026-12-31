@@ -23,14 +23,16 @@ macro(install_edge_product PROD_NAME)
     endif()
 
     # 3. 契约与配置 (使用 OPTIONAL 容错)
-    install(FILES "${CMAKE_BINARY_DIR}/products/${PROD_NAME}/generated/contracts.yaml" 
-            DESTINATION etc/${PROD_NAME} 
+    # CPack install prefix is /usr: ../etc/edgec lands under /etc/edgec in both
+    # the DEB and TGZ layouts (a plain etc/... destination becomes /usr/etc).
+    install(FILES "${CMAKE_BINARY_DIR}/products/${PROD_NAME}/generated/contracts.yaml"
+            DESTINATION ../etc/edgec/${PROD_NAME}
             COMPONENT ${COMP_NAME}
             OPTIONAL)
-    
+
     if(IS_DIRECTORY "${CMAKE_SOURCE_DIR}/config/${PROD_NAME}")
-        install(DIRECTORY "${CMAKE_SOURCE_DIR}/config/${PROD_NAME}/" 
-                DESTINATION etc/${PROD_NAME} 
+        install(DIRECTORY "${CMAKE_SOURCE_DIR}/config/${PROD_NAME}/"
+                DESTINATION ../etc/edgec/${PROD_NAME}
                 COMPONENT ${COMP_NAME}
                 OPTIONAL)
     endif()

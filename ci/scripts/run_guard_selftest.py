@@ -3424,7 +3424,8 @@ def main():
         return 1
     print("  ✅ [LIVE_SELFTEST_PASS] check_hot_path_regressions.py --selftest")
 
-    for selftest_script in ("check_binary_hardening.py", "check_systemd_units.py"):
+    for selftest_script in ("check_binary_hardening.py", "check_systemd_units.py",
+                            "check_package_contents.py"):
         rc, out, err = run_cmd([
             sys.executable,
             os.path.join(SCRIPTS_DIR, selftest_script),

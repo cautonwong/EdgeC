@@ -590,4 +590,13 @@ set(CPACK_PACKAGE_FILE_NAME
 set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE "${EDGEC_DEBIAN_ARCH}")
 set(CPACK_DEBIAN_PACKAGE_MAINTAINER "EdgeOS Architect <dev@edgeos.io>")
 set(CPACK_DEBIAN_PACKAGE_SECTION "devel")
+# System packages: FW100-4 packaging contract (deploy layout under /usr,
+# configuration under /etc). Private .local libraries are bundled into
+# /usr/lib by cmake/EdgePackaging.cmake, so Depends only names system libs.
+set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE")
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "libc6, libssl3")
+set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
+    "${CMAKE_SOURCE_DIR}/packaging/debian/conffiles;${CMAKE_SOURCE_DIR}/packaging/debian/postinst;${CMAKE_SOURCE_DIR}/packaging/debian/postrm")
+include(EdgePackaging)
 include(CPack)
