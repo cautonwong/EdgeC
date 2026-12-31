@@ -9,7 +9,7 @@
 #include "edge_slave_plane.h"
 #include "northbound_mgr.h"
 #include "snf_manager.h"
-#include "sqlite_service.h"
+#include "storage_ops.h"
 
 #define DCU_NORTH_BUS 10
 
@@ -23,7 +23,7 @@ int dcu_north_resolve_scalar(void *ctx, uint32_t oad, const void *desc, size_t d
 
 /** @brief DCU SnF 持久化队列（D-41）：infra/storage SQLite adapter 的产品装配。 */
 typedef struct {
-    sqlite_svc_t *db;
+    storage_driver_t *driver;
     snf_store_port_t port;
 } dcu_north_snf_store_t;
 /**

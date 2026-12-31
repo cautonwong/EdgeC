@@ -3,6 +3,7 @@
 
 #include "snf_manager.h"
 #include "sqlite_service.h"
+#include "storage_ops.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,6 +21,9 @@ extern "C" {
  *   重跑即建新表（旧行丢弃）；没有 wall_ts_us 列的库会被 `ensure_schema` 拒绝。
  */
 snf_store_port_t snf_sqlite_store_port(sqlite_svc_t *db);
+
+/** Build a SnF store port backed by a storage_ops_t driver (get_native_handle + insert_at). */
+snf_store_port_t snf_sqlite_store_port_driver(storage_driver_t *drv);
 
 #ifdef __cplusplus
 }

@@ -30,7 +30,7 @@ typedef struct {
     bool persist;
     bool upload;
     uint32_t poll_interval_ms;
-    double default_value; /**< [Aetheris] 契约定义的默认值 */
+    double default_value; /**< [Aetheris] 默认值 */
 } edge_tag_meta_t;
 
 // --- 物理通道配置 ---
@@ -89,22 +89,6 @@ typedef struct {
     uint32_t stage_count;
 } edge_pipeline_def_t;
 
-// --- 决策策略元数据 ---
-typedef struct {
-    const char *name;
-    const char *type;
-    struct {
-        uint32_t interval;
-        const uint32_t *tags;
-        uint32_t tag_count;
-    } params;
-} edge_policy_def_t;
-
-// --- UI 配置元数据 ---
-typedef struct {
-    const char *theme;
-} ui_info_t;
-
 // --- 流处理引擎基础类型前置声明 ---
 struct pipeline_stage_s;
 struct pipeline_loader_ctx_s;
@@ -119,82 +103,6 @@ typedef struct {
     const char *type;
     stage_factory_fn factory;
 } edge_stage_factory_entry_t;
-
-// --- API 路由表项 ---
-typedef struct {
-    const char *path;
-    edge_tag_id_t tag_id;
-    const char *category;
-} api_route_t;
-
-typedef struct {
-    uint64_t key;
-    uint32_t tag_id;
-    uint16_t dense_idx;
-    float    scaler;
-    uint8_t  byte_len;
-    uint8_t  access;
-} dlt698_map_t;
-
-// --- 模型注册项 ---
-// [ADR-002] 这里原来还挂着一个 `driver_contract_injection_t`（点位表 + 查表函数），
-// 驱动靠它反查点位、读影子表。驱动改成纯 codec 后整包删除：
-// 点位翻译归产品（cmd/<product>/*_driver_adapter.c），驱动只认协议原生标识。
-typedef struct {
-    const char *name;
-} edge_model_info_t;
-
-// --- [Nexus] 统一契约句柄 ---
-typedef struct {
-    const char *name;
-    const char *version;
-
-    // 元数据资源
-    const edge_tag_meta_t *tags;
-    uint32_t tag_count;
-
-    const edge_connectivity_t *connectivity;
-    uint32_t connectivity_count;
-
-    const edge_pipeline_def_t *pipelines;
-    uint32_t pipeline_count;
-
-    const edge_model_info_t *models;
-    uint32_t model_count;
-
-    const edge_stage_factory_entry_t *stages;
-    const api_route_t *api_routes;
-    uint32_t api_route_count;
-
-} edge_contract_t;
-
-// 💡 [ADR-0002] 契约实例（运行时加载版，适用于 Contract Blob 场景）
-typedef struct contract_instance_s {
-    uint32_t    version;
-    char        name[64];
-    char        schema_id[64];          // 编译器生成的 schema UID
-
-    // 协议映射表（由编译器填充）
-    void*       proto_map;
-    uint32_t    proto_map_len;
-    uint32_t    proto_map_entry_size;
-
-    // Pipeline 拓扑描述
-    edge_pipeline_def_t*  pipeline_desc;
-    uint32_t              pipeline_count;
-
-    // 标签元数据（单源！不再有 C/Go 双份）
-    edge_tag_meta_t*      tag_table;
-    uint32_t              tag_count;
-
-    // 生命周期
-    uint64_t              loaded_at;
-    char                  source_url[256];  // 来源（本地 blob / 云端 URL）
-
-    // 运行时状态
-    bool                  is_active;
-    struct contract_instance_s* next;  // 链表，支持热加载时新旧版本共存
-} contract_instance_t;
 
 // --- 协议映射结构（产品点位表用；驱动不再看它）---
 typedef struct {

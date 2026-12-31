@@ -39,8 +39,8 @@
 
       <!-- Gantt Bar -->
       <div class="relative w-full h-8 bg-slate-950 rounded-xl overflow-hidden flex border border-slate-800">
-        <div 
-          v-for="slot in hourlySchedule" 
+        <div
+          v-for="slot in hourlySchedule"
           :key="slot.hour"
           class="flex-1 h-full relative group transition"
           :style="{ backgroundColor: getTariffColor(slot.tier) }"
@@ -53,7 +53,7 @@
         </div>
 
         <!-- Current Time Indicator Needle -->
-        <div 
+        <div
           class="absolute top-0 bottom-0 w-1 bg-white shadow-[0_0_8px_var(--color-primary)] z-10 transition pointer-events-none"
           :style="{ left: `${(currentMinutes / 1440) * 100}%` }"
         ></div>
@@ -91,45 +91,38 @@
       </div>
     </div>
 
-    <!-- Arbitrage Metrics KPI Grid -->
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <!-- Arbitrage Metrics KPI Grid: no fake numbers; explicit empty state until stats API exists -->
+    <div v-if="dailyRevenue === null && chargedKwh === null && dischargedKwh === null"
+         class="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-xs font-mono text-slate-400"
+         data-testid="tou-stats-empty">
+      暂无收益/电量统计数据：等待产品统计接口上报（不显示模拟值）。
+    </div>
+    <div v-else class="grid grid-cols-2 lg:grid-cols-4 gap-4">
       <div class="bg-slate-950/60 border border-slate-800 p-4 rounded-2xl">
         <div class="text-xs font-mono text-amber-400 font-bold mb-1">当日收益</div>
         <div class="text-2xl font-black font-mono text-white">
-          +¥{{ dailyRevenue.toFixed(2) }}
-        </div>
-        <div class="text-xs font-mono text-emerald-400 mt-1">
-          ▲ 较基线 +18.4%
+          {{ dailyRevenue === null ? '—' : `+¥${dailyRevenue.toFixed(2)}` }}
         </div>
       </div>
 
       <div class="bg-slate-950/60 border border-slate-800 p-4 rounded-2xl">
         <div class="text-xs font-mono text-emerald-400 font-bold mb-1">谷段充电</div>
         <div class="text-2xl font-black font-mono text-white">
-          {{ chargedKwh.toFixed(1) }} <span class="text-xs text-slate-400">kWh</span>
-        </div>
-        <div class="text-xs font-mono text-slate-400 mt-1">
-          Cost: ¥{{ (chargedKwh * 0.32).toFixed(2) }}
+          {{ chargedKwh === null ? '—' : chargedKwh.toFixed(1) }} <span class="text-xs text-slate-400">kWh</span>
         </div>
       </div>
 
       <div class="bg-slate-950/60 border border-slate-800 p-4 rounded-2xl">
         <div class="text-xs font-mono text-purple-400 font-bold mb-1">峰段放电</div>
         <div class="text-2xl font-black font-mono text-white">
-          {{ dischargedKwh.toFixed(1) }} <span class="text-xs text-slate-400">kWh</span>
-        </div>
-        <div class="text-xs font-mono text-slate-400 mt-1">
-          Gain: ¥{{ (dischargedKwh * 1.42).toFixed(2) }}
+          {{ dischargedKwh === null ? '—' : dischargedKwh.toFixed(1) }} <span class="text-xs text-slate-400">kWh</span>
         </div>
       </div>
 
       <div class="bg-slate-950/60 border border-slate-800 p-4 rounded-2xl">
         <div class="text-xs font-mono text-sky-400 font-bold mb-1">往返效率</div>
         <div class="text-2xl font-black font-mono text-white">
-          {{ ((dischargedKwh / (chargedKwh || 1)) * 100).toFixed(1) }}<span class="text-xs text-slate-400">%</span>
-        </div>
-        <div class="text-xs font-mono text-sky-400 mt-1">
-          Optimal: > 92.0%
+          {{ chargedKwh === null || dischargedKwh === null || chargedKwh <= 0 ? '—' : ((dischargedKwh / chargedKwh) * 100).toFixed(1) }}<span class="text-xs text-slate-400">%</span>
         </div>
       </div>
     </div>
@@ -137,7 +130,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
 interface TOUSlot {
   hour: number;
@@ -146,12 +139,13 @@ interface TOUSlot {
 }
 
 const currentMinutes = ref(0);
-const dailyRevenue = ref(842.50);
-const chargedKwh = ref(420.0);
-const dischargedKwh = ref(395.0);
-let timer: any = null;
+// 统计接口尚未接入：保持 null，由模板显式显示空态，不填假数字。
+const dailyRevenue = ref<number | null>(null);
+const chargedKwh = ref<number | null>(null);
+const dischargedKwh = ref<number | null>(null);
+let timer: ReturnType<typeof setInterval> | null = null;
 
-// 24-hour tariff profile definition
+// 24-hour tariff profile definition (configured strategy profile, not sensor data)
 const hourlySchedule = ref<TOUSlot[]>([
   { hour: 0, tier: 'valley', price: 0.32 },
   { hour: 1, tier: 'valley', price: 0.32 },

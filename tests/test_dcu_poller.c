@@ -1887,6 +1887,390 @@ static void test_batched_visit_breaker_settles_once_per_round(void** state) {
     assert_false(_run_batched_visit_rounds(false, 5));
 }
 
+/* 通道策略：in-flight 上限与每表待调度队列上限，超限时保留在队列不丢/不越界。 */
+static void test_channel_in_flight_and_bounded_queue(void** state) {
+    (void)state;
+    dcu_inventory_t inv;
+    dcu_poller_t poller;
+    dcu_inventory_init(&inv);
+    dcu_poller_init(&poller);
+
+    assert_int_equal(dcu_inventory_add(&inv, "87000001", "dlt698", 9600, 1), 0);
+    uint32_t csds[4] = {OAD_VOLTAGE, OAD_VOLTAGE + 1, OAD_VOLTAGE + 2, OAD_VOLTAGE + 3};
+    assert_int_equal(dcu_poller_add_scheme(&poller, 1, 0, csds, 4), 0);
+    assert_int_equal(dcu_poller_add_task(&poller, 1, 0, 1), 0);
+    edge_poll_policy_t policy = {
+        .timeout_ms = 0,
+        .max_in_flight = 2,
+        .circuit_break_threshold = 5,
+        .max_queue_depth = 3,
+    };
+    assert_int_equal(dcu_poller_set_channel_policy(&poller, 1, &policy), 0);
+    edge_poll_policy_t got;
+    assert_int_equal(dcu_poller_get_channel_policy(&poller, 1, &got), 0);
+    assert_int_equal(got.max_in_flight, 2);
+    assert_int_equal(got.max_queue_depth, 3);
+
+    poller_sink_ops_t sink;
+    memset(&sink, 0, sizeof(sink));
+    assert_int_equal(dcu_poller_start(&poller, _src(), _bus(), sink), 0);
+    _trace_reset();
+    g_async_mode = 1;
+    dcu_poller_step(&poller, &inv, 0);
+
+    /* 队列上限 3：方案 4 项只装载 3 项；in-flight 上限 2：本步只发 2 帧。 */
+    assert_int_equal(poller.chains[1].pending_n, 3);
+    assert_int_equal(poller.chains[1].pending_i, 2);
+    assert_int_equal(g_submit_count, 2);
+    edge_poll_stats_t st;
+    assert_int_equal(dcu_poller_get_channel_stats(&poller, 1, &st), 0);
+    assert_int_equal(st.poll_count, 2);
+    assert_int_equal(st.in_flight, 2);
+    assert_int_equal(st.queue_depth, 1);
+
+    /* 一个回调完成：释放一个 in-flight 槽并补发队列中的第三项，不越过 cap。 */
+    poller_read_done_cb cb0 = g_pending_cb[0];
+    void* ud0 = g_pending_ud[0];
+    cb0(ud0, 0, 1.0);
+    assert_int_equal(poller.chains[1].pending_i, 3);
+    assert_int_equal(dcu_poller_get_channel_stats(&poller, 1, &st), 0);
+    assert_int_equal(st.poll_count, 3);
+    assert_int_equal(st.in_flight, 2);
+    assert_int_equal(st.queue_depth, 0);
+    assert_true(st.error_count == 0);
+}
+
+static uint64_t g_test_clock_ns;
+static uint64_t _test_mono_ns(void* ctx) {
+    (void)ctx;
+    return g_test_clock_ns;
+}
+
+/* 单通道超时：看门狗只结算该通道并释放其 in-flight；另一通道照常收到回调/落库。 */
+static void test_channel_timeout_does_not_block_other_channel(void** state) {
+    (void)state;
+    dcu_inventory_t inv;
+    dcu_poller_t poller;
+    dcu_inventory_init(&inv);
+    dcu_poller_init(&poller);
+
+    assert_int_equal(dcu_inventory_add(&inv, "88000001", "dlt698", 9600, 1), 0);
+    assert_int_equal(dcu_inventory_add(&inv, "88000002", "dlt698", 9600, 2), 0);
+    uint32_t csds[1] = {OAD_VOLTAGE};
+    assert_int_equal(dcu_poller_add_scheme(&poller, 1, 0, csds, 1), 0);
+    assert_int_equal(dcu_poller_add_task(&poller, 1, 0, 1), 0);
+    edge_poll_policy_t slow_ok = {
+        .timeout_ms = 5000,
+        .max_in_flight = 1,
+        .circuit_break_threshold = 5,
+    };
+    edge_poll_policy_t short_to = {
+        .timeout_ms = 100,
+        .max_in_flight = 1,
+        .circuit_break_threshold = 5,
+    };
+    assert_int_equal(dcu_poller_set_channel_policy(&poller, 1, &short_to), 0);
+    assert_int_equal(dcu_poller_set_channel_policy(&poller, 2, &slow_ok), 0);
+    g_test_clock_ns = 1000000ULL; /* 1ms */
+    edge_clock_port_t clock = {.mono_ns = _test_mono_ns};
+    dcu_poller_set_clock(&poller, clock);
+
+    poller_sink_ops_t sink;
+    memset(&sink, 0, sizeof(sink));
+    assert_int_equal(dcu_poller_start(&poller, _src(), _bus(), _record_sink()), 0);
+    _trace_reset();
+    g_async_mode = 1;
+    g_rec_n = 0;
+    dcu_poller_step(&poller, &inv, 0);
+    assert_int_equal(g_pending_n, 2);
+
+    /* ch1 超时到期，ch2 未到期。 */
+    g_test_clock_ns += 200ULL * 1000000ULL;
+    dcu_poller_step(&poller, &inv, 0);
+    edge_poll_stats_t st1, st2;
+    assert_int_equal(dcu_poller_get_channel_stats(&poller, 1, &st1), 0);
+    assert_int_equal(dcu_poller_get_channel_stats(&poller, 2, &st2), 0);
+    assert_int_equal(st1.timeout_count, 1);
+    assert_int_equal(st1.in_flight, 0);
+    assert_int_equal(st2.timeout_count, 0);
+    assert_int_equal(st2.in_flight, 1);
+
+    /* 找到 ch1 与 ch2 的待回调：ch1 迟到回调只释放僵尸槽、不落库；ch2 正常落库。 */
+    int idx_ch1 = -1, idx_ch2 = -1;
+    for (int i = 0; i < g_pending_n; i++) {
+        if (g_trace_meter[i] == 0) idx_ch1 = i;
+        if (g_trace_meter[i] == 1) idx_ch2 = i;
+    }
+    assert_true(idx_ch1 >= 0 && idx_ch2 >= 0);
+    int rec_before = g_rec_n;
+    poller_read_done_cb late_cb = g_pending_cb[idx_ch1];
+    void* late_ud = g_pending_ud[idx_ch1];
+    late_cb(late_ud, 0, 999.0);
+    assert_int_equal(g_rec_n, rec_before); /* 超时后的迟到值不覆盖当前观测 */
+
+    poller_read_done_cb ok_cb = g_pending_cb[idx_ch2];
+    void* ok_ud = g_pending_ud[idx_ch2];
+    ok_cb(ok_ud, 0, 221.0);
+    assert_int_equal(g_rec_n, rec_before + 1);
+    assert_string_equal(g_rec_addr[rec_before], "88000002");
+    assert_int_equal(dcu_poller_get_channel_stats(&poller, 2, &st2), 0);
+    assert_int_equal(st2.in_flight, 0);
+}
+
+/* ==================== PR #686：僵尸槽回收 / 代际过滤 / 轮转装载 ==================== */
+
+/* T1：源永不回调时宽限期后回收僵尸槽，超过 16 个僵尸后通道仍持续提交。 */
+static void test_zombie_slot_recycle_keeps_channel_alive(void** state) {
+    (void)state;
+    dcu_inventory_t inv;
+    dcu_poller_t poller;
+    dcu_inventory_init(&inv);
+    dcu_poller_init(&poller);
+
+    assert_int_equal(dcu_inventory_add(&inv, "89000001", "dlt698", 9600, 1), 0);
+    uint32_t csds[8];
+    for (int i = 0; i < 8; i++) csds[i] = 0x5000u + (uint32_t)i;
+    assert_int_equal(dcu_poller_add_scheme(&poller, 1, 0, csds, 8), 0);
+    assert_int_equal(dcu_poller_add_task(&poller, 1, 0, 1), 0);
+    edge_poll_policy_t policy = {
+        .timeout_ms = 1000,
+        .max_in_flight = 1,
+        .circuit_break_threshold = 0, /* 禁用熔断：只看僵尸槽回收 */
+    };
+    assert_int_equal(dcu_poller_set_channel_policy(&poller, 1, &policy), 0);
+    g_test_clock_ns = 1000000ULL;
+    edge_clock_port_t clock = {.mono_ns = _test_mono_ns};
+    dcu_poller_set_clock(&poller, clock);
+
+    poller_sink_ops_t sink;
+    memset(&sink, 0, sizeof(sink));
+    assert_int_equal(dcu_poller_start(&poller, _src(), _bus(), sink), 0);
+    _trace_reset();
+    g_async_mode = 1;
+
+    int prev = 0;
+    for (int round = 0; round < 24; round++) {
+        g_test_clock_ns += 2500ULL * 1000000ULL;
+        assert_int_equal(dcu_poller_step(&poller, &inv, 0), 0);
+        assert_true(g_submit_count >= prev);
+        prev = g_submit_count;
+    }
+    edge_poll_stats_t st;
+    assert_int_equal(dcu_poller_get_channel_stats(&poller, 1, &st), 0);
+    /* 超过 16 个僵尸被回收后，通道仍在持续产生新提交。 */
+    assert_true(st.timeout_count >= 17);
+    assert_true(st.zombie_recycled_count >= 17);
+    assert_true(g_submit_count >= 17);
+}
+
+/* T2：僵尸槽被回收后的极迟到回调按 token.gen 过滤，不发布不记账，通道仍可用。 */
+static void test_late_callback_after_zombie_recycle_is_filtered(void** state) {
+    (void)state;
+    dcu_inventory_t inv;
+    dcu_poller_t poller;
+    dcu_inventory_init(&inv);
+    dcu_poller_init(&poller);
+
+    assert_int_equal(dcu_inventory_add(&inv, "89000011", "dlt698", 9600, 1), 0);
+    uint32_t csds[1] = {OAD_VOLTAGE};
+    assert_int_equal(dcu_poller_add_scheme(&poller, 1, 0, csds, 1), 0);
+    assert_int_equal(dcu_poller_add_task(&poller, 1, 10, 1), 0);
+    edge_poll_policy_t policy = {
+        .timeout_ms = 1000,
+        .max_in_flight = 1,
+        .circuit_break_threshold = 0,
+    };
+    assert_int_equal(dcu_poller_set_channel_policy(&poller, 1, &policy), 0);
+    g_test_clock_ns = 1000000ULL;
+    edge_clock_port_t clock = {.mono_ns = _test_mono_ns};
+    dcu_poller_set_clock(&poller, clock);
+
+    assert_int_equal(dcu_poller_start(&poller, _src(), _bus(), _record_sink()), 0);
+    _trace_reset();
+    g_rec_n = 0;
+    g_async_mode = 1;
+    dcu_poller_step(&poller, &inv, 0);
+    assert_int_equal(g_submit_count, 1);
+    assert_int_equal(g_pending_n, 1);
+
+    /* 越过超时仍在宽限期内：state=2，尚未回收。 */
+    g_test_clock_ns += 1500ULL * 1000000ULL;
+    dcu_poller_step(&poller, &inv, 0);
+    edge_poll_stats_t st;
+    assert_int_equal(dcu_poller_get_channel_stats(&poller, 1, &st), 0);
+    assert_int_equal(st.timeout_count, 1);
+    assert_int_equal(st.zombie_recycled_count, 0);
+    assert_int_equal(poller.chains[1].slots[0].state, 2);
+
+    /* 越过宽限期：step 回收僵尸槽。 */
+    g_test_clock_ns += 1500ULL * 1000000ULL;
+    dcu_poller_step(&poller, &inv, 0);
+    assert_int_equal(dcu_poller_get_channel_stats(&poller, 1, &st), 0);
+    assert_int_equal(st.zombie_recycled_count, 1);
+    assert_int_equal(poller.chains[1].slots[0].state, 0);
+
+    int pub_before = g_pub_count;
+    int rec_before = g_rec_n;
+    uint64_t timeout_before = st.timeout_count;
+    uint64_t success_before = st.success_count;
+    /* 已回收槽的旧回调（status=0, value=999）：按 gen 过滤，不写值不记账。 */
+    poller_read_done_cb old_cb = g_pending_cb[0];
+    void* old_ud = g_pending_ud[0];
+    old_cb(old_ud, 0, 999.0);
+    assert_int_equal(dcu_poller_get_channel_stats(&poller, 1, &st), 0);
+    assert_int_equal(g_pub_count, pub_before);
+    assert_int_equal(g_rec_n, rec_before);
+    assert_int_equal(st.timeout_count, timeout_before);
+    assert_int_equal(st.success_count, success_before);
+
+    /* 之后正常提交新项并同步完成。 */
+    g_async_mode = 0;
+    g_sync_callback = 1;
+    g_test_clock_ns += 11000ULL * 1000000ULL;
+    dcu_poller_step(&poller, &inv, 0);
+    assert_int_equal(g_submit_count, 2);
+    assert_int_equal(g_pub_count, pub_before + 1);
+    assert_int_equal(g_rec_n, rec_before + 1);
+    assert_int_equal(dcu_poller_get_channel_stats(&poller, 1, &st), 0);
+    assert_int_equal(st.success_count, success_before + 1);
+    assert_int_equal(poller.tasks[0].monitor.success_meters, 1);
+}
+
+/* T2 补充：宽限期内（state=2、gen 匹配）的迟到回调只释放槽，不重复记账。 */
+static void test_late_callback_within_grace_releases_slot(void** state) {
+    (void)state;
+    dcu_inventory_t inv;
+    dcu_poller_t poller;
+    dcu_inventory_init(&inv);
+    dcu_poller_init(&poller);
+
+    assert_int_equal(dcu_inventory_add(&inv, "89000012", "dlt698", 9600, 1), 0);
+    uint32_t csds[1] = {OAD_VOLTAGE};
+    assert_int_equal(dcu_poller_add_scheme(&poller, 1, 0, csds, 1), 0);
+    assert_int_equal(dcu_poller_add_task(&poller, 1, 10, 1), 0);
+    edge_poll_policy_t policy = {
+        .timeout_ms = 1000,
+        .max_in_flight = 1,
+        .circuit_break_threshold = 0,
+    };
+    assert_int_equal(dcu_poller_set_channel_policy(&poller, 1, &policy), 0);
+    g_test_clock_ns = 1000000ULL;
+    edge_clock_port_t clock = {.mono_ns = _test_mono_ns};
+    dcu_poller_set_clock(&poller, clock);
+
+    assert_int_equal(dcu_poller_start(&poller, _src(), _bus(), _record_sink()), 0);
+    _trace_reset();
+    g_rec_n = 0;
+    g_async_mode = 1;
+    dcu_poller_step(&poller, &inv, 0);
+    assert_int_equal(g_pending_n, 1);
+
+    g_test_clock_ns += 1500ULL * 1000000ULL;
+    dcu_poller_step(&poller, &inv, 0);
+    edge_poll_stats_t st;
+    assert_int_equal(dcu_poller_get_channel_stats(&poller, 1, &st), 0);
+    assert_int_equal(st.timeout_count, 1);
+    assert_int_equal(poller.chains[1].slots[0].state, 2);
+
+    poller_read_done_cb cb = g_pending_cb[0];
+    void* ud = g_pending_ud[0];
+    cb(ud, 0, 999.0);
+    assert_int_equal(poller.chains[1].slots[0].state, 0);
+    assert_int_equal(g_pub_count, 0);
+    assert_int_equal(g_rec_n, 0);
+    assert_int_equal(dcu_poller_get_channel_stats(&poller, 1, &st), 0);
+    assert_int_equal(st.timeout_count, 1);
+    assert_int_equal(st.success_count, 0);
+    assert_int_equal(st.zombie_recycled_count, 0);
+}
+
+/* T3：max_queue_depth=2 时分批接续装载，8 个 OAD 全部提交，背压延后计数可见。 */
+static void test_queue_cap_rotates_through_all_oads(void** state) {
+    (void)state;
+    dcu_inventory_t inv;
+    dcu_poller_t poller;
+    dcu_inventory_init(&inv);
+    dcu_poller_init(&poller);
+
+    assert_int_equal(dcu_inventory_add(&inv, "89000021", "dlt698", 9600, 1), 0);
+    uint32_t csds[8];
+    for (int i = 0; i < 8; i++) csds[i] = 0x6000u + (uint32_t)i;
+    assert_int_equal(dcu_poller_add_scheme(&poller, 1, 0, csds, 8), 0);
+    assert_int_equal(dcu_poller_add_task(&poller, 1, 0, 1), 0);
+    edge_poll_policy_t policy = {
+        .timeout_ms = 0,
+        .max_in_flight = 1,
+        .circuit_break_threshold = 0,
+        .max_queue_depth = 2,
+    };
+    assert_int_equal(dcu_poller_set_channel_policy(&poller, 1, &policy), 0);
+
+    poller_sink_ops_t sink;
+    memset(&sink, 0, sizeof(sink));
+    assert_int_equal(dcu_poller_start(&poller, _src(), _bus(), sink), 0);
+
+    _trace_reset();
+    assert_int_equal(dcu_poller_step(&poller, &inv, 0), 0);
+    assert_int_equal(g_submit_count, 8);
+
+    int seen[8] = {0};
+    for (int i = 0; i < g_trace_n; i++) {
+        for (int j = 0; j < 8; j++)
+            if (g_trace_tag[i] == csds[j]) seen[j]++;
+    }
+    for (int j = 0; j < 8; j++) assert_int_equal(seen[j], 1);
+    edge_poll_stats_t st;
+    assert_int_equal(dcu_poller_get_channel_stats(&poller, 1, &st), 0);
+    assert_true(st.queue_deferred_count > 0);
+    assert_int_equal(poller.tasks[0].monitor.success_meters, 1);
+}
+
+/* 轮转游标跨访问保留：served 位图被重置后，下一批从 load_cursor 续装而非从 0 重来。 */
+static void test_load_cursor_rotation_survives_served_reset(void** state) {
+    (void)state;
+    dcu_inventory_t inv;
+    dcu_poller_t poller;
+    dcu_inventory_init(&inv);
+    dcu_poller_init(&poller);
+
+    assert_int_equal(dcu_inventory_add(&inv, "89000031", "dlt698", 9600, 1), 0);
+    uint32_t csds[8];
+    for (int i = 0; i < 8; i++) csds[i] = 0x7000u + (uint32_t)i;
+    assert_int_equal(dcu_poller_add_scheme(&poller, 1, 0, csds, 8), 0);
+    assert_int_equal(dcu_poller_add_task(&poller, 1, 0, 1), 0);
+    edge_poll_policy_t policy = {
+        .timeout_ms = 0,
+        .max_in_flight = 1,
+        .circuit_break_threshold = 0,
+        .max_queue_depth = 2,
+    };
+    assert_int_equal(dcu_poller_set_channel_policy(&poller, 1, &policy), 0);
+
+    poller_sink_ops_t sink;
+    memset(&sink, 0, sizeof(sink));
+    assert_int_equal(dcu_poller_start(&poller, _src(), _bus(), sink), 0);
+
+    _trace_reset();
+    g_async_mode = 1;
+    assert_int_equal(dcu_poller_step(&poller, &inv, 0), 0);
+    assert_int_equal(g_submit_count, 1);
+    assert_int_equal(g_trace_tag[0], csds[0]);
+    assert_int_equal(poller.chains[1].pending_n, 2);
+    assert_int_equal(poller.chains[1].load_cursor, 2);
+
+    /* mask 变更触发 reopen：清空 pending 与 served，但 load_cursor 保留。 */
+    assert_int_equal(dcu_poller_set_meter_tasks(&poller, "89000031", 1, 0x1), 0);
+    assert_int_equal(poller.chains[1].load_cursor, 2);
+
+    /* 旧在途回调回来释放槽；下一步重新装载应从 csds[2] 开始而不是 csds[0]。 */
+    poller_read_done_cb cb0 = g_pending_cb[0];
+    void* ud0 = g_pending_ud[0];
+    cb0(ud0, 0, 1.0);
+    assert_int_equal(dcu_poller_step(&poller, &inv, 0), 0);
+    assert_int_equal(g_submit_count, 2);
+    assert_int_equal(g_trace_tag[1], csds[2]);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_task_and_scheme_add),
@@ -1914,6 +2298,8 @@ int main(void) {
         cmocka_unit_test(test_mask_change_reopens_execution),
         cmocka_unit_test(test_overlapping_tasks_settle_on_shared_visit),
         cmocka_unit_test(test_reset_circuit_breaker_closes),
+        cmocka_unit_test(test_channel_in_flight_and_bounded_queue),
+        cmocka_unit_test(test_channel_timeout_does_not_block_other_channel),
         cmocka_unit_test(test_reopen_late_callback_wrong_address),
         cmocka_unit_test(test_late_callback_uses_submit_protocol_for_scale),
         cmocka_unit_test(test_late_failure_does_not_retry_shifted_index),
@@ -1926,6 +2312,11 @@ int main(void) {
         cmocka_unit_test(test_scheme_content_change_reopens_referencing_execution),
         cmocka_unit_test(test_new_exec_mid_batch_failure_not_tainted),
         cmocka_unit_test(test_batched_visit_breaker_settles_once_per_round),
+        cmocka_unit_test(test_zombie_slot_recycle_keeps_channel_alive),
+        cmocka_unit_test(test_late_callback_after_zombie_recycle_is_filtered),
+        cmocka_unit_test(test_late_callback_within_grace_releases_slot),
+        cmocka_unit_test(test_queue_cap_rotates_through_all_oads),
+        cmocka_unit_test(test_load_cursor_rotation_survives_served_reset),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

@@ -141,9 +141,22 @@ int dcu_698_devmgr_execute(const dcu_698_object_t *obj, uint8_t method_id, const
     return dcu_698_devmgr_call(method_id, &k_devmgr_ops, NULL);
 }
 
-/* Runtime instance overlay: the row data is the generated registry (single
- * source); this copy only exists so init() can attach aggregate instances. */
-static dcu_698_object_t g_objects[DCU_698_OBJECT_ROWS];
+/* Runtime instance: the row data is the generated registry (single source);
+ * this copy only exists so init() can attach aggregate instances.  Router ops
+ * live in this instance instead of loose file-scope globals so reset() clears
+ * them together with the bound aggregates. */
+typedef struct {
+    dcu_698_object_t objects[DCU_698_OBJECT_ROWS];
+    router_bus_ops_t bus_ops;
+    router_sink_ops_t sink_ops;
+    dcu_inventory_t *inv;
+    dcu_control_sink_t control_sink;
+    void *control_ctx;
+    bool rows_loaded;
+    bool initialized;
+} dcu_698_object_model_instance_t;
+
+static dcu_698_object_model_instance_t g_model;
 
 #define OBJECT_COUNT DCU_698_OBJECT_ROWS
 
@@ -152,7 +165,7 @@ static dcu_698_object_t g_objects[DCU_698_OBJECT_ROWS];
 static int _devmgr_clear_event_storage(void) {
     size_t cleared = 0;
     for (size_t i = 0; i < OBJECT_COUNT; i++) {
-        dcu_698_object_t *obj = &g_objects[i];
+        dcu_698_object_t *obj = &g_model.objects[i];
         if (!obj->instance) continue;
         if (obj->read != dcu_698_event_read &&
             obj->read_axdr != dcu_698_event_3011_encode_axdr) {
@@ -165,22 +178,15 @@ static int _devmgr_clear_event_storage(void) {
 }
 
 /* 表行在首次访问时从生成的注册表复制；instance 是唯一可变字段。 */
-static bool g_rows_loaded;
 static void _ensure_rows(void) {
-    if (g_rows_loaded) return;
-    memcpy(g_objects, k_dcu_698_objects, sizeof(g_objects));
-    g_rows_loaded = true;
+    if (g_model.rows_loaded) return;
+    memcpy(g_model.objects, k_dcu_698_objects, sizeof(g_model.objects));
+    g_model.rows_loaded = true;
 }
-static bool g_initialized = false;
-static router_bus_ops_t g_router_bus_ops;
-static router_sink_ops_t g_router_sink_ops;
-static dcu_inventory_t *s_router_inv = NULL;
-static dcu_control_sink_t s_control_sink;
-static void *s_control_ctx;
 
 static dcu_698_object_t *_find_mut(uint16_t oi) {
     int idx = dcu_698_find_index(oi);
-    return idx < 0 ? NULL : &g_objects[idx];
+    return idx < 0 ? NULL : &g_model.objects[idx];
 }
 
 static void _set_instance(uint16_t oi, const void *instance) {
@@ -196,12 +202,12 @@ int dcu_698_object_model_init(dcu_inventory_t *inv, dcu_poller_t *poller,
                               router_sink_ops_t sink_ops, dcu_esam_t *esam,
                               dcu_discovery_t *discovery, dcu_event_obj_t *evt_3000,
                               dcu_event_obj_t *evt_3005, router_bus_ops_t bus_ops) {
-    g_router_sink_ops = sink_ops;
-    g_router_bus_ops = bus_ops;
-    s_router_inv = inv;
+    g_model.sink_ops = sink_ops;
+    g_model.bus_ops = bus_ops;
+    g_model.inv = inv;
     _ensure_rows();
-    for (size_t i = 0; i < OBJECT_COUNT; i++) g_objects[i].instance = NULL;
-    g_initialized = true;
+    for (size_t i = 0; i < OBJECT_COUNT; i++) g_model.objects[i].instance = NULL;
+    g_model.initialized = true;
 
     dcu_comm_info_t comm_info;
     dcu_comm_info_read(&comm_info);
@@ -223,11 +229,13 @@ int dcu_698_object_model_init(dcu_inventory_t *inv, dcu_poller_t *poller,
 }
 
 void dcu_698_object_model_reset(void) {
-    for (size_t i = 0; i < OBJECT_COUNT; i++) g_objects[i].instance = NULL;
-    g_initialized = false;
-    g_router_bus_ops = (router_bus_ops_t){0};
-    g_router_sink_ops = (router_sink_ops_t){0};
-    s_router_inv = NULL;
+    for (size_t i = 0; i < OBJECT_COUNT; i++) g_model.objects[i].instance = NULL;
+    g_model.initialized = false;
+    g_model.bus_ops = (router_bus_ops_t){0};
+    g_model.sink_ops = (router_sink_ops_t){0};
+    g_model.inv = NULL;
+    g_model.control_sink = NULL;
+    g_model.control_ctx = NULL;
     dcu_comm_info_reset();
     dcu_698_comm_init(NULL);
     dcu_698_file_reset();
@@ -240,8 +248,8 @@ void dcu_698_object_model_reset(void) {
 }
 
 void dcu_698_object_model_set_control_sink(dcu_control_sink_t fn, void *ctx) {
-    s_control_sink = fn;
-    s_control_ctx = ctx;
+    g_model.control_sink = fn;
+    g_model.control_ctx = ctx;
 }
 
 const dcu_698_object_t *dcu_698_registry_row(uint16_t oi) {
@@ -249,7 +257,7 @@ const dcu_698_object_t *dcu_698_registry_row(uint16_t oi) {
     return idx < 0 ? NULL : &k_dcu_698_objects[idx];
 }
 const dcu_698_object_t *dcu_698_find(uint16_t oi) {
-    if (!g_initialized) return NULL;
+    if (!g_model.initialized) return NULL;
     _ensure_rows();
     return _find_mut(oi);
 }
@@ -265,7 +273,7 @@ size_t dcu_698_object_count(void) {
 
 const dcu_698_object_t *dcu_698_object_at(size_t index) {
     _ensure_rows();
-    return index < OBJECT_COUNT ? &g_objects[index] : NULL;
+    return index < OBJECT_COUNT ? &g_model.objects[index] : NULL;
 }
 
 /* 附录 A 的类定义上限。 */
@@ -373,20 +381,20 @@ bool dcu_698_oi_defines_method(uint16_t oi, uint8_t class_id, uint8_t method_id)
 }
 
 const router_sink_ops_t *dcu_698_internal_sink_ops(void) {
-    return &g_router_sink_ops;
+    return &g_model.sink_ops;
 }
 
 dcu_inventory_t *dcu_698_internal_inventory(void) {
-    return s_router_inv;
+    return g_model.inv;
 }
 
 void dcu_698_internal_control_sink(dcu_control_sink_t *out_fn, void **out_ctx) {
-    if (out_fn) *out_fn = s_control_sink;
-    if (out_ctx) *out_ctx = s_control_ctx;
+    if (out_fn) *out_fn = g_model.control_sink;
+    if (out_ctx) *out_ctx = g_model.control_ctx;
 }
 
 const router_bus_ops_t *dcu_698_object_model_bus_ops(void) {
-    return &g_router_bus_ops;
+    return &g_model.bus_ops;
 }
 
 int dcu_698_read(uint32_t oad, void *out_val) {
@@ -437,7 +445,7 @@ int dcu_698_call(uint32_t omd, const void *param, void *result) {
 
 int dcu_698_snapshot(uint16_t oi, uint32_t device_id, void *out_msgs, int max_count) {
     uint8_t *p_out = (uint8_t *)out_msgs;
-    if (!g_router_bus_ops.read_shadow || !p_out || max_count <= 0) return 0;
+    if (!g_model.bus_ops.read_shadow || !p_out || max_count <= 0) return 0;
 
     const dcu_698_object_t *obj = dcu_698_find(oi);
     if (!obj) return 0;
@@ -450,8 +458,8 @@ int dcu_698_snapshot(uint16_t oi, uint32_t device_id, void *out_msgs, int max_co
         if (!evt) return 0;
         for (int i = 0; i < evt->snapshot_count && captured < max_count; i++) {
             uint32_t oad = evt->snapshot_oads[i];
-            void *dest = p_out + (size_t)captured * g_router_bus_ops.msg_size;
-            if (g_router_bus_ops.read_shadow(g_router_bus_ops.ctx, oad, device_id, dest) == 0) {
+            void *dest = p_out + (size_t)captured * g_model.bus_ops.msg_size;
+            if (g_model.bus_ops.read_shadow(g_model.bus_ops.ctx, oad, device_id, dest) == 0) {
                 captured++;
             }
         }

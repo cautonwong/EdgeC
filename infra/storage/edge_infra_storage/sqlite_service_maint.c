@@ -475,45 +475,6 @@ int sqlite_svc_commit_trans(sqlite_svc_t *svc) {
     return sqlite3_exec(svc->db, "COMMIT;", NULL, NULL, NULL) == SQLITE_OK ? 0 : -1;
 }
 
-int sqlite_svc_init_from_contract(sqlite_svc_t *svc, const edge_contract_t *contract) {
-    if (!svc || !contract) return -1;
-
-    LOG_INFO(LOG_CAT_CORE, "DB: Initializing Schema and Seed data from Contract '%s'...",
-             contract->name);
-
-    // 1. 确保基础表结构存在 (利用已有的迁移逻辑)
-    if (edge_sqlite_migrate_schema(svc) != 0) return -1;
-
-    // 2. 注入元数据标记
-    sqlite3_exec(svc->db, "CREATE TABLE IF NOT EXISTS matrix_meta (key TEXT PRIMARY KEY, val TEXT);",
-                 NULL, NULL, NULL);
-
-    sqlite_svc_begin_trans(svc);
-
-    // 清理旧的任务和设备（契约是唯一真理）
-    sqlite3_exec(svc->db, "DELETE FROM inventory;", NULL, NULL, NULL);
-    sqlite3_exec(svc->db, "DELETE FROM poll_tasks;", NULL, NULL, NULL);
-
-    // 注入仿真标记，允许 main.c 里的 load_tasks 逻辑启动
-    sqlite3_exec(svc->db, "DELETE FROM matrix_meta WHERE key='is_ready';", NULL, NULL, NULL);
-    sqlite3_exec(svc->db, "INSERT INTO matrix_meta (key, val) VALUES ('is_ready', '1');", NULL,
-                 NULL, NULL);
-
-    // 3. 从契约的 Tags 中推导 Poll Tasks (如果 Tags 具有 poll_interval 属性)
-    sqlite3_stmt *stmt;
-    const char *sql = "INSERT INTO poll_tasks (bus_id, device_id, tag_id) VALUES (?, ?, ?);";
-    if (sqlite3_prepare_v2(svc->db, sql, -1, &stmt, NULL) == SQLITE_OK) {
-        // [深挖建议] 这里可以遍历 contract->instances 来填充 inventory 表
-        // 此处先打通链路
-        sqlite3_finalize(stmt);
-    }
-
-    sqlite_svc_commit_trans(svc);
-    LOG_INFO(LOG_CAT_CORE, "DB: Contract-Native Initialization Complete.");
-
-    return 0;
-}
-
 typedef struct {
     sqlite_svc_t *svc;
     char *sql;

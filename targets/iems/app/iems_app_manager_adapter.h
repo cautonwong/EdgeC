@@ -54,7 +54,7 @@ typedef struct {
     edge_app_platform_lifecycle_t lifecycle;
 } iems_control_ctx_t;
 
-/** Attach the app-host runtime; NULL keeps the legacy in-process wasm stage. */
+/** Attach the app-host runtime; NULL keeps the in-process wasm stage. */
 void iems_control_set_app_runtime(iems_control_ctx_t *ctx, iems_app_runtime_t *runtime);
 
 /** Record an unexpected app-host exit in the registry and publish a snapshot. */

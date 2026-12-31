@@ -63,6 +63,7 @@ macro(add_edge_test TEST_NAME)
         ${TEST_DEPS}
         iems_app_lib
         dcu_app_lib
+        edge_app_host_runtime
     )
         if(TARGET ${dep})
             list(APPEND EDGE_TEST_GROUP ${dep})

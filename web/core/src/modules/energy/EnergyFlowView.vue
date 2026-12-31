@@ -6,7 +6,7 @@
         <div class="space-y-2">
           <div class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xs font-black">
             <span class="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse motion-reduce:animate-none"></span>
-            微网调度运行中
+            实时遥测驱动的微网能流
           </div>
           <h1 class="text-3xl lg:text-4xl font-black tracking-tight leading-tight">能流图</h1>
           <p class="text-slate-400 text-xs lg:text-sm font-medium">
@@ -17,11 +17,11 @@
         <div class="flex flex-wrap items-center gap-4">
           <div class="bg-[var(--bg-elevated)] backdrop-blur-md border border-[var(--border-default)] px-5 py-3 rounded-2xl">
             <div class="text-xs font-black text-slate-400">PCS 状态</div>
-            <div class="text-lg font-black text-emerald-400 font-mono mt-0.5">RUNNING / PQ</div>
+            <div class="text-lg font-black text-emerald-400 font-mono mt-0.5">状态以遥测为准</div>
           </div>
           <div class="bg-[var(--bg-elevated)] backdrop-blur-md border border-[var(--border-default)] px-5 py-3 rounded-2xl">
             <div class="text-xs font-black text-slate-400">协调器</div>
-            <div class="text-lg font-black text-sky-400 font-mono mt-0.5">AUTO / TOU+SHAVING</div>
+            <div class="text-lg font-black text-sky-400 font-mono mt-0.5">策略由产品配置</div>
           </div>
         </div>
       </div>

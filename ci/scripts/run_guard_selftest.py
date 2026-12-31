@@ -54,6 +54,22 @@ TEST_MATRIX = [
         "expect_bad": "uv_default_loop() is forbidden outside targets/*/app/"
     },
     {
+        "guard_name": "check_public_uv_boundary.py (public header dependency leaks)",
+        "script": os.path.join(SCRIPTS_DIR, "check_public_uv_boundary.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_public_header_leaks"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_public_header_leaks"),
+        "arg_flag": "--root",
+        "expect_bad": "forbidden third-party header include in a public header"
+    },
+    {
+        "guard_name": "check_no_legacy_contract_docs.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_no_legacy_contract_docs.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_legacy_contract_docs"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_legacy_contract_docs"),
+        "arg_flag": "--root",
+        "expect_bad": "LEGACY_CONTRACT_DOC"
+    },
+    {
         "guard_name": "check_protocol_id_isolation.py",
         "script": os.path.join(SCRIPTS_DIR, "check_protocol_id_isolation.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_protocol_id_isolation"),
@@ -1948,6 +1964,7 @@ LIVE_CHECK_SCRIPTS = [
     "check_plane_isolation.py",
     "check_protocol_id_isolation.py",
     "check_public_uv_boundary.py",
+    "check_no_legacy_contract_docs.py",
     "check_uv_stack_close.py",
     "check_foundation_standalone.py",
     "check_dlt698_decode_arena.py",
@@ -2046,6 +2063,7 @@ SCAN_SURFACE_EXEMPTIONS = {
     "check_exemptions.py": "reads the exemption ledger named by --file",
     "check_head_tree_completeness.py": "inspects the git tree, not source files",
     "check_iems_strategy_classification.py": "compares docs/design/strategy-classification.{md,tsv}",
+    "check_no_legacy_contract_docs.py": "reads docs/manuals/*.md, not source files",
     "check_no_removed_products.py": "reads the product manifest and CI workflow",
     "check_privileged_test_runs.py": "reads .github/workflows",
     "check_python_lock.py": "reads requirements.txt and requirements.lock",

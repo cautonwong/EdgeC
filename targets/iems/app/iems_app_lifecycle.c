@@ -298,7 +298,8 @@ void iems_app_destroy(iems_app_t *app) {
     iems_health_monitor_stop(&app->health);
     /* Ordered shutdown: polling stopped, so flush the pending batch and WAL
      * before the management UDS below stops accepting new work. */
-    if (app->db_service && sqlite_svc_flush_sync(app->db_service) != 0) {
+    if (app->db_service && app->db_driver.ops && app->db_driver.ops->flush &&
+        app->db_driver.ops->flush(&app->db_driver) != 0) {
         LOG_WARN(LOG_CAT_CORE, "IEMS destroy: SQLite flush failed; close still proceeds");
     }
 

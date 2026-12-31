@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include "edge_fd_ipc.h"
 #include <stdlib.h>
 #include <unistd.h>
 

@@ -23,11 +23,11 @@ static void get_repo_root(char *out, size_t max_len) {
         snprintf(out, max_len, ".");
         return;
     }
-    if (access(".local/linux-x86_64/bin/edge-cli", X_OK) == 0) {
+    if (access("docs/manuals/secondary_developer_guide.md", R_OK) == 0) {
         snprintf(out, max_len, "%s", cwd);
-    } else if (access("../.local/linux-x86_64/bin/edge-cli", X_OK) == 0) {
+    } else if (access("../docs/manuals/secondary_developer_guide.md", R_OK) == 0) {
         snprintf(out, max_len, "%s/..", cwd);
-    } else if (access("../../.local/linux-x86_64/bin/edge-cli", X_OK) == 0) {
+    } else if (access("../../docs/manuals/secondary_developer_guide.md", R_OK) == 0) {
         snprintf(out, max_len, "%s/../..", cwd);
     } else {
         snprintf(out, max_len, ".");
@@ -59,14 +59,22 @@ static void test_manual_documents_exist(void **state) {
     char guide_path[2048];
     snprintf(guide_path, sizeof(guide_path), "%s/docs/manuals/secondary_developer_guide.md", root);
     assert_true(file_exists_and_contains(guide_path, "EdgeOS 嵌入式二次开发工程师手册"));
-    assert_true(file_exists_and_contains(guide_path, "edge-cli create-product"));
-    assert_true(file_exists_and_contains(guide_path, "edge-cli migrate"));
+    assert_true(file_exists_and_contains(guide_path, "ADR-0010"));
+    assert_true(file_exists_and_contains(guide_path, "标识分层"));
+    assert_true(file_exists_and_contains(guide_path, "tools/scaffold.py"));
     assert_true(file_exists_and_contains(guide_path, "依赖倒置"));
+
+    char layers_path[2048];
+    snprintf(layers_path, sizeof(layers_path), "%s/docs/design/IDENTIFIER_LAYERS.md", root);
+    assert_true(file_exists_and_contains(layers_path, "协议原生标识"));
+    assert_true(file_exists_and_contains(layers_path, "稠密句柄"));
+    assert_true(file_exists_and_contains(layers_path, "北向名称"));
 
     char qs_path[2048];
     snprintf(qs_path, sizeof(qs_path), "%s/docs/manuals/quickstart_5min.md", root);
     assert_true(file_exists_and_contains(qs_path, "5分钟极简上手指南"));
     assert_true(file_exists_and_contains(qs_path, "microgrid_box"));
+    assert_true(file_exists_and_contains(qs_path, "tools/scaffold.py"));
 }
 
 static void test_manual_sdk_headers_available(void **state) {
@@ -93,33 +101,29 @@ static void test_quickstart_scaffold_flow(void **state) {
     char root[1024 + 6];
     get_repo_root(root, sizeof(root));
 
-    // Run quickstart create-product command directly against repo root
+    char tmpl[] = "/tmp/edge_manual_quickstart_XXXXXX";
+    char *sandbox = mkdtemp(tmpl);
+    assert_non_null(sandbox);
+
     char cmd[8192];
     snprintf(cmd, sizeof(cmd),
-             "%s/.local/linux-x86_64/bin/edge-cli create-product %s --base=%s > /dev/null 2>&1",
-             root, MANUAL_TEST_PROD, root);
+             "python3 %s/tools/scaffold.py target %s --out %s > /dev/null 2>&1",
+             root, MANUAL_TEST_PROD, sandbox);
     int rc = system(cmd);
     assert_int_equal(rc, 0);
 
-    // Verify created files
     char path[2048];
-    snprintf(path, sizeof(path), "%s/contracts/products/%s.yaml", root, MANUAL_TEST_PROD);
-    assert_true(file_exists_and_contains(path, "product: \"manual_quickstart_bess\""));
+    snprintf(path, sizeof(path), "%s/products/%s/product.yaml", sandbox, MANUAL_TEST_PROD);
+    assert_true(file_exists_and_contains(path, "schema_version: 1"));
 
-    snprintf(path, sizeof(path), "%s/targets/%s/app/main.c", root, MANUAL_TEST_PROD);
-    assert_true(file_exists_and_contains(path, "<edgeos/edgeos.h>"));
+    snprintf(path, sizeof(path), "%s/targets/%s/app/main.c", sandbox, MANUAL_TEST_PROD);
+    assert_true(file_exists_and_contains(path, "setvbuf(stdout, NULL, _IOLBF, 0)"));
 
-    // Run contract linter as instructed in quickstart
-    snprintf(cmd, sizeof(cmd),
-             "%s/.local/linux-x86_64/bin/edge-cli lint-contract %s/contracts/products/%s.yaml "
-             "--base=%s --strict > /dev/null 2>&1",
-             root, root, MANUAL_TEST_PROD, root);
-    rc = system(cmd);
-    assert_int_equal(rc, 0);
+    snprintf(path, sizeof(path), "%s/targets/%s/mappings/%s_point_mapping.yaml", sandbox,
+             MANUAL_TEST_PROD, MANUAL_TEST_PROD);
+    assert_true(file_exists_and_contains(path, "kind: edge_point_mapping"));
 
-    // Clean up created sample product files
-    snprintf(cmd, sizeof(cmd), "rm -rf %s/targets/%s %s/contracts/products/%s.yaml", root,
-             MANUAL_TEST_PROD, root, MANUAL_TEST_PROD);
+    snprintf(cmd, sizeof(cmd), "rm -rf %s", sandbox);
     rc = system(cmd);
     (void)rc;
 }

@@ -5,9 +5,9 @@
 #include <stdalign.h>
 #include <stdint.h>
 typedef struct uv_loop_s uv_loop_t;
+typedef struct shm_ring_s shm_ring_t;
 
-#include "shmring.h"
-#include "sqlite_service.h"
+#include "storage_ops.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,8 +39,8 @@ persistence_mgr_t *persistence_mgr_create_in(persistence_mgr_storage_t *store,
 int persistence_mgr_init(persistence_mgr_t *mgr, uv_loop_t *loop, shm_ring_t *ring,
                          uint64_t interval_ms);
 
-// 设置 SQLite 写入器
-void persistence_mgr_set_writer(persistence_mgr_t *mgr, sqlite_svc_t *writer);
+// 注入存储虚表驱动（storage_ops_t）；驱动生命周期由调用方持有。
+void persistence_mgr_set_driver(persistence_mgr_t *mgr, storage_driver_t *driver);
 
 // 关闭持久化管理器
 void persistence_mgr_close(persistence_mgr_t *mgr);

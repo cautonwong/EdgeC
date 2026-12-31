@@ -26,20 +26,6 @@ int main() { return 0; }
 		t.Fatalf("Failed to write legacy C file: %v", err)
 	}
 
-	// Create legacy YAML file
-	yamlFile := filepath.Join(tmpDir, "legacy_contract.yaml")
-	legacyYamlContent := `product: "legacy_bess"
-include: "contracts/domains/power.yaml"
-tags:
-  - id: 1001
-    name: "VOLTAGE"
-    type: "float_32"
-    unit: "Volts"
-`
-	if err := os.WriteFile(yamlFile, []byte(legacyYamlContent), 0644); err != nil {
-		t.Fatalf("Failed to write legacy YAML file: %v", err)
-	}
-
 	// Test 1: Dry-Run Scan
 	resDryRun, err := RunMigration(MigrateOptions{
 		TargetDir: tmpDir,
@@ -49,7 +35,7 @@ tags:
 		t.Fatalf("RunMigration dry-run failed: %v", err)
 	}
 
-	if resDryRun.IssuesFound < 4 {
+	if resDryRun.IssuesFound < 3 {
 		t.Errorf("Expected at least 4 issues found in dry-run, got %d", resDryRun.IssuesFound)
 	}
 	if resDryRun.IssuesFixed != 0 {
@@ -86,19 +72,6 @@ tags:
 	}
 	if !strings.Contains(fixedCStr, `#include <edgeos/driver.h>`) {
 		t.Errorf("Expected #include <edgeos/driver.h>, got: %s", fixedCStr)
-	}
-
-	// Verify migrated YAML file
-	fixedYamlData, _ := os.ReadFile(yamlFile)
-	fixedYamlStr := string(fixedYamlData)
-	if !strings.Contains(fixedYamlStr, `includes:`) {
-		t.Errorf("Expected includes:, got: %s", fixedYamlStr)
-	}
-	if !strings.Contains(fixedYamlStr, `type: "float32"`) {
-		t.Errorf("Expected type: \"float32\", got: %s", fixedYamlStr)
-	}
-	if !strings.Contains(fixedYamlStr, `unit: "V"`) {
-		t.Errorf("Expected unit: \"V\", got: %s", fixedYamlStr)
 	}
 
 	// Test 3: Idempotent re-run on clean directory

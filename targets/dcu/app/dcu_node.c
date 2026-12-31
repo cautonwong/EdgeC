@@ -29,6 +29,7 @@
 #include "dlt645_codec.h"
 #include "edge_api.h"
 #include "edge_log.h"
+#include "edge_metrics.h"
 #include "latest_value_bridge.h"
 #include "point_store.h"
 #include "config_load.h"
@@ -78,6 +79,7 @@ struct dcu_node_s {
     dcu_event_handler_t event_handler;
     void *event_user_data;
     bool running;
+    bool poll_metrics_registered; /* 五指标只在 start/首次 pump 注册一次，避免每轮重复注册 */
     uint32_t saved_since_take; /* 上一轮以来 record_reading 成功落库的条数 */
 };
 
@@ -601,9 +603,14 @@ int dcu_node_set_control_port(dcu_node_t *node, dcu_control_port_t port) {
     return 0;
 }
 
+static bool _node_register_poll_metrics(dcu_node_t *node);
+
 int dcu_node_start(dcu_node_t *node) {
     if (!node || node->running) return -1;
     node->running = true;
+    if (!node->poll_metrics_registered) {
+        node->poll_metrics_registered = _node_register_poll_metrics(node);
+    }
     if (node->poller_timer_inited) {
         uv_timer_start(&node->poller_timer, _dcu_node_poller_timer_cb, 0,
                        node->cfg.poll_interval_ms);
@@ -632,9 +639,55 @@ int dcu_node_stop(dcu_node_t *node) {
     return 0;
 }
 
+/* 注册五个轮询聚合指标（只注册一次）；hub 尚未就绪时返回 false 且不置标志。 */
+static bool _node_register_poll_metrics(dcu_node_t *node) {
+    if (!node || !node->hub) return false;
+    edge_metrics_register(node->hub, 12110, "dcu.poll.success_rate",
+                          "Completed meter-visit success ratio");
+    edge_metrics_register(node->hub, 12111, "dcu.poll.timeout_rate",
+                          "Timed-out request ratio over submitted polls");
+    edge_metrics_register(node->hub, 12112, "dcu.poll.consecutive_fails",
+                          "Max consecutive failures across channels");
+    edge_metrics_register(node->hub, 12113, "dcu.poll.in_flight",
+                          "Total in-flight poll requests");
+    edge_metrics_register(node->hub, 12114, "dcu.poll.queue_depth",
+                          "Total queued poll items awaiting dispatch");
+    return true;
+}
+
+/* 聚合通道统计到 DataHub 的 metrics 通道（五指标；逐通道明细走 REST /api/v1/poll/stats）。 */
+static void _node_export_poll_metrics(dcu_node_t *node) {
+    if (!node || !node->hub) return;
+    if (!node->poll_metrics_registered) {
+        node->poll_metrics_registered = _node_register_poll_metrics(node);
+    }
+    if (!node->poll_metrics_registered) return;
+    uint64_t success = 0, fail = 0, timeout = 0, poll = 0, max_fails = 0;
+    uint32_t in_flight = 0, queue = 0;
+    for (uint32_t ch = 0; ch < DCU_MAX_CHANNELS; ch++) {
+        edge_poll_stats_t st;
+        if (dcu_poller_get_channel_stats(&node->poller, ch, &st) != 0) continue;
+        success += st.success_count;
+        fail += st.visit_fail_count;
+        timeout += st.timeout_count;
+        poll += st.poll_count;
+        if (st.consecutive_fails > max_fails) max_fails = st.consecutive_fails;
+        in_flight += st.in_flight;
+        queue += st.queue_depth;
+    }
+    double success_rate = (success + fail) > 0 ? (double)success / (double)(success + fail) : 0.0;
+    double timeout_rate = poll > 0 ? (double)timeout / (double)poll : 0.0;
+    edge_metrics_report(node->hub, 12110, success_rate, 0);
+    edge_metrics_report(node->hub, 12111, timeout_rate, 0);
+    edge_metrics_report(node->hub, 12112, (double)max_fails, 0);
+    edge_metrics_report(node->hub, 12113, (double)in_flight, 0);
+    edge_metrics_report(node->hub, 12114, (double)queue, 0);
+}
+
 int dcu_node_pump(dcu_node_t *node) {
     if (!node) return -1;
     dcu_poller_pump(&node->poller, &node->inventory);
+    _node_export_poll_metrics(node);
     return 0;
 }
 

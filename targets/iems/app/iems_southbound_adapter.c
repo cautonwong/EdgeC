@@ -73,7 +73,7 @@ int iems_southbound_connect_in(uv_loop_t *loop, datahub_t *hub, bus_orchestrator
 
     uint32_t conn_count = 0;
     const edge_connectivity_t *conns = iems_get_connectivity(&conn_count);
-    if (!conns) return -1;  // 契约表都拿不到 = 装配坏了,交给组合根 abort
+    if (!conns) return -1;  // 静态通道表都拿不到 = 装配坏了,交给组合根 abort
 
     int started = 0;
     int declared = 0;
@@ -134,7 +134,7 @@ int iems_southbound_connect_in(uv_loop_t *loop, datahub_t *hub, bus_orchestrator
                                              io_executor_create_tcp, io_executor_create_from_fd,
                                              datahub_get_io_pool(hub));
         } else if (transport == IEMS_BUS_UART) {
-            // 过渡配置:真实设备的波特率尚未进契约表,先按总线用环境变量覆盖
+            // 过渡配置:真实设备的波特率尚未进静态通道表,先按总线用环境变量覆盖
             uint32_t baud = 9600;
             char baud_key[32];
             snprintf(baud_key, sizeof(baud_key), "OMNIS_BUS_%d_BAUD", bus_idx);

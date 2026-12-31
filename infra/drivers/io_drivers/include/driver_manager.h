@@ -32,8 +32,9 @@ typedef struct {
     uint32_t max_retries;       /**< 超时重试次数 */
     bool mtt_wall_clock_align;  /**< 是否对齐挂钟整点时间 */
     uint32_t priority;          /**< 调度优先级 (0 = 默认, 1 = 高频遥测) */
-    uint32_t max_in_flight;     /**< 最大并发在途请求数 (通常为 1) */
+    uint32_t max_in_flight;     /**< 最大并发在途请求数 (0/1 = 串行，上限 DCU_CHAIN_MAX_IN_FLIGHT) */
     uint32_t circuit_break_threshold; /**< 连续失败熔断阈值 (0 = 禁用) */
+    uint32_t max_queue_depth;   /**< 每通道待调度队列上限 (0 = 使用默认容量) */
 } edge_poll_policy_t;
 
 /**
@@ -60,6 +61,9 @@ typedef struct {
     uint32_t in_flight;         /**< 当前 in-flight 正在等待响应的请求数 */
     uint32_t queue_depth;       /**< 当前待调度任务排队深度 */
     bool is_circuit_broken;     /**< 是否已触发熔断保护 */
+    uint64_t visit_fail_count;  /**< 整表访问失败次数 (success_rate 分母是 success+visit_fail) */
+    uint64_t zombie_recycled_count; /**< 宽限期满后强制回收的僵尸槽数（源永不回调时释放槽位） */
+    uint64_t queue_deferred_count;  /**< 因待调度队列已达 max_queue_depth 而延后到后续批次的合格项计数 */
 } edge_poll_stats_t;
 
 /**

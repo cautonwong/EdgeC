@@ -1,3 +1,35 @@
+<script setup lang="ts">
+/**
+ * 动态能流：数据来自真实 REST 遥测（iEMS point_store 批量读取）。
+ * 无数据时显式渲染空态；不生成模拟波形的假数据。
+ */
+import { computed } from 'vue';
+import { useIemsTelemetry } from '../app/composables/useIemsTelemetry';
+
+const { telemetry, loading, error } = useIemsTelemetry(2000);
+
+const hasData = computed(() => telemetry.value.hasData);
+const pvPower = computed(() => telemetry.value.pvPowerKw ?? 0);
+const gridPower = computed(() => telemetry.value.gridPowerKw ?? 0);
+const essPower = computed(() => telemetry.value.batteryPowerKw ?? 0);
+const essSoc = computed(() => telemetry.value.soc ?? 0);
+const loadPower = computed(() => telemetry.value.loadPowerKw ?? 0);
+const evPower = computed(() => 0); // iEMS 点位模型暂未提供 EV 功率遥测
+
+function kwText(value: number | null, digits = 1): string {
+  return value === null || !Number.isFinite(value) ? '—' : value.toFixed(digits);
+}
+
+function getStrokeWidth(kw: number): number {
+  return Math.min(10, Math.max(3, kw / 15));
+}
+
+function getSpeed(kw: number): string {
+  const duration = Math.max(0.6, 3.5 - (kw / 40));
+  return `${duration.toFixed(2)}s`;
+}
+</script>
+
 <template>
   <div class="bg-slate-900/90 rounded-3xl p-6 lg:p-8 shadow-2xl border border-slate-800/90 relative overflow-hidden backdrop-blur-md flex flex-col">
     <!-- Header -->
@@ -11,24 +43,29 @@
             动态能流
           </h2>
           <p class="text-xs text-slate-400">
-            源-网-荷-储-车 五节点微网拓扑
+            源-网-荷-储-车 五节点微网拓扑 · 实时遥测
           </p>
         </div>
       </div>
 
-      <div class="flex items-center gap-2">
-        <button
-          type="button"
-          @click="toggleSimulation"
-          class="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-xl text-xs font-mono font-bold transition"
-        >
-          {{ isSimulating ? '仿真：运行' : '仿真：暂停' }}
-        </button>
+      <div class="flex items-center gap-2 text-xs font-mono text-slate-400">
+        <span v-if="telemetry.updatedAt">更新：{{ telemetry.updatedAt }}</span>
+        <span v-if="telemetry.stale" class="text-amber-400">数据已过期</span>
       </div>
     </div>
 
+    <div v-if="error" class="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-300" data-testid="energy-flow-error">
+      读取遥测失败：{{ error }}
+    </div>
+    <div v-else-if="loading && !hasData" class="py-16 text-center text-sm text-slate-400" data-testid="energy-flow-loading">
+      正在读取遥测…
+    </div>
+    <div v-else-if="!hasData" class="py-16 text-center text-sm text-slate-400" data-testid="energy-flow-empty">
+      暂无遥测数据：设备尚未上报 iEMS 实时点位（/api/v1/points/latest）。
+    </div>
+
     <!-- SVG Sankey Canvas -->
-    <div class="relative w-full h-[420px] flex items-center justify-center">
+    <div v-if="hasData" class="relative w-full h-[420px] flex items-center justify-center">
       <svg role="img" aria-label="数据图表"
         viewBox="0 0 900 420"
         class="w-full h-full preserve-3d"
@@ -140,7 +177,7 @@
         <g transform="translate(70, 60)" class="cursor-pointer">
           <rect width="100" height="80" rx="16" fill="var(--bg-surface)" stroke="var(--chart-1)" stroke-width="2" />
           <text x="50" y="28" text-anchor="middle" fill="var(--chart-1)" font-family="Edge Sans, sans-serif" font-weight="600" font-size="12">光伏</text>
-          <text x="50" y="52" text-anchor="middle" fill="var(--text-primary)" font-family="Edge Mono, Edge Sans, monospace" font-weight="600" font-size="16">{{ pvPower.toFixed(1) }}</text>
+          <text x="50" y="52" text-anchor="middle" fill="var(--text-primary)" font-family="Edge Mono, Edge Sans, monospace" font-weight="600" font-size="16">{{ kwText(telemetry.pvPowerKw) }}</text>
           <text x="50" y="68" text-anchor="middle" fill="var(--chart-1)" font-family="Edge Mono, Edge Sans, monospace" font-weight="bold" font-size="12">kW</text>
         </g>
 
@@ -148,7 +185,7 @@
         <g transform="translate(70, 170)" class="cursor-pointer">
           <rect width="100" height="80" rx="16" fill="var(--bg-surface)" stroke="var(--chart-4)" stroke-width="2" />
           <text x="50" y="28" text-anchor="middle" fill="var(--chart-4)" font-family="Edge Sans, sans-serif" font-weight="600" font-size="12">电网</text>
-          <text x="50" y="52" text-anchor="middle" fill="var(--text-primary)" font-family="Edge Mono, Edge Sans, monospace" font-weight="600" font-size="16">{{ gridPower >= 0 ? '+' : '' }}{{ gridPower.toFixed(1) }}</text>
+          <text x="50" y="52" text-anchor="middle" fill="var(--text-primary)" font-family="Edge Mono, Edge Sans, monospace" font-weight="600" font-size="16">{{ telemetry.gridPowerKw === null ? '—' : (gridPower >= 0 ? '+' : '') + kwText(telemetry.gridPowerKw) }}</text>
           <text x="50" y="68" text-anchor="middle" fill="var(--chart-4)" font-family="Edge Mono, Edge Sans, monospace" font-weight="bold" font-size="12">{{ gridPower >= 0 ? '购电' : '售电' }}</text>
         </g>
 
@@ -156,8 +193,8 @@
         <g transform="translate(70, 280)" class="cursor-pointer">
           <rect width="100" height="80" rx="16" fill="var(--bg-surface)" stroke="var(--chart-3)" stroke-width="2" />
           <text x="50" y="26" text-anchor="middle" fill="var(--chart-3)" font-family="Edge Sans, sans-serif" font-weight="600" font-size="12">储能</text>
-          <text x="50" y="48" text-anchor="middle" fill="var(--text-primary)" font-family="Edge Mono, Edge Sans, monospace" font-weight="600" font-size="15">{{ essPower.toFixed(1) }} kW</text>
-          <text x="50" y="66" text-anchor="middle" fill="var(--chart-3)" font-family="Edge Mono, Edge Sans, monospace" font-weight="bold" font-size="12">SOC {{ essSoc.toFixed(0) }}%</text>
+          <text x="50" y="48" text-anchor="middle" fill="var(--text-primary)" font-family="Edge Mono, Edge Sans, monospace" font-weight="600" font-size="15">{{ kwText(telemetry.batteryPowerKw) }} kW</text>
+          <text x="50" y="66" text-anchor="middle" fill="var(--chart-3)" font-family="Edge Mono, Edge Sans, monospace" font-weight="bold" font-size="12">SOC {{ telemetry.soc === null ? '—' : essSoc.toFixed(0) }}%</text>
         </g>
 
         <!-- Node 4: Central Microgrid Bus (Center) -->
@@ -165,7 +202,7 @@
           <rect width="120" height="100" rx="20" fill="var(--bg-surface)" stroke="var(--chart-1)" stroke-width="2.5" filter="url(#glow)" />
           <circle cx="60" cy="22" r="4" fill="var(--chart-1)" />
           <text x="60" y="38" text-anchor="middle" fill="var(--chart-1)" font-family="Edge Sans, sans-serif" font-weight="600" font-size="12">母线</text>
-          <text x="60" y="64" text-anchor="middle" fill="var(--text-primary)" font-family="Edge Mono, Edge Sans, monospace" font-weight="600" font-size="18">{{ (loadPower + evPower).toFixed(1) }}</text>
+          <text x="60" y="64" text-anchor="middle" fill="var(--text-primary)" font-family="Edge Mono, Edge Sans, monospace" font-weight="600" font-size="18">{{ kwText(telemetry.loadPowerKw) }}</text>
           <text x="60" y="82" text-anchor="middle" fill="var(--text-secondary)" font-family="Edge Mono, Edge Sans, monospace" font-size="12">380V / 50.00Hz</text>
         </g>
 
@@ -173,7 +210,7 @@
         <g transform="translate(730, 80)" class="cursor-pointer">
           <rect width="100" height="80" rx="16" fill="var(--bg-surface)" stroke="var(--chart-6)" stroke-width="2" />
           <text x="50" y="28" text-anchor="middle" fill="var(--chart-6)" font-family="Edge Sans, sans-serif" font-weight="600" font-size="12">负荷</text>
-          <text x="50" y="52" text-anchor="middle" fill="var(--text-primary)" font-family="Edge Mono, Edge Sans, monospace" font-weight="600" font-size="16">{{ loadPower.toFixed(1) }}</text>
+          <text x="50" y="52" text-anchor="middle" fill="var(--text-primary)" font-family="Edge Mono, Edge Sans, monospace" font-weight="600" font-size="16">{{ kwText(telemetry.loadPowerKw) }}</text>
           <text x="50" y="68" text-anchor="middle" fill="var(--chart-6)" font-family="Edge Mono, Edge Sans, monospace" font-weight="bold" font-size="12">kW</text>
         </g>
 
@@ -181,109 +218,26 @@
         <g transform="translate(730, 260)" class="cursor-pointer">
           <rect width="100" height="80" rx="16" fill="var(--bg-surface)" stroke="var(--chart-4)" stroke-width="2" />
           <text x="50" y="28" text-anchor="middle" fill="var(--chart-4)" font-family="Edge Sans, sans-serif" font-weight="600" font-size="12">充电桩</text>
-          <text x="50" y="52" text-anchor="middle" fill="var(--text-primary)" font-family="Edge Mono, Edge Sans, monospace" font-weight="600" font-size="16">{{ evPower.toFixed(1) }}</text>
-          <text x="50" y="68" text-anchor="middle" fill="var(--chart-4)" font-family="Edge Mono, Edge Sans, monospace" font-weight="bold" font-size="12">3/4 充电</text>
+          <text x="50" y="52" text-anchor="middle" fill="var(--text-primary)" font-family="Edge Mono, Edge Sans, monospace" font-weight="600" font-size="16">—</text>
+          <text x="50" y="68" text-anchor="middle" fill="var(--chart-4)" font-family="Edge Mono, Edge Sans, monospace" font-weight="bold" font-size="12">未接入遥测</text>
         </g>
       </svg>
     </div>
 
     <!-- Microgrid Power Balance Balance Sheet Bar -->
-    <div class="mt-4 pt-4 border-t border-slate-800 flex flex-wrap justify-between items-center text-xs font-mono text-slate-400">
+    <div v-if="hasData" class="mt-4 pt-4 border-t border-slate-800 flex flex-wrap justify-between items-center text-xs font-mono text-slate-400">
       <div class="flex items-center gap-6">
-        <span>发电：<strong class="text-blue-400">{{ pvPower.toFixed(1) }} kW</strong></span>
-        <span>储能：<strong class="text-emerald-400">{{ essPower.toFixed(1) }} kW</strong></span>
-        <span>电网：<strong class="text-purple-400">{{ gridPower.toFixed(1) }} kW</strong></span>
-        <span>用电：<strong class="text-amber-400">{{ (loadPower + evPower).toFixed(1) }} kW</strong></span>
+        <span>发电：<strong class="text-blue-400">{{ kwText(telemetry.pvPowerKw) }} kW</strong></span>
+        <span>储能：<strong class="text-emerald-400">{{ kwText(telemetry.batteryPowerKw) }} kW</strong></span>
+        <span>电网：<strong class="text-purple-400">{{ kwText(telemetry.gridPowerKw) }} kW</strong></span>
+        <span>用电：<strong class="text-amber-400">{{ kwText(telemetry.loadPowerKw) }} kW</strong></span>
       </div>
       <div class="text-xs text-slate-500">
-        功率缺额：<strong class="text-slate-200">{{ Math.abs((pvPower + gridPower + essPower) - (loadPower + evPower)).toFixed(2) }} kW</strong>
+        功率缺额：<strong class="text-slate-200">{{ telemetry.loadPowerKw === null || telemetry.pvPowerKw === null || telemetry.gridPowerKw === null || telemetry.batteryPowerKw === null ? '—' : Math.abs((pvPower + gridPower + essPower) - loadPower).toFixed(2) }} kW</strong>
       </div>
     </div>
   </div>
 </template>
-
-<script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue';
-import { request } from '../sdk/http';
-
-const isSimulating = ref(true);
-let simTimer: any = null;
-
-// Telemetry state variables (Physical units: kW, %)
-const pvPower = ref(85.4);
-const gridPower = ref(32.1);
-const essPower = ref(25.0); // positive: discharging, negative: charging
-const essSoc = ref(78.5);
-const loadPower = ref(112.5);
-const evPower = ref(30.0);
-
-function getStrokeWidth(kw: number): number {
-  return Math.min(10, Math.max(3, kw / 15));
-}
-
-function getSpeed(kw: number): string {
-  const duration = Math.max(0.6, 3.5 - (kw / 40));
-  return `${duration.toFixed(2)}s`;
-}
-
-function updateSimulation() {
-  const t = Date.now();
-  const angle = (t / 4000) * Math.PI;
-
-  pvPower.value = Math.max(0, 90 + 35 * Math.sin(angle) + (Math.random() - 0.5) * 4);
-  essPower.value = 30 * Math.cos(angle * 1.2) + (Math.random() - 0.5) * 3;
-  loadPower.value = 110 + 20 * Math.sin(angle * 0.7) + (Math.random() - 0.5) * 5;
-  evPower.value = Math.max(0, 25 + 15 * Math.cos(angle * 0.5));
-
-  // Power balance: Grid = Load + EV - PV - ESS
-  gridPower.value = (loadPower.value + evPower.value) - pvPower.value - essPower.value;
-  essSoc.value = Math.min(100, Math.max(10, essSoc.value - (essPower.value > 0 ? 0.02 : -0.02)));
-}
-
-interface TelemetrySnapshot {
-  pv_power?: number;
-  grid_power?: number;
-  ess_power?: number;
-  ess_soc?: number;
-  load_power?: number;
-  ev_power?: number;
-}
-
-async function fetchRealTelemetry() {
-  try {
-    const res = await request<TelemetrySnapshot>('/api/v1/iems/telemetry');
-    if (res) {
-      if (res.pv_power !== undefined) pvPower.value = Number(res.pv_power);
-      if (res.grid_power !== undefined) gridPower.value = Number(res.grid_power);
-      if (res.ess_power !== undefined) essPower.value = Number(res.ess_power);
-      if (res.ess_soc !== undefined) essSoc.value = Number(res.ess_soc);
-      if (res.load_power !== undefined) loadPower.value = Number(res.load_power);
-      if (res.ev_power !== undefined) evPower.value = Number(res.ev_power);
-    }
-  } catch (e) {
-    updateSimulation();
-  }
-}
-
-function toggleSimulation() {
-  isSimulating.value = !isSimulating.value;
-}
-
-onMounted(() => {
-  simTimer = setInterval(() => {
-    if (isSimulating.value) {
-      fetchRealTelemetry();
-    }
-  }, 1000);
-});
-
-onBeforeUnmount(() => {
-  if (simTimer) {
-    clearInterval(simTimer);
-    simTimer = null;
-  }
-});
-</script>
 
 <style scoped>
 /* GPU hardware-accelerated flow animations */

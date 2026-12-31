@@ -60,43 +60,7 @@ var (
 		},
 	}
 
-	// YAML contract modernization rules
-	yamlRules = []struct {
-		Pattern     *regexp.Regexp
-		Replacement string
-		Desc        string
-	}{
-		{
-			Pattern:     regexp.MustCompile(`(?m)^(\s*)include:\s*["']?([^"'\n\r]+)["']?`),
-			Replacement: "${1}includes:\n${1}  - \"$2\"",
-			Desc:        "Modernize singular 'include:' to standard list 'includes:'",
-		},
-		{
-			Pattern:     regexp.MustCompile(`(?i)type:\s*["']?float_32["']?`),
-			Replacement: `type: "float32"`,
-			Desc:        "Normalize legacy data type 'float_32' to 'float32'",
-		},
-		{
-			Pattern:     regexp.MustCompile(`(?i)type:\s*["']?float_64["']?`),
-			Replacement: `type: "float64"`,
-			Desc:        "Normalize legacy data type 'float_64' to 'float64'",
-		},
-		{
-			Pattern:     regexp.MustCompile(`(?i)unit:\s*["']?Volts["']?`),
-			Replacement: `unit: "V"`,
-			Desc:        "Normalize unit 'Volts' to canonical standard 'V'",
-		},
-		{
-			Pattern:     regexp.MustCompile(`(?i)unit:\s*["']?Amperes["']?`),
-			Replacement: `unit: "A"`,
-			Desc:        "Normalize unit 'Amperes' to canonical standard 'A'",
-		},
-		{
-			Pattern:     regexp.MustCompile(`(?i)unit:\s*["']?Watts["']?`),
-			Replacement: `unit: "W"`,
-			Desc:        "Normalize unit 'Watts' to canonical standard 'W'",
-		},
-	}
+
 )
 
 func RunMigration(opts MigrateOptions) (*MigrateResult, error) {
@@ -122,7 +86,7 @@ func RunMigration(opts MigrateOptions) (*MigrateResult, error) {
 		}
 
 		ext := strings.ToLower(filepath.Ext(path))
-		if ext == ".c" || ext == ".h" || ext == ".yaml" || ext == ".yml" {
+		if ext == ".c" || ext == ".h" {
 			result.ScannedFiles++
 			fileModified, fileIssues, err := processFile(path, ext, opts.Fix)
 			if err != nil {
@@ -167,16 +131,6 @@ func processFile(path string, ext string, fix bool) (bool, []MigrationIssue, err
 				newContent = rule.Pattern.ReplaceAllString(newContent, rule.Replacement)
 			}
 		}
-	} else if ext == ".yaml" || ext == ".yml" {
-		for _, rule := range yamlRules {
-			if rule.Pattern.MatchString(newContent) {
-				issues = append(issues, MigrationIssue{
-					File:        path,
-					Description: rule.Desc,
-				})
-				newContent = rule.Pattern.ReplaceAllString(newContent, rule.Replacement)
-			}
-		}
 	}
 
 	if newContent != content {
@@ -198,7 +152,7 @@ func PrintReport(result *MigrateResult, fix bool) {
 	fmt.Printf("   • Issues found : %d\n", result.IssuesFound)
 
 	if len(result.Issues) == 0 {
-		fmt.Printf("   ✅ Clean! No deprecated SDK headers or legacy contract schemas detected.\n")
+		fmt.Printf("   ✅ Clean! No deprecated SDK public headers detected.\n")
 		return
 	}
 

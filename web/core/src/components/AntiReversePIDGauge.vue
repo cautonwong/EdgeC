@@ -17,14 +17,15 @@
       </div>
 
       <div class="flex items-center gap-2">
-        <span 
+        <span
           :class="[
             'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono font-bold border',
-            isNormal ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' : 
-            (isDeadband ? 'bg-sky-500/10 border-sky-500/20 text-sky-400' : 'bg-rose-500/10 border-rose-500/20 text-rose-400 animate-pulse')
+            !hasData ? 'bg-slate-800 border-slate-700 text-slate-400' :
+            (isNormal ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' :
+            (isDeadband ? 'bg-sky-500/10 border-sky-500/20 text-sky-400' : 'bg-rose-500/10 border-rose-500/20 text-rose-400 animate-pulse'))
           ]"
         >
-          <span class="w-2 h-2 rounded-full" :class="isNormal ? 'bg-emerald-400' : (isDeadband ? 'bg-sky-400' : 'bg-rose-400')"></span>
+          <span class="w-2 h-2 rounded-full" :class="!hasData ? 'bg-slate-500' : (isNormal ? 'bg-emerald-400' : (isDeadband ? 'bg-sky-400' : 'bg-rose-400'))"></span>
           <span>{{ statusText }}</span>
         </span>
         <span class="px-3 py-1 bg-slate-800 text-slate-300 border border-slate-700 rounded-xl text-xs font-mono font-bold">
@@ -33,8 +34,16 @@
       </div>
     </div>
 
+    <div v-if="error" class="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-300" data-testid="anti-reverse-error">
+      读取遥测失败：{{ error }}
+    </div>
+    <div v-else-if="loading && !hasData" class="py-10 text-center text-sm text-slate-400">正在读取遥测…</div>
+    <div v-else-if="!hasData" class="py-10 text-center text-sm text-slate-400" data-testid="anti-reverse-empty">
+      暂无遥测数据：尚无可用的并网点功率。
+    </div>
+
     <!-- Gauge Visualization Canvas (SVG Arc Meter) -->
-    <div class="relative w-full h-[220px] flex items-center justify-center">
+    <div v-if="hasData" class="relative w-full h-[220px] flex items-center justify-center">
       <svg role="img" aria-label="数据图表" viewBox="0 0 300 180" class="w-full max-w-[340px] h-full">
         <!-- Background Track Arc -->
         <path
@@ -113,11 +122,11 @@
     </div>
 
     <!-- PID Loop Control Telemetry Footer -->
-    <div class="mt-2 pt-4 border-t border-slate-800 grid grid-cols-3 gap-3 text-xs font-mono">
+    <div v-if="hasData" class="mt-2 pt-4 border-t border-slate-800 grid grid-cols-3 gap-3 text-xs font-mono">
       <div class="bg-slate-950/60 p-3 rounded-xl border border-slate-800/80">
         <div class="text-xs text-slate-400">PID 输出 ΔP</div>
         <div class="text-base font-black text-white mt-0.5">
-          {{ pidDeltaP.toFixed(1) }} <span class="text-xs text-slate-400">kW</span>
+          {{ pidDeltaP === null ? '—' : pidDeltaP.toFixed(1) }} <span class="text-xs text-slate-400">kW</span>
         </div>
       </div>
       <div class="bg-slate-950/60 p-3 rounded-xl border border-slate-800/80">
@@ -137,16 +146,23 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { computed } from 'vue';
+import { useIemsTelemetry } from '../app/composables/useIemsTelemetry';
 
-const gridPower = ref(12.4); // Current active power at PCC point (kW)
-const deadband = ref(2.5); // Anti-reverse deadband threshold (kW)
-const pidDeltaP = ref(-0.0);
-let pidTimer: any = null;
+const { telemetry, loading, error } = useIemsTelemetry(2000);
 
-const isDeadband = computed(() => Math.abs(gridPower.value) <= deadband.value);
-const isNormal = computed(() => gridPower.value > deadband.value);
+const hasData = computed(() => telemetry.value.gridPowerKw !== null);
+// Current active power at PCC point (kW); real REST telemetry only.
+const gridPower = computed(() => telemetry.value.gridPowerKw ?? 0);
+// Anti-reverse deadband threshold (kW), policy configuration.
+const deadband = 2.5;
+// No controller feedback tag is exposed by iEMS point model: keep it unknown.
+const pidDeltaP = computed<number | null>(() => null);
+
+const isDeadband = computed(() => Math.abs(gridPower.value) <= deadband);
+const isNormal = computed(() => gridPower.value > deadband);
 const statusText = computed(() => {
+  if (!hasData.value) return 'NO DATA';
   if (gridPower.value < -0.5) return 'CURTAILMENT ACTIVE';
   if (isDeadband.value) return '死区 LOCKED';
   return 'IMPORT NORMAL';
@@ -181,28 +197,4 @@ function getAngle(kw: number): number {
 function getAngleRad(kw: number): number {
   return (getAngle(kw) * Math.PI) / 180;
 }
-
-function tickPIDLoop() {
-  // Simulate 100ms PID fast response loop
-  const err = 0.0 - gridPower.value; // Target is 0.0 kW limit (prevent reverse export)
-  if (gridPower.value < 0) {
-    pidDeltaP.value = Math.max(-100, err * 0.85);
-    gridPower.value += 1.2; // Rapid correction back towards deadband
-  } else {
-    // Normal small fluctuations
-    gridPower.value += (Math.random() - 0.48) * 1.5;
-    pidDeltaP.value = 0;
-  }
-}
-
-onMounted(() => {
-  pidTimer = setInterval(tickPIDLoop, 100);
-});
-
-onBeforeUnmount(() => {
-  if (pidTimer) {
-    clearInterval(pidTimer);
-    pidTimer = null;
-  }
-});
 </script>

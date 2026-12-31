@@ -168,6 +168,13 @@ static char *fake_devices_json(void *ctx) {
     return strdup(kDevicesJson);
 }
 
+static char *fake_poll_stats_json(void *ctx) {
+    (void)ctx;
+    return strdup("{\"channels\":[],\"totals\":{\"success_rate\":0.5,"
+                  "\"timeout_rate\":0.1,\"consecutive_fails\":0,"
+                  "\"in_flight\":1,\"queue_depth\":2}}");
+}
+
 static char *fake_points_json(void *ctx, const char *handles) {
     fake_ctl_t *fake = (fake_ctl_t *)ctx;
     snprintf(fake->handles, sizeof(fake->handles), "%s", handles ? handles : "");
@@ -427,6 +434,7 @@ static void test_uds_management_channel(void **state) {
     control.apps_json = fake_apps_json;
     control.devices_json = fake_devices_json;
     control.points_latest_json = fake_points_json;
+    control.poll_stats_json = fake_poll_stats_json;
     control.secret_set = fake_secret_set;
     control.settings_set = fake_settings_set;
     service_set_control_port(svc, &control);
@@ -476,6 +484,15 @@ static void test_uds_management_channel(void **state) {
     /* A missing handle list is a canonical error, not an empty success. */
     response = http_request(&loop, path, "GET", "/api/v1/points/latest", NULL, "req-pts-2");
     assert_non_null(strstr(response, "\"code\":\"MISSING_HANDLES\""));
+    free(response);
+
+    /* Poller channel metrics export: rates/failures/in-flight/queue depth. */
+    response = http_request(&loop, path, "GET", "/api/v1/poll/stats", NULL, "req-poll-1");
+    assert_non_null(strstr(response, "HTTP/1.1 200"));
+    assert_non_null(strstr(response, "\"success_rate\":0.5"));
+    assert_non_null(strstr(response, "\"timeout_rate\":0.1"));
+    assert_non_null(strstr(response, "\"in_flight\":1"));
+    assert_non_null(strstr(response, "\"queue_depth\":2"));
     free(response);
 
     /* Gate denial maps to HTTP 403 like the other control write endpoints. */

@@ -266,6 +266,22 @@ typedef struct {
     uint32_t item_mask;  /* 0 = 全部 CSD */
 } dcu_exec_ident_t;
 
+/* 每通道在途读容量：max_in_flight 可配到 DCU_CHAIN_MAX_IN_FLIGHT；槽位比它多，
+ * 超时后被看门狗判死的请求保持僵尸槽一个宽限期，期间源迟到回调只释放槽；
+ * 宽限期满仍未回调则强制回收（gen 递增），极迟到的旧回调凭 token.gen 过滤，
+ * 不会误认新请求。 */
+#define DCU_CHAIN_MAX_IN_FLIGHT 4
+#define DCU_CHAIN_SLOT_COUNT 16
+
+typedef struct {
+    dcu_read_ctx_t read;   /* 本次提交的身份快照 */
+    void *chain;           /* 回指 dcu_chain_t（回调经 token 带槽下标找到它） */
+    uint64_t submit_ms;    /* 提交时刻（单调毫秒，走 poller clock） */
+    uint64_t zombie_since_ms; /* 判僵尸时刻（state=2）；宽限期起点，再等一个 timeout_ms 后强制回收 */
+    uint32_t gen;          /* 槽代际：submit 与槽回收各递增一次，极迟到的旧回调按 gen 过滤 */
+    uint8_t state;         /* 0=free, 1=active, 2=timed-out zombie */
+} dcu_chain_slot_t;
+
 /**
  * @brief 一条物理通道的提交链。
  *
@@ -299,10 +315,15 @@ typedef struct {
     uint16_t visit_ok;               // 本次访问成功项数
     uint16_t visit_fail;             // 本次访问失败项数
     uint16_t scanned_in_round;       // 本圈已看过多少块表（一圈=一步）
+    /* 装载轮转游标：跨访问、跨 reopen 保留，每批按实际入队数推进。
+     * max_queue_depth 截断时下一批从上次停下的任务/CSD 继续，served 被重置后
+     * 尾部 OAD 也不会被每批从头装载饿死。 */
+    uint16_t load_cursor;
     bool     round_ended;            // 本步的这一圈已经扫完，不再继续
     /* 防重入：数据源若同步回调（测试 mock、或底层立即返回），
      * 回调里再进 pump 会一层层递归下去。有这个标志就退化成循环。 */
     bool     pumping;
+    dcu_chain_slot_t slots[DCU_CHAIN_SLOT_COUNT];
 } dcu_chain_t;
 
 typedef struct {
@@ -461,6 +482,10 @@ int dcu_poller_set_channel_policy(dcu_poller_t* poller, uint32_t channel_id,
  */
 int dcu_poller_get_channel_stats(dcu_poller_t* poller, uint32_t channel_id,
                                  edge_poll_stats_t* out_stats);
+
+/** @brief 读取通道当前调度策略 (max_in_flight/timeout/breaker/queue cap)。 */
+int dcu_poller_get_channel_policy(const dcu_poller_t* poller, uint32_t channel_id,
+                                  edge_poll_policy_t* out_policy);
 
 /* 表级熔断可观测（按表地址查，不暴露聚合内部结构） */
 bool dcu_poller_meter_breaker_open(const dcu_poller_t* poller, const char* address);

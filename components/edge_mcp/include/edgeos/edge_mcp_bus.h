@@ -17,7 +17,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
-#include <cjson/cJSON.h>
+typedef struct cJSON cJSON;
 typedef struct uv_loop_s uv_loop_t;
 
 #include "edgeos/edge_mcp_dispatcher.h"

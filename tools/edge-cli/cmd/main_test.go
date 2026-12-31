@@ -103,72 +103,11 @@ func TestParseInterspersed(t *testing.T) {
 func TestCLISpaceSeparatedFlags(t *testing.T) {
 	tmp := t.TempDir()
 
-	code, _ := captureStdout(t, func() int {
-		return run([]string{"edge-cli", "create-product", "space_prod", "--base", tmp})
-	})
-	if code != 0 {
-		t.Fatalf("create-product --base <dir> returned %d", code)
-	}
-	for _, rel := range []string{
-		"targets/space_prod/app/main.c",
-		"contracts/products/space_prod.yaml",
-	} {
-		if _, err := os.Stat(filepath.Join(tmp, rel)); err != nil {
-			t.Errorf("create-product did not create %s: %v", rel, err)
-		}
-	}
-
-	code, _ = captureStdout(t, func() int {
-		return run([]string{
-			"edge-cli", "create-driver", "space_drv",
-			"--type", "tcp", "--protocol", "modbus", "--base", tmp,
-		})
-	})
-	if code != 0 {
-		t.Fatalf("create-driver space flags returned %d", code)
-	}
-	header := filepath.Join(tmp, "modules/edge_io/include/drivers/space_drv_driver.h")
-	if _, err := os.Stat(header); err != nil {
-		t.Errorf("create-driver did not create header: %v", err)
-	}
-	src, err := os.ReadFile(filepath.Join(tmp, "modules/edge_io/src/drivers/space_drv_driver.c"))
-	if err != nil {
-		t.Fatalf("read generated driver source: %v", err)
-	}
-	if !strings.Contains(string(src), "EDGE_DRIVER_TYPE_TCP") {
-		t.Error("generated driver did not receive --type tcp")
-	}
-	binding, err := os.ReadFile(filepath.Join(tmp, "contracts/bindings/modbus/space_drv.yaml"))
-	if err != nil {
-		t.Fatalf("read generated binding: %v", err)
-	}
-	if !strings.Contains(string(binding), `protocol: "modbus"`) {
-		t.Error("generated binding did not receive --protocol modbus")
-	}
-
-	contract := filepath.Join(tmp, "demo.yaml")
-	if err := os.WriteFile(contract, []byte(
-		"product: \"demo\"\ntags:\n  - id: 1001\n    name: \"VOLTAGE_A\"\n    type: \"float32\"\n",
-	), 0644); err != nil {
-		t.Fatalf("write contract: %v", err)
-	}
-	code, out := captureStdout(t, func() int {
-		return run([]string{
-			"edge-cli", "lint-contract", contract, "--base", tmp, "--strict",
-		})
-	})
-	if code != 0 {
-		t.Fatalf("lint-contract space flags returned %d: %s", code, out)
-	}
-	if !strings.Contains(out, "Lint PASSED") {
-		t.Errorf("lint-contract output missing pass line: %s", out)
-	}
-
 	if err := os.WriteFile(filepath.Join(tmp, "legacy.c"),
 		[]byte("#include \"edgeos.h\"\nint main(void) { return 0; }\n"), 0644); err != nil {
 		t.Fatalf("write legacy file: %v", err)
 	}
-	code, out = captureStdout(t, func() int {
+	code, out := captureStdout(t, func() int {
 		return run([]string{"edge-cli", "migrate", "--dir", tmp})
 	})
 	if code != 0 {

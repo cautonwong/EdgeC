@@ -1,6 +1,7 @@
 # DL/T 698.45 集中器（`targets/dcu/app`）生产化设计与实施计划
 
 > 日期：2026-11-21　状态：执行中（operator 授权先行 P0；评审门保留）
+> 2026-12-31 H 批对齐：`dcu_poller` 通道策略（in-flight 上限/有界队列/超时看门狗/熔断）与 `edge_poll_stats_t` 已接入 `/api/v1/poll/stats`、`/api/v1/system/stats` 与 DataHub metrics；`dcu_698_object_model` 的 router ops 收拢到实例结构。任务状态以 §12 为准。
 > 读者：产品、架构、C 开发、协议与驱动、验证
 > 关联：`docs/design/DCU_698_OBJECT_MODEL.md`、`docs/design/DCU_698_OI_CATALOG.md`、`docs/plans/2026-11-21-terminal-common-components-plan.md`、`docs/plans/2026-11-21-distribution-terminal-plan.md`、`docs/plans/2026-11-21-protocol-coverage.md`
 > 用法：第 8 节的任务表就是派活单位，一任务一 issue 一 PR。第 9 节是无人值守执行协议。第 11 节的开放问题需要人拍板。

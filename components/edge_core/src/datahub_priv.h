@@ -6,6 +6,7 @@
 #include <uv.h>
 
 #include "datahub.h"
+#include "shmring.h"
 
 /* [ADR-0001] Metric registry. The DataHub aggregate owns it: registration
  * happens during init and is read only by edge_metrics.c. */

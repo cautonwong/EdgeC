@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include <stdint.h>
 typedef struct uv_loop_s uv_loop_t;
+typedef struct sqlite_svc_s sqlite_svc_t;
 
 #include "contract_data_types.h"
 
@@ -62,6 +63,8 @@ typedef struct storage_ops_s {
 
     /* 2. 测点数据 CRUD (Telemetry Data Ops) */
     int (*insert)(storage_driver_t *drv, const void *msg_ptr);
+    /** Insert with caller-sampled wall clock (epoch us); NULL = unsupported. */
+    int (*insert_at)(storage_driver_t *drv, const void *msg_ptr, uint64_t wall_ts_us);
     int (*query)(storage_driver_t *drv, uint64_t start_ts, uint64_t end_ts, storage_query_cb cb, void *user_data);
 
     /* 3. 事务控制 (Transactions) */
@@ -107,6 +110,7 @@ struct storage_driver_s {
     const storage_ops_t *ops;  /**< 绑定的操作虚表 */
     void *priv_ctx;            /**< 后端私有上下文 (如 sqlite_svc_t, rocksdb_ctx_t 等) */
     char name[32];             /**< 驱动标识名称 (如 "sqlite-wal", "tsdb-snf") */
+    bool owns_priv;            /**< destroy 是否释放 priv_ctx (wrap 现有 svc 时为 false) */
 };
 
 #ifdef __cplusplus
@@ -115,5 +119,12 @@ struct storage_driver_s {
 
 /* Built-in SQLite backend factory. */
 storage_driver_t *storage_driver_sqlite_create(uv_loop_t *loop, const storage_config_t *cfg);
+
+/**
+ * Wrap an existing sqlite_svc_t as a non-owning storage_driver_t. The caller
+ * owns both `drv` and `svc`; destroy() on the wrapped driver does not destroy
+ * the underlying service.
+ */
+int storage_driver_sqlite_wrap(storage_driver_t *drv, sqlite_svc_t *svc);
 
 #endif /* EDGE_INFRA_STORAGE_OPS_H */

@@ -40,6 +40,13 @@ typedef struct {
      */
     char *(*points_latest_json)(void *ctx, const char *handles_csv);
 
+    /**
+     * Malloc'd JSON snapshot of poller channel metrics (success/timeout rates,
+     * consecutive failures, in-flight, queue depth, breaker state). NULL when
+     * the product has no poller.
+     */
+    char *(*poll_stats_json)(void *ctx);
+
     /** Malloc'd JSON with the clock trust state; NULL when unavailable. */
     char *(*time_status_json)(void *ctx);
 

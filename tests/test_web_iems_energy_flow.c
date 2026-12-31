@@ -58,6 +58,14 @@ static void test_sankey_power_flow_gpu_acceleration_and_bidirectional_mapping(vo
     assert_non_null(strstr(content, "flow-reverse"));
     assert_non_null(strstr(content, "getStrokeWidth"));
     assert_non_null(strstr(content, "getSpeed"));
+
+    // Real REST telemetry only: no simulation / fake data, explicit empty state.
+    assert_null(strstr(content, "Math.random"));
+    assert_null(strstr(content, "updateSimulation"));
+    assert_null(strstr(content, "isSimulating"));
+    assert_null(strstr(content, "/api/v1/iems/telemetry"));
+    assert_non_null(strstr(content, "useIemsTelemetry"));
+    assert_non_null(strstr(content, "暂无遥测数据"));
 }
 
 static void test_tou_arbitrage_gantt_and_four_tier_tariff_schedule(void **state) {
@@ -76,6 +84,10 @@ static void test_tou_arbitrage_gantt_and_four_tier_tariff_schedule(void **state)
     assert_non_null(strstr(content, "hourlySchedule"));
     assert_non_null(strstr(content, "dailyRevenue"));
     assert_non_null(strstr(content, "往返效率"));
+    // No hard-coded profit/energy numbers; explicit empty state until stats API exists.
+    assert_null(strstr(content, "842.50"));
+    assert_null(strstr(content, "420.0"));
+    assert_non_null(strstr(content, "暂无收益/电量统计数据"));
 }
 
 static void test_anti_reverse_pid_deadband_and_curtailment_loop(void **state) {
@@ -90,6 +102,10 @@ static void test_anti_reverse_pid_deadband_and_curtailment_loop(void **state) {
     assert_non_null(strstr(content, "Kp / Ki / Kd"));
     assert_non_null(strstr(content, "describeArc"));
     assert_non_null(strstr(content, "并网点功率"));
+    assert_null(strstr(content, "Math.random"));
+    assert_null(strstr(content, "tickPIDLoop"));
+    assert_non_null(strstr(content, "useIemsTelemetry"));
+    assert_non_null(strstr(content, "暂无遥测数据"));
 }
 
 static void test_demand_peak_shaving_and_transformer_redline_monitoring(void **state) {
@@ -104,6 +120,9 @@ static void test_demand_peak_shaving_and_transformer_redline_monitoring(void **s
     assert_non_null(strstr(content, "400 kW（80% 红线）"));
     assert_non_null(strstr(content, "500 kVA（上限）"));
     assert_non_null(strstr(content, "historyDemand"));
+    assert_null(strstr(content, "Math.random"));
+    assert_non_null(strstr(content, "useIemsTelemetry"));
+    assert_non_null(strstr(content, "暂无遥测数据"));
 }
 
 static void test_energy_flow_view_assembly_and_router_export(void **state) {
@@ -131,6 +150,26 @@ static void test_energy_flow_view_assembly_and_router_export(void **state) {
     assert_non_null(strstr(router_content, "EnergyFlowView.vue"));
 }
 
+static void test_iems_telemetry_page_and_widget_use_real_rest(void **state) {
+    (void)state;
+    char content[65536];
+    read_file_content("web/products/iems/pages/TelemetryOverview.vue", content, sizeof(content));
+    assert_non_null(strstr(content, "/api/v1/points/latest"));
+    assert_null(strstr(content, "/api/v1/iems/telemetry"));
+    assert_non_null(strstr(content, "pollIemsTelemetry"));
+    assert_non_null(strstr(content, "iems-telemetry-empty"));
+    assert_non_null(strstr(content, "暂无遥测数据"));
+
+    read_file_content("web/products/iems/components/PowerFlowCard.vue", content, sizeof(content));
+    assert_non_null(strstr(content, "pollIemsTelemetry"));
+    assert_non_null(strstr(content, "暂无遥测数据"));
+    assert_null(strstr(content, "/api/v1/iems/telemetry"));
+
+    read_file_content("web/core/src/sdk/telemetry.ts", content, sizeof(content));
+    assert_non_null(strstr(content, "/api/v1/points/latest?handles="));
+    assert_non_null(strstr(content, "emptyIemsTelemetry"));
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_sankey_power_flow_gpu_acceleration_and_bidirectional_mapping),
@@ -138,6 +177,7 @@ int main(void) {
         cmocka_unit_test(test_anti_reverse_pid_deadband_and_curtailment_loop),
         cmocka_unit_test(test_demand_peak_shaving_and_transformer_redline_monitoring),
         cmocka_unit_test(test_energy_flow_view_assembly_and_router_export),
+        cmocka_unit_test(test_iems_telemetry_page_and_widget_use_real_rest),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

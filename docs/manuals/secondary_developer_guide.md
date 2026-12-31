@@ -1,230 +1,132 @@
-# EdgeOS 嵌入式二次开发工程师手册 (Secondary Developer Guide)
+# EdgeOS 嵌入式二次开发工程师手册
 
-> **版本**：v2.0 (Clean Architecture & Contract-Driven Edition)  
-> **适用对象**：基于 EdgeOS / EdgeC 进行工业产品（储能 IEMS、配电融合终端 DCU、微电网网关等）定制、外设驱动编写与边缘算法接入的二次开发工程师。
-
----
-
-## 目录
-1. [架构哲学与核心法则](#1-架构哲学与核心法则)
-2. [开发环境与工具链准备](#2-开发环境与工具链准备)
-3. [5分钟快速创建新产品脚手架](#3-5分钟快速创建新产品脚手架)
-4. [契约驱动开发 (CDD) 规范](#4-契约驱动开发-cdd-规范)
-5. [自定义南向驱动开发规范](#5-自定义南向驱动开发规范)
-6. [自定义流计算与控制算法接入](#6-自定义流计算与控制算法接入)
-7. [跨 SDK 大版本自动迁移指南](#7-跨-sdk-大版本自动迁移指南)
-8. [Out-of-Tree 独立编译与 SDK 导出](#8-out-of-tree-独立编译与-sdk-导出)
-9. [反熵架构红线与自检清单](#9-反熵架构红线与自检清单)
+> 版本：v3.0（ADR-0010 产品自治 / 标识分层版）
+> 适用对象：基于 EdgeOS / EdgeC 做工业产品定制、协议驱动与边缘应用接入的工程师。
+> 分层速查：[标识分层短文档](../design/IDENTIFIER_LAYERS.md) · 现有扩展规范：[SECONDARY-DEV.md](../architecture/SECONDARY-DEV.md)
 
 ---
 
-## 1. 架构哲学与核心法则
+## 1. 架构与不可变边界
 
-EdgeOS 采用**整洁架构 (Clean Architecture)** 与 **DDD 领域驱动设计**，严格推行**四平面隔离**与**依赖倒置 (DIP)** 铁律：
+EdgeOS 采用分层与依赖倒置：**外层依赖内层**，产品在本产品目录内组合所需能力，公共层不反向认识产品。
 
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│                        EdgeOS 四平面架构模型                           │
-├───────────────────┬────────────────────────────────────────────────────┤
-│ 1. Foundation     │ DataHub 内存影子总线 (POSIX SHM) + 契约数据宪法    │
-│ 2. Control Plane  │ 状态机仲裁、任务调度、挂钟 MTT 确定性心跳          │
-│ 3. Compute Plane  │ 无锁流计算 DAG 管道、DSP/FFT 谐波分析、AI 推理保护 │
-│ 4. Execution      │ 南向驱动池 (Modbus/DLT645/CAN/104/DDS)、网络缓冲池 │
-└───────────────────┴────────────────────────────────────────────────────┘
-```
+- `foundation/`：零 OS 依赖的纯 C 库（编解码、CRC、环形缓冲基础类型、时钟/线程端口）。
+- `domain/`：纯业务不变量与状态机，不依赖框架、数据库、UI。
+- `components/`：可复用运行时组件，只通过消费者定义的端口交互。
+- `infra/`：外部系统适配器（SQLite、libuv、DDS、MQTT 等）与总线/存储实现。
+- `targets/<product>/`：产品聚合根与组合根（装配、映射、策略）；**产品自治**。
+- `sdk/`：二次开发公共头文件与 App Host 契约。
 
-### 🚨 二开开发者三大铁律：
-1. **统一门面引用**：仅允许包含 `<edgeos/edgeos.h>`、`<edgeos/datahub.h>`、`<edgeos/driver.h>` 公共 SDK 头文件，**严禁跨层直接引用内部实现头文件**；
-2. **契约驱动 (CDD)**：严禁在 C 源码中硬编码测点 TagID、协议寄存器地址或缩放系数，所有定义必须集中在 YAML 契约中；
-3. **零手工 Extern**：驱动注册完全由编译器依据 YAML 自动生成（`edge_driver_registry.c`），无需在产品 `main.c` 手写 `extern ...`。
+必须遵守（ADR-0010 / AGENTS.md）：
+
+1. **禁止全局契约体系**：不再有中心化点表编译器、全局 `contracts.h` 或跨产品连续数字标签池。点位映射、量纲与协议地址归各产品聚合根与防腐适配层（ACL）。
+2. **标识分层**：协议原生标识（OAD/DI/寄存器/IOA）只在产品映射目录；产品点位标识是产品本地枚举；`point_store` / DataHub 只使用进程内稠密句柄；北向只输出名称/JSON。详见 [IDENTIFIER_LAYERS.md](../design/IDENTIFIER_LAYERS.md)。
+3. **依赖倒置与端口**：跨层通过调用方定义的端口（函数指针表或 `*_port_t`）交互；驱动只认协议原生标识，不认识产品点名。
+4. **DataHub 是出站通道**：DataHub / `point_store` 负责进程内事件环与最新值，不再充当全局测点字典（ADR-0019）。
+5. **受保护文件**：`components/edge_core/` 与受保护 `foundation/include/` 头只读；需要改动时按流程登记 `contracts/schema/core_readonly_whitelist.txt`。
 
 ---
 
-## 2. 开发环境与工具链准备
+## 2. 工具链与常用命令
 
-### 依赖环境
-- **操作系统**：Linux (Ubuntu 20.04+, Debian 11+, 统信 UOS, OpenHarmony)
-- **编译工具链**：CMake $\ge 3.16$, Ninja $\ge 1.10$, GCC $\ge 9.0$ / Clang $\ge 10.0$
-- **二开辅助工具**：`edge-cli`（位于 `.local/linux-x86_64/bin/edge-cli`）与 `contract-compiler`
+- 构建：CMake（推荐 Ninja） + GCC/Clang；依赖版本与安装由仓库脚本提供。
+- 脚手架：`python3 tools/scaffold.py`（或 `python3 tools/nd.py`）。
+- 点表校验/生成：`.local/linux-x86_64/bin/hx schema validate <yaml>`、`hx schema gen <yaml> -o <dir>`、`hx schema verify --strict-stale`。
+- 测试：`ctest --output-on-failure -R '<pattern>'`；守卫：`python3 ci/scripts/run_guard_selftest.py`。
 
-### 环境变量配置
+`edge-cli` 仅保留历史脚手架/诊断辅助；新工程请用 `tools/scaffold.py` 与 `hx` 流程，不要生成全局契约文件或全局契约编译器产物。
+
+---
+
+## 3. 新建产品（target）
+
+1. 生成骨架：
+   ```bash
+   python3 tools/scaffold.py target my_gateway --out .
+   ```
+   生成 `products/my_gateway/product.yaml`、`targets/my_gateway/{CMakeLists.txt,prj.conf,app/,mappings/,systemd/}`；`main.c` 保持行缓冲 stdout，环境读取只放在 `config_load.c`。
+2. 在 `products/my_gateway/product.yaml` 声明本产品需要的 domains/components/infra/features 与预算。
+3. 在 `targets/my_gateway/mappings/` 维护本产品的协议点表（`edge_point_mapping` YAML）与 `hx` 生成头；协议 ID 只允许出现在产品目录。
+4. 在 `targets/my_gateway/app/` 写薄装配代码：创建 `point_store`、驱动管理器、总线/仲裁器、REST/UDS 端口，注入各端口实现。
+5. 单产品配置与编译：
+   ```bash
+   cmake -S . -B build-my_gateway -DEDGEC_PRODUCT=my_gateway
+   cmake --build build-my_gateway --target edge-my_gateway
+   ```
+6. 新增验收任务到 `acceptance/my_gateway/`，并在 `tests/` 增加产品单元测试。
+
+---
+
+## 4. 产品点位与映射
+
+每个产品自己维护点位模型和映射，不在中心 YAML 里声明：
+
+- **产品点位枚举/元数据**：放在产品适配层（参考 `targets/iems/app/iems_point_model.c`、`targets/dcu/mappings/dcu_698_registry.yaml`），只在本产品内使用。
+- **协议映射**：声明式 YAML（`kind: edge_point_mapping`）放 `targets/<product>/mappings/`，由 `hx` 校验并生成只读表；生成物不得手改。
+- **量纲/缩放**：随映射表或产品适配层一处定义；读路径与写路径互逆；不要在驱动与产品两处重复标定。
+- **产品 ACL**：`targets/<product>/app/<product>_driver_adapter.c` 负责 层 1 ↔ 层 2 的翻译；驱动只收协议原生标识。
+- **北向名称**：从产品点位/对象表派生，保持与主站协议（698/645/IEC104/MQTT）的字段语义一致。
+
+自检：
 ```bash
-export PATH="/path/to/edgeos/EdgeC/.local/linux-x86_64/bin:$PATH"
-export EDGEOS_ROOT="/path/to/edgeos/EdgeC"
+.local/linux-x86_64/bin/hx schema validate targets/my_gateway/mappings/my_gateway_point_mapping.yaml
+python3 ci/scripts/check_protocol_id_isolation.py --root .
+python3 ci/scripts/check_iems_point_mapping.py --root .   # IEMS 示例守卫
 ```
 
 ---
 
-## 3. 5分钟快速创建新产品脚手架
+## 5. 自定义南向驱动 / 设备接入
 
-使用 `edge-cli create-product` 一键生成符合标准整洁架构的产品应用脚手架：
-
-```bash
-edge-cli create-product microgrid_gateway
-```
-
-### 生成的标准化工程目录结构：
-```
-cmd/microgrid_gateway/
-├── CMakeLists.txt              # 规范 CMake 构建脚本，通过 edgeos 统一门面链接
-├── manifest.yaml               # 模块功能清单
-├── prj.conf                    # Kconfig 配置文件
-├── main.c                      # 产品入口，仅包含公共 SDK 头文件与优雅退出信号处理
-└── README.md                   # 产品说明文档
-contracts/products/
-└── microgrid_gateway.yaml      # 产品测点契约文件
-```
-
-### 编译与运行产品：
-```bash
-ninja -C build microgrid_gateway
-./build/products/microgrid_gateway/bin/microgrid_gateway
-```
+1. **新增协议**：先写纯编解码器（零 OS、零堆分配、零产品点位 ID），再实现 `edge_driver_t` 驱动虚表并注册到产品组合根。
+   ```bash
+   python3 tools/scaffold.py protocol my_proto --out .
+   ```
+   编解码器配套模糊/边界测试；协议原生 ID 由调用方传入，驱动不查表。
+2. **已有协议 + 新设备点表**：只新增 `targets/<product>/mappings/` 下的一份 YAML，经 `hx` 校验/生成；不写新的 C 调度器。
+   ```bash
+   python3 tools/scaffold.py device-map acme_inverter --out .
+   .local/linux-x86_64/bin/hx schema validate targets/acme_inverter/mappings/acme_inverter_point_mapping.yaml
+   ```
+3. **驱动接入**：产品组合根通过 `edge_driver_registry_port_t` / `driver_manager_register_table` 注入静态注册表；不要在核心层写产品分支。
+4. **列表与协议族**：Modbus RTU/TCP 等同一协议族共用一份点表和量纲口径，不按传输介质复制映射；帧层差异由传输适配器处理。
 
 ---
 
-## 4. 契约驱动开发 (CDD) 规范
+## 6. 边缘算法与策略接入
 
-### 4.1 契约 YAML 结构定义
-在 `contracts/products/<product_name>.yaml` 中声明测点与外设绑定：
-
-```yaml
-product: "microgrid_gateway"
-version: "1.0.0"
-
-# 1. 继承标准领域模型
-includes:
-  - "contracts/schema/domains/power.yaml"
-  - "contracts/schema/domains/storage.yaml"
-
-# 2. 绑定南向物理驱动映射
-bindings:
-  - driver: "custom_inverter"
-    protocol: "modbus"
-    device_addr: 1
-    registers:
-      - reg: 0x0100
-        tag: "GRID_VOLTAGE_A"
-        scaler: 0.1
-        type: "float32"
-        unit: "V"
-```
-
-### 4.2 契约静态语法校验
-提交或编译前，使用 `edge-cli` 进行静态诊断纠错：
-```bash
-edge-cli lint-contract contracts/products/microgrid_gateway.yaml --strict
-```
-编译器具备智能 Levenshtein 纠错功能（例如误写 `flot` 自动提示 `Did you mean 'float'?`，误写 `Volts` 自动提示规范化单位 `V`）。
+- 高频/可热更新算法优先走 `.eapp`（WASM/原生）App Host，不重编固件：
+  ```bash
+  python3 tools/scaffold.py eapp my_algo --out .
+  tools/edgeos-pack ...
+  ```
+  应用清单声明所需点位（`product.<p>.<name>` 或 `app.<owner>.<name>`）与最小权限；Host 通过 `point_store` / ACL 提供读写。
+- 微秒级硬实时或安全联锁算法放 `domain/<d>/`（纯 C11、零 OS/IO、零可写全局状态），由产品组合根以强类型回调接入。
+- 策略参数与限值走产品配置/参数端口，不在算法内部硬编码客户差异。
 
 ---
 
-## 5. 自定义南向驱动开发规范
+## 7. 验证与门禁
 
-### 5.1 快速生成驱动脚手架
-```bash
-edge-cli create-driver custom_meter --type=serial --protocol=modbus
-```
-
-### 5.2 实现 `edge_driver_ops_t` 接口
-在 `drivers/` 目录下实现设备驱动 VTable：
-
-```c
-#include <edgeos/driver.h>
-#include <edgeos/datahub.h>
-
-static int custom_meter_init(edge_driver_t *drv, const void *config) {
-    // 1. 初始化串口 / TCP 通信上下文
-    return 0;
-}
-
-static int custom_meter_read_telemetry(edge_driver_t *drv, edgeos_datahub_t *dh) {
-    // 2. 发送查询帧，接收报文并解析
-    // 3. 写入 DataHub 影子表 (纳秒级零拷贝写入)
-    pipe_msg_t msg = {
-        .tag_id = 1001,
-        .data_type = DATA_TYPE_FLOAT32,
-        .val.f32 = 220.5f,
-        .ts = edgeos_get_wall_time_ms(),
-    };
-    return datahub_write_shadow(dh, &msg);
-}
-
-const edge_driver_ops_t g_custom_meter_ops = {
-    .init = custom_meter_init,
-    .read_telemetry = custom_meter_read_telemetry,
-    .destroy = NULL,
-};
-```
-
----
-
-## 6. 自定义流计算与控制算法接入
-
-在微电网与储能控制中，算法需要实时感知 DataHub 变化并执行闭环计算：
-
-```c
-#include <edgeos/edgeos.h>
-#include <edgeos/datahub.h>
-
-void soc_protection_algorithm(edgeos_datahub_t *dh) {
-    pipe_msg_t soc_msg = {0};
-    // 1. 从 DataHub 影子表 $O(1)$ 快速读取最新 SOC
-    if (datahub_read_shadow(dh, TAG_BATTERY_SOC, &soc_msg) == 0) {
-        float soc = soc_msg.val.f32;
-        if (soc < 10.0f) {
-            // 2. 触发过放安全限功率保护
-            edge_log_warn("ALGO", "Battery SOC critically low (%.1f%%)! Throttling discharge.", soc);
-        }
-    }
-}
-```
-
----
-
-## 7. 跨 SDK 大版本自动迁移指南
-
-当升级至新版本 EdgeOS SDK 时，使用 `edge-cli migrate` 自动改写废弃 API 与老旧契约语法：
+提交前至少运行：
 
 ```bash
-# 1. 扫描诊断 (只读预览)
-edge-cli migrate --dir=cmd/my_custom_product
-
-# 2. 自动安全改写修复
-edge-cli migrate --dir=cmd/my_custom_product --fix
+cmake --build build -j"$(nproc)"
+ctest --test-dir build --output-on-failure -R '<affected>'
+python3 ci/scripts/run_guard_selftest.py
+python3 ci/scripts/check_protocol_id_isolation.py --root .
+python3 ci/scripts/check_plane_isolation.py --root .
 ```
 
-### 自动处理的迁移规则：
-- 自动将旧单数 `include:` 升级为标准 `includes:` 列表；
-- 自动将旧头文件 `#include "edgeos.h"` 替换为 `<edgeos/edgeos.h>`；
-- 自动将非标工程单位与数据类型别名归一化。
+完成定义：静态分析、测试与运行时验证证据三者齐全；守卫不得弱化。文档与代码不一致按 finding 处理。
 
 ---
 
-## 8. Out-of-Tree 独立编译与 SDK 导出
+## 8. 相关文档
 
-二次开发工程完全支持脱离 EdgeOS 源码树独立构建：
-
-```cmake
-# 二开独立工程 CMakeLists.txt 示例
-cmake_minimum_required(VERSION 3.16)
-project(my_independent_app C)
-
-find_package(EdgeOS REQUIRED)
-
-add_executable(my_independent_app main.c)
-target_link_libraries(my_independent_app PRIVATE EdgeOS::edgeos)
-```
-
----
-
-## 9. 反熵架构红线与自检清单
-
-在提交代码至评审或合并前，请对照以下红线清单自检：
-
-| 检查项 | 约束标准 | 违规后果 |
-|---|---|---|
-| **物理真实性** | 严禁在入库代码中使用 Hardcoded / Mock 静态占位数据 | 物理穿帮即视为任务彻底失败 |
-| **手术级修改** | 严禁随意格式化无关源码或扩大改动行数 | CI Diffstat 门禁拦截 |
-| **头文件污染** | 严禁产品和驱动直接包含 `modules/` 内部私有头文件 | 架构符号门禁拦截 |
-| **契约一致性** | 测点定义必须在 YAML 声明，严禁在 C 代码出现魔法测点 ID | CDD 编译器校验拦截 |
+- [标识分层](IDENTIFIER_LAYERS.md)（本手册配套短文档）
+- [去全局契约与数字标签架构](../design/no-tagid-no-contract-architecture.md)
+- [ADR-0010 废除全局契约编译器与数字标签](../adr/0010-eliminate-global-contracts-and-tagid.md)
+- [ADR-0019 DataHub 归 infra](../adr/0019-datahub-ownership.md)
+- [单根二次开发规范](../architecture/SECONDARY-DEV.md)
+- [实时运行动态方案](../plans/2026-11-21-webui-live-dynamics-plan.md)
