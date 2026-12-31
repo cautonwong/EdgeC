@@ -415,6 +415,105 @@ static void test_snapshot_roundtrip_and_corruption(void **state) {
     rmdir(dir);
 }
 
+
+static uint32_t test_crc32(const uint8_t *data, size_t len) {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= data[i];
+        for (int bit = 0; bit < 8; bit++) {
+            crc = (crc >> 1) ^ (0xEDB88320u & (uint32_t)-(int32_t)(crc & 1u));
+        }
+    }
+    return ~crc;
+}
+
+static void patch_snapshot_crc(uint8_t *buf, size_t len) {
+    buf[20] = buf[21] = buf[22] = buf[23] = 0;
+    uint32_t crc = test_crc32(buf, len);
+    buf[20] = (uint8_t)(crc & 0xFFu);
+    buf[21] = (uint8_t)((crc >> 8) & 0xFFu);
+    buf[22] = (uint8_t)((crc >> 16) & 0xFFu);
+    buf[23] = (uint8_t)((crc >> 24) & 0xFFu);
+}
+
+static void test_snapshot_crc_all_or_nothing_and_v2_reject(void **state) {
+    (void)state;
+    char dir[] = "/tmp/edge_point_store_crc_XXXXXX";
+    char snap[512];
+    char bad[512];
+    char old[512];
+    assert_non_null(mkdtemp(dir));
+    snprintf(snap, sizeof(snap), "%s/snapshot.bin", dir);
+    snprintf(bad, sizeof(bad), "%s/snapshot.bad", dir);
+    snprintf(old, sizeof(old), "%s/snapshot.v2", dir);
+
+    point_slot_t values[2];
+    make_value(&values[0], 1.5);
+    make_value(&values[1], 2.5);
+    assert_int_equal(point_store_write(&g_store, 0, &values[0]), 0);
+    assert_int_equal(point_store_write(&g_store, 3, &values[1]), 0);
+    assert_int_equal(point_store_save_snapshot(&g_store, snap), 0);
+
+    uint8_t buf[4096];
+    ssize_t len = read_file(snap, buf, sizeof(buf));
+    assert_true(len > 100);
+    /* The header locks the format version to v3 (CRC-bearing). */
+    assert_int_equal(buf[4], 3);
+    assert_int_equal(buf[5], 0);
+
+    /* A single flipped payload byte must fail the CRC and leave every live
+     * slot untouched (all-or-nothing). */
+    uint8_t tampered[4096];
+    memcpy(tampered, buf, (size_t)len);
+    tampered[32 + 40] ^= 0xFFu; /* record 0 value byte */
+    assert_int_equal(write_file(bad, tampered, (size_t)len), 0);
+
+    point_store_t loaded;
+    point_slot_t loaded_slots[TEST_TOTAL];
+    assert_int_equal(point_store_init(&loaded, loaded_slots, TEST_PRODUCT_CAP, TEST_APP_CAP, NULL,
+                                      NULL),
+                     0);
+    make_value(&values[0], 42.0);
+    assert_int_equal(point_store_write(&loaded, 0, &values[0]), 0);
+    assert_int_equal(point_store_load_snapshot(&loaded, bad), -EINVAL);
+    point_slot_t out;
+    bool stale = false;
+    assert_int_equal(point_store_read(&loaded, 0, &out, &stale), 0);
+    assert_true(out.val.f64 == 42.0);
+    assert_int_equal(point_store_read(&loaded, 3, &out, &stale), -ENOENT);
+
+    /* Even with a recomputed valid CRC, an invalid record is rejected before
+     * any slot is restored. */
+    uint8_t invalid[4096];
+    memcpy(invalid, buf, (size_t)len);
+    invalid[32 + 3 * 64 + 36] = 0; /* record 3 value_type = invalid */
+    patch_snapshot_crc(invalid, (size_t)len);
+    assert_int_equal(write_file(bad, invalid, (size_t)len), 0);
+    assert_int_equal(point_store_load_snapshot(&loaded, bad), -EINVAL);
+    assert_int_equal(point_store_read(&loaded, 0, &out, &stale), 0);
+    assert_true(out.val.f64 == 42.0);
+
+    /* Legacy v2 snapshots (no CRC) are explicitly rejected. */
+    uint8_t legacy[4096];
+    memcpy(legacy, buf, (size_t)len);
+    legacy[4] = 2;
+    legacy[5] = 0;
+    assert_int_equal(write_file(old, legacy, (size_t)len), 0);
+    assert_int_equal(point_store_load_snapshot(&loaded, old), -EINVAL);
+    assert_true(out.val.f64 == 42.0);
+
+    /* No temp artifacts survive a successful save. */
+    char temp_path[640];
+    snprintf(temp_path, sizeof(temp_path), "%s.tmp.%ld", snap, (long)getpid());
+    struct stat stbuf;
+    assert_int_not_equal(stat(temp_path, &stbuf), 0);
+
+    unlink(snap);
+    unlink(bad);
+    unlink(old);
+    rmdir(dir);
+}
+
 static void test_wal_replay_and_torn_tail(void **state) {
     (void)state;
     char dir[] = "/tmp/edge_point_store_wal_XXXXXX";
@@ -669,6 +768,77 @@ static void test_unsubscribe_from_handler(void **state) {
     assert_int_equal(point_store_drain_dirty(&g_store), 0);
 }
 
+
+typedef struct {
+    point_store_t *store;
+    _Atomic int entered;
+    _Atomic int release;
+    _Atomic int finished;
+    _Atomic int calls;
+} inflight_drain_t;
+
+typedef struct {
+    inflight_drain_t *env;
+} drain_thread_arg_t;
+
+static void blocking_handler(void *ctx, uint32_t handle, const point_slot_t *slot) {
+    (void)handle;
+    (void)slot;
+    inflight_drain_t *env = (inflight_drain_t *)ctx;
+
+    atomic_fetch_add(&env->calls, 1);
+    atomic_store(&env->entered, 1);
+    while (atomic_load(&env->release) == 0) {
+        usleep(1000);
+    }
+    /* Context is still owned here until the handler returns; unsubscribe must
+     * not return (and allow the caller to free ctx) before this point. */
+    assert_int_equal(env->calls, 1);
+    atomic_store(&env->finished, 1);
+}
+
+static void *drain_thread_fn(void *arg) {
+    drain_thread_arg_t *a = (drain_thread_arg_t *)arg;
+    assert_int_equal(point_store_drain_dirty(a->env->store), 1);
+    return NULL;
+}
+
+static void *release_thread_fn(void *arg) {
+    inflight_drain_t *env = (inflight_drain_t *)arg;
+    while (atomic_load(&env->entered) == 0) usleep(1000);
+    usleep(100000);
+    atomic_store(&env->release, 1);
+    return NULL;
+}
+
+static void test_unsubscribe_waits_for_inflight_drain(void **state) {
+    (void)state;
+    point_slot_t value;
+    inflight_drain_t env;
+    memset(&env, 0, sizeof(env));
+    env.store = &g_store;
+    drain_thread_arg_t arg = {.env = &env};
+
+    int token = point_store_subscribe(&g_store, blocking_handler, &env);
+    assert_true(token > 0);
+    make_value(&value, 6.0);
+    assert_int_equal(point_store_write(&g_store, 0, &value), 0);
+
+    pthread_t drain_thread;
+    pthread_t release_thread;
+    assert_int_equal(pthread_create(&release_thread, NULL, release_thread_fn, &env), 0);
+    assert_int_equal(pthread_create(&drain_thread, NULL, drain_thread_fn, &arg), 0);
+
+    while (atomic_load(&env.entered) == 0) usleep(1000);
+    /* Returns only after the in-flight handler has finished. */
+    assert_int_equal(point_store_unsubscribe(&g_store, token), 0);
+    assert_int_equal(atomic_load(&env.finished), 1);
+    assert_int_equal(atomic_load(&env.calls), 1);
+
+    assert_int_equal(pthread_join(drain_thread, NULL), 0);
+    assert_int_equal(pthread_join(release_thread, NULL), 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup(test_layout, setup_store),
@@ -681,11 +851,13 @@ int main(void) {
         cmocka_unit_test_setup(test_seqlock_threads, setup_store),
         cmocka_unit_test_setup(test_reentrant_subscribe, setup_store),
         cmocka_unit_test_setup(test_snapshot_roundtrip_and_corruption, setup_store),
+        cmocka_unit_test_setup(test_snapshot_crc_all_or_nothing_and_v2_reject, setup_store),
         cmocka_unit_test_setup(test_wal_replay_and_torn_tail, setup_store),
         cmocka_unit_test_setup(test_point_store_wal_epoch_crash_window, setup_store),
         cmocka_unit_test_setup(test_wal_append_failure_requeues_dirty, setup_store),
         cmocka_unit_test_setup(test_dirty_eagain_requeues, setup_store),
         cmocka_unit_test_setup(test_unsubscribe_from_handler, setup_store),
+        cmocka_unit_test_setup(test_unsubscribe_waits_for_inflight_drain, setup_store),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

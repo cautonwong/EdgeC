@@ -1691,6 +1691,14 @@ TEST_MATRIX = [
         "bad_target": os.path.join(FIXTURES_DIR, "bad_hot_path_regressions"),
         "arg_flag": "--root",
         "expect_bad": "HOT_PATH_REGRESSION"
+    },
+    {
+        "guard_name": "check_console_security_wiring.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_console_security_wiring.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_console_wiring"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_console_wiring"),
+        "arg_flag": "--root",
+        "expect_bad": "CONSOLE_WIRING_VIOLATION"
     }
 ]
 
@@ -2011,6 +2019,7 @@ LIVE_CHECK_SCRIPTS = [
     "check_test_io_eintr.py",
     "check_iems_soc_policy.py",
     "check_hot_path_regressions.py",
+    "check_console_security_wiring.py",
 ]
 
 LIVE_CHECK_EXEMPTIONS = {

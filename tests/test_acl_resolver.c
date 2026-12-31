@@ -367,6 +367,33 @@ static void test_app_slot_range(void **state) {
     assert_int_equal(acl_resolver_resolve(&g_resolver, "app.alpha.far", &request, &out), -ERANGE);
 }
 
+
+/* A product profile may not claim dense handles at/after app_base: those
+ * indices belong to the app slot region. */
+static void test_profile_count_must_not_overlap_app_base(void **state) {
+    (void)state;
+    product_profile_t profiles[3];
+    static product_point_t points[APP_BASE + 1u];
+
+    memset(profiles, 0, sizeof(profiles));
+    memset(points, 0, sizeof(points));
+    profiles[0] = dcu_product_profile_v1;
+    profiles[1] = dcu_product_profile_v2;
+    profiles[2] = iems_product_profile_v1;
+    for (size_t i = 0; i < APP_BASE + 1u; i++) {
+        points[i] = dcu_product_profile_v1.points[0];
+    }
+    profiles[2].profile = "probe@1";
+    profiles[2].points = points;
+    profiles[2].count = APP_BASE + 1u;
+
+    acl_resolver_t resolver;
+    assert_int_equal(acl_resolver_init(&resolver, profiles, 3, APP_BASE, APP_CAP, NULL, NULL),
+                     -ERANGE);
+    profiles[2].count = APP_BASE;
+    assert_int_equal(acl_resolver_init(&resolver, profiles, 3, APP_BASE, APP_CAP, NULL, NULL), 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup(test_profile_mismatch, setup_resolver),
@@ -382,6 +409,7 @@ int main(void) {
         cmocka_unit_test_setup(test_dcu_aggregates, setup_resolver),
         cmocka_unit_test_setup(test_app_resolution, setup_resolver),
         cmocka_unit_test_setup(test_app_slot_range, setup_resolver),
+        cmocka_unit_test(test_profile_count_must_not_overlap_app_base),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

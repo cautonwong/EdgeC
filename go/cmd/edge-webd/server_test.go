@@ -41,12 +41,17 @@ func testAuthStore(t *testing.T) *authStore {
 	if err != nil {
 		t.Fatal(err)
 	}
+	hashEngineer, err := hashPasswordArgon2id("Engineer-Pass-2026")
+	if err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(t.TempDir(), "auth.json")
 	payload := fmt.Sprintf(`{"users":[
 		{"username":"viewer","role":"viewer","password_hash":%q},
 		{"username":"operator","role":"operator","password_hash":%q},
+		{"username":"engineer","role":"engineer","password_hash":%q},
 		{"username":"admin","role":"admin","password_hash":%q}]}`,
-		hashViewer, hashOperator, hashAdmin)
+		hashViewer, hashOperator, hashEngineer, hashAdmin)
 	if err := os.WriteFile(path, []byte(payload), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -100,6 +105,20 @@ func newFakeUDS(t *testing.T, product *fakeProduct) string {
 		product.lastReqID = r.Header.Get("X-Request-Id")
 		product.mu.Unlock()
 		_, _ = io.WriteString(w, `{"data":{"status":"ok"},"request_id":"p4"}`)
+	})
+	mux.HandleFunc("/api/v1/system/stats", func(w http.ResponseWriter, r *http.Request) {
+		product.mu.Lock()
+		product.lastPath = r.URL.Path
+		product.mu.Unlock()
+		_, _ = io.WriteString(w, `{"data":{"watermark":0.048},"request_id":"p11"}`)
+	})
+	mux.HandleFunc("/api/v1/actor/set", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		product.mu.Lock()
+		product.lastPath = r.URL.Path
+		product.lastBody = string(raw)
+		product.mu.Unlock()
+		_, _ = io.WriteString(w, `{"data":{"status":"ok"},"request_id":"p12"}`)
 	})
 	mux.HandleFunc("/api/v1/alarms", func(w http.ResponseWriter, r *http.Request) {
 		product.mu.Lock()
@@ -519,6 +538,7 @@ func TestSessionPermissions(t *testing.T) {
 		want []string
 	}{
 		{"operator", "Operator-Pass-2026", []string{"core.alarm:write", "core.app:execute"}},
+		{"engineer", "Engineer-Pass-2026", []string{"core.alarm:write", "core.app:execute"}},
 		{"admin", "Admin-Pass-2026", []string{"core.alarm:write", "core.app:execute"}},
 		{"viewer", "Viewer-Pass-2026", []string{}},
 	}

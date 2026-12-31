@@ -41,6 +41,7 @@ type webd struct {
 	wsPollInterval time.Duration
 	wsPollTTL      time.Duration
 	telemetry      *telemetryCache
+	audit          *consoleAuditStore
 
 	dummyHashOnce sync.Once
 	dummyHash     string
@@ -76,7 +77,11 @@ func newWebd(cfg config, store *authStore) (*webd, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &webd{cfg: cfg, store: store, sessions: sessions, uds: newUDSClient(cfg.uds),
+	audit, err := newConsoleAuditStore(cfg.auditLog, cfg.auditLog != "")
+	if err != nil {
+		return nil, err
+	}
+	w := &webd{cfg: cfg, store: store, sessions: sessions, uds: newUDSClient(cfg.uds), audit: audit,
 		loginGate: make(chan struct{}, loginConcurrency), loginFails: make(map[string][]time.Time),
 		loginReadTimeout: defaultLoginReadTimeout, wsReadTimeout: defaultWSReadTimeout,
 		wsPingInterval: defaultWSPingInterval, wsWriteTimeout: defaultWSWriteTimeout,
@@ -237,6 +242,11 @@ func (w *webd) authorized(s *session, r *http.Request) bool {
 	}
 	path := r.URL.Path
 	if path == "/api/v1/auth/logout" {
+		return true
+	}
+	/* Console routes carry their own server-side RBAC/two-man policy in the
+	 * handler (Observer/Operator/Engineer/Admin), including audited denials. */
+	if strings.HasPrefix(path, "/api/v1/debug/cli/") {
 		return true
 	}
 	if s.Role == "admin" {
@@ -459,7 +469,7 @@ func authMe(user userRecord, s *session) map[string]interface{} {
 		display = user.Username
 	}
 	permissions := []string{}
-	if user.Role == "admin" || user.Role == "operator" {
+	if user.Role == "admin" || user.Role == "operator" || user.Role == "engineer" {
 		permissions = []string{"core.alarm:write", "core.app:execute"}
 	}
 	return map[string]interface{}{
@@ -557,6 +567,14 @@ func (w *webd) dispatchAuthenticated(rw http.ResponseWriter, r *http.Request, s 
 		w.proxyApps(rw, r)
 	case r.Method == http.MethodPost && path == "/api/v1/control":
 		w.proxyControl(rw, r)
+	case r.Method == http.MethodPost && path == "/api/v1/debug/cli/exec":
+		w.handleConsoleExec(rw, r, s)
+	case r.Method == http.MethodGet && path == "/api/v1/debug/cli/completions":
+		w.handleConsoleCompletions(rw, r, s)
+	case r.Method == http.MethodGet && path == "/api/v1/debug/cli/audit/verify":
+		w.handleConsoleAuditVerify(rw, r, s)
+	case r.Method == http.MethodGet && path == "/api/v1/debug/cli/audit":
+		w.handleConsoleAudit(rw, r, s)
 	case strings.HasPrefix(path, "/api/v1/apps/"):
 		if !canonicalAppPath(r.Method, path) {
 			writeError(rw, r, http.StatusNotFound, "NOT_FOUND", "route not found")

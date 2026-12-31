@@ -55,10 +55,12 @@ int launcher_materialize_native(const char *apps_root, const char *app_id,
 
 /**
  * Extract a sidecar payload to the root-owned `<apps_root>/<app_id>/app.payload`
- * with O_EXCL|O_NOFOLLOW temp creation and an fd-anchored reopen, verify its
- * SHA-256 against the signed payload bytes, and open the executable image for
- * fexecve(). The app directory must already exist and resolve inside
- * apps_root. Returns 0 with out/out_fd, or a negative edge_launch_error_t.
+ * with a unique random-suffixed O_EXCL|O_NOFOLLOW temp creation (no
+ * pre-unlink) and an fd-anchored reopen, verify its SHA-256 against the signed
+ * payload bytes, and open the executable image for fexecve(). app_id must be a
+ * single valid path component and the app directory must already exist and
+ * resolve inside apps_root. Returns 0 with out/out_fd, or a negative
+ * edge_launch_error_t.
  */
 int launcher_materialize_sidecar(const char *apps_root, const char *app_id,
                                  const uint8_t *payload, size_t payload_len, char *out,

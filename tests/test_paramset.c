@@ -73,10 +73,29 @@ static void test_audit_failure_keeps_old_group(void **state) {
     free(storage);
 }
 
+
+static void test_crc_mismatch_audits_current_old_group(void **state) {
+    (void)state;
+    void *storage = malloc(edge_paramset_storage_size());
+    assert_non_null(storage);
+    audit_env_t env = {0};
+    edge_paramset_audit_port_t port = {.record = fake_record, .ctx = &env};
+    edge_paramset_t *ps = edge_paramset_init_in(storage, edge_paramset_storage_size(), &port);
+    assert_non_null(ps);
+    assert_int_equal(edge_paramset_activate(ps, 3, 10u, 10u, "op1", 100), 0);
+    assert_int_equal(edge_paramset_activate(ps, 4, 11u, 12u, "op2", 200), -1);
+    assert_int_equal(env.last.old_group, 3u);
+    assert_int_equal(env.last.new_group, 4u);
+    assert_int_equal(env.last.result, -1);
+    assert_int_equal(edge_paramset_active_group(ps), 3u);
+    free(storage);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_crc_gate_and_audit),
         cmocka_unit_test(test_audit_failure_keeps_old_group),
+        cmocka_unit_test(test_crc_mismatch_audits_current_old_group),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

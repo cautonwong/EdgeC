@@ -8,6 +8,7 @@ struct edge_event_ring_s {
     uint32_t head; /* next pop */
     uint32_t count;
     uint64_t overflow_count;
+    uint64_t store_error_count;
     uint64_t last_seq;
     bool has_seq;
 };
@@ -29,6 +30,16 @@ edge_event_ring_t *edge_event_ring_init_in(void *storage, size_t storage_size,
 int edge_event_ring_push(edge_event_ring_t *ring, const edge_soe_event_t *event) {
     if (!ring || !event) return -1;
     if (ring->has_seq && event->seq <= ring->last_seq) return -1;
+    /* Persist before committing to the ring: if the store rejects the record,
+     * the in-memory sequence/overflow state stays unchanged and the error is
+     * returned to the caller instead of being silently discarded. */
+    if (ring->cfg.store.store) {
+        int store_rc = ring->cfg.store.store(ring->cfg.store.ctx, event);
+        if (store_rc != 0) {
+            ring->store_error_count++;
+            return store_rc;
+        }
+    }
     if (ring->count == ring->cfg.capacity) {
         ring->head = (ring->head + 1u) % ring->cfg.capacity;
         ring->count--;
@@ -39,9 +50,6 @@ int edge_event_ring_push(edge_event_ring_t *ring, const edge_soe_event_t *event)
     ring->count++;
     ring->last_seq = event->seq;
     ring->has_seq = true;
-    if (ring->cfg.store.store) {
-        (void)ring->cfg.store.store(ring->cfg.store.ctx, event);
-    }
     return 0;
 }
 
@@ -60,4 +68,8 @@ uint64_t edge_event_ring_overflow_count(const edge_event_ring_t *ring) {
 
 uint32_t edge_event_ring_size(const edge_event_ring_t *ring) {
     return ring ? ring->count : 0u;
+}
+
+uint64_t edge_event_ring_store_error_count(const edge_event_ring_t *ring) {
+    return ring ? ring->store_error_count : 0u;
 }

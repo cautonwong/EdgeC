@@ -504,6 +504,119 @@ paths:
       x-auth-level: session
       x-resource-scope: gateway
       x-audit-level: none
+  /api/v1/debug/cli/exec:
+    post:
+      tags:
+      - system
+      summary: Execute a console command under server-side RBAC, two-man rule and audit
+      description: 'The server derives identity/role from the session cookie, classifies
+        command risk, verifies a second operator credential for high-risk commands,
+        and records an audit entry with a server-computed CRC32. Client-supplied role
+        or CRC fields are ignored.
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/CSRFToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - command
+              properties:
+                command:
+                  type: string
+                supervisorUser:
+                  type: string
+                supervisorToken:
+                  type: string
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Command result (output may be empty for mutations)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Success'
+        '400':
+          description: Invalid or unknown command
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - sessionCookie: []
+      x-auth-level: session
+      x-resource-scope: gateway
+      x-audit-level: high
+  /api/v1/debug/cli/completions:
+    get:
+      tags:
+      - system
+      summary: Role-filtered console command completions
+      parameters:
+      - name: prefix
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Completion list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Success'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - sessionCookie: []
+      x-auth-level: session
+      x-resource-scope: gateway
+      x-audit-level: none
+  /api/v1/debug/cli/audit:
+    get:
+      tags:
+      - system
+      summary: Query server-side console audit trail records with CRC32 seals
+      responses:
+        '200':
+          description: Audit records
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Success'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - sessionCookie: []
+      x-auth-level: session
+      x-resource-scope: gateway
+      x-audit-level: none
+  /api/v1/debug/cli/audit/verify:
+    get:
+      tags:
+      - system
+      summary: Verify the CRC32 seal of every stored console audit record
+      responses:
+        '200':
+          description: Integrity summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Success'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      security:
+      - sessionCookie: []
+      x-auth-level: session
+      x-resource-scope: gateway
+      x-audit-level: none
 components:
   securitySchemes:
     sessionCookie:

@@ -166,6 +166,11 @@ int acl_resolver_init(acl_resolver_t *resolver, const product_profile_t *profile
             (profiles[i].count > 0 && profiles[i].points == NULL)) {
             return -EINVAL;
         }
+        /* Product handles are the dense indices [0, count); they must stay
+         * strictly below the app slot base or they collide with app handles. */
+        if (profiles[i].count > app_base) {
+            return -ERANGE;
+        }
     }
     memset(resolver, 0, sizeof(*resolver));
     resolver->profiles = profiles;

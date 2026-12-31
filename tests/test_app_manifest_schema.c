@@ -1,8 +1,13 @@
 #include <cmocka.h>
 #include <stdarg.h>
 #include <stddef.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <string.h>
 
 #include "eapp_verify.h"
@@ -178,12 +183,56 @@ static void test_json_parser_ignores_description_spoofing(void **state) {
     free(info);
 }
 
+
+static void test_launcher_read_eapp_rejects_traversal_and_symlinks(void **state) {
+    (void)state;
+    char root[] = "/tmp/edgec-eapp-verify-XXXXXX";
+    assert_non_null(mkdtemp(root));
+    char app_dir[256];
+    char pkg[320];
+    char link_dir[320];
+    char link_pkg[320];
+    snprintf(app_dir, sizeof(app_dir), "%s/app1", root);
+    assert_int_equal(mkdir(app_dir, 0755), 0);
+    snprintf(pkg, sizeof(pkg), "%s/package.eapp", app_dir);
+    int fd = open(pkg, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    assert_true(fd >= 0);
+    assert_int_equal(write(fd, "not-a-package", 13), 13);
+    close(fd);
+    snprintf(link_dir, sizeof(link_dir), "%s/linkdir", root);
+    assert_int_equal(symlink(app_dir, link_dir), 0);
+    snprintf(link_pkg, sizeof(link_pkg), "%s/app2", root);
+    assert_int_equal(mkdir(link_pkg, 0755), 0);
+    char link_pkg_path[512];
+    snprintf(link_pkg_path, sizeof(link_pkg_path), "%s/package.eapp", link_pkg);
+    assert_int_equal(symlink(pkg, link_pkg_path), 0);
+
+    eapp_manifest_info_t info;
+    uint8_t *payload = NULL;
+    size_t payload_len = 0;
+    char reason[200];
+    const char *bad_ids[] = {"../app1", "app1/..", "..", ".", "a/b", "", "linkdir", "app2"};
+    for (size_t i = 0; i < sizeof(bad_ids) / sizeof(bad_ids[0]); i++) {
+        assert_int_equal(launcher_read_eapp(root, bad_ids[i], "/nonexistent.pub", &info, &payload,
+                                            &payload_len, reason, sizeof(reason)),
+                         -1);
+        assert_null(payload);
+    }
+    unlink(link_pkg_path);
+    rmdir(link_pkg);
+    unlink(link_dir);
+    unlink(pkg);
+    rmdir(app_dir);
+    rmdir(root);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_schema_agrees_on_canonical_v2),
         cmocka_unit_test(test_schema_accepts_egress_host_port),
         cmocka_unit_test(test_schema_rejects_shared_invalid_manifests),
         cmocka_unit_test(test_json_parser_ignores_description_spoofing),
+        cmocka_unit_test(test_launcher_read_eapp_rejects_traversal_and_symlinks),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
