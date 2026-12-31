@@ -10,6 +10,7 @@
 #include "thread_port_uv.h"
 #include <setjmp.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -36,14 +37,14 @@ typedef struct {
 
 typedef struct {
     fake_sub_t subs[4];
-    int sub_count;
-    int sub_calls;
+    _Atomic int sub_count;
+    _Atomic int sub_calls;
     int publish_calls;
     char pub_topic[NORTH_IPC_TOPIC_MAX];
     uint8_t pub_payload[256];
     size_t pub_len;
-    bool connected;
-    uint32_t epoch;
+    _Atomic bool connected;
+    _Atomic uint32_t epoch;
 } fake_transport_t;
 
 typedef struct {
@@ -83,32 +84,38 @@ static int ft_subscribe(void* ctx, const char* topic,
                         void (*cb)(void* user, const char* topic, const uint8_t* p, size_t len),
                         void* user) {
     fake_transport_t* ft = (fake_transport_t*)ctx;
-    ft->sub_calls++;
-    for (int i = 0; i < ft->sub_count; i++) {
+    int count = atomic_load_explicit(&ft->sub_count, memory_order_relaxed);
+    for (int i = 0; i < count; i++) {
         if (strcmp(ft->subs[i].topic, topic) == 0) {
             ft->subs[i].cb = cb;
             ft->subs[i].user = user;
+            atomic_fetch_add_explicit(&ft->sub_calls, 1, memory_order_release);
             return 0;
         }
     }
-    if (ft->sub_count >= 4) return -1;
-    snprintf(ft->subs[ft->sub_count].topic, sizeof(ft->subs[ft->sub_count].topic), "%s", topic);
-    ft->subs[ft->sub_count].cb = cb;
-    ft->subs[ft->sub_count].user = user;
-    ft->sub_count++;
+    if (count >= 4) {
+        atomic_fetch_add_explicit(&ft->sub_calls, 1, memory_order_release);
+        return -1;
+    }
+    snprintf(ft->subs[count].topic, sizeof(ft->subs[count].topic), "%s", topic);
+    ft->subs[count].cb = cb;
+    ft->subs[count].user = user;
+    atomic_store_explicit(&ft->sub_count, count + 1, memory_order_release);
+    atomic_fetch_add_explicit(&ft->sub_calls, 1, memory_order_release);
     return 0;
 }
 
 static bool ft_connected(void* ctx) {
-    return ((fake_transport_t*)ctx)->connected;
+    return atomic_load_explicit(&((fake_transport_t*)ctx)->connected, memory_order_relaxed);
 }
 
 static uint32_t ft_epoch(void* ctx) {
-    return ((fake_transport_t*)ctx)->epoch;
+    return atomic_load_explicit(&((fake_transport_t*)ctx)->epoch, memory_order_relaxed);
 }
 
 static void ft_fire(fake_transport_t* ft, const char* topic, const uint8_t* payload, size_t len) {
-    for (int i = 0; i < ft->sub_count; i++) {
+    int count = atomic_load_explicit(&ft->sub_count, memory_order_acquire);
+    for (int i = 0; i < count; i++) {
         if (ft->subs[i].cb && _topic_match(ft->subs[i].topic, topic)) {
             ft->subs[i].cb(ft->subs[i].user, topic, payload, len);
             return;
@@ -149,7 +156,10 @@ static north_ipc_port_t _fake_port(fake_port_t* fp) {
 
 static void harness_init(harness_t* h) {
     memset(h, 0, sizeof(*h));
-    h->ft.connected = true;
+    atomic_init(&h->ft.sub_count, 0);
+    atomic_init(&h->ft.sub_calls, 0);
+    atomic_init(&h->ft.connected, true);
+    atomic_init(&h->ft.epoch, 0);
     nb_transport_ops_t t = {
         .ctx = &h->ft,
         .publish = ft_publish,
@@ -169,8 +179,12 @@ static void harness_stop(harness_t* h) {
 }
 
 static void wait_sub_calls(fake_transport_t* ft, int calls) {
-    for (int i = 0; i < WAIT_MS / 20 && ft->sub_calls < calls; i++) usleep(20000);
-    assert_int_equal(ft->sub_calls, calls);
+    for (int i = 0; i < WAIT_MS / 20 &&
+                    atomic_load_explicit(&ft->sub_calls, memory_order_acquire) < calls;
+         i++) {
+        usleep(20000);
+    }
+    assert_int_equal(atomic_load_explicit(&ft->sub_calls, memory_order_acquire), calls);
 }
 
 static void _one_endpoint(harness_t* h) {
@@ -189,8 +203,8 @@ static void test_wildcard_subscribed_once(void** state) {
     wait_sub_calls(&h.ft, 1);
     usleep(1200000); /* 再等两轮 poll，确认没有重复订阅 */
 
-    assert_int_equal(h.ft.sub_calls, 1);
-    assert_int_equal(h.ft.sub_count, 1);
+    assert_int_equal(atomic_load_explicit(&h.ft.sub_calls, memory_order_acquire), 1);
+    assert_int_equal(atomic_load_explicit(&h.ft.sub_count, memory_order_acquire), 1);
     assert_string_equal(h.ft.subs[0].topic, "ipc/E4B853F333/#");
     assert_non_null(h.ft.subs[0].cb);
     harness_stop(&h);
@@ -215,7 +229,7 @@ static void test_no_port_no_subscribe(void** state) {
     wait_sub_calls(&h.ft, 1);
     usleep(1200000);
 
-    assert_int_equal(h.ft.sub_calls, 1);
+    assert_int_equal(atomic_load_explicit(&h.ft.sub_calls, memory_order_acquire), 1);
     assert_string_equal(h.ft.subs[0].topic, "edge/N1/NCMD");
     harness_stop(&h);
 }
@@ -370,7 +384,7 @@ static void test_set_port_resubscribes(void** state) {
     wait_sub_calls(&h.ft, 2);
 
     /* fake transport 与 mqtt_producer 一样按主题去重，槽位仍只有一条。 */
-    assert_int_equal(h.ft.sub_count, 1);
+    assert_int_equal(atomic_load_explicit(&h.ft.sub_count, memory_order_acquire), 1);
     assert_string_equal(h.ft.subs[0].topic, "ipc/E4B853F333/#");
     harness_stop(&h);
 }
@@ -385,9 +399,9 @@ static void test_epoch_does_not_resubscribe(void** state) {
     assert_int_equal(northbound_mgr_start(&h.mgr), 0);
     wait_sub_calls(&h.ft, 1);
 
-    h.ft.epoch = 1;
+    atomic_store_explicit(&h.ft.epoch, 1, memory_order_relaxed);
     usleep(1200000); /* 让 poll 看到新代数 */
-    assert_int_equal(h.ft.sub_calls, 1);
+    assert_int_equal(atomic_load_explicit(&h.ft.sub_calls, memory_order_acquire), 1);
     harness_stop(&h);
 }
 

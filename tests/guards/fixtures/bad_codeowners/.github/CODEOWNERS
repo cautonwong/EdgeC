@@ -1,0 +1,3 @@
+# Bad fixture: rule points at a deleted path.
+*       @cautonwong
+/modules/edge_core/         @cautonwong

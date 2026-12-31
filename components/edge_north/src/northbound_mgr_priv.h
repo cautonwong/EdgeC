@@ -1,6 +1,7 @@
 #ifndef NORTHBOUND_MGR_PRIV_H
 #define NORTHBOUND_MGR_PRIV_H
 
+#include <stdatomic.h>
 #include <stddef.h>
 
 #include <uv.h>
@@ -12,7 +13,8 @@
 /* 私有实现状态嵌在 northbound_mgr_t.priv_storage 中，由调用方随管理器一起分配。 */
 typedef struct {
     uv_thread_t thread;
-    uv_loop_t *loop;
+    /* Published for cross-thread wakeups (_nb_wake); cleared before teardown. */
+    _Atomic(uv_loop_t *) loop;
     uv_loop_t loop_storage;
     uv_timer_t poll_timer;
     uv_async_t stop_async;

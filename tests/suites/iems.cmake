@@ -103,7 +103,7 @@ if(ENABLE_ASAN)
     list(APPEND _launcher_test_env "ASAN_OPTIONS=detect_leaks=0:halt_on_error=1")
 endif()
 if(ENABLE_TSAN)
-    list(APPEND _launcher_test_env "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0")
+    list(APPEND _launcher_test_env "TSAN_OPTIONS=halt_on_error=1:suppress_equal_stacks=1:die_after_fork=0:exitcode=66:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
 endif()
 if(ENABLE_UBSAN)
     list(APPEND _launcher_test_env "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1")
@@ -564,7 +564,7 @@ set_tests_properties(test_iems_config_loader_assembly PROPERTIES TIMEOUT 60)
 # SQLite pthreadMutexEnter suppression while keeping fail-closed halt_on_error=1.
 if(ENABLE_TSAN)
     set_tests_properties(test_iems_config_loader_assembly PROPERTIES
-        ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1:die_after_fork=0:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
+        ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1:die_after_fork=0:exitcode=66:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
 endif()
 
 
@@ -818,8 +818,9 @@ target_link_libraries(test_datahub_dds_mesh PRIVATE -Wl,--start-group
     cmocka::cmocka
     pthread dl rt m)
 add_test(NAME test_datahub_dds_mesh COMMAND test_datahub_dds_mesh)
-# race 在 third-party/cyclonedds 的 socket 层，不在本仓库代码里；关掉 TSAN 的
-# race 判定，避免第三方实现让本仓库的门禁变红。
+# 豁免登记（check_tsan_policy.py 唯一白名单）：race 在 third-party/cyclonedds
+# 的 socket 层，不在本仓库代码里；关掉 TSAN 的 race 判定，避免第三方实现让
+# 本仓库的门禁变红。
 if(ENABLE_TSAN)
     set_tests_properties(test_datahub_dds_mesh PROPERTIES
         ENVIRONMENT "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0")
@@ -847,9 +848,10 @@ target_link_libraries(test_dds_qos_matrix PRIVATE -Wl,--start-group
     cmocka::cmocka
     pthread dl rt m)
 add_test(NAME test_dds_qos_matrix COMMAND test_dds_qos_matrix)
-# Same Cyclone DDS third-party teardown race as test_datahub_dds_mesh
-# (ddsi_serdata_unref free vs ddsrt_sendmsg read); this test uses a bare
-# add_test, so it does not inherit add_edge_test's TSan policy.
+# 豁免登记（check_tsan_policy.py 唯一白名单）：与 test_datahub_dds_mesh 相同的
+# Cyclone DDS 第三方 teardown race（ddsi_serdata_unref free vs ddsrt_sendmsg
+# read）；this test uses a bare add_test, so it does not inherit add_edge_test's
+# TSan policy.
 if(ENABLE_TSAN)
     set_tests_properties(test_dds_qos_matrix PROPERTIES
         ENVIRONMENT "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0")

@@ -34,6 +34,8 @@ struct datahub_s {
         edge_wakeup_fn wakeup;
         void *ctx;
     } listeners[16];
+    uv_mutex_t listener_lock;   /**< Guards listeners[] and listener_count. */
+    bool listener_lock_inited;
     atomic_int listener_count;
     uv_check_t batch_check;     /**< [新增] 用于在本轮 Loop 结束前合并通知 */
     atomic_bool batch_pending;  /**< [新增] 标记是否有待处理的批次 */

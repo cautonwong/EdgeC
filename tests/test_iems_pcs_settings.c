@@ -1,3 +1,5 @@
+/* 本文件用 cmocka 断言宏；#undef NDEBUG 仍保留，防止头文件/内联 C assert 被 Release 抹掉。 */
+#undef NDEBUG
 extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
 __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
     (void)argc; (void)argv; (void)reason; (void)reason_size;

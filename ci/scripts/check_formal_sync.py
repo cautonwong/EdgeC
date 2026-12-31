@@ -3,7 +3,7 @@
 
 formal_manifest.py owns the schema and path/negative rules; this guard keeps the
 checked-in claims honest: covered symbols exist, sync commits are ancestors,
-covered files that changed since sync warn, and every tracked file under
+covered files that changed since sync warn (and fail under --strict), and every tracked file under
 formal/ is either declared by a row or on the small allowlist
 (manifest shards, README, vendored tools).
 """
@@ -25,7 +25,7 @@ def git(root, *args):
     ).stdout.strip()
 
 
-def check_row(root, row):
+def check_row(root, row, strict=False):
     where = row.where
     errors = []
     covered_files = []
@@ -60,10 +60,17 @@ def check_row(root, row):
     changed = set(git(root, "diff", "--name-only", f"{row['sync']}..HEAD").splitlines())
     for rel_path in covered_files:
         if rel_path in changed:
-            warnings.append(
+            message = (
                 f"{where}: {rel_path} changed since sync {row['sync']}; "
-                "update the harness and advance sync"
+                "update the harness and advance the manifest sync column. "
+                "Fix: update the harness, commit it, then set sync to that "
+                "commit (in a PR use two commits: first the code/harness "
+                "commit, then a manifest sync commit pointing at it)."
             )
+            if strict:
+                errors.append(message)
+            else:
+                warnings.append(message)
     return errors, warnings
 
 
@@ -95,6 +102,11 @@ def main():
         description="Check formal manifest metadata and sync."
     )
     parser.add_argument("--root", default=".", help="repository root")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="treat covered files changed since sync as errors (exit 1)",
+    )
     args = parser.parse_args()
     root = os.path.abspath(args.root)
 
@@ -107,7 +119,7 @@ def main():
     errors = []
     warnings = []
     for row in rows:
-        row_errors, row_warnings = check_row(root, row)
+        row_errors, row_warnings = check_row(root, row, strict=args.strict)
         errors.extend(row_errors)
         warnings.extend(row_warnings)
 

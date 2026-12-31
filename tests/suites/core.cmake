@@ -162,11 +162,12 @@ if(TARGET edge_app_host_runtime)
                           edge_infra edge_common_interface pthread)
 endif()
 add_edge_test(test_latest_value_port test_latest_value_port.c)
-# The concurrency suite must fail on a data race; the shared default sets
-# halt_on_error=0 for single-threaded lock-order noise.
+# The concurrency suite must fail on a data race. The shared default is
+# already fail-closed (halt_on_error=1:exitcode=66); this entry also drops
+# suppress_equal_stacks so duplicate member races stay distinct.
 if(ENABLE_TSAN)
     set_tests_properties(test_point_store PROPERTIES
-        ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1:die_after_fork=0")
+        ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1:die_after_fork=0:exitcode=66:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
 endif()
 
 add_edge_test(test_registry_snapshot test_registry_snapshot.c)
@@ -711,7 +712,7 @@ foreach(t
         set_tests_properties(${t} PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0:halt_on_error=1")
     endif()
     if(ENABLE_TSAN)
-        set_tests_properties(${t} PROPERTIES ENVIRONMENT "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0")
+        set_tests_properties(${t} PROPERTIES ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1:suppress_equal_stacks=1:die_after_fork=0:exitcode=66:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
     endif()
     if(ENABLE_UBSAN)
         set_tests_properties(${t} PROPERTIES ENVIRONMENT "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1")

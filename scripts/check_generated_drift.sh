@@ -31,7 +31,7 @@ fi
 
 # 2. 确保核心产品中零 contracts.h 污染
 echo "  [2/3] Checking core products for forbidden contracts.h contamination..."
-PRODUCTS=("cmd/dcu" "cmd/iems")
+PRODUCTS=("targets/dcu" "targets/iems")
 for p in "${PRODUCTS[@]}"; do
     if [ -d "${ROOT_DIR}/${p}" ]; then
         if grep -rn --include="*.c" --include="*.h" '#include.*"contracts\.h"' "${ROOT_DIR}/${p}" >/dev/null 2>&1; then
@@ -46,11 +46,12 @@ for p in "${PRODUCTS[@]}"; do
     fi
 done
 
-# 3. 确保核心模块 modules/ 零 contracts 依赖
-echo "  [3/3] Verifying modules/ plane isolation from contracts..."
-if grep -rn --include="*.c" --include="*.h" '#include.*"contracts\.h"' "${ROOT_DIR}/modules" >/dev/null 2>&1; then
-    echo "    ❌ VIOLATION: modules/ contains forbidden '#include \"contracts.h\"'!"
-    grep -rn --include="*.c" --include="*.h" '#include.*"contracts\.h"' "${ROOT_DIR}/modules"
+# 3. 确保核心层（components/domain/infra/foundation）零 contracts 依赖
+echo "  [3/3] Verifying six-layer roots isolation from contracts..."
+CONTRACT_SCAN_ROOTS=("${ROOT_DIR}/components" "${ROOT_DIR}/domain" "${ROOT_DIR}/infra" "${ROOT_DIR}/foundation")
+if grep -rn --include="*.c" --include="*.h" '#include.*"contracts\.h"' "${CONTRACT_SCAN_ROOTS[@]}" >/dev/null 2>&1; then
+    echo "    ❌ VIOLATION: six-layer roots contain forbidden '#include \"contracts.h\"'!"
+    grep -rn --include="*.c" --include="*.h" '#include.*"contracts\.h"' "${CONTRACT_SCAN_ROOTS[@]}"
     VIOLATIONS=$((VIOLATIONS + 1))
 fi
 

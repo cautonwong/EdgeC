@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 
 #include "sqlite_service.h"
+#include "../infra/storage/edge_infra_storage/sqlite_service_internal.h"
 
 // --- 辅助工具 ---
 
@@ -160,14 +161,23 @@ static void test_flush_worker_persists(void** state) {
     }
 
     int rows = 0;
-    for (int i = 0; i < 100 && rows < 2; i++) {
+    /* Drive the loop until the async flush worker has been queued and its
+     * after-work callback cleared is_flushing; only then open a raw read
+     * connection so we never read the WAL index concurrently with the worker
+     * (SQLite's cross-connection WAL locking is not TSAN-visible). */
+    bool flush_started = false;
+    bool flush_done = false;
+    for (int i = 0; i < 100 && !flush_done; i++) {
         uv_run(loop, UV_RUN_NOWAIT);
+        if (svc->is_flushing) flush_started = true;
+        if (flush_started && !svc->is_flushing) flush_done = true;
         usleep(10000);
-        sqlite3* raw = NULL;
-        if (sqlite3_open(db_path, &raw) != SQLITE_OK) {
-            if (raw) sqlite3_close(raw);
-            continue;
-        }
+    }
+    assert_true(flush_started);
+    assert_true(flush_done);
+    assert_int_equal(svc->last_flush_rc, 0);
+    sqlite3* raw = NULL;
+    if (sqlite3_open(db_path, &raw) == SQLITE_OK) {
         rows = count_all_shard_rows(raw);
         sqlite3_close(raw);
     }
@@ -512,12 +522,15 @@ static void test_gc_async_trims_and_destroy_waits(void** state) {
     }
     assert_int_equal(count_telemetry_live(db), 10);
     assert_int_equal(sqlite_svc_gc_async(svc), 0);
-    int rows = 10;
-    for (int i = 0; i < 300 && rows != 9; i++) {
+    /* Wait for the async GC worker to finish before touching the main
+     * connection: concurrent cross-connection WAL reads/writes are safe under
+     * SQLite's cross-process locking but not visible to TSAN. */
+    for (int i = 0; i < 300 && svc->gc_busy; i++) {
         uv_run(loop, UV_RUN_NOWAIT);
         usleep(2000);
-        rows = count_telemetry_live(db);
     }
+    assert_false(svc->gc_busy);
+    int rows = count_telemetry_live(db);
     assert_int_equal(rows, 9);
 
     /* Schedule another worker and destroy immediately: destroy must wait. */

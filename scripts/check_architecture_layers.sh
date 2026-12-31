@@ -13,7 +13,7 @@ VIOLATIONS=0
 
 # 1. 算法层头文件不得直接包含具体的 datahub.h 或 <uv.h>
 echo "  [1/7] Checking algorithm component public headers..."
-for f in "${REPO_ROOT}"/modules/edge_{ai,battery,health,power,runtime}/include/*.h; do
+for f in "${REPO_ROOT}"/components/edge_{ai,battery,health,power,runtime}/include/*.h; do
     if grep -E '^[[:space:]]*#[[:space:]]*include[[:space:]]+["<]datahub\.h[">]' "$f" >/dev/null 2>&1; then
         echo "    ❌ VIOLATION: Algorithm header $(basename "$f") includes concrete datahub.h"
         VIOLATIONS=$((VIOLATIONS + 1))
@@ -24,12 +24,15 @@ for f in "${REPO_ROOT}"/modules/edge_{ai,battery,health,power,runtime}/include/*
     fi
 done
 
-# 2. 外部公开端口 edge_port.h 不得直接包含 datahub.h
-echo "  [2/7] Checking foundation/include/edge_port.h..."
-if grep -E '^[[:space:]]*#[[:space:]]*include[[:space:]]+["<]datahub\.h[">]' "${REPO_ROOT}/foundation/include/edge_port.h" >/dev/null 2>&1; then
-    echo "    ❌ VIOLATION: edge_port.h includes datahub.h directly"
-    VIOLATIONS=$((VIOLATIONS + 1))
-fi
+# 2. 外部公开端口不得直接包含 datahub.h
+echo "  [2/7] Checking foundation/include public headers..."
+for h in "${REPO_ROOT}"/foundation/include/*.h; do
+    [ -f "$h" ] || continue
+    if grep -E '^[[:space:]]*#[[:space:]]*include[[:space:]]+["<]datahub\.h[">]' "$h" >/dev/null 2>&1; then
+        echo "    ❌ VIOLATION: foundation/include/$(basename "$h") includes datahub.h directly"
+        VIOLATIONS=$((VIOLATIONS + 1))
+    fi
+done
 
 # 3. 核心领域与调度公开头文件不得包含 <uv.h>
 echo "  [3/7] Checking core public contracts for transitive <uv.h> contamination..."
@@ -71,7 +74,7 @@ done
 
 # 5. 算法实现源文件不得直接包含具体的 datahub.h
 echo "  [5/7] Checking algorithm component implementation source files..."
-for f in "${REPO_ROOT}"/modules/edge_{ai,battery,health,power,runtime}/src/*.c; do
+for f in "${REPO_ROOT}"/components/edge_{ai,battery,health,power,runtime}/src/*.c; do
     base=$(basename "$f")
     if grep -E '^[[:space:]]*#[[:space:]]*include[[:space:]]+["<]datahub\.h[">]' "$f" >/dev/null 2>&1; then
         echo "    ❌ VIOLATION: Algorithm source file ${base} includes concrete datahub.h directly (must use consumer ports)"
@@ -102,13 +105,13 @@ for d in "${PROTECTED_DRIVERS[@]}"; do
     fi
 done
 
-# 7. modules 目录公共头文件严禁包含产品前缀 (dcu_*, iems_*) 污染 (Issue #402)
-echo "  [7/12] Checking modules/ public headers for product namespace contamination..."
-for h in "${REPO_ROOT}"/modules/*/include/*.h; do
+# 7. components 目录公共头文件严禁包含产品前缀 (dcu_*, iems_*) 污染 (Issue #402)
+echo "  [7/12] Checking components/ public headers for product namespace contamination..."
+for h in "${REPO_ROOT}"/components/*/include/*.h; do
     [ -f "$h" ] || continue
     base=$(basename "$h")
     if [[ "$base" =~ ^(dcu_|iems_) ]]; then
-        echo "    ❌ VIOLATION: Product-prefixed header $base found in modules public API (${h})"
+        echo "    ❌ VIOLATION: Product-prefixed header $base found in components public API (${h})"
         VIOLATIONS=$((VIOLATIONS + 1))
     fi
 done
@@ -150,7 +153,7 @@ fi
 
 # 13. 业务全局实例排查 (禁止 g_dcu_inventory 等破坏聚合根自治的全局遗留) (Issue #404)
 echo "  [13/13] Checking for legacy business global state (g_dcu_inventory)..."
-if grep -rn --exclude-dir=build --exclude-dir=.git --exclude-dir=.venv --include="*.c" --include="*.h" '\<g_dcu_inventory\>' "${REPO_ROOT}/cmd" "${REPO_ROOT}/modules" >/dev/null 2>&1; then
+if grep -rn --exclude-dir=build --exclude-dir=.git --exclude-dir=.venv --include="*.c" --include="*.h" '\<g_dcu_inventory\>' "${REPO_ROOT}/targets" "${REPO_ROOT}/components" >/dev/null 2>&1; then
     echo "    ❌ VIOLATION: Found illegal reference to legacy g_dcu_inventory global instance"
     VIOLATIONS=$((VIOLATIONS + 1))
 fi

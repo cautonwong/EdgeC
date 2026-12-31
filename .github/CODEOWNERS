@@ -1,12 +1,14 @@
 # EdgeOS Core Architecture CODEOWNERS
-# 任何对核心目录、数据宪法和基础设施接口的修改必须经过双人架构签署
+# 当前为单一 owner：@cautonwong。核心路径单独列出，便于分支保护
+# 对核心目录与契约要求 code owner review。
 
 # 全局默认
 *       @cautonwong
 
 # 纯净内核与数据宪法（严格只读）
-/modules/edge_core/     @cautonwong
-/include/contract_data_types.h  @cautonwong
+/components/edge_core/                            @cautonwong
+/components/edge_core/include/contract_data_types.h @cautonwong
+/foundation/include/                              @cautonwong
 
 # 契约与构建底座
 /contracts/schema/      @cautonwong

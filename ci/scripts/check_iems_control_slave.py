@@ -24,9 +24,9 @@ def strip_comments(text):
 def scan(root):
     problems = []
     # W2-03: the six-layer layout moved the product from cmd/iems to
-    # targets/iems; scan both so a stale checkout and the live tree are covered.
+    # targets/iems/app.
     paths = []
-    for pattern in ("cmd/iems/*.c", "targets/iems/app/*.c"):
+    for pattern in ("targets/iems/app/*.c",):
         paths.extend(glob.glob(os.path.join(root, pattern)))
     for path in sorted(paths):
         with open(path, encoding="utf-8", errors="replace") as handle:

@@ -250,8 +250,10 @@ static void test_wall_ts_flows_from_snf_and_send_boundary(void **state) {
     atomic_store(&g_emit_realtime, false);
 
     /* ack 精确断言：注入 1700000000000123 µs，编码必须是 1700000000000 ms。 */
+    north_driver_t* driver = NULL;
     assert_int_equal(
-        g_mgr.driver_port.attach(g_mgr.driver_port.ctx, "SparkplugB", &g_mgr.nb_driver), 0);
+        g_mgr.driver_port.attach(g_mgr.driver_port.ctx, "SparkplugB", &driver), 0);
+    atomic_store_explicit(&g_mgr.nb_driver, driver, memory_order_release);
     atomic_store(&g_test_now_us, 1700000000000123ULL);
     atomic_store(&g_ndata_count, 0);
     assert_int_equal(northbound_mgr_publish_ack(&g_mgr, 0x2234, "rt_ack", true), 0);
@@ -273,8 +275,9 @@ static void test_wall_ts_flows_from_snf_and_send_boundary(void **state) {
     assert_true(zero_root_ms + 1000ULL >= zero_before_us / 1000ULL);
     assert_true(zero_root_ms <= zero_after_us / 1000ULL + 1000ULL);
 
-    g_mgr.driver_port.detach(g_mgr.driver_port.ctx, g_mgr.nb_driver);
-    g_mgr.nb_driver = NULL;
+    driver = atomic_load_explicit(&g_mgr.nb_driver, memory_order_acquire);
+    g_mgr.driver_port.detach(g_mgr.driver_port.ctx, driver);
+    atomic_store_explicit(&g_mgr.nb_driver, NULL, memory_order_release);
 
     /* SnF 回放 + NBIRTH：线程起 poll(500ms) 置在线，SnF 周期(5s)补发。 */
     atomic_store(&g_ndata_count, 0);

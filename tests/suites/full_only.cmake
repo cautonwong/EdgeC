@@ -121,10 +121,11 @@ target_link_libraries(test_caller_allocated_storage PRIVATE -Wl,--start-group
     pthread dl rt m)
 add_test(NAME test_caller_allocated_storage COMMAND test_caller_allocated_storage)
 # 单线程用例：sqlite 内部两把互斥锁在同一线程交替获取，TSAN 报的锁序反转
-# 构不成死锁（没有第二个线程），与其它单线程用例一样关掉该判定。
+# 构不成死锁（没有第二个线程）；用 tsan.supp 只抑制 SQLite 的
+# pthreadMutexEnter 包装，其余 race 仍按 halt_on_error=1 失败。
 if(ENABLE_TSAN)
     set_tests_properties(test_caller_allocated_storage PROPERTIES
-        ENVIRONMENT "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0")
+        ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1:suppress_equal_stacks=1:die_after_fork=0:exitcode=66:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
 endif()
 
 # TAIQU-001 台区算法包 (.eapp/可选组件, 不进产品二进制): 定点不平衡/线损/异常用电

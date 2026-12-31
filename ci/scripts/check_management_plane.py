@@ -4,7 +4,8 @@
 Rules enforced:
   1. No C file under infra/uds_rpc/ may create or bind a TCP socket for
      HTTP serving (uv_tcp_init / uv_tcp_bind). The C product's management
-     plane is HTTP/1.1 over AF_UNIX only.
+     plane is HTTP/1.1 over AF_UNIX only. The scan root must contain at
+     least one .c/.h file (fail-closed against a vacuous scan).
   2. go/cmd/ contains exactly one command: edge-webd.
   3. No Go file references edgeos.go/pkg/shm or /dev/shm (zero Go SHM).
 """
@@ -36,20 +37,26 @@ def _iter_files(root, suffixes):
 
 def check(root):
     violations = []
-    rest_api = os.path.join(root, "adapters", "rest_api")
-    if os.path.isdir(rest_api):
-        for path in _iter_files(rest_api, (".c", ".h")):
-            try:
-                text = open(path, encoding="utf-8", errors="ignore").read()
-            except OSError:
-                continue
-            for line_no, line in enumerate(text.splitlines(), 1):
-                if TCP_CALL.search(line):
-                    rel = os.path.relpath(path, root).replace("\\", "/")
-                    violations.append(
-                        f"MANAGEMENT_PLANE_TCP_LISTENER {rel}:{line_no}: "
-                        f"{line.strip()}"
-                    )
+    uds_rpc = os.path.join(root, "infra", "uds_rpc")
+    scanned = 0
+    for path in _iter_files(uds_rpc, (".c", ".h")):
+        scanned += 1
+        try:
+            text = open(path, encoding="utf-8", errors="ignore").read()
+        except OSError:
+            continue
+        for line_no, line in enumerate(text.splitlines(), 1):
+            if TCP_CALL.search(line):
+                rel = os.path.relpath(path, root).replace("\\", "/")
+                violations.append(
+                    f"MANAGEMENT_PLANE_TCP_LISTENER {rel}:{line_no}: "
+                    f"{line.strip()}"
+                )
+    if scanned == 0:
+        violations.append(
+            "MANAGEMENT_PLANE_SCAN_EMPTY infra/uds_rpc scanned 0 .c/.h file(s); "
+            "refusing a vacuous management-plane pass"
+        )
 
     go_cmd = os.path.join(root, "go", "cmd")
     if os.path.isdir(go_cmd):
@@ -83,7 +90,7 @@ def check(root):
                 elif DEV_SHM.search(line):
                     violations.append(f"GO_SHM_REFERENCE {rel}:{line_no}: {line.strip()}")
 
-    return violations
+    return violations, scanned
 
 
 def main():
@@ -91,13 +98,17 @@ def main():
     parser.add_argument("--root", default=".", help="Repository root")
     args = parser.parse_args()
     root = os.path.abspath(args.root)
-    violations = check(root)
+    violations, scanned = check(root)
     if violations:
-        print(f"❌ [MANAGEMENT_PLANE] {len(violations)} violation(s):")
+        print(f"❌ [MANAGEMENT_PLANE] {len(violations)} violation(s) "
+              f"(infra/uds_rpc scanned {scanned} .c/.h file(s)):")
         for violation in violations:
             print(f"  - {violation}")
         return 1
-    print("✅ [MANAGEMENT_PLANE] C UDS-only, go/cmd=edge-webd, zero Go SHM references")
+    print(
+        f"✅ [MANAGEMENT_PLANE] C UDS-only (infra/uds_rpc scanned {scanned} .c/.h "
+        "file(s)), go/cmd=edge-webd, zero Go SHM references"
+    )
     return 0
 
 
