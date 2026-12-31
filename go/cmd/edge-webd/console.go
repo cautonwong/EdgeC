@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,6 +45,14 @@ func (r consoleRisk) String() string {
 const (
 	consoleBodyLimit = 16 << 10
 	consoleCmdLimit  = 512
+
+	// consoleAuditMemoryMax bounds the in-memory audit window; the on-disk
+	// .jsonl file remains the full history. Verification anchors the window
+	// to the hash of the newest record evicted from memory.
+	consoleAuditMemoryMax = 1000
+
+	consoleSupervisorKeyPrefix        = "console_supervisor:"
+	consoleSupervisorSessionKeyPrefix = "console_supervisor_session:"
 )
 
 type consoleRule struct {
@@ -134,14 +144,38 @@ type consoleAuditEntry struct {
 	ExecutionStatus int    `json:"execution_status"`
 	Result          string `json:"result"`
 	ResponseSummary string `json:"response_summary"`
+	PrevHash        uint32 `json:"prev_hash"`
 	ChecksumCRC32   uint32 `json:"crc32"`
+
+	// durable is false for in-memory-only records (denied Observer requests);
+	// such records never enter the disk history, ID sequence or hash chain.
+	durable bool
+	// replayTampered marks a record whose on-disk CRC/chain check failed while
+	// replaying; it is only needed if that record is later evicted from the
+	// bounded window (retained records are re-checked by verify).
+	replayTampered bool
+	// legacy marks a pre-chain record replayed from an old log (no prev_hash):
+	// it is validated with the legacy CRC formula and carries no chain link.
+	legacy bool
+}
+
+// consoleAuditDiskRecord is the replay view of a log line. PrevHash is a
+// pointer so its absence (a pre-chain legacy line) is distinguishable from a
+// chained line whose PrevHash is legitimately 0.
+type consoleAuditDiskRecord struct {
+	consoleAuditEntry
+	PrevHash *uint32 `json:"prev_hash"`
 }
 
 type consoleAuditStore struct {
-	mu      sync.Mutex
-	entries []consoleAuditEntry
-	nextID  uint64
-	file    *os.File
+	mu              sync.Mutex
+	entries         []consoleAuditEntry
+	nextID          uint64
+	chainHead       uint32
+	anchorHash      uint32
+	file            *os.File
+	historyErr      error
+	historyTampered int
 }
 
 func newConsoleAuditStore(path string, required bool) (*consoleAuditStore, error) {
@@ -149,18 +183,143 @@ func newConsoleAuditStore(path string, required bool) (*consoleAuditStore, error
 	if path == "" {
 		return store, nil
 	}
+	if err := store.replayFile(path); err != nil {
+		if required {
+			return nil, err
+		}
+		return &consoleAuditStore{}, nil
+	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		if required {
 			return nil, err
 		}
-		return store, nil
+		return &consoleAuditStore{}, nil
 	}
 	store.file = f
 	return store, nil
 }
 
+// replayFile restores nextID, the hash-chain head and the recent in-memory
+// window from an existing .jsonl log. The whole on-disk chain is validated:
+// a mid-file corruption or hash-chain break is recorded in historyErr so
+// verification reports it instead of silently accepting a corrupt history.
+// A trailing fragment without a terminating newline is an interrupted write
+// (the writer only commits complete newline-terminated records); it is
+// truncated so startup is not bricked by a torn last line.
+func (a *consoleAuditStore) replayFile(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	defer f.Close()
+	var expectedPrev uint32
+	var lastCRC uint32
+	var seenChained bool
+	// Stream the log through a bounded rolling window so a large history does
+	// not allocate every record in memory.
+	ring := make([]consoleAuditEntry, 0, consoleAuditMemoryMax)
+	ringHead := 0
+	var completeBytes int64
+	reader := bufio.NewReader(f)
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		if len(line) == 0 {
+			if readErr == nil || errors.Is(readErr, io.EOF) {
+				break
+			}
+			return readErr
+		}
+		if line[len(line)-1] != '\n' {
+			// Torn trailing line: the writer only commits complete
+			// newline-terminated records. Drop the fragment and keep the
+			// complete prefix so startup is not bricked.
+			if err := os.Truncate(path, completeBytes); err != nil {
+				return err
+			}
+			break
+		}
+		completeBytes += int64(len(line))
+		line = line[:len(line)-1]
+		if len(bytes.TrimSpace(line)) == 0 {
+			if readErr != nil && !errors.Is(readErr, io.EOF) {
+				return readErr
+			}
+			continue
+		}
+		var rec consoleAuditDiskRecord
+		if err := json.Unmarshal(line, &rec); err != nil {
+			a.historyTampered++
+			a.historyErr = fmt.Errorf("audit history line corrupted: %w", err)
+			if readErr != nil && !errors.Is(readErr, io.EOF) {
+				return readErr
+			}
+			continue
+		}
+		e := rec.consoleAuditEntry
+		e.durable = true
+		if e.ID > a.nextID {
+			a.nextID = e.ID
+		}
+		// Log format is monotonic: pre-chain legacy records first, then
+		// chained records. A legacy record after chained ones is a downgrade
+		// or forgery and is flagged even if its legacy CRC matches.
+		var lineTampered bool
+		if rec.PrevHash == nil {
+			e.legacy = true
+			lineTampered = seenChained || consoleAuditLegacyCRC(&e) != e.ChecksumCRC32
+		} else {
+			seenChained = true
+			e.PrevHash = *rec.PrevHash
+			lineTampered = consoleAuditCRC(&e) != e.ChecksumCRC32 || e.PrevHash != expectedPrev
+		}
+		if lineTampered {
+			e.replayTampered = true
+			a.historyErr = errors.New("audit history chain verification failed")
+		}
+		expectedPrev = e.ChecksumCRC32
+		lastCRC = e.ChecksumCRC32
+		if len(ring) < consoleAuditMemoryMax {
+			ring = append(ring, e)
+		} else {
+			dropped := ring[ringHead]
+			if dropped.replayTampered {
+				a.historyTampered++
+			}
+			a.anchorHash = dropped.ChecksumCRC32
+			ring[ringHead] = e
+			ringHead = (ringHead + 1) % consoleAuditMemoryMax
+		}
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return readErr
+		}
+	}
+	a.chainHead = lastCRC
+	if len(ring) < consoleAuditMemoryMax {
+		a.entries = append([]consoleAuditEntry(nil), ring...)
+	} else {
+		a.entries = make([]consoleAuditEntry, 0, consoleAuditMemoryMax)
+		a.entries = append(a.entries, ring[ringHead:]...)
+		a.entries = append(a.entries, ring[:ringHead]...)
+	}
+	return nil
+}
+
 func consoleAuditCRC(e *consoleAuditEntry) uint32 {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d\x00%d\x00%d\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%t\x00%s\x00%d\x00%s\x00%s",
+		e.ID, e.PrevHash, e.TimestampNS, e.Username, e.Role, e.AccountRole, e.ClientIP, e.Command,
+		e.RiskLevel, e.TwoManVerified, e.SupervisorUser, e.ExecutionStatus, e.Result,
+		e.ResponseSummary)
+	return crc32.ChecksumIEEE([]byte(b.String()))
+}
+
+// consoleAuditLegacyCRC is the pre-chain checksum formula (no PrevHash). It is
+// kept only to validate records written before the hash chain was introduced.
+func consoleAuditLegacyCRC(e *consoleAuditEntry) uint32 {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d\x00%d\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%t\x00%s\x00%d\x00%s\x00%s",
 		e.ID, e.TimestampNS, e.Username, e.Role, e.AccountRole, e.ClientIP, e.Command,
@@ -169,33 +328,100 @@ func consoleAuditCRC(e *consoleAuditEntry) uint32 {
 	return crc32.ChecksumIEEE([]byte(b.String()))
 }
 
+// appendMemoryLocked appends to the bounded window, evicting the oldest
+// records and moving the verification anchor to the newest evicted durable
+// record's hash.
+func (a *consoleAuditStore) appendMemoryLocked(e consoleAuditEntry) {
+	a.entries = append(a.entries, e)
+	if len(a.entries) > consoleAuditMemoryMax {
+		drop := len(a.entries) - consoleAuditMemoryMax
+		for i := 0; i < drop; i++ {
+			if a.entries[i].durable {
+				a.anchorHash = a.entries[i].ChecksumCRC32
+			}
+		}
+		a.entries = append([]consoleAuditEntry(nil), a.entries[drop:]...)
+	}
+}
+
 func (a *consoleAuditStore) record(e consoleAuditEntry) (consoleAuditEntry, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.nextID++
-	e.ID = a.nextID
+	e.ID = a.nextID + 1
 	if e.TimestampNS == 0 {
 		e.TimestampNS = uint64(time.Now().UnixNano())
 	}
 	if e.Timestamp == "" {
 		e.Timestamp = time.Unix(0, int64(e.TimestampNS)).UTC().Format(time.RFC3339Nano)
 	}
+	e.PrevHash = a.chainHead
+	e.durable = true
 	e.ChecksumCRC32 = consoleAuditCRC(&e)
-	a.entries = append(a.entries, e)
 	if a.file != nil {
 		raw, err := json.Marshal(e)
 		if err != nil {
 			return e, err
 		}
 		raw = append(raw, '\n')
-		if _, err := a.file.Write(raw); err != nil {
-			return e, err
+		info, statErr := a.file.Stat()
+		if statErr != nil {
+			return e, statErr
 		}
-		if err := a.file.Sync(); err != nil {
-			return e, err
+		offset := info.Size()
+		n, writeErr := a.file.Write(raw)
+		if writeErr == nil && n != len(raw) {
+			writeErr = io.ErrShortWrite
+		}
+		if writeErr == nil {
+			writeErr = a.file.Sync()
+		}
+		if writeErr != nil {
+			// Roll back any partial append and keep nextID/chain head at the
+			// last durable record so memory and disk never diverge.
+			if truncErr := a.file.Truncate(offset); truncErr != nil {
+				a.historyErr = fmt.Errorf("audit rollback truncate failed: %w", truncErr)
+			} else {
+				_ = a.file.Sync()
+			}
+			return e, writeErr
 		}
 	}
+	a.nextID = e.ID
+	a.chainHead = e.ChecksumCRC32
+	a.appendMemoryLocked(e)
 	return e, nil
+}
+
+// recordEphemeral stores a denied Observer request in the bounded in-memory
+// window only. Persisting every denied Observer request would let a viewer
+// account fsync-amplify the audit log; Observer has no console access, so
+// the denial stays visible in memory without touching the durable chain.
+func (a *consoleAuditStore) recordEphemeral(e consoleAuditEntry) consoleAuditEntry {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	e.ID = 0
+	if e.TimestampNS == 0 {
+		e.TimestampNS = uint64(time.Now().UnixNano())
+	}
+	if e.Timestamp == "" {
+		e.Timestamp = time.Unix(0, int64(e.TimestampNS)).UTC().Format(time.RFC3339Nano)
+	}
+	e.PrevHash = 0
+	e.durable = false
+	e.ChecksumCRC32 = consoleAuditCRC(&e)
+	a.appendMemoryLocked(e)
+	return e
+}
+
+func (a *consoleAuditStore) close() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.file == nil {
+		return nil
+	}
+	err := a.file.Close()
+	a.file = nil
+	return err
 }
 
 func (a *consoleAuditStore) list() []consoleAuditEntry {
@@ -206,15 +432,51 @@ func (a *consoleAuditStore) list() []consoleAuditEntry {
 	return out
 }
 
+func (a *consoleAuditStore) historyError() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.historyErr == nil {
+		return ""
+	}
+	return a.historyErr.Error()
+}
+
 func (a *consoleAuditStore) verify() (valid, tampered int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	prev := a.anchorHash
+	seenChained := false
 	for i := range a.entries {
-		if consoleAuditCRC(&a.entries[i]) == a.entries[i].ChecksumCRC32 {
+		e := &a.entries[i]
+		if !e.durable {
+			if consoleAuditCRC(e) == e.ChecksumCRC32 {
+				valid++
+			} else {
+				tampered++
+			}
+			continue
+		}
+		var ok bool
+		if e.legacy {
+			// Pre-chain records have no PrevHash link; only the legacy CRC
+			// applies, and they must not follow chained records.
+			ok = !seenChained && !e.replayTampered && consoleAuditLegacyCRC(e) == e.ChecksumCRC32
+		} else {
+			seenChained = true
+			ok = !e.replayTampered && consoleAuditCRC(e) == e.ChecksumCRC32 && e.PrevHash == prev
+		}
+		if ok {
 			valid++
 		} else {
 			tampered++
 		}
+		prev = e.ChecksumCRC32
+	}
+	tampered += a.historyTampered
+	// A recorded history integrity failure (including a failed rollback
+	// truncate) must never verify as clean.
+	if tampered == 0 && a.historyErr != nil {
+		tampered = 1
 	}
 	return valid, tampered
 }
@@ -238,6 +500,21 @@ func (w *webd) consoleAudit(s *session, r *http.Request, role, cmd string, risk 
 		RiskLevel:       risk.String(),
 		TwoManVerified:  twoMan,
 		SupervisorUser:  supervisor,
+		ExecutionStatus: status,
+		Result:          result,
+		ResponseSummary: summary,
+	})
+}
+
+func (w *webd) consoleAuditEphemeral(s *session, r *http.Request, role, cmd string, risk consoleRisk,
+	status int, result, summary string) consoleAuditEntry {
+	return w.audit.recordEphemeral(consoleAuditEntry{
+		Username:        s.Username,
+		Role:            role,
+		AccountRole:     s.Role,
+		ClientIP:        w.consoleClientIP(r),
+		Command:         cmd,
+		RiskLevel:       risk.String(),
 		ExecutionStatus: status,
 		Result:          result,
 		ResponseSummary: summary,
@@ -289,17 +566,38 @@ func (w *webd) verifyConsoleSupervisor(s *session, user, token string) (string, 
 	if strings.EqualFold(user, s.Username) {
 		return "SELF_REVIEW_DENIED", "supervisor must be a different principal", false
 	}
-	sup, ok := w.store.user(user)
-	if !ok {
+	supKey := consoleSupervisorKeyPrefix + strings.ToLower(user)
+	sessionKey := consoleSupervisorSessionKeyPrefix + s.Username
+	if w.loginRateLimited(supKey) || w.loginRateLimited(sessionKey) {
+		return "SUPERVISOR_RATE_LIMITED", "too many failed supervisor verification attempts", false
+	}
+	// Share the login Argon2id concurrency gate; fail fast when saturated
+	// rather than queueing unbounded password verification work.
+	select {
+	case w.loginGate <- struct{}{}:
+		defer func() { <-w.loginGate }()
+	default:
+		return "SUPERVISOR_BUSY", "supervisor verification capacity exhausted", false
+	}
+	fail := func() (string, string, bool) {
+		w.recordLoginFailure(supKey)
+		w.recordLoginFailure(sessionKey)
 		return "SUPERVISOR_AUTH_FAILED", "supervisor credentials rejected", false
 	}
+	sup, ok := w.store.user(user)
+	if !ok {
+		w.verifyDummy(token)
+		return fail()
+	}
 	if err := verifyPassword(sup.PasswordHash, token); err != nil {
-		return "SUPERVISOR_AUTH_FAILED", "supervisor credentials rejected", false
+		return fail()
 	}
 	_, supAllowed := consoleRole(sup.Role)
 	if !supAllowed || (sup.Role != "engineer" && sup.Role != "admin") {
-		return "SUPERVISOR_AUTH_FAILED", "supervisor role cannot approve high-risk commands", false
+		return fail()
 	}
+	w.clearLoginFailures(supKey)
+	w.clearLoginFailures(sessionKey)
 	return "", sup.Username, true
 }
 
@@ -323,7 +621,8 @@ func (w *webd) handleConsoleExec(rw http.ResponseWriter, r *http.Request, s *ses
 	cmd := strings.TrimSpace(req.Command)
 	roleName, allowed := consoleRole(s.Role)
 	if !allowed {
-		_, _ = w.consoleAudit(s, r, roleName, cmd, riskLow, false, "", http.StatusForbidden,
+		// Observer denials are memory-only: no disk write/fsync per request.
+		w.consoleAuditEphemeral(s, r, roleName, cmd, riskLow, http.StatusForbidden,
 			"denied", "Observer role has no console access")
 		writeError(rw, r, http.StatusForbidden, "CONSOLE_FORBIDDEN",
 			"role "+s.Role+" has no access to the interactive console")
@@ -354,17 +653,31 @@ func (w *webd) handleConsoleExec(rw http.ResponseWriter, r *http.Request, s *ses
 	if risk >= riskHigh {
 		code, msg, ok := w.verifyConsoleSupervisor(s, req.SupervisorUser, req.SupervisorToken)
 		if !ok {
+			status := http.StatusForbidden
+			if code == "SUPERVISOR_BUSY" || code == "SUPERVISOR_RATE_LIMITED" {
+				status = http.StatusTooManyRequests
+			}
 			if code == "" {
 				code = "TWO_MAN_REQUIRED"
 				msg = "high-risk command requires a second operator credential"
 			}
-			_, _ = w.consoleAudit(s, r, roleName, cmd, risk, false, "", http.StatusForbidden,
+			_, _ = w.consoleAudit(s, r, roleName, cmd, risk, false, "", status,
 				"denied", msg)
-			writeError(rw, r, http.StatusForbidden, code, msg)
+			writeError(rw, r, status, code, msg)
 			return
 		}
 		twoMan = true
 		supervisor = msg
+	}
+
+	// High-risk commands are audited before execution: if the durable
+	// pending/authorized record cannot be appended, the command must not run.
+	if risk >= riskHigh {
+		if _, auditErr := w.consoleAudit(s, r, roleName, cmd, risk, twoMan, supervisor, 0,
+			"pending", "two-man authorized; awaiting execution"); auditErr != nil {
+			writeError(rw, r, http.StatusInternalServerError, "AUDIT_FAILED", "audit record failed")
+			return
+		}
 	}
 
 	output, execStatus, code, msg := w.runConsoleCommand(r.Context(), s, cmd)
@@ -440,11 +753,15 @@ func (w *webd) handleConsoleAuditVerify(rw http.ResponseWriter, r *http.Request,
 		return
 	}
 	valid, tampered := w.audit.verify()
-	writeOK(rw, r, map[string]interface{}{
+	payload := map[string]interface{}{
 		"valid":      tampered == 0,
 		"validCount": valid,
 		"tampered":   tampered,
-	})
+	}
+	if historyErr := w.audit.historyError(); historyErr != "" {
+		payload["historyError"] = historyErr
+	}
+	writeOK(rw, r, payload)
 }
 
 func (w *webd) consoleProductGet(ctx context.Context, path, actor string) (string, int, string, string) {
