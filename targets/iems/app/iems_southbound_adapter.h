@@ -43,7 +43,7 @@ typedef struct {
 } iems_bus_wiring_t;
 
 /**
- * @brief 按契约的传输类型与解析出的设备路径判定南向连接方式。
+ * @brief 按静态通道表的传输类型与解析出的设备路径判定南向连接方式。
  *
  * CAN 只有模拟路径能走 UDS；真实 CAN 设备尚未实现时返回 UNSUPPORTED，
  * 让启动摘要如实报缺，而不是拿 AF_UNIX 去连一个字符设备。
@@ -69,8 +69,8 @@ int iems_southbound_parse_baud(const char *value, uint32_t *baud_out);
  * @param hub DataHub（提供 IO 内存池）
  * @param orch 总线编排器
  * @param bus_state 每路总线的连接状态，按 bus id 索引
- * @param configured 出参：契约表里配置的南向总线数（可为 NULL）
- * @return 连上的南向总线数；<0 参数非法或装配契约表缺失
+ * @param configured 出参：静态通道表里配置的南向总线数（可为 NULL）
+ * @return 连上的南向总线数；<0 参数非法或装配通道表缺失
  */
 int iems_southbound_connect(uv_loop_t *loop, datahub_t *hub, bus_orchestrator_t *orch,
                             bus_conn_state_t *bus_state, int *configured);
@@ -84,7 +84,7 @@ int iems_southbound_connect(uv_loop_t *loop, datahub_t *hub, bus_orchestrator_t 
  *
  * @param link_slots 每路总线的链路存储；NULL 退回旧的一次性 TCP 连接
  * @param link_cfg TCP 链路退避配置；NULL 用默认值
- * @return 已启动的南向总线数；<0 参数非法或装配契约表缺失
+ * @return 已启动的南向总线数；<0 参数非法或装配通道表缺失
  */
 int iems_southbound_connect_in(uv_loop_t *loop, datahub_t *hub, bus_orchestrator_t *orch,
                                bus_conn_state_t *bus_state, iems_tcp_link_slot_t *link_slots,

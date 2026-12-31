@@ -1,6 +1,6 @@
 /**
  * @file iems_driver_adapter.h
- * @brief IEMS 专属南向工业协议驱动防腐适配层与静态点表注册 (No-Contract-Compiler)
+ * @brief IEMS 专属南向工业协议驱动防腐适配层与本地静态点表注册 (ADR-0010)
  */
 
 #ifndef IEMS_DRIVER_ADAPTER_H
@@ -168,7 +168,7 @@ const edge_stage_factory_entry_t *edge_stage_factory_get_registry(void);
 
 edge_tag_id_t edge_lookup_modbus(uint64_t addr, float *scale);
 edge_tag_id_t edge_lookup_dlt645(uint64_t di, float *scale);
-int edge_contract_self_test(void);
+int iems_driver_adapter_self_test(void);
 int edge_driver_registry_init(const edge_driver_registry_port_t *registry);
 
 extern const edge_driver_reg_entry_t *g_edge_driver_registry;

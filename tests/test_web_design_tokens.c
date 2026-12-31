@@ -93,6 +93,32 @@ static void test_tailwind_preset_bridge(void **state) {
     assert_non_null(strstr(dcu_cfg, "tailwind.preset.cjs"));
 }
 
+static void test_tailwind4_entry_and_postcss(void **state) {
+    (void)state;
+    const char *products[] = {"dcu", "iems"};
+    for (size_t i = 0; i < sizeof(products) / sizeof(products[0]); i++) {
+        char rel[256];
+        char content[16384];
+
+        snprintf(rel, sizeof(rel), "web/products/%s/postcss.config.cjs", products[i]);
+        read_file_content(rel, content, sizeof(content));
+        assert_non_null(strstr(content, "@tailwindcss/postcss"));
+        assert_null(strstr(content, "tailwindcss: {}"));
+
+        snprintf(rel, sizeof(rel), "web/products/%s/src/style.css", products[i]);
+        read_file_content(rel, content, sizeof(content));
+        assert_non_null(strstr(content, "@import \"tailwindcss\""));
+        assert_non_null(strstr(content, "@config \"../tailwind.config.cjs\""));
+        assert_null(strstr(content, "@tailwind base"));
+
+        snprintf(rel, sizeof(rel), "web/products/%s/package.json", products[i]);
+        read_file_content(rel, content, sizeof(content));
+        assert_non_null(strstr(content, "\"@tailwindcss/postcss\""));
+        assert_non_null(strstr(content, "\"tailwindcss\": \"^4."));
+        assert_null(strstr(content, "\"autoprefixer\""));
+    }
+}
+
 static void test_html_theme_entrypoints(void **state) {
     (void)state;
     char iems_html[8192];
@@ -108,6 +134,7 @@ int main(void) {
         cmocka_unit_test(test_token_source_semantics),
         cmocka_unit_test(test_token_source_dark_theme_and_fonts),
         cmocka_unit_test(test_tailwind_preset_bridge),
+        cmocka_unit_test(test_tailwind4_entry_and_postcss),
         cmocka_unit_test(test_html_theme_entrypoints),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

@@ -15,7 +15,6 @@
 
 #include "storage_ops.h"
 #include "sqlite_service.h"
-#include "shmring.h"
 
 /* ---------------- Storage Ops Implementation for SQLite ---------------- */
 
@@ -41,13 +40,20 @@ static int _sqlite_driver_init(storage_driver_t *drv, uv_loop_t *loop, const sto
 
 static void _sqlite_driver_destroy(storage_driver_t *drv) {
     if (!drv || !drv->priv_ctx) return;
-    sqlite_svc_destroy((sqlite_svc_t *)drv->priv_ctx);
+    if (drv->owns_priv) sqlite_svc_destroy((sqlite_svc_t *)drv->priv_ctx);
     drv->priv_ctx = NULL;
 }
 
 static int _sqlite_driver_insert(storage_driver_t *drv, const void *msg_ptr) {
     if (!drv || !drv->priv_ctx || !msg_ptr) return -1;
     return sqlite_svc_insert((sqlite_svc_t *)drv->priv_ctx, (const PipeMsg *)msg_ptr);
+}
+
+static int _sqlite_driver_insert_at(storage_driver_t *drv, const void *msg_ptr,
+                                    uint64_t wall_ts_us) {
+    if (!drv || !drv->priv_ctx || !msg_ptr) return -1;
+    return sqlite_svc_insert_at((sqlite_svc_t *)drv->priv_ctx, (const PipeMsg *)msg_ptr,
+                                wall_ts_us);
 }
 
 typedef struct {
@@ -275,6 +281,7 @@ const storage_ops_t g_sqlite_storage_ops = {
     .init = _sqlite_driver_init,
     .destroy = _sqlite_driver_destroy,
     .insert = _sqlite_driver_insert,
+    .insert_at = _sqlite_driver_insert_at,
     .query = _sqlite_driver_query,
     .begin_trans = _sqlite_driver_begin_trans,
     .commit_trans = _sqlite_driver_commit_trans,
@@ -295,10 +302,21 @@ const storage_ops_t g_sqlite_storage_ops = {
                     .get_native_handle = _sqlite_driver_get_native,
 };
 
+int storage_driver_sqlite_wrap(storage_driver_t *drv, sqlite_svc_t *svc) {
+    if (!drv || !svc) return -1;
+    memset(drv, 0, sizeof(*drv));
+    drv->ops = &g_sqlite_storage_ops;
+    drv->priv_ctx = svc;
+    drv->owns_priv = false;
+    snprintf(drv->name, sizeof(drv->name), "sqlite-wal");
+    return 0;
+}
+
 storage_driver_t *storage_driver_sqlite_create(uv_loop_t *loop, const storage_config_t *cfg) {
     storage_driver_t *drv = calloc(1, sizeof(storage_driver_t));
     if (!drv) return NULL;
     drv->ops = &g_sqlite_storage_ops;
+    drv->owns_priv = true;
     if (drv->ops->init(drv, loop, cfg) != 0) {
         free(drv);
         return NULL;

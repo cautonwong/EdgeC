@@ -95,9 +95,19 @@ char *rest_system_stats(service_t *svc, const rest_server_state_t *state) {
         }
     }
 
-    // 3. Pipeline (Stage 11.2)
+    // 2b. Product poller metrics (channel success/timeout rates, in-flight, queue)
     const rest_control_port_t *control =
         (const rest_control_port_t *)service_get_control_port(svc);
+    if (control && control->poll_stats_json) {
+        char *poll_json = control->poll_stats_json(control->ctx);
+        if (poll_json) {
+            cJSON *pj = cJSON_Parse(poll_json);
+            if (pj) cJSON_AddItemToObject(root, "poll_stats", pj);
+            free(poll_json);
+        }
+    }
+
+    // 3. Pipeline (Stage 11.2)
     if (control && control->stream_topology_json) {
         char *engine_json = control->stream_topology_json(control->ctx);
         if (engine_json) {

@@ -354,7 +354,7 @@ uint32_t iems_driver_adapter_native_id(const char *proto, uint32_t tag_id) {
 }
 
 /* [ADR-002] 量纲：request-native 驱动不再自己乘 scaler，改由调用方给。
- * legacy 驱动仍在驱动内部标定，这里返回 1.0，避免双重相乘。 */
+ * 驱动内部自行标定的协议路径在这里返回 1.0，避免双重相乘。 */
 double iems_driver_adapter_tag_scale(const char *proto, uint32_t tag_id) {
     if (!proto) return 1.0;
     const iems_runtime_tag_t *runtime = iems_driver_adapter_runtime_tag(tag_id);
@@ -364,8 +364,8 @@ double iems_driver_adapter_tag_scale(const char *proto, uint32_t tag_id) {
         if (m && m->scaler > 0.0) return m->scaler;   /* CAN：工程值 = raw × scaler */
     }
     /* Modbus 家族（RTU/TCP 只是帧格式不同）共用同一张点位表与同一口径：
-     * 工程值 = raw × scaler。读路径 req_driver_legacy 乘这个系数，写路径
-     * iems_exec_translate_write 做 raw = value / scaler，两者必须互逆。
+     * 工程值 = raw × scaler。读路径乘这个系数，写路径 iems_exec_translate_write
+     * 做 raw = value / scaler，两者必须互逆。
      * 某类表计的寄存器已是工程值时，在点表把 scaler 配成 1，不要按协议
      * 分支改口径。 */
     if (strcasecmp(proto, "ModbusTCP") == 0 || strcasecmp(proto, "ModbusRTU") == 0 ||
@@ -406,7 +406,7 @@ const modbus_read_desc_t *iems_driver_adapter_modbus_read_desc(uint32_t tag_id) 
  * 5. DL/T 645-2007 静态测点映射表
  * ============================================================================== */
 /* DI 的数据格式自带小数位（电压 XXX.X V、电流 XXX.XXX A、有功功率 XX.XXXX kW、
- * 电能 XXXXXX.XX kWh），scaler 把 BCD 整数换算到 tag 契约用的单位（W/V/A/kWh）。 */
+ * 电能 XXXXXX.XX kWh），scaler 把 BCD 整数换算到点表单位（W/V/A/kWh）。 */
 static const dlt645_map_t s_dlt645_points[] = {
     {.key = 0x02010100, .tag_id = IEMS_TAG_VOLTAGE_PHASE_A,   .dense_idx = 0, .scaler = 0.1f,   .length = 2, .access = 0x01},
     {.key = 0x02020100, .tag_id = IEMS_TAG_CURRENT_PHASE_A,   .dense_idx = 1, .scaler = 0.001f, .length = 3, .access = 0x01},
@@ -623,7 +623,7 @@ static const edge_tag_meta_t s_iems_tag_metadata[] = {
     { .id = 1003, .name = "GRID_POWER",        .type = "FLOAT",  .unit = "W",   .category = "AC",       .min = 0,    .max = 50000,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
     { .id = 1004, .name = "GRID_FREQUENCY",    .type = "FLOAT",  .unit = "Hz",  .category = "AC",       .min = 45,   .max = 65,      .persist = false, .upload = true,  .poll_interval_ms = 1000 },
     /* v3 GRID_METER.ReactivePower/ApparentPower: int16 x 0.1 -> kvar/kVA range below;
-     * v3 defines no site engineering range, so the register bound is the contract bound. */
+     * v3 defines no site engineering range, so the register bound is the point-table bound. */
     { .id = 1005, .name = "GRID_REACTIVE_POWER", .type = "FLOAT", .unit = "kvar", .category = "AC",     .min = -3276.8, .max = 3276.7, .persist = false, .upload = true, .poll_interval_ms = 1000 },
     { .id = 1006, .name = "GRID_APPARENT_POWER", .type = "FLOAT", .unit = "kVA", .category = "AC",      .min = 0,      .max = 3276.7, .persist = false, .upload = true, .poll_interval_ms = 1000 },
     { .id = 2001, .name = "ADC_RAW_DATA",      .type = "FLOAT",  .unit = "RAW", .category = "FAST_ADC", .min = 0,    .max = 4096,    .persist = false, .upload = false, .poll_interval_ms = 10 },
@@ -707,7 +707,7 @@ edge_tag_id_t edge_lookup_dlt645(uint64_t di, float *scale) {
     return 0;
 }
 
-int edge_contract_self_test(void) {
+int iems_driver_adapter_self_test(void) {
     return 0;
 }
 

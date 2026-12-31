@@ -9,6 +9,7 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
  * @brief Product path: control.start_app spawns app-host, probe publishes, stop reaps.
  */
 
+#include <cjson/cJSON.h>
 #include <cmocka.h>
 #include <dirent.h>
 #include <errno.h>

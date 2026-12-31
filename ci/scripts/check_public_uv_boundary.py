@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """check_public_uv_boundary.py - Decision A3: <uv.h> lives only in private implementation layers.
 
+It also enforces the same boundary for the storage/JSON/internal-ring headers
+that must never be pulled into a public header: <sqlite3.h>, <cjson/cJSON.h>,
+<cJSON.h> and the edge_core-private "shmring.h". Public headers may only
+forward-declare those opaque types when a pointer crosses the port.
+
 ENDSTATE v2.3 Decision A3 (2026-12-03) is the authority this guard encodes:
 
   * foundation/, every public header scanned here (foundation |
@@ -56,6 +61,11 @@ FOUNDATION_ARCHIVES = (
     "libedge_math.a",
 )
 INCLUDE_UV = re.compile(r'^\s*#\s*include\s*[<"]uv\.h[>"]')
+FORBIDDEN_PUBLIC_INCLUDES = (
+    (re.compile(r'^\s*#\s*include\s*[<"](?:sqlite3)\.h[>"]'), "third-party header"),
+    (re.compile(r'^\s*#\s*include\s*[<"](?:cjson/cJSON(?:_Utils)?|cJSON)\.h[>"]'), "third-party header"),
+    (re.compile(r'^\s*#\s*include\s*[<"]shmring\.h[>"]'), "edge_core-private ring header"),
+)
 UV_TOKEN = re.compile(r"(?<![A-Za-z0-9_])uv_[A-Za-z0-9_]+")
 UV_LOOP_FORWARD = re.compile(r"\s*typedef\s+struct\s+uv_loop_s\s+uv_loop_t\s*;\s*")
 LINK_CALL = re.compile(r"(?:target_link_libraries|link_libraries)\s*\(([^)]*)\)")
@@ -91,6 +101,11 @@ def _scan_header(path, rel, found):
         if INCLUDE_UV.match(line):
             _violation(found, rel, lineno, "uv.h",
                        "forbidden <uv.h> include in a public header")
+        for pattern, kind in FORBIDDEN_PUBLIC_INCLUDES:
+            if pattern.match(line):
+                _violation(found, rel, lineno, line.strip(),
+                           f"forbidden {kind} include in a public header; "
+                           "forward-declare the opaque type instead")
         if UV_LOOP_FORWARD.fullmatch(line):
             forward_lines.add(lineno)
     for match in UV_TOKEN.finditer(text):

@@ -32,11 +32,6 @@ sqlite_svc_t *sqlite_svc_create_ex(uv_loop_t *loop, sqlite_config_t *cfg, int *o
     return NULL;
 }
 
-int sqlite_svc_init_from_contract(sqlite_svc_t *svc, const edge_contract_t *contract) {
-    (void)svc; (void)contract;
-    return -1;
-}
-
 int sqlite_svc_insert(sqlite_svc_t *svc, const PipeMsg *msg) {
     (void)svc; (void)msg;
     return -1;
@@ -92,6 +87,11 @@ const storage_ops_t g_sqlite_storage_ops = {0};
 storage_driver_t *storage_driver_sqlite_create(uv_loop_t *loop, const storage_config_t *cfg) {
     (void)loop; (void)cfg;
     return NULL;
+}
+
+int storage_driver_sqlite_wrap(storage_driver_t *drv, sqlite_svc_t *svc) {
+    (void)drv; (void)svc;
+    return -1;
 }
 #endif
 

@@ -266,6 +266,18 @@ typedef struct {
     uint32_t item_mask;  /* 0 = 全部 CSD */
 } dcu_exec_ident_t;
 
+/* 每通道在途读容量：max_in_flight 可配到 DCU_CHAIN_MAX_IN_FLIGHT；槽位比它多，
+ * 超时后被看门狗判死的请求保持僵尸槽直到源回调到达，迟到的回调不会误认新请求。 */
+#define DCU_CHAIN_MAX_IN_FLIGHT 4
+#define DCU_CHAIN_SLOT_COUNT 16
+
+typedef struct {
+    dcu_read_ctx_t read;   /* 本次提交的身份快照 */
+    void *chain;           /* 回指 dcu_chain_t（回调只拿槽位指针） */
+    uint64_t submit_ms;    /* 提交时刻（单调毫秒，走 poller clock） */
+    uint8_t state;         /* 0=free, 1=active, 2=timed-out zombie */
+} dcu_chain_slot_t;
+
 /**
  * @brief 一条物理通道的提交链。
  *
@@ -303,6 +315,7 @@ typedef struct {
     /* 防重入：数据源若同步回调（测试 mock、或底层立即返回），
      * 回调里再进 pump 会一层层递归下去。有这个标志就退化成循环。 */
     bool     pumping;
+    dcu_chain_slot_t slots[DCU_CHAIN_SLOT_COUNT];
 } dcu_chain_t;
 
 typedef struct {
@@ -461,6 +474,10 @@ int dcu_poller_set_channel_policy(dcu_poller_t* poller, uint32_t channel_id,
  */
 int dcu_poller_get_channel_stats(dcu_poller_t* poller, uint32_t channel_id,
                                  edge_poll_stats_t* out_stats);
+
+/** @brief 读取通道当前调度策略 (max_in_flight/timeout/breaker/queue cap)。 */
+int dcu_poller_get_channel_policy(const dcu_poller_t* poller, uint32_t channel_id,
+                                  edge_poll_policy_t* out_policy);
 
 /* 表级熔断可观测（按表地址查，不暴露聚合内部结构） */
 bool dcu_poller_meter_breaker_open(const dcu_poller_t* poller, const char* address);

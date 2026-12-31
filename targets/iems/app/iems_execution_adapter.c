@@ -21,7 +21,7 @@ static const modbus_write_desc_t k_modbus_i16_abcd = {.type = MODBUS_WRITE_I16,
                                                       .order = MODBUS_WORD_ORDER_ABCD};
 
 /* 完成回调上下文池：总线结算时回调只带一个 user_data，这里把领域回调与其用户指针
- * 寄存在定长槽里，legacy trampoline 用槽指针找回。16 路在途控制写远大于实际并发；
+ * 寄存在定长槽里，完成回调桥接用槽指针找回。16 路在途控制写远大于实际并发；
  * 槽满时不提交（返回 -2），不阻塞、不丢失已完成请求的回调。 */
 #define IEMS_EXEC_DONE_SLOTS 16
 

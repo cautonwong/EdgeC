@@ -254,26 +254,6 @@
    ]
   },
   {
-   "name": "vpp-demo",
-   "notes": "profile-run 校验 extension 语义(含 include 存在性);python-run 冒烟真运行配置交叉校验+调度决策断言;演示主程序随主工程构建",
-   "path": "examples/vpp_demo",
-   "purpose": "虚拟电厂演示产品种子:扩展 YAML + 演示主程序",
-   "status": "runnable",
-   "type": "product-example",
-   "verify": [
-    {
-     "file": "examples/vpp_demo/extension.yaml",
-     "kind": "profile-run",
-     "profile_kind": "extension"
-    },
-    {
-     "expect_stdout_contains": "vpp-demo smoke PASS",
-     "kind": "python-run",
-     "source": "examples/vpp_demo/smoke.py"
-    }
-   ]
-  },
-  {
    "name": "bess-archetype-manifest",
    "notes": "profile-run 校验 archetype 语义;python-run 冒烟真生成脚手架 main.c 并 gcc 编译运行断言",
    "path": "manifests/sample_archetype_bess.manifest.yaml",

@@ -64,6 +64,15 @@ static const rest_control_port_t *rest_port(service_t *svc) {
 static const char *control_write_denial(service_t *svc, const char *endpoint);
 static char *control_write_denied_json(const char *reason);
 
+static char *handle_poll_stats_get(service_t *svc) {
+    const rest_control_port_t *port = rest_port(svc);
+    if (!port || !port->poll_stats_json) {
+        return strdup("{\"status\":\"error\",\"reason\":\"poll_stats_unavailable\"}");
+    }
+    char *json = port->poll_stats_json(port->ctx);
+    return json ? json : strdup("{\"status\":\"error\",\"reason\":\"poll_stats_unavailable\"}");
+}
+
 static char *handle_devices_get(service_t *svc) {
     const rest_control_port_t *port = rest_port(svc);
     if (!port || !port->devices_json) return strdup("{\"status\":\"error\",\"reason\":\"inventory_unavailable\"}");
@@ -1260,6 +1269,7 @@ static char *rest_dispatch_route(service_t *svc, const edge_latest_value_port_t 
     if (path_is(path, "/api/v1/alarms")) return handle_alarms_get(svc, path, 0, status);
     if (strncmp(path, "/api/v1/points/latest", 21) == 0)
         return handle_points_latest(svc, strchr(path, '?'));
+    if (path_is(path, "/api/v1/poll/stats")) return handle_poll_stats_get(svc);
     if (path_is(path, "/api/v1/apps")) return handle_apps_list(svc);
     if (strncmp(path, "/api/v1/system/time", 19) == 0) return handle_system_time_get(svc);
     if (strncmp(path, "/api/v1/system/health", 21) == 0) return rest_system_health(svc, state);

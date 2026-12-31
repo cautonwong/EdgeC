@@ -103,6 +103,7 @@ cleanup() {
 trap cleanup EXIT
 
 python3 ci/scripts/run_guard_selftest.py
+python3 ci/scripts/check_no_legacy_contract_docs.py --root .
 python3 catalog/semantic-dict/validate_dict.py --self-test
 python3 catalog/semantic-dict/generate_dict.py --root . --check
 python3 catalog/assembly/assemble.py --self-test

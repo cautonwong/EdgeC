@@ -40,7 +40,9 @@ static void test_store_survives_process_restart(void **state) {
     make_path(g_path, sizeof(g_path));
     dcu_north_snf_store_t first;
     assert_int_equal(dcu_north_snf_open(&loop, g_path, &first), 0);
-    assert_non_null(first.db);
+    assert_non_null(first.driver);
+    assert_non_null(first.driver->ops);
+    assert_non_null(first.driver->ops->insert_at);
     int unsynced = -1;
     assert_int_equal(first.port.count_unsynced(first.port.ctx, &unsynced), 0);
     assert_int_equal(unsynced, 0);

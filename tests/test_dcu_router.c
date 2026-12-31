@@ -17,7 +17,7 @@
 #include "latest_value_fixture.h"
 #include "dcu_storage.h"
 #include "edge_slave_plane.h"
-#include "shmring.h"
+#include "pipe_msg.h"
 
 static int _mock_count_freezes(void* ctx, uint16_t* out_count) {
     return dcu_storage_count_freezes((dcu_storage_t*)ctx, out_count);

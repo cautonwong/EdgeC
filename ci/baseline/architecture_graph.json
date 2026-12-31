@@ -4397,12 +4397,6 @@
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
     },
     {
-      "kind": "include-ambiguous",
-      "file": "examples/vpp_demo/main.c",
-      "detail": "stream_engine.h: stream_ring/ROOT",
-      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
-    },
-    {
       "kind": "cmake-include-var",
       "file": "CMakeLists.txt",
       "detail": "${_edgec_product_cmake}",

@@ -1,23 +1,13 @@
 # iEMS 扩展 API（Pack OpenAPI）
 #
 # 路径前缀必须是 /api/v1/<productId>/；每个 operation 必须绑定精确权限。
+# 遥测数据面使用 Core 通用接口 GET /api/v1/points/latest?handles=...（真实
+# iEMS point_store / DataHub），不再声明未实现的 /api/v1/iems/telemetry。
 openapi: 3.1.0
 info:
   title: iEMS Pack API
   version: 2.3.0
 paths:
-  /api/v1/iems/telemetry:
-    get:
-      operationId: getIemsTelemetry
-      summary: 能流实时数据（SOC、光伏、电网、负荷）
-      security: [{ sessionCookie: [] }]
-      x-required-permissions: [iems.telemetry:read]
-      x-resource-scope: gateway
-      x-required-capabilities: [software.collector.modbus]
-      x-audit-level: none
-      responses:
-        "200": { description: 能流快照 }
-
   /api/v1/iems/strategy:
     get:
       operationId: getIemsStrategy

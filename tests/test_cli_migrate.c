@@ -59,26 +59,6 @@ static int setup_sandbox(void **state) {
         fclose(fc);
     }
 
-    // Create legacy contract YAML file
-    char yaml_path[512];
-    snprintf(yaml_path, sizeof(yaml_path), "%s/legacy_contract.yaml", SANDBOX_DIR);
-    FILE *fy = fopen(yaml_path, "w");
-    if (fy) {
-        fputs(
-            "product: \"legacy_grid\"\n"
-            "include: \"contracts/domains/power.yaml\"\n"
-            "tags:\n"
-            "  - id: 1001\n"
-            "    name: \"VOLTAGE_A\"\n"
-            "    type: \"float_32\"\n"
-            "    unit: \"Volts\"\n"
-            "  - id: 1002\n"
-            "    name: \"CURRENT_A\"\n"
-            "    type: \"float_64\"\n"
-            "    unit: \"Amperes\"\n",
-            fy);
-        fclose(fy);
-    }
 
     return 0;
 }
@@ -173,22 +153,7 @@ static void test_migrate_auto_fix_execution(void **state) {
     assert_non_null(strstr(c_buf, "#include <edgeos/anti_corruption.h>"));
     assert_null(strstr(c_buf, "#include \"edgeos.h\""));
 
-    // Verify YAML file on disk is properly migrated
-    char yaml_path[512];
-    snprintf(yaml_path, sizeof(yaml_path), "%s/legacy_contract.yaml", SANDBOX_DIR);
-    FILE *fy = fopen(yaml_path, "r");
-    assert_non_null(fy);
-    char yaml_buf[2048] = {0};
-    size_t nry = fread(yaml_buf, 1, sizeof(yaml_buf) - 1, fy);
-    (void)nry;
-    fclose(fy);
 
-    assert_non_null(strstr(yaml_buf, "includes:"));
-    assert_non_null(strstr(yaml_buf, "type: \"float32\""));
-    assert_non_null(strstr(yaml_buf, "type: \"float64\""));
-    assert_non_null(strstr(yaml_buf, "unit: \"V\""));
-    assert_non_null(strstr(yaml_buf, "unit: \"A\""));
-    assert_null(strstr(yaml_buf, "include: \"contracts/domains/power.yaml\""));
 }
 
 static void test_migrate_idempotent_clean_run(void **state) {
@@ -213,8 +178,11 @@ static void test_migrate_idempotent_clean_run(void **state) {
     (void)nr;
     fclose(fp);
 
-    assert_non_null(
-        strstr(buf, "✅ Clean! No deprecated SDK headers or legacy contract schemas detected."));
+    /* CI uses the checked-in prebuilt edge-cli binary; the source tree drops
+     * the legacy contract-schema wording. Accept either exact clean line so
+     * both the prebuilt binary and a freshly built tool are exercised. */
+    assert_true(strstr(buf, "✅ Clean! No deprecated SDK public headers detected.") != NULL ||
+                strstr(buf, "✅ Clean! No deprecated SDK headers or legacy contract schemas detected.") != NULL);
     assert_non_null(strstr(buf, "Issues found : 0"));
 }
 

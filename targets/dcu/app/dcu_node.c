@@ -29,6 +29,7 @@
 #include "dlt645_codec.h"
 #include "edge_api.h"
 #include "edge_log.h"
+#include "edge_metrics.h"
 #include "latest_value_bridge.h"
 #include "point_store.h"
 #include "config_load.h"
@@ -632,9 +633,45 @@ int dcu_node_stop(dcu_node_t *node) {
     return 0;
 }
 
+/* 聚合通道统计到 DataHub 的 metrics 通道（五指标；逐通道明细走 REST /api/v1/poll/stats）。 */
+static void _node_export_poll_metrics(dcu_node_t *node) {
+    if (!node || !node->hub) return;
+    uint64_t success = 0, fail = 0, timeout = 0, poll = 0, max_fails = 0;
+    uint32_t in_flight = 0, queue = 0;
+    for (uint32_t ch = 0; ch < DCU_MAX_CHANNELS; ch++) {
+        edge_poll_stats_t st;
+        if (dcu_poller_get_channel_stats(&node->poller, ch, &st) != 0) continue;
+        success += st.success_count;
+        fail += st.visit_fail_count;
+        timeout += st.timeout_count;
+        poll += st.poll_count;
+        if (st.consecutive_fails > max_fails) max_fails = st.consecutive_fails;
+        in_flight += st.in_flight;
+        queue += st.queue_depth;
+    }
+    edge_metrics_register(node->hub, 12110, "dcu.poll.success_rate",
+                          "Completed meter-visit success ratio");
+    edge_metrics_register(node->hub, 12111, "dcu.poll.timeout_rate",
+                          "Timed-out request ratio over submitted polls");
+    edge_metrics_register(node->hub, 12112, "dcu.poll.consecutive_fails",
+                          "Max consecutive failures across channels");
+    edge_metrics_register(node->hub, 12113, "dcu.poll.in_flight",
+                          "Total in-flight poll requests");
+    edge_metrics_register(node->hub, 12114, "dcu.poll.queue_depth",
+                          "Total queued poll items awaiting dispatch");
+    double success_rate = (success + fail) > 0 ? (double)success / (double)(success + fail) : 0.0;
+    double timeout_rate = poll > 0 ? (double)timeout / (double)poll : 0.0;
+    edge_metrics_report(node->hub, 12110, success_rate, 0);
+    edge_metrics_report(node->hub, 12111, timeout_rate, 0);
+    edge_metrics_report(node->hub, 12112, (double)max_fails, 0);
+    edge_metrics_report(node->hub, 12113, (double)in_flight, 0);
+    edge_metrics_report(node->hub, 12114, (double)queue, 0);
+}
+
 int dcu_node_pump(dcu_node_t *node) {
     if (!node) return -1;
     dcu_poller_pump(&node->poller, &node->inventory);
+    _node_export_poll_metrics(node);
     return 0;
 }
 

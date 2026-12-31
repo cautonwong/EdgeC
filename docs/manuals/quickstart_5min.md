@@ -1,87 +1,74 @@
-# EdgeOS 5分钟极简上手指南 (5-Minute Quickstart)
+# EdgeOS 5分钟极简上手指南（5-Minute Quickstart）
 
-> 目标：跟随本指南，您将在 5 分钟内从零创建、配置并运行一个基于 EdgeOS 工业微电网网关（`microgrid_box`）产品！
+> 目标：5 分钟内用 `tools/scaffold.py` 创建一个可构建的产品骨架（`microgrid_box`），并跑通校验与单测。
+> 设计依据：ADR-0010（产品自治、无全局契约编译器）；标识分层见 [IDENTIFIER_LAYERS.md](../design/IDENTIFIER_LAYERS.md)。
 
 ---
 
-## ⏱️ 第 1 分钟：创建产品脚手架
-在 EdgeOS 工程根目录下，运行脚手架生成命令：
+## 第 1 分钟：生成产品骨架
 
 ```bash
-.local/linux-x86_64/bin/edge-cli create-product microgrid_box
+python3 tools/scaffold.py target microgrid_box --out .
 ```
 
-终端将输出成功提示，并自动创建：
-- `contracts/products/microgrid_box.yaml` (测点契约)
-- `cmd/microgrid_box/main.c` (产品入口)
-- `cmd/microgrid_box/CMakeLists.txt` (CMake 配置)
-- `cmd/microgrid_box/prj.conf` (Kconfig 配置)
+生成：
+
+- `products/microgrid_box/product.yaml`（产品聚合根清单）
+- `targets/microgrid_box/CMakeLists.txt`、`prj.conf`
+- `targets/microgrid_box/app/{main.c,config_load.c,config_load.h}`
+- `targets/microgrid_box/mappings/microgrid_box_point_mapping.yaml`
+- `targets/microgrid_box/systemd/edge-microgrid_box.service`
 
 ---
 
-## ⏱️ 第 2 分钟：定义微电网测点契约
-编辑 `contracts/products/microgrid_box.yaml`，声明电压、电流与告警测点：
+## 第 2 分钟：配置本产品点表
+
+编辑 `targets/microgrid_box/mappings/microgrid_box_point_mapping.yaml`，声明寄存器/量纲与点位名（协议原生标识只在这里出现）：
 
 ```yaml
-product: "microgrid_box"
-version: "1.0.0"
-
-includes:
-  - "contracts/schema/domains/power.yaml"
-
-tags:
-  - id: 1001
-    name: "MICROGRID_GRID_VOLTAGE"
-    type: "float32"
-    unit: "V"
-    desc: "Main grid bus voltage"
-  - id: 1002
-    name: "MICROGRID_BATTERY_SOC"
-    type: "float32"
-    unit: "%"
-    desc: "Energy storage state of charge"
+kind: edge_point_mapping
+name: microgrid_box_point_mapping
+prefix: microgrid_box
+protocol: modbus
+schema_version: 1
+points:
+  - handle: 1001
+    name: grid_voltage_a
+    value_type: F64
+    access: RO
+    scale: 0.1
+    unit: V
+    address: { unit_id: 1, fc: 3, addr: 0, reg_type: U16, count: 1 }
 ```
 
 ---
 
-## ⏱️ 第 3 分钟：语法校验与智能诊断
-运行 Linter 工具校验契约 YAML：
+## 第 3 分钟：校验点表
 
 ```bash
-.local/linux-x86_64/bin/edge-cli lint-contract contracts/products/microgrid_box.yaml --strict
+.local/linux-x86_64/bin/hx schema validate \
+  targets/microgrid_box/mappings/microgrid_box_point_mapping.yaml
 ```
-输出 `✅ Lint PASSED: 0 errors, 0 warnings` 即代表契约合法无冲突！
+
+输出通过即表示点表符合 schema（地址冲突、非法量纲、未知点位名会直接报错）。
 
 ---
 
-## ⏱️ 第 4 分钟：编译产品可执行文件
-使用 Ninja 编译新产品：
+## 第 4 分钟：编译产品
 
 ```bash
-ninja -C build microgrid_box
+cmake -S . -B build-microgrid_box -DEDGEC_PRODUCT=microgrid_box
+cmake --build build-microgrid_box --target edge-microgrid_box -j"$(nproc)"
 ```
-
-构建系统将自动调用 `contract-compiler` 编译测点查表库，并完成链接。
 
 ---
 
-## ⏱️ 第 5 分钟：启动并运行产品
-以单次自检模式运行新产品：
+## 第 5 分钟：运行自检与守卫
 
 ```bash
-EDGEOS_RUN_ONCE=1 ./build/products/microgrid_box/bin/microgrid_box
+./build-microgrid_box/products/microgrid_box/bin/edge-microgrid_box --help || true
+python3 ci/scripts/check_protocol_id_isolation.py --root .
+python3 ci/scripts/run_guard_selftest.py
 ```
 
-终端将打印：
-```text
-=========================================================
-🚀 Starting EdgeOS Product: microgrid_box (SDK v2.0.0)
-=========================================================
-[+] Generated driver registry initialized (result: 0, drivers: 0)
-[+] Product microgrid_box is ready and operational.
-[+] EDGEOS_RUN_ONCE mode: exiting cleanly.
-[-] Product microgrid_box stopped cleanly.
-```
-
-🎉 **祝贺您！您已成功构建并运行了首个 EdgeOS 工业微电网产品！**
-更多进阶开发（自定义驱动、边缘算法、DDS 网状通信），请参阅 [《EdgeOS 嵌入式二次开发工程师手册》](secondary_developer_guide.md)。
+更多进阶开发（自定义驱动、边缘算法、App 打包、实时遥测），请参阅 [《EdgeOS 嵌入式二次开发工程师手册》](secondary_developer_guide.md) 与 [标识分层短文档](../design/IDENTIFIER_LAYERS.md)。

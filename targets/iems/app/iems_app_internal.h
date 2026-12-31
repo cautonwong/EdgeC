@@ -46,6 +46,7 @@
 #include "rest_uds_server.h"
 #include "snf_sqlite_adapter.h"
 #include "sqlite_service.h"
+#include "storage_ops.h"
 #include "stream_engine.h"
 
 struct iems_app_s {
@@ -70,6 +71,7 @@ struct iems_app_s {
     north_driver_adapter_storage_t north_driver_storage;
     iems_north_ctx_t north_adapter;
     sqlite_svc_t* db_service;
+    storage_driver_t db_driver;
     char* db_path;
     edge_app_mgr_t* app_mgr;
     void* app_mgr_mem;

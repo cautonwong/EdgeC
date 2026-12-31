@@ -8,7 +8,6 @@
 typedef struct uv_loop_s uv_loop_t;
 
 #include "pipe_msg.h"  // For PipeMsg
-#include "contract_data_types.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -75,13 +74,6 @@ sqlite_svc_t *sqlite_svc_create_ex(uv_loop_t *loop, sqlite_config_t *cfg, int *o
 sqlite_svc_t *sqlite_svc_create_in(sqlite_svc_storage_t *storage, uv_loop_t *loop, sqlite_config_t *cfg,
                                    PipeMsg *active_buf_mem, int active_capacity,
                                    PipeMsg *flush_buf_mem, int flush_capacity);
-
-/**
- * @brief [Nexus] 从契约初始化数据库 (自动建表、注入初始配置)
- * @param svc 数据库服务实例
- * @param contract 契约句柄
- */
-int sqlite_svc_init_from_contract(sqlite_svc_t *svc, const edge_contract_t *contract);
 
 // 插入数据 (内部根据策略自动路由)。墙钟 = 调用时刻 (epoch µs)，严格递增钳制。
 int sqlite_svc_insert(sqlite_svc_t *svc, const PipeMsg *msg);

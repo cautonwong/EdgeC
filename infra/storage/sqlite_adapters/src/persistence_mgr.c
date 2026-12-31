@@ -5,14 +5,15 @@
 #include <string.h>
 #include <uv.h>
 
-#include "sqlite_service.h"
+#include "shmring.h"
+#include "storage_ops.h"
 
 struct persistence_mgr {
     shm_ring_t *ring;
     uv_timer_t timer;
     uint64_t last_seq;
     uv_loop_t *loop;
-    sqlite_svc_t *writer;
+    storage_driver_t *driver;
 };
 
 _Static_assert(sizeof(struct persistence_mgr) <= sizeof(persistence_mgr_storage_t),
@@ -33,21 +34,22 @@ persistence_mgr_t *persistence_mgr_create_in(persistence_mgr_storage_t *store,
     return mgr;
 }
 
-void persistence_mgr_set_writer(persistence_mgr_t *mgr, sqlite_svc_t *writer) {
-    if (mgr) {
-        mgr->writer = writer;
-    }
+void persistence_mgr_set_driver(persistence_mgr_t *mgr, storage_driver_t *driver) {
+    if (mgr) mgr->driver = driver;
 }
 
 static void persistence_tick(uv_timer_t *t) {
     persistence_mgr_t *mgr = (persistence_mgr_t *)t->data;
-    if (!mgr || !mgr->ring || !mgr->writer) return;
+    if (!mgr || !mgr->ring || !mgr->driver || !mgr->driver->ops ||
+        !mgr->driver->ops->insert) {
+        return;
+    }
 
     stream_event_t event;
     while (shm_ring_read(mgr->ring, &mgr->last_seq, &event) == 0) {
         PipeMsg msg;
         stream_event_to_msg(&msg, &event);
-        sqlite_svc_insert(mgr->writer, &msg);
+        (void)mgr->driver->ops->insert(mgr->driver, &msg);
     }
 }
 

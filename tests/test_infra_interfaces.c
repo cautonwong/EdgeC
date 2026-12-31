@@ -352,9 +352,12 @@ static void test_sqlite_storage_driver_live(void) {
     assert(drv->ops == &g_sqlite_storage_ops);
     assert(strcmp(drv->name, "sqlite-wal") == 0);
 
-    /* 1. Insert & Query */
+    /* 1. Insert & Query (including caller-sampled wall_ts path used by SnF) */
     PipeMsg m1 = {.tag_id = 2001, .ts = 100000, .payload.val.f = 220.5};
     assert(drv->ops->insert(drv, &m1) == 0);
+    assert(drv->ops->insert_at != NULL);
+    PipeMsg m1_at = {.tag_id = 2003, .ts = 100001, .payload.val.f = 221.5};
+    assert(drv->ops->insert_at(drv, &m1_at, 100001) == 0);
 
     /* 2. Params */
     double set_val = 48.5;

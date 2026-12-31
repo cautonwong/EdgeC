@@ -7,7 +7,7 @@
 typedef struct uv_loop_s uv_loop_t;
 
 #include "contract_data_types.h"
-#include "shmring.h"
+#include "pipe_msg.h"
 #include "datahub_ops.h"
 
 #define DATAHUB_STORAGE_BYTES 45056

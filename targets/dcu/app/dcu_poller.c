@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "arbiter.h"
+#include "arbiter_types.h"
 #include "dcu_clock_port.h"
 #include "edge_log.h"
 
@@ -34,9 +35,10 @@ int dcu_poller_init(dcu_poller_t* poller) {
     // 初始化默认通道调度策略 (AEP-401)
     for (int i = 0; i < DCU_MAX_CHANNELS; i++) {
         poller->channel_policies[i].interval_ms = 1000;
-        poller->channel_policies[i].timeout_ms = 500;
+        poller->channel_policies[i].timeout_ms = 2000;
         poller->channel_policies[i].max_in_flight = 1;
         poller->channel_policies[i].circuit_break_threshold = 5;
+        poller->channel_policies[i].max_queue_depth = 0; /* 0 = default MAX_SCHEME_OADS */
     }
 
     /* 每通道一条独立的链：游标从 0 开始，在途读固定最多 1（串口半双工无法流水）。
@@ -73,6 +75,21 @@ static void _recompute_channel(dcu_poller_t* poller, uint32_t ch) {
     if (ch >= DCU_MAX_CHANNELS) return;
     poller->channel_stats[ch].is_circuit_broken =
         (poller->ch_tracked[ch] > 0 && poller->ch_broken[ch] >= poller->ch_tracked[ch]);
+}
+
+static uint64_t _poller_now_ms(const dcu_poller_t* poller) {
+    if (poller && poller->clock.mono_ns) {
+        return poller->clock.mono_ns(poller->clock.ctx) / 1000000ULL;
+    }
+    return uv_hrtime() / 1000000ULL;
+}
+
+static void _chain_update_stats(dcu_poller_t* poller, const dcu_chain_t* c) {
+    if (!poller || !c || c->channel_id >= DCU_MAX_CHANNELS) return;
+    edge_poll_stats_t* st = &poller->channel_stats[c->channel_id];
+    st->in_flight = c->outstanding;
+    st->queue_depth =
+        (c->pending_n > c->pending_i) ? (uint32_t)(c->pending_n - c->pending_i) : 0;
 }
 
 static const dcu_meter_poll_state_t* _meter_state_find(const dcu_poller_t* poller,
@@ -434,7 +451,12 @@ static void _chain_load_pending(dcu_poller_t* poller, const dcu_inventory_t* inv
                     break;
                 }
             }
-            if (queued || c->pending_n >= MAX_SCHEME_OADS) continue;
+            uint32_t qcap = MAX_SCHEME_OADS;
+            const edge_poll_policy_t* pol = &poller->channel_policies[c->channel_id];
+            if (pol->max_queue_depth > 0 && pol->max_queue_depth < qcap) {
+                qcap = pol->max_queue_depth;
+            }
+            if (queued || c->pending_n >= qcap) continue;
             c->pending_tags[c->pending_n] = tag;
             c->pending_masks[c->pending_n] = 0;
             c->pending_n++;
@@ -539,14 +561,16 @@ static void _chain_finish_visit(dcu_poller_t* poller, dcu_chain_t* c) {
     (void)pol;
     if (c->visit_fail > 0) {
         st->consecutive_fails++;
+        st->visit_fail_count++;
         _breaker_note_result(poller, mp, 0, c->visit_address, c->channel_id);
     } else if (c->visit_ok > 0) {
         st->success_count++;
         st->consecutive_fails = 0;
-        st->last_success_ts = uv_hrtime() / 1000000ULL;
+        st->last_success_ts = _poller_now_ms(poller);
         poller->last_success_epoch_s = _wall_now_s();
         _breaker_note_result(poller, mp, 1, c->visit_address, c->channel_id);
     }
+    _chain_update_stats(poller, c);
 }
 
 /* 整表分批结束后再结算，保持旧口径：该表全部批次的 tag 都成功才记成功。
@@ -564,19 +588,26 @@ static void _chain_settle_visited(dcu_poller_t* poller, dcu_chain_t* c) {
     }
 }
 
-/* 读完成：写值、扇出、推进链 */
-static void _on_read_done(void* ud, int status, double value) {
-    dcu_chain_t* c = (dcu_chain_t*)ud;
-    dcu_poller_t* poller = (dcu_poller_t*)c->owner;
-    if (!poller) return;
+void _dcu_chain_pump(dcu_poller_t* poller, dcu_chain_t* c);
 
-    if (c->outstanding > 0) c->outstanding--;
+/* 读完成：写值、扇出、推进链。ud 是本次提交的槽位；迟到回调靠槽位状态识别。 */
+static void _slot_decrement_task_outstanding(dcu_poller_t* poller, const dcu_read_ctx_t* r) {
+    for (int t = 0; t < poller->task_count; t++) {
+        dcu_task_monitor_t* m = &poller->tasks[t].monitor;
+        if (!(r->task_mask & (1u << t)) || m->status != DCU_EXEC_ACTIVE) continue;
+        /* The read was submitted before this task's execution was reopened:
+         * it belongs to the old generation and must not decrement the new
+         * execution's in-flight count (reopen already reset it). */
+        if (m->exec_gen > r->exec_seq) continue;
+        if (m->outstanding > 0) m->outstanding--;
+    }
+}
 
-    /* 回调只认快照：address/slot 是装载时冻结，tag/mask/执行代际是提交时写入，
-     * 都可能与当前档案不同。档案已重开（visit_exec_seq==0 或代际翻转）时
-     * 仍落库到原表，但不计入新执行。 */
-    const dcu_read_ctx_t* r = &c->read;
+static void _slot_account_result(dcu_poller_t* poller, dcu_chain_t* c, dcu_chain_slot_t* slot,
+                                 int status, double value) {
+    const dcu_read_ctx_t* r = &slot->read;
     bool current_visit = (c->visit_exec_seq != 0 && r->exec_seq == c->visit_exec_seq);
+    edge_poll_stats_t* st = &poller->channel_stats[c->channel_id];
     if (status == 0) {
         if (current_visit) c->visit_ok++;
         if (poller->sink_ops.record_telemetry &&
@@ -593,27 +624,40 @@ static void _on_read_done(void* ud, int status, double value) {
             c->visit_fail++;
             _chain_note_visit_fail(poller, c);
         }
-        poller->channel_stats[c->channel_id].error_count++;
+        if (status == CMD_STATUS_TIMEOUT) {
+            st->timeout_count++;
+        } else {
+            st->error_count++;
+        }
     }
+    _slot_decrement_task_outstanding(poller, r);
+}
 
-    for (int t = 0; t < poller->task_count; t++) {
-        dcu_task_monitor_t* m = &poller->tasks[t].monitor;
-        if (!(r->task_mask & (1u << t)) || m->status != DCU_EXEC_ACTIVE) continue;
-        /* The read was submitted before this task's execution was reopened:
-         * it belongs to the old generation and must not decrement the new
-         * execution's in-flight count (reopen already reset it). */
-        if (m->exec_gen > r->exec_seq) continue;
-        if (m->outstanding > 0) m->outstanding--;
+static void _on_read_done(void* ud, int status, double value) {
+    dcu_chain_slot_t* slot = (dcu_chain_slot_t*)ud;
+    if (!slot) return;
+    dcu_chain_t* c = (dcu_chain_t*)slot->chain;
+    dcu_poller_t* poller = (c && c->owner) ? (dcu_poller_t*)c->owner : NULL;
+    if (!poller) return;
+
+    if (slot->state == 2) {
+        /* 看门狗已按超时结算；这个迟到回调只释放僵尸槽，不再重复记账/写入。 */
+        slot->state = 0;
+        _chain_update_stats(poller, c);
+        if (!c->pumping) _dcu_chain_pump(poller, c);
+        return;
     }
-    /* 完成判据由 pump 的 finish_visit / 步末统一评估：不能在还有 pending 项时结算。 */
-    /* 链式：一项回来，立刻推进下一项。submit 保证异步回调，递归深度恒为 1。 */
-    extern void _dcu_chain_pump(dcu_poller_t * poller, dcu_chain_t * c);
-    _dcu_chain_pump(poller, c);
+    if (slot->state != 1) return;
+    slot->state = 0;
+    if (c->outstanding > 0) c->outstanding--;
+    _slot_account_result(poller, c, slot, status, value);
+    _chain_update_stats(poller, c);
+    /* 完成判据由 pump 的 finish_visit / 步末统一评估：不能在还有 pending 项时结算。
+     * 链式：一项回来，立刻推进下一项。submit 保证异步回调，递归深度恒为 1。 */
+    if (!c->pumping) _dcu_chain_pump(poller, c);
 }
 
 /* 推进一条链：要么提交下一项，要么换下一块表，要么无事可做 */
-
-/* File-local prototypes. */
 void _dcu_chain_pump(dcu_poller_t* poller, dcu_chain_t* c);
 void _dcu_chain_pump(dcu_poller_t* poller, dcu_chain_t* c) {
     dcu_inventory_t* inv = poller->inv;
@@ -624,20 +668,38 @@ void _dcu_chain_pump(dcu_poller_t* poller, dcu_chain_t* c) {
     if (c->pumping) return;   /* 同步回调重入：交给外层循环继续 */
     c->pumping = true;
 
+    edge_poll_policy_t* pol = &poller->channel_policies[c->channel_id];
+    uint32_t max_in_flight = pol->max_in_flight ? pol->max_in_flight : 1;
+    if (max_in_flight > DCU_CHAIN_MAX_IN_FLIGHT) max_in_flight = DCU_CHAIN_MAX_IN_FLIGHT;
+
     for (;;) {
-        if (c->outstanding >= 1) break;   /* 在途读固定最多 1，等回调 */
+        _chain_update_stats(poller, c);
+        if (c->outstanding >= max_in_flight) break;
 
         if (c->pending_i < c->pending_n) {
+            dcu_chain_slot_t* slot = NULL;
+            for (size_t si = 0; si < DCU_CHAIN_SLOT_COUNT; si++) {
+                if (c->slots[si].state == 0) {
+                    slot = &c->slots[si];
+                    break;
+                }
+            }
+            if (!slot) break; /* 槽位/队列背压：保留 pending，等待回调或迟到回调释放 */
+
             uint32_t tag = c->pending_tags[c->pending_i];
             uint32_t mask = c->pending_masks[c->pending_i];
             c->pending_i++;
-            c->read.tag_id = tag;
-            c->read.task_mask = mask;
-            c->read.exec_seq = c->visit_exec_seq;
+            slot->state = 1;
+            slot->chain = c;
+            slot->submit_ms = _poller_now_ms(poller);
+            slot->read = c->read;
+            slot->read.tag_id = tag;
+            slot->read.task_mask = mask;
+            slot->read.exec_seq = c->visit_exec_seq;
 
             edge_poll_stats_t* st = &poller->channel_stats[c->channel_id];
             st->poll_count++;
-            st->last_poll_ts = uv_hrtime() / 1000000ULL;
+            st->last_poll_ts = slot->submit_ms;
 
             c->outstanding++;
             for (int t = 0; t < poller->task_count; t++) {
@@ -651,11 +713,12 @@ void _dcu_chain_pump(dcu_poller_t* poller, dcu_chain_t* c) {
             }
             int rc = poller->source_ops.submit
                          ? poller->source_ops.submit(poller->source_ops.ctx, c->meter_idx, tag,
-                                                     mask, _on_read_done, c)
+                                                     mask, _on_read_done, slot)
                          : -1;
             if (rc != 0) {
                 /* 提交失败不会再有回调：当场结算，避免链卡死 */
-                c->outstanding--;
+                slot->state = 0;
+                if (c->outstanding > 0) c->outstanding--;
                 for (int t = 0; t < poller->task_count; t++) {
                     dcu_task_monitor_t* m = &poller->tasks[t].monitor;
                     if (!(mask & (1u << t)) || m->status != DCU_EXEC_ACTIVE) continue;
@@ -665,14 +728,16 @@ void _dcu_chain_pump(dcu_poller_t* poller, dcu_chain_t* c) {
                 }
                 c->visit_fail++;
                 _chain_note_visit_fail(poller, c);
-                poller->channel_stats[c->channel_id].error_count++;
+                st->error_count++;
+                _chain_update_stats(poller, c);
                 continue;
             }
-            /* 异步：等回调。同步回调（mock/立即返回）时 outstanding 已归零，
-             * 上面那道 pumping 守卫让重入直接返回，于是这里继续循环即可。 */
-            if (c->outstanding > 0) break;
+            _chain_update_stats(poller, c);
+            /* 异步：继续填到 in-flight 上限；同步回调已在上面归零，继续下一项。 */
             continue;
         }
+
+        if (c->outstanding > 0) break; /* 访问未结束，等全部在途回调 */
 
         if (c->pending_n > 0) {
             c->pending_n = 0;
@@ -685,6 +750,25 @@ void _dcu_chain_pump(dcu_poller_t* poller, dcu_chain_t* c) {
     }
 
     c->pumping = false;
+    _chain_update_stats(poller, c);
+}
+
+/* 单通道超时看门狗：按通道策略 timeout_ms 判超时，不跨通道等待。 */
+static void _chain_check_timeouts(dcu_poller_t* poller, dcu_chain_t* c) {
+    if (!poller || !c || c->channel_id >= DCU_MAX_CHANNELS) return;
+    edge_poll_policy_t* pol = &poller->channel_policies[c->channel_id];
+    if (pol->timeout_ms == 0) return;
+    uint64_t now = _poller_now_ms(poller);
+    for (size_t si = 0; si < DCU_CHAIN_SLOT_COUNT; si++) {
+        dcu_chain_slot_t* slot = &c->slots[si];
+        if (slot->state != 1) continue;
+        if (now < slot->submit_ms || now - slot->submit_ms < pol->timeout_ms) continue;
+        /* 标记僵尸：请求可能仍在源/总线里，迟到回调只会释放槽，不重复记账。 */
+        slot->state = 2;
+        if (c->outstanding > 0) c->outstanding--;
+        _slot_account_result(poller, c, slot, CMD_STATUS_TIMEOUT, 0.0);
+        _chain_update_stats(poller, c);
+    }
 }
 
 int dcu_poller_step(dcu_poller_t* poller, dcu_inventory_t* inv, uint32_t max_meters_per_step) {
@@ -747,6 +831,9 @@ int dcu_poller_step(dcu_poller_t* poller, dcu_inventory_t* inv, uint32_t max_met
      * 每步只扫一圈：round_ended 在本步开始时清零，扫到游标归零即收工，
      * 否则同步回调下会一圈接一圈永不返回。 */
     for (int ch = 0; ch < DCU_MAX_CHANNELS; ch++) {
+        _chain_check_timeouts(poller, &poller->chains[ch]);
+    }
+    for (int ch = 0; ch < DCU_MAX_CHANNELS; ch++) {
         poller->chains[ch].round_ended = false;
         _dcu_chain_pump(poller, &poller->chains[ch]);
     }
@@ -785,13 +872,19 @@ int dcu_poller_get_channel_stats(dcu_poller_t* poller, uint32_t channel_id,
     return 0;
 }
 
+int dcu_poller_get_channel_policy(const dcu_poller_t* poller, uint32_t channel_id,
+                                  edge_poll_policy_t* out_policy) {
+    if (!poller || channel_id >= DCU_MAX_CHANNELS || !out_policy) return -1;
+    *out_policy = poller->channel_policies[channel_id];
+    return 0;
+}
+
 int dcu_poller_reset_circuit_breaker(dcu_poller_t* poller, uint32_t channel_id) {
     if (!poller || channel_id >= DCU_MAX_CHANNELS) return -1;
     poller->ch_broken[channel_id] = 0;
     poller->channel_stats[channel_id].is_circuit_broken = false;
     poller->channel_stats[channel_id].consecutive_fails = 0;
-    poller->channel_stats[channel_id].in_flight = 0;
-    poller->channel_stats[channel_id].queue_depth = 0;
+    _chain_update_stats(poller, &poller->chains[channel_id]);
 
     // 表级熔断按表复位：只解这条通道上被熔断的表
     for (uint32_t i = 0; i < METER_TABLE_CAP; i++) {

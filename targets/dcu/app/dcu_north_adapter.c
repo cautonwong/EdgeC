@@ -28,6 +28,7 @@
 #include "north_source_datahub_adapter.h"
 #include "northbound_mgr.h"
 #include "snf_sqlite_adapter.h"
+#include "storage_ops.h"
 
 static void on_dcu_handle_close(uv_handle_t *handle) {
     free(handle);
@@ -167,16 +168,24 @@ static north_source_datahub_ctx_t g_nb_source_ctx;
 int dcu_north_snf_open(uv_loop_t *loop, const char *db_path, dcu_north_snf_store_t *out) {
     if (!loop || !db_path || !db_path[0] || !out) return -1;
     memset(out, 0, sizeof(*out));
-    sqlite_config_t cfg = {.db_path = db_path, .strategy = STRATEGY_LITE};
-    out->db = sqlite_svc_create(loop, &cfg);
-    if (!out->db) return -1;
-    out->port = snf_sqlite_store_port(out->db);
+    storage_config_t cfg = {0};
+    snprintf(cfg.db_path, sizeof(cfg.db_path), "%s", db_path);
+    cfg.batch_size = 1;
+    cfg.max_db_size_mb = 100;
+    out->driver = storage_driver_sqlite_create(loop, &cfg);
+    if (!out->driver) return -1;
+    out->port = snf_sqlite_store_port_driver(out->driver);
     return 0;
 }
 
 void dcu_north_snf_close(dcu_north_snf_store_t *store) {
     if (!store) return;
-    if (store->db) sqlite_svc_destroy(store->db);
+    if (store->driver) {
+        if (store->driver->ops && store->driver->ops->destroy) {
+            store->driver->ops->destroy(store->driver);
+        }
+        free(store->driver);
+    }
     memset(store, 0, sizeof(*store));
 }
 

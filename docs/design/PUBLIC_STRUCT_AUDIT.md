@@ -19,7 +19,7 @@
 | `net_buf_simple` | `foundation/include/net_buf.h` | value | 线性缓冲视图，公开字段即契约，保留 |
 | `net_buf` | `foundation/include/net_buf.h` | value | 分片缓冲节点，公开字段即契约，保留 |
 | `edge_queue` | `foundation/include/queue.h` | value | 侵入式链表节点，`edge_queue_data` 依赖公开布局，保留 |
-| `storage_driver_s` | `infra/storage/edge_infra_storage/include/storage_ops.h` | interface | ops 虚表 + `priv_ctx` + 名称，驱动容器，保留 |
+| `storage_driver_s` | `infra/storage/edge_infra_storage/include/storage_ops.h` | interface | ops 虚表 + `priv_ctx` + 名称 + `owns_priv`，驱动容器，保留 |
 | `edge_req_s` | `components/edge_core/include/edge_request.h` | handle | 调用方持有的请求节点，`ops`/`priv_data` 是注入契约，保留 |
 | `pipeline_stage_s` | `components/data_plane/stream_ring/include/stream_engine.h` | handle | 零分配 stage 节点，`storage_cfg`/`storage_state` 是内联存储，公开布局是设计的一部分，保留 |
 | `pipeline_loader_ctx_s` | `components/data_plane/stream_ring/include/stream_engine.h` | value | 加载器依赖注入配置，保留 |

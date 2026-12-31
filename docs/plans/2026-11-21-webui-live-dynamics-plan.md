@@ -1,6 +1,8 @@
 # EdgeC 实时系统运行动态方案与计划（全产品必选）
 
-> 日期：2026-11-21　状态：草案，待评审后派活
+> 日期：2026-11-21　状态：部分落地（2026-12-31 H 批对齐）
+> 已落地：edge-webd `/api/v1/ws?handles=` 只读推送与 `/api/v1/points/latest` 真遥测；iEMS 看板改真实 REST 遥测与显式空态（#173）；`/api/v1/poll/stats` 与 `/api/v1/system/stats.poll_stats` 导出通道指标（#401）。
+> 未落地：LIV-P0/P1 SSE 适配器、LIV-P3/P4 动态图页面、LIV-P6 Prometheus 文本端点、LIV-P7 `livePanels` 全产品覆盖。
 > 读者：前端、C 开发、验证、产品
 > 用法：§6 的任务表是派活单位，一任务一 issue 一 PR；§7 定跟踪口径。本能力对全部产品与全部功能是必选项。
 

@@ -10,12 +10,17 @@
 #include <string.h>
 #include <time.h>
 
-static sqlite3 *_db(void *ctx) {
+static sqlite3 *_db_svc(void *ctx) {
     return (sqlite3 *)sqlite_svc_get_db_handle((sqlite_svc_t *)ctx);
 }
 
-static int _ensure_schema(void *ctx) {
-    sqlite3 *db = _db(ctx);
+static sqlite3 *_db_drv(void *ctx) {
+    storage_driver_t *drv = (storage_driver_t *)ctx;
+    if (!drv || !drv->ops || !drv->ops->get_native_handle) return NULL;
+    return (sqlite3 *)drv->ops->get_native_handle(drv);
+}
+
+static int _ensure_schema_db(sqlite3 *db) {
     if (!db) return -1;
 
     bool has_synced = false;
@@ -88,9 +93,8 @@ static int _ensure_schema(void *ctx) {
     return 0;
 }
 
-static int _count_unsynced(void *ctx, int *out_count) {
+static int _count_unsynced_db(sqlite3 *db, int *out_count) {
     if (!out_count) return -1;
-    sqlite3 *db = _db(ctx);
     if (!db) return -1;
 
     sqlite3_stmt *stmt = NULL;
@@ -107,10 +111,9 @@ static int _count_unsynced(void *ctx, int *out_count) {
     return rc;
 }
 
-static int _read_unsynced(void *ctx, uint32_t limit, snf_record_t *out, uint32_t cap,
+static int _read_unsynced_db(sqlite3 *db, uint32_t limit, snf_record_t *out, uint32_t cap,
                           uint32_t *out_count) {
     if (!out || !out_count || !cap) return -1;
-    sqlite3 *db = _db(ctx);
     if (!db) return -1;
 
     sqlite3_stmt *stmt = NULL;
@@ -137,9 +140,8 @@ static int _read_unsynced(void *ctx, uint32_t limit, snf_record_t *out, uint32_t
     return 0;
 }
 
-static int _mark_synced(void *ctx, const snf_record_t *records, uint32_t count) {
+static int _mark_synced_db(sqlite3 *db, const snf_record_t *records, uint32_t count) {
     if (!records || !count) return 0;
-    sqlite3 *db = _db(ctx);
     if (!db) return -1;
 
     sqlite3_stmt *upd = NULL;
@@ -163,17 +165,22 @@ static int _mark_synced(void *ctx, const snf_record_t *records, uint32_t count) 
     return 0;
 }
 
-static int _insert(void *ctx, const PipeMsg *msg, uint64_t wall_ts_us) {
+static int _insert_svc(void *ctx, const PipeMsg *msg, uint64_t wall_ts_us) {
     return sqlite_svc_insert_at((sqlite_svc_t *)ctx, msg, wall_ts_us);
+}
+
+static int _insert_drv(void *ctx, const PipeMsg *msg, uint64_t wall_ts_us) {
+    storage_driver_t *drv = (storage_driver_t *)ctx;
+    if (!drv || !drv->ops || !drv->ops->insert_at) return -1;
+    return drv->ops->insert_at(drv, msg, wall_ts_us);
 }
 
 /* ---- ADR-0025 毒丸死信隔离端口 ---- */
 
-static int _note_failure(void *ctx, const snf_record_t *record, int err_code,
+static int _note_failure_db(sqlite3 *db, const snf_record_t *record, int err_code,
                          uint32_t *out_fail_count) {
     (void)err_code;
     if (!record || !out_fail_count) return -1;
-    sqlite3 *db = _db(ctx);
     if (!db) return -1;
 
     sqlite3_stmt *stmt = NULL;
@@ -204,10 +211,9 @@ static int _note_failure(void *ctx, const snf_record_t *record, int err_code,
     return rc;
 }
 
-static int _quarantine_move(void *ctx, const snf_record_t *record, uint32_t fail_count,
+static int _quarantine_move_db(sqlite3 *db, const snf_record_t *record, uint32_t fail_count,
                             int err_code, const char *err_detail) {
     if (!record) return -1;
-    sqlite3 *db = _db(ctx);
     if (!db) return -1;
 
     struct timespec now;
@@ -251,10 +257,9 @@ static int _quarantine_move(void *ctx, const snf_record_t *record, uint32_t fail
     return rc;
 }
 
-static int _quarantine_list(void *ctx, snf_quarantine_record_t *out, uint32_t cap,
+static int _quarantine_list_db(sqlite3 *db, snf_quarantine_record_t *out, uint32_t cap,
                             uint32_t *out_count) {
     if (!out || !out_count || !cap) return -1;
-    sqlite3 *db = _db(ctx);
     if (!db) return -1;
 
     sqlite3_stmt *stmt = NULL;
@@ -290,8 +295,7 @@ static int _quarantine_list(void *ctx, snf_quarantine_record_t *out, uint32_t ca
     return 0;
 }
 
-static int _quarantine_retry(void *ctx, uint64_t wall_ts_us, uint32_t tag_id) {
-    sqlite3 *db = _db(ctx);
+static int _quarantine_retry_db(sqlite3 *db, uint64_t wall_ts_us, uint32_t tag_id) {
     if (!db) return -1;
     if (sqlite3_exec(db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) != SQLITE_OK) return -1;
 
@@ -326,8 +330,7 @@ static int _quarantine_retry(void *ctx, uint64_t wall_ts_us, uint32_t tag_id) {
     return rc;
 }
 
-static int _quarantine_purge(void *ctx, uint64_t wall_ts_us, uint32_t tag_id) {
-    sqlite3 *db = _db(ctx);
+static int _quarantine_purge_db(sqlite3 *db, uint64_t wall_ts_us, uint32_t tag_id) {
     if (!db) return -1;
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db, "DELETE FROM snf_quarantine WHERE wall_ts_us = ? AND tag_id = ?;",
@@ -341,19 +344,91 @@ static int _quarantine_purge(void *ctx, uint64_t wall_ts_us, uint32_t tag_id) {
     return rc;
 }
 
+/* --- Thin vtable wrappers: legacy sqlite_svc_t and storage_ops_t driver --- */
+
+static int _svc_ensure_schema(void *ctx) { return _ensure_schema_db(_db_svc(ctx)); }
+static int _drv_ensure_schema(void *ctx) { return _ensure_schema_db(_db_drv(ctx)); }
+static int _svc_count_unsynced(void *ctx, int *out) { return _count_unsynced_db(_db_svc(ctx), out); }
+static int _drv_count_unsynced(void *ctx, int *out) { return _count_unsynced_db(_db_drv(ctx), out); }
+static int _svc_read_unsynced(void *ctx, uint32_t limit, snf_record_t *out, uint32_t cap,
+                              uint32_t *out_count) {
+    return _read_unsynced_db(_db_svc(ctx), limit, out, cap, out_count);
+}
+static int _drv_read_unsynced(void *ctx, uint32_t limit, snf_record_t *out, uint32_t cap,
+                              uint32_t *out_count) {
+    return _read_unsynced_db(_db_drv(ctx), limit, out, cap, out_count);
+}
+static int _svc_mark_synced(void *ctx, const snf_record_t *records, uint32_t count) {
+    return _mark_synced_db(_db_svc(ctx), records, count);
+}
+static int _drv_mark_synced(void *ctx, const snf_record_t *records, uint32_t count) {
+    return _mark_synced_db(_db_drv(ctx), records, count);
+}
+static int _svc_note_failure(void *ctx, const snf_record_t *r, int err_code, uint32_t *out) {
+    return _note_failure_db(_db_svc(ctx), r, err_code, out);
+}
+static int _drv_note_failure(void *ctx, const snf_record_t *r, int err_code, uint32_t *out) {
+    return _note_failure_db(_db_drv(ctx), r, err_code, out);
+}
+static int _svc_quarantine_move(void *ctx, const snf_record_t *r, uint32_t fail_count,
+                                int err_code, const char *detail) {
+    return _quarantine_move_db(_db_svc(ctx), r, fail_count, err_code, detail);
+}
+static int _drv_quarantine_move(void *ctx, const snf_record_t *r, uint32_t fail_count,
+                                int err_code, const char *detail) {
+    return _quarantine_move_db(_db_drv(ctx), r, fail_count, err_code, detail);
+}
+static int _svc_quarantine_list(void *ctx, snf_quarantine_record_t *out, uint32_t cap,
+                                uint32_t *out_count) {
+    return _quarantine_list_db(_db_svc(ctx), out, cap, out_count);
+}
+static int _drv_quarantine_list(void *ctx, snf_quarantine_record_t *out, uint32_t cap,
+                                uint32_t *out_count) {
+    return _quarantine_list_db(_db_drv(ctx), out, cap, out_count);
+}
+static int _svc_quarantine_retry(void *ctx, uint64_t wall_ts_us, uint32_t tag_id) {
+    return _quarantine_retry_db(_db_svc(ctx), wall_ts_us, tag_id);
+}
+static int _drv_quarantine_retry(void *ctx, uint64_t wall_ts_us, uint32_t tag_id) {
+    return _quarantine_retry_db(_db_drv(ctx), wall_ts_us, tag_id);
+}
+static int _svc_quarantine_purge(void *ctx, uint64_t wall_ts_us, uint32_t tag_id) {
+    return _quarantine_purge_db(_db_svc(ctx), wall_ts_us, tag_id);
+}
+static int _drv_quarantine_purge(void *ctx, uint64_t wall_ts_us, uint32_t tag_id) {
+    return _quarantine_purge_db(_db_drv(ctx), wall_ts_us, tag_id);
+}
+
 snf_store_port_t snf_sqlite_store_port(sqlite_svc_t *db) {
     snf_store_port_t port = {
         .ctx = db,
-        .ensure_schema = _ensure_schema,
-        .count_unsynced = _count_unsynced,
-        .read_unsynced = _read_unsynced,
-        .mark_synced = _mark_synced,
-        .insert = _insert,
-        .note_failure = _note_failure,
-        .quarantine_move = _quarantine_move,
-        .quarantine_list = _quarantine_list,
-        .quarantine_retry = _quarantine_retry,
-        .quarantine_purge = _quarantine_purge,
+        .ensure_schema = _svc_ensure_schema,
+        .count_unsynced = _svc_count_unsynced,
+        .read_unsynced = _svc_read_unsynced,
+        .mark_synced = _svc_mark_synced,
+        .insert = _insert_svc,
+        .note_failure = _svc_note_failure,
+        .quarantine_move = _svc_quarantine_move,
+        .quarantine_list = _svc_quarantine_list,
+        .quarantine_retry = _svc_quarantine_retry,
+        .quarantine_purge = _svc_quarantine_purge,
+    };
+    return port;
+}
+
+snf_store_port_t snf_sqlite_store_port_driver(storage_driver_t *drv) {
+    snf_store_port_t port = {
+        .ctx = drv,
+        .ensure_schema = _drv_ensure_schema,
+        .count_unsynced = _drv_count_unsynced,
+        .read_unsynced = _drv_read_unsynced,
+        .mark_synced = _drv_mark_synced,
+        .insert = _insert_drv,
+        .note_failure = _drv_note_failure,
+        .quarantine_move = _drv_quarantine_move,
+        .quarantine_list = _drv_quarantine_list,
+        .quarantine_retry = _drv_quarantine_retry,
+        .quarantine_purge = _drv_quarantine_purge,
     };
     return port;
 }

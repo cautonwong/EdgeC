@@ -375,7 +375,9 @@ static void _setup_northbound(iems_app_t* app, const iems_app_config_t* cfg) {
     const char* mqtt_url = (cfg && cfg->mqtt_url) ? cfg->mqtt_url : "tcp://localhost:1883";
     nb_transport_ops_t transport = mqtt_producer_create(mqtt_url, "IEMS_EDGE_NODE");
     nb_source_ops_t nb_source = northbound_source_from_datahub(&app->nb_source_ctx, app->hub);
-    if (app->db_service) app->snf_store = snf_sqlite_store_port(app->db_service);
+    if (app->db_service && app->db_driver.ops) {
+        app->snf_store = snf_sqlite_store_port_driver(&app->db_driver);
+    }
     northbound_mgr_init_ex(app->north, nb_source, "IEMS_V4",
                            app->db_service ? &app->snf_store : NULL, transport);
     northbound_mgr_set_driver_port(app->north,
@@ -890,6 +892,10 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     _open_alarm_store(app);
     sqlite_config_t db_conf = {.db_path = app->db_path, .strategy = STRATEGY_LITE};
     app->db_service = sqlite_svc_create(loop, &db_conf);
+    if (app->db_service &&
+        storage_driver_sqlite_wrap(&app->db_driver, app->db_service) != 0) {
+        LOG_WARN(LOG_CAT_CORE, "IEMS: storage_ops wrap failed; SnF metrics unavailable");
+    }
     if (app->db_service) {
         app->pipeline_param_store = edge_params_sqlite_store(app->db_service);
         app->pipeline_params =

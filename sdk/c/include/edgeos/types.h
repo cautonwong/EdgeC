@@ -11,7 +11,9 @@
 #include <stdint.h>
 
 #include "contract_data_types.h"
-#include "shmring.h"
+#include "pipe_msg.h"
+
+typedef struct shm_ring_s edgeos_shm_ring_t;
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,7 +21,6 @@ extern "C" {
 
 // SDK Convenience Aliases
 typedef PipeMsg edgeos_pipe_msg_t;
-typedef ShmRing edgeos_shm_ring_t;
 
 #ifdef __cplusplus
 }
