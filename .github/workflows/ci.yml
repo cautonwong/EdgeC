@@ -50,6 +50,7 @@ jobs:
       is_full: ${{ steps.plan.outputs.is_full }}
       run_webui: ${{ steps.plan.outputs.run_webui }}
       run_formal: ${{ steps.plan.outputs.run_formal }}
+      run_go: ${{ steps.plan.outputs.run_go }}
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
@@ -75,6 +76,9 @@ jobs:
 
             let runWebui = isFull;
             let runFormal = isFull;
+            // Go tests run on every full/non-PR tier and on fast PRs that
+            // touch the Go module (go/...).
+            let runGo = isFull || !pr;
 
             if (!isFull && pr) {
               const files = await github.paginate(github.rest.pulls.listFiles, {
@@ -191,6 +195,7 @@ jobs:
               runWebui = names.some(n =>
                 /^(web\/|go\/cmd\/edge-webd\/|go\/internal\/web\/|acceptance\/run_webui)/.test(n)
               );
+              runGo = names.some(n => n.startsWith('go/'));
               if (!runFormal) {
                 runFormal = names.some(n =>
                   /^(formal\/|ci\/scripts\/(?:check_formal|formal_))/.test(n)
@@ -198,7 +203,7 @@ jobs:
                   || coveredBasenames.has(path.posix.basename(n))
                 );
               }
-              core.info(`PR #${pr.number}: ${names.length} changed files -> is_full=${isFull}, run_webui=${runWebui}, run_formal=${runFormal}`);
+              core.info(`PR #${pr.number}: ${names.length} changed files -> is_full=${isFull}, run_webui=${runWebui}, run_formal=${runFormal}, run_go=${runGo}`);
             } else {
               core.info(`Event=${event} -> full suite enabled`);
             }
@@ -217,6 +222,7 @@ jobs:
             core.setOutput('is_full', String(isFull));
             core.setOutput('run_webui', String(runWebui));
             core.setOutput('run_formal', String(runFormal));
+            core.setOutput('run_go', String(runGo));
             core.setOutput('matrix', JSON.stringify({ config: matrix }));
 
   # ==========================================
@@ -394,11 +400,6 @@ jobs:
           python3 "${{ github.workspace }}/ci/scripts/check_coverage.py" \
             --info coverage_clean.info --root "${{ github.workspace }}"
 
-      - name: Run Go Unit Tests (x86_64 full tier)
-        if: matrix.config.target == 'x86_64' && needs.ci-plan.outputs.is_full == 'true'
-        run: |
-          cd go && go test ./...
-
       - name: Run Migration Switch Tests (x86_64 only)
         if: matrix.config.target == 'x86_64'
         run: python3 tools/migration/switch/test_run_switch.py
@@ -561,12 +562,12 @@ jobs:
             build/sbom/
 
   # ==========================================
-  # Job 1.5: Go Unit Tests (parallel on fast PR)
+  # Job 1.5: Go Unit Tests (path-triggered on fast PR; always full/non-PR)
   # ==========================================
   go-tests:
     name: Go Unit Tests
     needs: [ci-plan]
-    if: needs.ci-plan.outputs.is_full != 'true'
+    if: needs.ci-plan.outputs.run_go == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
