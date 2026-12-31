@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """已实现态文档引用的文件与符号必须真实存在。
 
-扫描核心文档：`ENDSTATE.md`、`docs/adr/*.md`、`docs/architecture/*.md`、
-`docs/design/app-platform/*.md` 与 `docs/design/DCU_698_OBJECT_MODEL.md`。
+扫描核心文档：`ENDSTATE.md`、`README.md`、`QUALITY.md`、`CONTEXT.md`、
+`CONTEXT-MAP.md`、`targets/dcu/CONTEXT.md`、`targets/iems/CONTEXT.md`、
+`docs/design/DCU_698_OBJECT_MODEL.md`、`docs/design/DCU_RELEASE_CHECKLIST.md`、
+`catalog/semantic-dict/README.md`、`formal/README.md`、`sdk/README.md`，
+以及 `docs/adr/*.md`、`docs/architecture/*.md`、`docs/design/app-platform/*.md`。
 
 - 文件引用（`path`，可带 `:line`）只校验路径存在；行号不参与校验，文档引用
   后源文件发生无害行偏移不会误报。
@@ -21,7 +24,17 @@ import sys
 
 TARGET_DOCS = (
     "ENDSTATE.md",
+    "README.md",
+    "QUALITY.md",
+    "CONTEXT.md",
+    "CONTEXT-MAP.md",
+    "targets/dcu/CONTEXT.md",
+    "targets/iems/CONTEXT.md",
     "docs/design/DCU_698_OBJECT_MODEL.md",
+    "docs/design/DCU_RELEASE_CHECKLIST.md",
+    "catalog/semantic-dict/README.md",
+    "formal/README.md",
+    "sdk/README.md",
 )
 TARGET_DIRS = (
     "docs/adr",

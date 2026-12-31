@@ -28,8 +28,8 @@
 | 协议栈 | 4/5 | 编解码在 foundation，驱动在 adapters，协议 ID 归 cmd，CBMC 与 TLA+ 证明存在；门禁只到语法级，CRC 与 Modbus 解码重复 |
 | 产品差异 | 2/5 | 两套点模型，大量域未接线，DCU/IEMS 的控制环是演示态 |
 | API 契约 | 2/5 | 设备 REST 无身份；OpenAPI 多数路径只有 mock 实现；三套 envelope |
-| 验证系统 | 4/5 | 约 440 个 CTest 注册、覆盖率下限、137 个守卫条目、形式化与变异；前端 E2E 只证 mock，部分证据覆盖不可达代码 |
-| 构建与部署 | 2/5 | 全量构建，产品配置不可达，安装规则不一致，无 systemd，Docker 参数无效 |
+| 验证系统 | 4/5 | 旧稿基线：约 440 个 CTest 注册、覆盖率下限、137 个守卫条目、形式化与变异；前端 E2E 只证 mock，部分证据覆盖不可达代码（当前静态注册见 08；当前 TEST_MATRIX 214 条 / 74 live） |
+| 构建与部署 | 2/5 | 全量构建，产品配置不可达，安装规则不一致，systemd 单元与打包资产已存在但应用平台部署缺口未闭合，Docker 参数无效 |
 | 文档事实 | 1/5 | 316k 行文档，一篇受检；计数三套；ADR 编号冲突；多份重构计划并存 |
 | 可观测性与安全 | 3/5 | 应用 launcher 隔离扎实，stdout 行缓冲有门禁；设备 REST 无认证，从站写 ACL 恒真，指标失真 |
 
@@ -54,10 +54,10 @@
 
 - 每个产品一个 `product_assembly`，只做生命周期与依赖注入。
 - 目标态：产品的 `main.c` 只解析环境、调用 assembly、运行服务、处理信号。
-- 产品域逻辑在 `cmd/<product>/domain/`，不写在 `main` 或节点创建函数里。
+- 产品域逻辑在 `targets/<product>/` 或 `domain/`，不写在 `main` 或节点创建函数里。
 - 产品只链接自己使用的组件。`edge_bootstrap` 拆成装配支持与适配器两组，不再是第二个聚合器。
 
-验收指标：`cmd/<product>/main.c` 不超过 150 行；组合根预算只减不增；单产品构建只产生该产品目标。基线与目标用 `python3 ci/scripts/component_scorecard.py --root .` 的 `composition_root_lines`（当前 3681）和 `getenv_calls`（当前 73）对照。
+验收指标：`targets/<product>/app/main.c` 不超过 150 行；组合根预算只减不增；单产品构建只产生该产品目标。基线与目标用 `python3 ci/scripts/component_scorecard.py --root .` 的 `composition_root_lines`（当前 2903）和 `getenv_calls`（当前 2）对照。
 
 ### 2.2 一个测点模型端口
 
@@ -217,7 +217,7 @@
 | 协议去重：CRC 一处、Modbus 解码一处、驱动表一处；重试与退避模型 | D-21、D-22 | 协议测试与形式化更新 |
 | 协议 ID 语义门禁：检查裸数字、控制码与类型码 | D-06 | 守卫升级与夹具 |
 | SnF 覆盖：两产品都接 SnF，或明确 SnF 只属于 IEMS 并写进文档 | D-41 | 产品与文档一致 |
-| 北向声明与实现同步：`cmd/*/CONTEXT.md` 与 `app-platform` README 按当前实现改写 | D-42 | 文档 diff |
+| 北向声明与实现同步：`targets/*/CONTEXT.md` 与 `app-platform` README 按当前实现改写 | D-42 | 文档 diff |
 
 验收：698 计数只有一个来源；控制端到端测试有真实响应；ACL 拒绝负例；`check_formal.sh --strict` 与变异守卫通过。
 
@@ -265,7 +265,7 @@
 | 5 | 698 计数单一来源 | 一致性测试 | 514/150/11 由一处校验（口径见 `docs/design/DCU_698_COVERAGE_AUDIT.md`） |
 | 5 | 控制端到端有真实响应 | 台架或仿真测试 | 响应帧与 DAR |
 | 5 | 形式化与变异通过 | `./ci/scripts/check_formal.sh --strict`；`run_mutation_guards.py` | 日志 |
-| 6 | 文档与守卫可红可绿 | `run_guard_selftest.py` | 137 个以上条目通过 |
+| 6 | 文档与守卫可红可绿 | `run_guard_selftest.py` | 214 个 TEST_MATRIX 条目（74 个 live 脚本）通过（旧稿 137 个条目） |
 
 ## 7. 风险与回滚
 
@@ -282,7 +282,7 @@
 
 ## 8. 不做什么
 
-重构不得破坏的资产：消费者定义端口、组合根、架构守卫；`PipeMsg` 64 字节标量路径与 SHM 环和影子表；DCU 698 实现与 CBMC 证明；IEMS 控制写必须带解析出的从站地址；北向推送与服务两族；WIT 作为应用 ABI 的唯一来源。
+重构不得破坏的资产：消费者定义端口、组合根、架构守卫；`PipeMsg` 64 字节标量路径与 memfd 事件环（影子表已随 W1-02c 删除）；DCU 698 实现与 CBMC 证明；IEMS 控制写必须带解析出的从站地址；北向推送与服务两族；WIT 作为应用 ABI 的唯一来源。
 
 - 不重写协议栈，不更换 DataHub 后端，不引入新框架。
 - 不恢复全局契约编译器或数字 TagID。ADR-0010 的方向保留。

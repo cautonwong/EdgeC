@@ -10,7 +10,7 @@
 - 启动由产品向 `edgeos-launcher` 发 `launch_spec_t`；launcher 校验 `.eapp`、设置沙箱并 `fexecve` 执行 app-host（wasm）或签名 payload（sidecar）。
 - `app-host` / sidecar 通过继承的 socketpair 与产品通信。应用数据与控制全部经产品中转，应用不直连 `edge-webd`。
 - 应用点位是注册表名字加产品槽位；授权按调用逐次判定，带 `grant_generation`。
-- ABI 冻结在 `sdk/wit/app.v1.wit`。manifest 的 `abi` 必须为 1。
+- ABI v1 冻结在 `sdk/wit/app.v1.wit`；ABI v2 以 `sdk/wit/app.v2.wit` 作为增量超集，`sdk/abi/functions.v2.json` 中未落地的 host-v2 函数标记 `not_supported`。manifest 的 `abi` 接受 1 或 2：`execution_profile: "native"` 仅允许 ABI 2，ABI 1 只接受 `wasm`/`sidecar`/`shared`（`components/edge_mgmt/src/app_manifest.c`）。
 
 `docs/design/app-platform/` 描述设计基线。其中“两个常驻进程加一个 CLI”、`SOCK_SEQPACKET` 与实例令牌等段落与 `main@d4405c7a` 的代码不一致，以本文与 01 为准。
 

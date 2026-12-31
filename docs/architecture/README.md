@@ -1,6 +1,6 @@
 # EdgeC 架构文档
 
-状态：2026-12-07，基线 `main@e1b9617e`。本文集描述当前实现；01 与 07 已按该基线校对，其余章节按各自状态行。目标态内容按行标记，见"状态标记"。
+状态：2026-12-30 复核（基线 `ec7050f6`）。本文集描述当前实现；各章节按各自状态行，未标明基线处的旧数字以 2026-12-30 复核为准。目标态内容按行标记，见"状态标记"。
 
 ## 先读哪一篇
 
@@ -75,7 +75,7 @@ app-host 与 edge-webd 无直连；所有跨域数据经产品中转。
 
 冲突时按下面的顺序取事实。上层覆盖下层。
 
-1. 机器事实：`ci/baseline/architecture_graph.json`、各 `modules/*/component.meta`、CMake 目标图、`formal/manifest/*.tsv`。
+1. 机器事实：`ci/baseline/architecture_graph.json`、`components/**/component.meta` 与 `infra/**/component.meta`（含 `targets/common/assembly/component.meta`，共 34 个产品组件元数据）、CMake 目标图、`formal/manifest/*.tsv`。
 2. 代码与测试：本套文档的每条结构断言引用 `path:line`。
 3. 已接受的决策：`docs/adr/` 中状态为 Accepted 的 ADR。Proposed 的 ADR 只代表提案。
 4. 深设计：`docs/design/` 与 `docs/as-is/`。

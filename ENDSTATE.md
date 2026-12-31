@@ -49,15 +49,15 @@ EdgeC 的终态是一套纯净 C11 六层工程底座，按声明式 `product.ya
 
 ## 1. 七大承重墙 (Seven Load-Bearing Walls)
 
-以下七条铁律由编译器、链接器与 G1 结构门禁在 CI 永久强制:
+以下七条为终态目标；其中部分已由编译器、链接器与 G1 结构门禁在 CI 强制，尚未清零的项目以只减账本记录现状（文中现状数字为 2026-12-30 复核时的账本基线值，以 `ci/baseline/` 与 `ci/scripts/` 当前实现为准）:
 
-1. **不透明聚合根:** 聚合结构体藏入 `.c`，公开 `.h` 仅暴露前置声明句柄与纯 POD 值对象；命令入口原子维护不变量，禁止贫血 Setter 与子实体指针逃逸。
-2. **全资源 User Alloc:** 内存 (Allocator/调用方缓冲)、fd、socket、设备节点、SHM、线程、定时器与子进程全由组合根 (`targets/`) 创建并注入；启动期有界分配，热路径零堆分配；`domain/` 与 `components/` 严禁私自调用 `malloc`/`open`/`socket`/`pthread_create`。
-3. **消费者定义端口:** 业务与组件端口头归属消费者自身 `include/`，`infra/` 向上 include 实现依赖反转；`foundation/` 严禁堆放业务端口，只保留极简系统原语 (`allocator`/`clock`/`log`/`crypto_ops`)。
-4. **零可变全局与零跨域串扰:** `domain/`、`components/`、`foundation/`、`infra/` 零可变全局状态，组件全可重入；`nm` 二进制符号门禁保证各产品镜像零跨域死符号。
+1. **不透明聚合根:** 聚合结构体藏入 `.c`，公开 `.h` 仅暴露前置声明句柄与纯 POD 值对象；命令入口原子维护不变量，禁止贫血 Setter 与子实体指针逃逸。现状：`datahub_t` / `stream_engine_t` 仅在公共头前置声明，结构体位于私有头；`check_aggregate_boundary.py` 账本为空（0 条）。
+2. **全资源 User Alloc:** 内存 (Allocator/调用方缓冲)、fd、socket、设备节点、SHM、线程、定时器与子进程全由组合根 (`targets/`) 创建并注入；启动期有界分配，热路径零堆分配；`domain/` 与 `components/` 严禁私自调用 `malloc`/`open`/`socket`/`pthread_create`。现状：`ci/baseline/resource_discipline.txt` 记录 `foundation/`+`domain/`+`components/` 源 `.c` 的 `heap_calls=131`（`getenv_calls=0`、`thread_creations=0`），由 `ci/scripts/check_resource_discipline.py` 只减跟踪；`check_caller_allocated_storage.py` 检查调用方存储与放置构造器零堆分配，当前账本为空；`ci/baseline/limits.txt` 的 `ZERO_DYNAMIC_MEMORY_GUARD`/`STACK_USAGE_GUARD` 上限均为 0，`check_no_dynamic_memory.py`/`check_stack_usage.py` 账本为空。
+3. **消费者定义端口:** 业务与组件端口头归属消费者自身 `include/`，`infra/` 向上 include 实现依赖反转；`foundation/` 严禁堆放业务端口，只保留极简系统原语 (`allocator`/`clock`/`log`/`crypto_ops`/`thread_port`)。现状：`foundation/include/` 为系统原语与纯线缆 codec；业务/组件端口头在消费者 `include/`（例如 `components/edge_core/include/edge_latest_value_port.h`、`components/edge_io/include/edge_port.h`），由 `check_foundation_purity.py`/`check_plane_isolation.py` 约束。
+4. **零可变全局与零跨域串扰:** `domain/`、`components/`、`foundation/`、`infra/` 零可变全局状态，组件全可重入；`nm` 二进制符号门禁保证各产品镜像零跨域死符号。现状：`ci/baseline/global_state_allowlist.tsv` 仍允许 3 个 foundation 注册型可写全局（`foundation/src/edge_log.c:15 s_default_logger`、`foundation/src/edge_thread_port.c:5 s_thread_port`、`foundation/src/hal_crypto.c:3 s_active_crypto_ops`）；`check_global_state_placement.py` 对新增全局直接失败（非零白名单，账本陈旧条目即红）。
 5. **实时与安全分级隔离:** 工业监督面 (10-100 ms)、RT 运控/保护面 (1-20 kHz / GOOSE <3 ms) 与安全岛 STO 物理隔离，绝不混跑。
 6. **按场景选型最小权限运行面:** 工业侧 C 产品主进程非 root 运行且仅暴露本地 UDS RPC，网络 HTTP/TLS/AuthN/CSRF/WebUI 独占归属单一非 root Go `edge-webd`；机器人侧走零拷贝 DMA-BUF/DDS + ROS 2 开放桥，绝不强塞工业管理面。
-7. **声明式产品配方:** `products/<p>/product.yaml` 决定单产品构建、链接与单元测试闭包（目标态）；新工程师可在 30 分钟内单产品独立构建并跑通全部单元测试。
+7. **声明式产品配方:** `products/<p>/product.yaml` 决定单产品构建、链接与单元测试闭包（目标态）；新工程师可在 30 分钟内单产品独立构建并跑通全部单元测试。现状：`-DEDGEC_PRODUCT=<p>` 已实现；单产品 DCU 构建当前不包含 `edgeos-launcher` 与 `app-host`（`CMakeLists.txt:486-489`），应用平台部署缺口见 `docs/architecture/01-system-context.md`。
 
 ---
 
@@ -71,8 +71,8 @@ EdgeC 的终态是一套纯净 C11 六层工程底座，按声明式 `product.ya
 | **薄组合根与高频映射** | `targets/<p>/`（目标态，`app/`、`mappings/`、`systemd/`） | 独占资源创建注入 (`main <= 100` 行)、单一 `config_load()`、协议 ID 映射表 (698 OI / 104 IOA / Modbus 寄存器)、静态 `product_profile_t` | 吸收高频产品/站点差异，保护 `domain/` 不震荡；零 `getenv()` 散落 |
 | **通用技术组件** | `components/`（目标态） | 跨产品可复用技术机制 (HOW): `acq`、`edge_io`、`northbound`、`event`/`time`/`control`/`paramset` 与按需勾选数据面 (`point_store`、`stream_ring`、`zc_bus`) | 零业务不变量、零公开 `<uv.h>`、自持技术端口头 |
 | **纯净领域核心** | `domain/`（目标态） | 低频稳定的物理与安全不变量 (WHAT): `common/`、`dcu_grid/`、`iems_ess/`、`dist_terminal/`、`app_governance/`、`robotics_wbc/` | 零 `libuv`、零 `SQLite`、零 `zlog`、零协议 ID、自持业务端口头 |
-| **基础设施实现** | `infra/`（目标态，合并原 `adapters/` 与 `edge_infra*`） | 操作系统、驱动与外部栈实现: `platform/`、`uds_rpc/`、`drivers/`、`storage/`、`crypto/`、`dds_shm/`、`rt_safety_hw/`、`ros2_bridge/` | 向上 include 消费者端口实现 DIP；**唯一允许私有 `.c` 包含 `<uv.h>` 的层** |
-| **纯净基础库** | `foundation/` | 零三方依赖纯 C11 基座: `types/error`、`net_buf`、`codec` 线缆纯字节编解码、4 个系统原语 (`allocator`/`clock`/`log`/`crypto_ops`) | `nm -u` 零 `uv_*` 与 `zlog_*`；严禁存放业务端口头 |
+| **基础设施实现** | `infra/`（目标态，合并原 `adapters/` 与 `edge_infra*`） | 操作系统、驱动与外部栈实现: `platform/`、`uds_rpc/`、`drivers/`、`storage/`、`crypto/`、`dds_shm/`、`rt_safety_hw/`、`ros2_bridge/` | 向上 include 消费者端口实现 DIP；**目标态：唯一允许私有 `.c` 包含 `<uv.h>` 的层；现状：`components/` 下仍有 34 个文件（26 `.c` + 8 `.h`）私有包含 `<uv.h>`（`domain/` 与 `foundation/` 为 0），`check_public_uv_boundary.py` 禁止 PUBLIC/include 边界泄漏，私有包含缺口待收敛** |
+| **纯净基础库** | `foundation/` | 零三方依赖纯 C11 基座: `types/error`、`net_buf`、`codec` 线缆纯字节编解码、系统原语 (`allocator`/`clock`/`log`/`crypto_ops`/`thread_port`) | `nm -u` 零 `uv_*` 与 `zlog_*`；严禁存放业务端口头 |
 
 ---
 
@@ -113,7 +113,7 @@ EdgeC 的终态是一套纯净 C11 六层工程底座，按声明式 `product.ya
 仓库到达终态，必须同时满足以下七条可证伪判据:
 
 1. **单产品独立构建与测试:** `-DEDGEC_PRODUCT=<p>` 对每个活跃产品仅构建该产品最小闭包并跑通其单元测试；`nm` 符号门禁证明零跨域死符号，Release 二进制全部通过 PIE/RELRO/Fortify 加固检查。
-2. **七堵墙 G1 门禁全绿:** CMake `PRIVATE` 依赖隔离、`foundation/` 零 `uv`/`zlog`/业务端口、`public-structs` 不透明、`mutable-globals` 零白名单、`caller-alloc` 禁私自 `malloc/open/socket/thread`、`port-bindings` 组合根唯一绑定全部自动拦截并过正反自测。
+2. **七堵墙 G1 门禁全绿:** CMake `PRIVATE` 依赖隔离、`foundation/` 零 `uv`/`zlog`/业务端口、`public-structs` 不透明、`mutable-globals` 零白名单（目标态；当前 3 条 allowlist，见 §1）、`caller-alloc` 禁私自 `malloc/open/socket/thread`（目标态；当前 `heap_calls=131` 基线见 `ci/baseline/resource_discipline.txt`）、`port-bindings` 组合根唯一绑定全部自动拦截并过正反自测。
 3. **验证金字塔诚实闭环:** 100% 第一方 `.c`（含 `foundation/`）开启覆盖率插桩并汇报产品可达覆盖率；原生 Linux CI 跑满 ASan/UBSan/TSan + 60s LibFuzzer；`formal --strict` (CBMC + TLA+ + 负例) 在 PR 与 `main` 同等强制；变异守卫覆盖安全 #618、控制回执与 ACL 拒绝。
 4. **产品验收 clean:** DCU、IEMS-R1、FTU/DTU 与应用平台 (IEMS + DCU) 各自通过 `test-platform` 验收矩阵（合成运行仅标 `Tested (synthetic)`，真机 + SHA256 方可标 `Verified`）；Playwright E2E 直连真实 `edge-webd` 与产品进程通过。
 5. **运维与供应链安全:** 零未吊销私钥入库，零未溯源预编译二进制，发布签名走外部 KMS，SBOM 与 A/B + `.eapp` 升级回滚包齐全，非 root `systemd` 单元通过安全校验。
@@ -128,7 +128,7 @@ EdgeC 的终态是一套纯净 C11 六层工程底座，按声明式 `product.ya
 |---|---|
 | **A1** | 两套运行时家族共享纯净底座: 工业 Profile A (DCU / IEMS / 参数化共核 FTU-DTU + RT 保护协处理器，FTU 豁免应用平台) 与具身机器人 Profile B (独立立项，1-20kHz RT + 零拷贝 DMA-BUF/DDS + 安全岛 STO + ROS 2 桥，零 Go/WAMR/SQLite)。SmartBox 永久移除。 |
 | **A2** | 取消六阶段 DataHub 双写；一次受控解冻 `edge_core` 拆分为纯进程内 64B `point_store` (删 `idx=tag_id` 与 Go SHM) + 独立 `stream_ring` (编译期类型隔离 `local_batch_t`)；删除 `datahub_mqtt`/`router`/`contract_registry`。（目标态） |
-| **A3** | `<uv.h>` 合法落位修正为: `foundation/`、全部公共头与纯 `domain/` 零 `<uv.h>` 零 `zlog`；`infra/` (原 `adapters/`) 私有 `.c` 合法允许 `<uv.h>`；禁止 `components/` 对 `libuv` 使用 `PUBLIC` 链接；不把 libuv 塞进组合根。 |
+| **A3** | `<uv.h>` 合法落位修正为: `foundation/`、全部公共头与纯 `domain/` 零 `<uv.h>` 零 `zlog`；`infra/` (原 `adapters/`) 私有 `.c` 合法允许 `<uv.h>`；禁止 `components/` 对 `libuv` 使用 `PUBLIC` 链接；不把 libuv 塞进组合根。（现状：`components/` 34 个文件——26 `.c` + 8 `.h`——私有包含 `<uv.h>`；`domain/`/`foundation/` 为 0；PUBLIC 链接仍禁。） |
 | **A4** | 废除 C 网络 HTTP 与全部遗留 Go 网关，统一为“C 本地 UDS RPC + 单一非 root Go `edge-webd`”；产品主进程降权非 root 运行，`edgeos-launcher` 改为极小受限独立辅助服务。 |
 | **A5** | 批准 `ADR-0018`（规格是唯一期望值权威，v3 只补未规定细节，有意偏离记入 `V3-DIVERGENCES.md`）；IEMS 拆分为 `IEMS-R1`（标准站型 v3 切换，与应用平台及长尾模板解绑）与 `IEMS-R2`。 |
 | **A6** | 统一六层目录 `products/`、`targets/`、`components/`、`domain/`、`infra/`、`foundation/`；业务端口归还消费者 `include/`；全量诚实插桩覆盖率（含 `foundation/`）；用符号检查取代行号 SHA256 哈希；`ENDSTATE.md` 静态自包含，指标交由 CI 生成 `status.json`。 |

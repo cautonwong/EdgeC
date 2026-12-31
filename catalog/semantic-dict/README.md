@@ -2,14 +2,14 @@
 
 从仓内现有代码抽取，不编造：抽不到的字段为 null，`verification=UNCHECKED`。
 
-## 条目（基线 main 845cf571 + 批次 5 实测）
+## 条目（2026-12-30 复核；计数以 index.json / dict.json 为准）
 
 | 文件 | 内容 | 条数 |
 |---|---|---|
 | dict.json | DL/T 698.45 对象（OI/接口类/中文名/单位/换算/ACL 读写/事件） | 514（ACL 广告 150） |
 | dict.json | DL/T 645-2007 数据标识（DI/倍率，中文名交叉引用 698） | 15 |
 | dict.json | DLMS/COSEM OBIS 已核条目（等级 1 仓内交叉核验 24 + 等级 2 Blue Book Ed.14 原文核验 240，见 DLMS_VERIFICATION.md） | 264 |
-| （不入库） | DLMS/COSEM OBIS 未核矩阵，`generate_dict.py --with-dlms-unchecked --out-dir <dir>` 按需生成 | 8598 |
+| （不入库） | DLMS/COSEM OBIS 未核矩阵，`generate_dict.py --with-dlms-unchecked --out-dir <dir>` 按需生成 | 8595 |
 | index.json | 计数与按协议/接口类索引 | — |
 | schema.json | 条目 schema | — |
 

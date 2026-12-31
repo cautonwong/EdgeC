@@ -93,7 +93,7 @@ C 产品不绑定任何网络 HTTP 端口（`ci/scripts/check_management_plane.p
 | 下行控制必须过聚合根 | 部分成立；DCU 698 当前一律拒绝，IEMS 有接受路径，但写总开关默认关闭 |
 | 从站写 ACL 逐点鉴权 | 成立：引擎纯传输（D-20 已修复），逐点授权在 698 Class 20 ACL 或产品 accept 口；legacy `handle_rx` 驱动无引擎兜底（残余） |
 | SnF 不丢数据 | 只有 IEMS 成立（D-41） |
-| 文档与实现一致 | 不成立，`app-platform` 与 `cmd/*/CONTEXT.md` 多处声明未实现能力（D-38、D-42） |
+| 文档与实现一致 | 部分成立；`app-platform` 设计文档仍有未实现能力声明（D-38、D-42），`targets/*/CONTEXT.md` 已按当前实现复核 |
 
 ## 6. 验证命令
 
