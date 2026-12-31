@@ -12,13 +12,16 @@
 #include "edge_sbo.h"
 
 typedef struct {
-    uint32_t now;
+    uint64_t now;
     int audits;
     int last_result;
+    int clock_reads;
 } sbo_env_t;
 
-static uint32_t fake_now(void *ctx) {
-    return ((sbo_env_t *)ctx)->now;
+static uint64_t fake_now(void *ctx) {
+    sbo_env_t *env = (sbo_env_t *)ctx;
+    env->clock_reads++;
+    return env->now;
 }
 
 static void fake_audit(void *ctx, uint16_t switch_id, edge_sbo_op_t op, uint32_t token,
@@ -113,6 +116,53 @@ static void test_cancel_expired_select(void **state) {
     free(sbo);
 }
 
+
+static void test_single_clock_read_per_operation(void **state) {
+    (void)state;
+    sbo_env_t env = {.now = 1000};
+    edge_sbo_t *sbo = make_sbo(&env);
+
+    assert_int_equal(edge_sbo_select(sbo, 2, 1, 9), EDGE_SBO_OK);
+    assert_int_equal(env.clock_reads, 1);
+    assert_int_equal(edge_sbo_selected(sbo, 2), true);
+    assert_int_equal(env.clock_reads, 2);
+    assert_int_equal(edge_sbo_select(sbo, 2, 1, 10), EDGE_SBO_ERR_BUSY);
+    assert_int_equal(env.clock_reads, 3);
+    assert_int_equal(edge_sbo_operate(sbo, 2, 1, 9), EDGE_SBO_OK);
+    assert_int_equal(env.clock_reads, 4);
+    assert_int_equal(edge_sbo_select(sbo, 2, 1, 11), EDGE_SBO_OK);
+    assert_int_equal(env.clock_reads, 5);
+    assert_int_equal(edge_sbo_cancel(sbo, 2, 11), EDGE_SBO_OK);
+    assert_int_equal(env.clock_reads, 6);
+    free(sbo);
+}
+
+static void test_uint64_expiry_does_not_wrap(void **state) {
+    (void)state;
+    sbo_env_t env = {.now = 0x100000000ULL + 10ULL};
+    edge_sbo_t *sbo = make_sbo(&env);
+    assert_int_equal(edge_sbo_select(sbo, 4, 1, 77), EDGE_SBO_OK);
+    env.now += 500;
+    assert_true(edge_sbo_selected(sbo, 4));
+    env.now += 1;
+    assert_false(edge_sbo_selected(sbo, 4));
+    assert_int_equal(edge_sbo_operate(sbo, 4, 1, 77), EDGE_SBO_ERR_EXPIRED);
+    free(sbo);
+}
+
+static void test_cancel_checks_live_and_token(void **state) {
+    (void)state;
+    sbo_env_t env = {.now = 10};
+    edge_sbo_t *sbo = make_sbo(&env);
+    assert_int_equal(edge_sbo_select(sbo, 6, 1, 5), EDGE_SBO_OK);
+    assert_int_equal(edge_sbo_cancel(sbo, 6, 6), EDGE_SBO_ERR_TOKEN);
+    assert_true(edge_sbo_selected(sbo, 6));
+    env.now = 10 + 501;
+    assert_int_equal(edge_sbo_cancel(sbo, 6, 5), EDGE_SBO_ERR_EXPIRED);
+    assert_false(edge_sbo_selected(sbo, 6));
+    free(sbo);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_operate_requires_select),
@@ -120,6 +170,9 @@ int main(void) {
         cmocka_unit_test(test_cancel_and_target_mismatch),
         cmocka_unit_test(test_init_rejects_bad_ttl),
         cmocka_unit_test(test_cancel_expired_select),
+        cmocka_unit_test(test_single_clock_read_per_operation),
+        cmocka_unit_test(test_uint64_expiry_does_not_wrap),
+        cmocka_unit_test(test_cancel_checks_live_and_token),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

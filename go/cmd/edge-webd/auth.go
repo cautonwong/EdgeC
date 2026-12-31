@@ -84,7 +84,7 @@ func validUsername(name string) bool {
 }
 
 func validRole(role string) bool {
-	return role == "viewer" || role == "operator" || role == "admin"
+	return role == "viewer" || role == "operator" || role == "engineer" || role == "admin"
 }
 
 func (s *authStore) user(username string) (userRecord, bool) {

@@ -6,7 +6,7 @@ typedef struct {
     bool active;
     uint8_t target_state;
     uint32_t token;
-    uint32_t expires_ms;
+    uint64_t expires_ms;
 } sbo_slot_t;
 
 struct edge_sbo_s {
@@ -20,8 +20,8 @@ size_t edge_sbo_storage_size(void) {
 
 edge_sbo_t *edge_sbo_init_in(void *storage, size_t storage_size, const edge_sbo_config_t *cfg) {
     if (!storage || storage_size < sizeof(edge_sbo_t) || !cfg || !cfg->now_ms) return NULL;
-    /* 1 <= TTL <= INT32_MAX: zero disables the select forever and a value above
-     * INT32_MAX breaks the wrap-safe expiry comparison. */
+    /* 1 <= TTL <= INT32_MAX keeps the select window bounded (a zero TTL would
+     * make every SELECT expire at once / disable SBO permanently). */
     if (cfg->select_ttl_ms == 0u || cfg->select_ttl_ms > (uint32_t)INT32_MAX) return NULL;
     edge_sbo_t *sbo = (edge_sbo_t *)storage;
     memset(sbo, 0, sizeof(*sbo));
@@ -35,29 +35,33 @@ static void audit(edge_sbo_t *sbo, uint16_t switch_id, edge_sbo_op_t op, uint32_
     }
 }
 
-static bool slot_live(edge_sbo_t *sbo, const sbo_slot_t *slot) {
+static bool slot_live_at(const edge_sbo_t *sbo, const sbo_slot_t *slot, uint64_t now_ms) {
+    (void)sbo;
     if (!slot->active) return false;
-    if (sbo->cfg.select_ttl_ms == 0) return false;
-    uint32_t now = sbo->cfg.now_ms(sbo->cfg.now_ctx);
-    return (int32_t)(now - slot->expires_ms) <= 0; /* wrap-safe now <= expires */
+    /* expires_ms is uint64_t; the caller's monotonic clock is read once per
+     * operation and passed in so select/operate/cancel share one timestamp. */
+    return now_ms <= slot->expires_ms;
 }
 
 bool edge_sbo_selected(edge_sbo_t *sbo, uint16_t switch_id) {
     if (!sbo || switch_id >= EDGE_SBO_MAX_SWITCHES) return false;
-    return slot_live(sbo, &sbo->slots[switch_id]);
+    const sbo_slot_t *slot = &sbo->slots[switch_id];
+    if (!slot->active) return false;
+    return slot_live_at(sbo, slot, sbo->cfg.now_ms(sbo->cfg.now_ctx));
 }
 
 int edge_sbo_select(edge_sbo_t *sbo, uint16_t switch_id, uint8_t target_state, uint32_t token) {
     if (!sbo || switch_id >= EDGE_SBO_MAX_SWITCHES) return EDGE_SBO_ERR_ARG;
     sbo_slot_t *slot = &sbo->slots[switch_id];
-    if (slot_live(sbo, slot)) {
+    uint64_t now_ms = sbo->cfg.now_ms(sbo->cfg.now_ctx);
+    if (slot_live_at(sbo, slot, now_ms)) {
         audit(sbo, switch_id, EDGE_SBO_SELECT, token, EDGE_SBO_ERR_BUSY);
         return EDGE_SBO_ERR_BUSY;
     }
     slot->active = true;
     slot->target_state = target_state;
     slot->token = token;
-    slot->expires_ms = sbo->cfg.now_ms(sbo->cfg.now_ctx) + sbo->cfg.select_ttl_ms;
+    slot->expires_ms = now_ms + sbo->cfg.select_ttl_ms;
     audit(sbo, switch_id, EDGE_SBO_SELECT, token, EDGE_SBO_OK);
     return EDGE_SBO_OK;
 }
@@ -69,7 +73,8 @@ int edge_sbo_operate(edge_sbo_t *sbo, uint16_t switch_id, uint8_t target_state, 
         audit(sbo, switch_id, EDGE_SBO_OPERATE, token, EDGE_SBO_ERR_NO_SELECT);
         return EDGE_SBO_ERR_NO_SELECT;
     }
-    if (!slot_live(sbo, slot)) {
+    uint64_t now_ms = sbo->cfg.now_ms(sbo->cfg.now_ctx);
+    if (!slot_live_at(sbo, slot, now_ms)) {
         slot->active = false;
         audit(sbo, switch_id, EDGE_SBO_OPERATE, token, EDGE_SBO_ERR_EXPIRED);
         return EDGE_SBO_ERR_EXPIRED;
@@ -94,7 +99,8 @@ int edge_sbo_cancel(edge_sbo_t *sbo, uint16_t switch_id, uint32_t token) {
         audit(sbo, switch_id, EDGE_SBO_CANCEL, token, EDGE_SBO_ERR_NO_SELECT);
         return EDGE_SBO_ERR_NO_SELECT;
     }
-    if (!slot_live(sbo, slot)) {
+    uint64_t now_ms = sbo->cfg.now_ms(sbo->cfg.now_ctx);
+    if (!slot_live_at(sbo, slot, now_ms)) {
         slot->active = false;
         audit(sbo, switch_id, EDGE_SBO_CANCEL, token, EDGE_SBO_ERR_EXPIRED);
         return EDGE_SBO_ERR_EXPIRED;

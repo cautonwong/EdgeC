@@ -9,13 +9,15 @@
 #include <linux/memfd.h>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef F_ADD_SEALS
@@ -50,6 +52,46 @@ static void set_reason(char *reason, size_t size, const char *text) {
     if (reason && size) snprintf(reason, size, "%s", text);
 }
 
+/* app_id is a single path component under apps_root: no '/', no "..",
+ * bounded to EDGEC_LAUNCH_APP_ID_MAX - 1 bytes. Grammar matches
+ * infra/platform/src/edge_launcher_spec.c valid_app_id(). */
+static int eapp_app_id_valid(const char *id) {
+    if (!id || id[0] == '\0') return 0;
+    size_t len = 0;
+    while (len < EDGEC_LAUNCH_APP_ID_MAX && id[len] != '\0') len++;
+    if (len == 0 || len >= EDGEC_LAUNCH_APP_ID_MAX) return 0;
+    if (strcmp(id, ".") == 0 || strstr(id, "..") != NULL) return 0;
+    for (size_t i = 0; i < len; i++) {
+        char c = id[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '_' || c == '-' || c == '.') {
+            continue;
+        }
+        return 0;
+    }
+    return 1;
+}
+
+static uint64_t eapp_random_nonce(void) {
+    uint64_t nonce = 0;
+    size_t got = 0;
+    while (got < sizeof(nonce)) {
+        ssize_t n = getrandom((uint8_t *)&nonce + got, sizeof(nonce) - got, 0);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        got += (size_t)n;
+    }
+    if (got == sizeof(nonce)) return nonce;
+    struct timespec ts = {0};
+    (void)clock_gettime(CLOCK_MONOTONIC, &ts);
+    nonce ^= ((uint64_t)ts.tv_sec << 32) ^ (uint64_t)ts.tv_nsec;
+    nonce ^= (uint64_t)getpid() << 16;
+    nonce ^= (uint64_t)(uintptr_t)&nonce;
+    return nonce;
+}
+
 static int hex_value(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -63,7 +105,7 @@ static uint32_t read_u32(const uint8_t *p) {
 }
 
 static int read_pubkey(const char *path, uint8_t key[32], char *reason, size_t size) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) {
         set_reason(reason, size, "cannot open launcher public key");
         return -1;
@@ -385,13 +427,26 @@ int launcher_read_eapp(const char *apps_root, const char *app_id, const char *pu
     *payload = NULL;
     *payload_len = 0;
 
-    char path[512];
-    int n = snprintf(path, sizeof(path), "%s/%s/package.eapp", apps_root, app_id);
-    if (n < 0 || (size_t)n >= sizeof(path)) {
+    if (!eapp_app_id_valid(app_id)) {
+        set_reason(reason, reason_size, "invalid app_id");
+        return -1;
+    }
+    char dir_path[512];
+    int n = snprintf(dir_path, sizeof(dir_path), "%s/%s", apps_root, app_id);
+    if (n < 0 || (size_t)n >= sizeof(dir_path)) {
         set_reason(reason, reason_size, "app package path too long");
         return -1;
     }
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    /* Anchor the app directory with O_NOFOLLOW|O_DIRECTORY and open the
+     * package with openat(O_NOFOLLOW), so neither a traversal app_id nor a
+     * symlinked app directory/package can redirect the read. */
+    int dirfd = open(dir_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dirfd < 0) {
+        set_reason(reason, reason_size, "signed .eapp package missing");
+        return -1;
+    }
+    int fd = openat(dirfd, "package.eapp", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    close(dirfd);
     if (fd < 0) {
         set_reason(reason, reason_size, "signed .eapp package missing");
         return -1;
@@ -413,10 +468,29 @@ int launcher_read_eapp(const char *apps_root, const char *app_id, const char *pu
         return -1;
     }
     size_t len = (size_t)st.st_size;
-    uint8_t *map = mmap(NULL, len, PROT_READ, MAP_PRIVATE, fd, 0);
+    /* Read into memory instead of mmap(): a concurrent truncate of the file
+     * would turn an mmap load into SIGBUS, which a verifier must never allow
+     * an unprivileged writer to trigger. */
+    uint8_t *map = malloc(len);
+    if (!map) {
+        close(fd);
+        set_reason(reason, reason_size, "out of memory");
+        return -1;
+    }
+    size_t got = 0;
+    while (got < len) {
+        ssize_t r = read(fd, map + got, len - got);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (r == 0) break;
+        got += (size_t)r;
+    }
     close(fd);
-    if (map == MAP_FAILED) {
-        set_reason(reason, reason_size, "cannot map app package");
+    if (got != len) {
+        free(map);
+        set_reason(reason, reason_size, "app package truncated");
         return -1;
     }
 
@@ -503,7 +577,7 @@ int launcher_read_eapp(const char *apps_root, const char *app_id, const char *pu
     rc = 0;
 out:
     free(info);
-    munmap(map, len);
+    free(map);
     return rc;
 }
 
@@ -610,6 +684,10 @@ int launcher_materialize_sidecar(const char *apps_root, const char *app_id,
         set_reason(reason, reason_size, "bad payload arguments");
         return EDGEC_LAUNCH_ERR_ARG;
     }
+    if (!eapp_app_id_valid(app_id)) {
+        set_reason(reason, reason_size, "invalid app_id");
+        return EDGEC_LAUNCH_ERR_PATH;
+    }
     if (payload_len < 4 || memcmp(payload, "\x7f" "ELF", 4) != 0) {
         set_reason(reason, reason_size, "sidecar payload is not an ELF binary");
         return EDGEC_LAUNCH_ERR_PATH;
@@ -644,19 +722,27 @@ int launcher_materialize_sidecar(const char *apps_root, const char *app_id,
         set_reason(reason, reason_size, "payload path too long");
         return EDGEC_LAUNCH_ERR_PATH;
     }
-    n = snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", target, (long)getpid());
-    if (n < 0 || (size_t)n >= sizeof(tmp)) {
-        set_reason(reason, reason_size, "payload path too long");
-        return EDGEC_LAUNCH_ERR_PATH;
+    /* Unique random suffix + O_EXCL|O_NOFOLLOW, without pre-unlink: a planted
+     * symlink or a stale PID-named file cannot redirect/alias the temp write. */
+    int fd = -1;
+    for (unsigned attempt = 0; attempt < 16u; attempt++) {
+        uint64_t nonce = eapp_random_nonce() ^ ((uint64_t)attempt << 56);
+        n = snprintf(tmp, sizeof(tmp), "%s.tmp.%ld.%016llx", target, (long)getpid(),
+                     (unsigned long long)nonce);
+        if (n < 0 || (size_t)n >= sizeof(tmp)) {
+            set_reason(reason, reason_size, "payload path too long");
+            return EDGEC_LAUNCH_ERR_PATH;
+        }
+        fd = open(tmp, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0700);
+        if (fd >= 0) break;
+        if (errno != EEXIST) break;
     }
-
-    unlink(tmp);
-    int fd = open(tmp, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0700);
+    bool tmp_created = fd >= 0;
     if (fd < 0 || write_all(fd, payload, payload_len) != 0 || fchmod(fd, 0755) != 0 ||
         fsync(fd) != 0) {
         int saved = errno;
         if (fd >= 0) close(fd);
-        unlink(tmp);
+        if (tmp_created) unlink(tmp);
         errno = saved;
         set_reason(reason, reason_size, "cannot write payload");
         return EDGEC_LAUNCH_ERR_SYSTEM;

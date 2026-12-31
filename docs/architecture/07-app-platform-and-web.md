@@ -70,7 +70,7 @@ C 产品不绑定网络 HTTP 端口。`infra/uds_rpc/src/rest_uds_server.c` 在 
 | Go `edge-webd` | 同一 envelope，经 UDS 代理读写（`go/cmd/edge-webd/server.go`） |
 | Web SDK | 解包成功后只把 `data` 交给页面；错误保留 `code/message/details/request_id`（`web/core/src/sdk/http.ts`） |
 
-OpenAPI 在 `web/openapi/core.yaml`，只登记 `edge-webd` 真实实现的 19 个操作（`x-anonymous-allowlist` 仅 login/system-info/health），不把 mock-server 路径宣称为设备能力。前端 E2E 由 `acceptance/run_webui.sh` 拉起真实 `iems`/`dcu` 与真实 `edge-webd`，不再使用 mock-server。
+OpenAPI 在 `web/openapi/core.yaml`，只登记 `edge-webd` 真实实现的 21 个操作（`x-anonymous-allowlist` 仅 login/system-info/health），不把 mock-server 路径宣称为设备能力。前端 E2E 由 `acceptance/run_webui.sh` 拉起真实 `iems`/`dcu` 与真实 `edge-webd`，不再使用 mock-server。
 
 ## 5. MCP 与 AI
 

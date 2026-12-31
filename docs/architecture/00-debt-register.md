@@ -84,7 +84,7 @@
 
 | 编号 | 严重度 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
-| D-31 | 已修复 2026-12-04，W1-03 | 设备 REST 已删除：C 产品只暴露本地 UDS RPC（`SO_PEERCRED`），网络 HTTP/TLS/AuthN/RBAC/CSRF 全部收敛到单一 Go `edge-webd`；OpenAPI 只登记真实实现的 19 个操作 | `infra/uds_rpc/src/rest_uds_server.c`；`go/cmd/edge-webd`；`web/openapi/core.yaml`；`ci/scripts/check_management_plane.py` | 设备管理面不再裸露；前端 E2E 直连真实栈 |
+| D-31 | 已修复 2026-12-04，W1-03 | 设备 REST 已删除：C 产品只暴露本地 UDS RPC（`SO_PEERCRED`），网络 HTTP/TLS/AuthN/RBAC/CSRF 全部收敛到单一 Go `edge-webd`；OpenAPI 只登记真实实现的 21 个操作 | `infra/uds_rpc/src/rest_uds_server.c`；`go/cmd/edge-webd`；`web/openapi/core.yaml`；`ci/scripts/check_management_plane.py` | 设备管理面不再裸露；前端 E2E 直连真实栈 |
 | D-32 | 已修复 2026-12-04，W1-03 | 单一 canonical envelope（成功 `{data,request_id}`，错误 `{code,message,details,request_id}`）贯穿 C UDS 与 `edge-webd` | `infra/uds_rpc/src/rest_uds_server.c`；`go/cmd/edge-webd/server.go`；`web/core/src/sdk/http.ts` | 客户端只写一套适配 |
 | D-33 | blocker | 【决策已定 2026-11-30：DCU 与 IEMS 都是目标产品（operator，ADR-0012 决策 1 已修订）；实现待推进】应用平台半成品：原设计只把 DCU 定为 P0，代码只在 IEMS；注册表事务非原子；ABI 无协商 | `docs/design/app-platform/README.md:3`、`:26`；`targets/iems/app/iems_app_manager_adapter.c:61`；`app_repo_sqlite.c:50-107`；`sdk/c/edge_app_sdk.h:18` | 投入方向已定（双产品）；实现仍待推进，继续建仍会放大返工 |
 | D-34 | high | 【已修复 2026-12-03，W0-02：删除 `edge_stream` 重复 WASM 运行时与独立 `edge_mcp_server`】`targets/app-host` 为仓库唯一 WASM 运行时 | `targets/app-host/main.c:219` | 单 ABI 与错误模型 |

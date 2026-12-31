@@ -1,7 +1,10 @@
 #include "edgeos/console_rbac.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
+
+#define CONSOLE_CMD_NORM_MAX 512u
 
 static bool s_rbac_initialized = false;
 
@@ -51,21 +54,80 @@ bool console_rbac_is_console_allowed(console_role_t role)
     return true;
 }
 
+/* Trim, lowercase and collapse whitespace so tabs / multiple spaces cannot
+ * bypass the command classifier. Returns false if the command is longer than
+ * the normalization buffer (callers treat that fail-closed). */
+static bool normalize_command(const char *cmd, char *out, size_t cap)
+{
+    if (!cmd || cap == 0) return false;
+    size_t len = 0;
+    bool pending_space = false;
+    bool started = false;
+    for (const unsigned char *p = (const unsigned char *)cmd; *p; p++) {
+        if (isspace(*p)) {
+            if (started) pending_space = true;
+            continue;
+        }
+        if (pending_space) {
+            if (len + 1 >= cap) return false;
+            out[len++] = ' ';
+            pending_space = false;
+        }
+        if (len + 1 >= cap) return false;
+        out[len++] = (char)tolower(*p);
+        started = true;
+    }
+    out[len] = '\0';
+    return true;
+}
+
+static bool has_prefix_word(const char *cmd, const char *prefix)
+{
+    size_t n = strlen(prefix);
+    if (strncmp(cmd, prefix, n) != 0) return false;
+    return cmd[n] == '\0' || cmd[n] == ' ';
+}
+
+static bool is_readonly_command(const char *cmd)
+{
+    static const char *const allow[] = {
+        "help", "version", "uptime",
+        "datahub stats", "datahub dump",
+        "dds peers", "dds qos", "dds nodes",
+        "mtt clock", "mtt jitter",
+        "drivers list", "drivers poll",
+        "streams dag", "streams stats",
+        "storage wal", "storage snf",
+        "metrics", "metrics top", "metrics openmetrics",
+        "tag read",
+        "audit", "audit log", "audit export", "audit verify",
+        "auth whoami",
+        "system info", "ping", "top", "ps",
+        NULL
+    };
+    for (size_t i = 0; allow[i]; i++) {
+        if (has_prefix_word(cmd, allow[i])) return true;
+    }
+    return false;
+}
+
 console_risk_level_t console_rbac_evaluate_risk(const char *cmd, char *risk_reason, size_t max_len)
 {
-    if (!cmd || !*cmd) {
-        if (risk_reason && max_len > 0) risk_reason[0] = '\0';
-        return CONSOLE_RISK_LOW;
+    char norm[CONSOLE_CMD_NORM_MAX];
+    if (risk_reason && max_len > 0) risk_reason[0] = '\0';
+    if (!cmd || !*cmd) return CONSOLE_RISK_LOW;
+    if (!normalize_command(cmd, norm, sizeof(norm)) || norm[0] == '\0') {
+        if (risk_reason && max_len > 0) {
+            snprintf(risk_reason, max_len, "Command is too long or malformed; fail closed");
+        }
+        return CONSOLE_RISK_CRITICAL;
     }
 
-    /* Skip leading whitespace */
-    while (*cmd == ' ' || *cmd == '\t') cmd++;
-
     /* Check for CRITICAL commands */
-    if (strncasecmp(cmd, "reboot", 6) == 0 || strncasecmp(cmd, "system reboot", 13) == 0 ||
-        strncasecmp(cmd, "poweroff", 8) == 0 || strncasecmp(cmd, "shutdown", 8) == 0 ||
-        strncasecmp(cmd, "wal format", 10) == 0 || strncasecmp(cmd, "storage format", 14) == 0 ||
-        strncasecmp(cmd, "flash erase", 11) == 0 || strncasecmp(cmd, "system reset", 12) == 0) {
+    if (has_prefix_word(norm, "reboot") || has_prefix_word(norm, "poweroff") ||
+        has_prefix_word(norm, "shutdown") || has_prefix_word(norm, "system reboot") ||
+        has_prefix_word(norm, "system reset") || has_prefix_word(norm, "wal format") ||
+        has_prefix_word(norm, "storage format") || has_prefix_word(norm, "flash erase")) {
         if (risk_reason && max_len > 0) {
             snprintf(risk_reason, max_len, "Critical destructive action: system shutdown, reboot, or storage format");
         }
@@ -73,12 +135,12 @@ console_risk_level_t console_rbac_evaluate_risk(const char *cmd, char *risk_reas
     }
 
     /* Check for HIGH risk commands (Remote control, Tag write, Telecontrol trip, Pipeline stop) */
-    if (strncasecmp(cmd, "tag write", 9) == 0 || strncasecmp(cmd, "do write", 8) == 0 ||
-        strncasecmp(cmd, "relay trip", 10) == 0 || strncasecmp(cmd, "relay close", 11) == 0 ||
-        strncasecmp(cmd, "breaker trip", 12) == 0 || strncasecmp(cmd, "breaker close", 13) == 0 ||
-        strncasecmp(cmd, "pipeline stop", 13) == 0 || strncasecmp(cmd, "streams stop", 12) == 0 ||
-        strncasecmp(cmd, "param apply", 11) == 0 || strncasecmp(cmd, "param set", 9) == 0 ||
-        strncasecmp(cmd, "kill", 4) == 0 || strncasecmp(cmd, "driver stop", 11) == 0) {
+    if (has_prefix_word(norm, "tag write") || has_prefix_word(norm, "do write") ||
+        has_prefix_word(norm, "relay trip") || has_prefix_word(norm, "relay close") ||
+        has_prefix_word(norm, "breaker trip") || has_prefix_word(norm, "breaker close") ||
+        has_prefix_word(norm, "pipeline stop") || has_prefix_word(norm, "streams stop") ||
+        has_prefix_word(norm, "param apply") || has_prefix_word(norm, "param set") ||
+        has_prefix_word(norm, "kill") || has_prefix_word(norm, "driver stop")) {
         if (risk_reason && max_len > 0) {
             snprintf(risk_reason, max_len, "High-risk direct physical telecontrol or parameter write operation");
         }
@@ -86,8 +148,8 @@ console_risk_level_t console_rbac_evaluate_risk(const char *cmd, char *risk_reas
     }
 
     /* Check for MEDIUM risk commands */
-    if (strncasecmp(cmd, "pipeline start", 14) == 0 || strncasecmp(cmd, "streams start", 13) == 0 ||
-        strncasecmp(cmd, "driver reload", 13) == 0 || strncasecmp(cmd, "tag mock", 8) == 0) {
+    if (has_prefix_word(norm, "pipeline start") || has_prefix_word(norm, "streams start") ||
+        has_prefix_word(norm, "driver reload") || has_prefix_word(norm, "tag mock")) {
         if (risk_reason && max_len > 0) {
             snprintf(risk_reason, max_len, "Configuration change or runtime execution control");
         }
@@ -100,14 +162,26 @@ console_risk_level_t console_rbac_evaluate_risk(const char *cmd, char *risk_reas
     return CONSOLE_RISK_LOW;
 }
 
+static bool command_is_high_risk(const char *cmd, char *risk_reason, size_t max_len)
+{
+    char norm[CONSOLE_CMD_NORM_MAX];
+    console_risk_level_t risk;
+    if (cmd && *cmd && normalize_command(cmd, norm, sizeof(norm))) {
+        risk = console_rbac_evaluate_risk(norm, risk_reason, max_len);
+    } else {
+        risk = console_rbac_evaluate_risk(cmd, risk_reason, max_len);
+    }
+    return (risk >= CONSOLE_RISK_HIGH);
+}
+
 bool console_rbac_is_high_risk(const char *cmd, char *risk_reason, size_t max_len)
 {
-    console_risk_level_t risk = console_rbac_evaluate_risk(cmd, risk_reason, max_len);
-    return (risk >= CONSOLE_RISK_HIGH);
+    return command_is_high_risk(cmd, risk_reason, max_len);
 }
 
 bool console_rbac_is_command_allowed(console_role_t role, const char *cmd, char *err_msg, size_t max_len)
 {
+    char norm[CONSOLE_CMD_NORM_MAX];
     if (err_msg && max_len > 0) err_msg[0] = '\0';
 
     if (!console_rbac_is_console_allowed(role)) {
@@ -124,10 +198,11 @@ bool console_rbac_is_command_allowed(console_role_t role, const char *cmd, char 
         return true;
     }
 
-    /* Operator Role Enforcement: Only read-only / diagnostic inspection permitted */
+    /* Operator Role Enforcement: allowlist of read-only diagnostics only. */
     if (role == CONSOLE_ROLE_OPERATOR) {
-        console_risk_level_t risk = console_rbac_evaluate_risk(cmd, NULL, 0);
-        if (risk >= CONSOLE_RISK_MEDIUM) {
+        if (!normalize_command(cmd, norm, sizeof(norm)) || norm[0] == '\0' ||
+            console_rbac_evaluate_risk(norm, NULL, 0) >= CONSOLE_RISK_MEDIUM ||
+            !is_readonly_command(norm)) {
             if (err_msg && max_len > 0) {
                 snprintf(err_msg, max_len, "RBAC Permission Denied: Operator role is restricted to read-only diagnostics (IEC 62443 SL-2)");
             }

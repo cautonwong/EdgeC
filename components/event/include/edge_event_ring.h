@@ -5,7 +5,9 @@
  * Push rejects replayed or out-of-order sequences. When the ring is full the
  * oldest record is dropped and overflow_count increments, so a drop is always
  * observable (never silent). The optional store port is called once per
- * accepted record.
+ * accepted record before the in-memory ring commits; a non-zero store result
+ * is propagated to the caller, counted in store_error_count, and leaves the
+ * ring unchanged so the caller can retry the same sequence.
  */
 #ifndef EDGE_EVENT_RING_H
 #define EDGE_EVENT_RING_H
@@ -54,6 +56,9 @@ int edge_event_ring_pop(edge_event_ring_t *ring, edge_soe_event_t *out);
 
 /** @brief Records dropped because the ring was full. */
 uint64_t edge_event_ring_overflow_count(const edge_event_ring_t *ring);
+
+/** @brief Store-port failures (pushes rejected without mutating the ring). */
+uint64_t edge_event_ring_store_error_count(const edge_event_ring_t *ring);
 
 /** @brief Records currently queued. */
 uint32_t edge_event_ring_size(const edge_event_ring_t *ring);

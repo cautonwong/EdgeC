@@ -24,6 +24,7 @@ type config struct {
 	tlsKey           string
 	www              string
 	authStore        string
+	auditLog         string
 	appPubkeyPath    string
 	insecureLoopback bool
 }
@@ -36,6 +37,8 @@ func main() {
 	flag.StringVar(&cfg.tlsKey, "tls-key", "", "TLS private key file")
 	flag.StringVar(&cfg.www, "www", "", "static WebUI directory")
 	flag.StringVar(&cfg.authStore, "auth-store", "", "hashed credential store path")
+	flag.StringVar(&cfg.auditLog, "audit-log", "",
+		"append-only console audit log path (optional; audit stays in memory when empty)")
 	flag.BoolVar(&cfg.insecureLoopback, "insecure-loopback", false,
 		"allow plaintext HTTP bound to a loopback address")
 	flag.StringVar(&cfg.appPubkeyPath, "app-pubkey", os.Getenv("EDGEC_APP_PUBKEY_PATH"),

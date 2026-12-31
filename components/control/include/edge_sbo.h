@@ -37,8 +37,8 @@ typedef enum {
 } edge_sbo_result_t;
 
 typedef struct {
-    uint32_t select_ttl_ms; /**< SELECT validity window; 0 disables SBO */
-    uint32_t (*now_ms)(void *ctx); /**< caller-owned monotonic clock */
+    uint32_t select_ttl_ms; /**< SELECT validity window in ms; 0 is rejected */
+    uint64_t (*now_ms)(void *ctx); /**< caller-owned monotonic 64-bit millisecond clock */
     void *now_ctx;
     void (*audit)(void *ctx, uint16_t switch_id, edge_sbo_op_t op, uint32_t token,
                   int result); /**< one record per transition; may be NULL */

@@ -68,8 +68,9 @@ typedef struct {
 
 /* Error contract: -EINVAL malformed name/argument, -ENOENT unknown
  * product/profile/point (including device-dimension names), -EPROTO type or
- * unit mismatch, -ERANGE app slot outside [0, app_cap). Non-ASCII, uppercase,
- * wrong segment count and prefix collisions are -EINVAL. */
+ * unit mismatch, -ERANGE app slot outside [0, app_cap) or a product profile
+ * count that overlaps app_base. Non-ASCII, uppercase, wrong segment count and
+ * prefix collisions are -EINVAL. */
 int acl_resolver_init(acl_resolver_t *resolver, const product_profile_t *profiles,
                       size_t profile_count, uint32_t app_base, uint32_t app_cap,
                       acl_app_snapshot_fn snapshot, void *snapshot_ctx);

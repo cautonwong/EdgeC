@@ -80,12 +80,12 @@
           <div>
             <label class="block text-slate-300 text-xs mb-1 font-bold flex items-center justify-between">
               <span>监护人口令 / 6 位动态码 <span class="text-rose-400">*</span></span>
-              <span class="text-slate-500 text-xs">(6 位动态码或监护人凭据)</span>
+              <span class="text-slate-500 text-xs">(由服务端校验第二操作员口令)</span>
             </label>
             <input 
               v-model="supervisorToken" 
               type="password"
-              placeholder="Enter 6-digit TOTP code or supervisor passkey..."
+              placeholder="Enter supervisor account password (verified server-side)..."
               class="w-full bg-slate-900/90 border border-slate-700 focus:border-rose-500 focus:ring-1 focus:ring-rose-500 rounded-xl px-3 py-2 text-white font-mono text-xs placeholder-slate-600 outline-none transition"
               autocomplete="off"
             />

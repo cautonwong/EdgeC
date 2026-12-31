@@ -11,8 +11,8 @@
 
 #define SELFTEST_MEM 1024u
 
-static uint32_t selftest_now(void *ctx) {
-    return *(uint32_t *)ctx;
+static uint64_t selftest_now(void *ctx) {
+    return *(uint64_t *)ctx;
 }
 
 static int selftest_audit(void *ctx, const edge_paramset_audit_t *entry) {
@@ -48,7 +48,7 @@ static int selftest(const char *role) {
     dist_switch_state_t state = DIST_SW_BAD;
     if (dist_terminal_switch_state(term, 0, &state) != 0 || state != DIST_SW_CLOSE) return 4;
 
-    uint32_t now = 1000;
+    uint64_t now = 1000;
     edge_sbo_config_t sbo_cfg = {.select_ttl_ms = 500, .now_ms = selftest_now, .now_ctx = &now};
     edge_sbo_t *sbo = edge_sbo_init_in(sbo_mem, sizeof(sbo_mem), &sbo_cfg);
     if (!sbo) return 5;

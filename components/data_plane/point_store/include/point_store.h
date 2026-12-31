@@ -92,13 +92,16 @@ int point_store_drain_dirty(point_store_t *st);
 /* Re-queue a handle for the next drain (e.g. after a failed WAL append). */
 void point_store_mark_dirty(point_store_t *st, uint32_t handle);
 
-/* Persistence of committed point_slot_t records. Snapshots are written to a
- * temporary file, fsync'ed, then renamed and carry a monotonic epoch; WAL
- * frames carry the epoch they were appended under. Frame CRC32 covers both the
- * epoch and the record. Replay tolerates a truncated tail left by a crash,
- * rejects a checksum mismatch, and skips valid frames older than the loaded
- * snapshot epoch so a crash between snapshot and WAL truncate cannot overwrite
- * a newer snapshot value. */
+/* Persistence of committed point_slot_t records. Snapshots (format v3) are
+ * written to a unique O_EXCL sibling temp file, fsync'ed, renamed, and the
+ * parent directory is fsync'ed; the header carries a monotonic epoch and a
+ * CRC32 over the header plus every record. Loading verifies the full snapshot
+ * before committing any record (all-or-nothing); legacy v2 snapshots without
+ * a CRC are rejected. WAL frames carry the epoch they were appended under and
+ * their CRC32 covers the epoch and the record. Replay tolerates a truncated
+ * tail left by a crash, rejects a checksum mismatch, and skips valid frames
+ * older than the loaded snapshot epoch so a crash between snapshot and WAL
+ * truncate cannot overwrite a newer snapshot value. */
 int point_store_save_snapshot(point_store_t *st, const char *path);
 int point_store_load_snapshot(point_store_t *st, const char *path);
 int point_store_wal_append(point_store_t *st, const char *path, uint32_t handle);

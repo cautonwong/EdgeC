@@ -120,6 +120,26 @@ static void test_rbac_command_authorization(void) {
                 "'reboot' is classified as high risk");
 }
 
+
+static void test_rbac_operator_allowlist_and_whitespace(void) {
+    printf("[Test 4/6] RBAC Operator Allowlist & Whitespace Normalization\n");
+    char err_buf[256];
+    TEST_ASSERT(console_rbac_is_command_allowed(CONSOLE_ROLE_OPERATOR, "unknown tool --x",
+                                                err_buf, sizeof(err_buf)) == false,
+                "Operator blocked on unknown command");
+    TEST_ASSERT(console_rbac_is_command_allowed(CONSOLE_ROLE_OPERATOR, "pipeline start p1",
+                                                err_buf, sizeof(err_buf)) == false,
+                "Operator blocked on medium-risk command");
+    TEST_ASSERT(console_rbac_is_command_allowed(CONSOLE_ROLE_OPERATOR, "  tag\t  write  1  2 ",
+                                                err_buf, sizeof(err_buf)) == false,
+                "Operator blocked on whitespace-obfuscated write");
+    TEST_ASSERT(console_rbac_evaluate_risk("  tag\t  write  1  2 ", NULL, 0) == CONSOLE_RISK_HIGH,
+                "Whitespace-obfuscated tag write classified HIGH");
+    TEST_ASSERT(console_rbac_is_command_allowed(CONSOLE_ROLE_OPERATOR, "audit log", err_buf,
+                                                sizeof(err_buf)) == true,
+                "Operator allowed audit log read");
+}
+
 /* 4. Test Audit Trail Logging & Querying */
 static void test_console_audit_logging(void) {
     printf("[Test 5/6] Immutable Console Audit Trail Logging & Query\n");
@@ -210,6 +230,7 @@ int main(void) {
     test_rbac_roles();
     test_rbac_console_gate();
     test_rbac_command_authorization();
+    test_rbac_operator_allowlist_and_whitespace();
     test_console_audit_logging();
     test_console_audit_integrity_and_export();
     test_console_audit_two_instances_isolated();

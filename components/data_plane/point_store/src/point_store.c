@@ -35,7 +35,7 @@ static inline uint64_t ps_formal_exchange_u64(uint64_t *ptr, uint64_t value) {
 #define PS_ATOMIC_FETCH_OR(ptr, value) __atomic_fetch_or((ptr), (value), __ATOMIC_RELEASE)
 #define PS_ATOMIC_EXCHANGE(ptr, value) __atomic_exchange_n((ptr), (value), __ATOMIC_ACQ_REL)
 #define PS_ATOMIC_CAS(ptr, expected, desired) \
-    __atomic_compare_exchange_n((ptr), (expected), (desired), false, __ATOMIC_ACQUIRE, \
+    __atomic_compare_exchange_n((ptr), (expected), (desired), false, __ATOMIC_ACQ_REL, \
                                 __ATOMIC_RELAXED)
 #define PS_ATOMIC_CLEAR(ptr) __atomic_store_n((ptr), 0u, __ATOMIC_RELEASE)
 #endif
@@ -57,6 +57,17 @@ static inline uint64_t ps_formal_exchange_u64(uint64_t *ptr, uint64_t value) {
 #ifndef POINT_STORE_FORMAL
 #include <sys/syscall.h>
 #include <unistd.h>
+
+/* Short spin hint for user-space lock/retry loops without yielding the CPU. */
+static inline void ps_cpu_relax(void) {
+#if defined(__x86_64__) || defined(__i386__)
+    __asm__ __volatile__("pause" ::: "memory");
+#elif defined(__aarch64__) || defined(__arm__)
+    __asm__ __volatile__("yield" ::: "memory");
+#else
+    __asm__ __volatile__("" ::: "memory");
+#endif
+}
 
 static uint64_t ps_thread_id(void) {
     return (uint64_t)(unsigned long)syscall(SYS_gettid);
@@ -120,6 +131,7 @@ static void ps_lock_subscribers(point_store_t *st) {
 
     while (!PS_ATOMIC_CAS(&st->handler_lock, &expected, 1u)) {
         expected = 0;
+        ps_cpu_relax();
     }
 }
 
@@ -426,7 +438,7 @@ int point_store_unsubscribe(point_store_t *st, int token) {
      * call the removed handler again. */
     if (removed) {
         while (PS_ATOMIC_LOAD(&st->drain_active) > ps_drain_depth(st)) {
-            sched_yield();
+            ps_cpu_relax();
         }
     }
     return rc;
