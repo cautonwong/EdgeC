@@ -75,6 +75,11 @@ export function mapIemsTelemetry(items: LatestPointItem[]): IemsTelemetry {
   const soc = at('soc', IEMS_POINT_HANDLES.batterySoc);
   const gridKw = gridW === null ? null : gridW / 1000;
   const pvKw = pvW === null ? null : pvW / 1000;
+  // 符号约定：4003 BATTERY_POWER 单位为 kW、正放电负充电
+  // （targets/iems/app/iems_microgrid_coordinator.h p_battery_kw 正放电负充电；
+  //  iems_app_observe.c 4003 scale=1.0 invert=false；iems_strategy_samples.h
+  //  p_load = p_grid + p_pv + p_battery - p_ev）。此处与策略层同号；
+  //  UI 无 EV 点位，故无 -p_ev 项。
   const loadKw = gridKw !== null && pvKw !== null && batteryKw !== null
     ? gridKw + pvKw + batteryKw
     : null;

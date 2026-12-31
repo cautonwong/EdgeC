@@ -379,7 +379,8 @@ static void _setup_northbound(iems_app_t* app, const iems_app_config_t* cfg) {
         app->snf_store = snf_sqlite_store_port_driver(&app->db_driver);
     }
     northbound_mgr_init_ex(app->north, nb_source, "IEMS_V4",
-                           app->db_service ? &app->snf_store : NULL, transport);
+                           (app->db_service && app->db_driver.ops) ? &app->snf_store : NULL,
+                           transport);
     northbound_mgr_set_driver_port(app->north,
                                    north_driver_adapter_init(&app->north_driver_storage));
     /* 主题身份在这里读一次 env 并交给北向管理器，深层模块不再自己 getenv。 */
