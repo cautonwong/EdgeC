@@ -41,7 +41,11 @@ One command proves, on every CI run:
  12. the carbon-metering-pack energy/carbon .eapp (synthetic meters, TOU
      buckets, placeholder emission factors, offline report queue + loopback
      MQTT QoS0 broker) is built and run against the fake host with
-     per-tick publish/report/queue assertions.
+     per-tick publish/report/queue assertions;
+ 13. the basestation-energy-pack domain .eapp (synthetic grid/genset/
+     battery/PV hybrid power: backup estimate, genset anti-cycling,
+     peak/valley/PV-surplus dispatch, outage alarms) is built and run
+     against the fake host with per-tick publish/log assertions.
 
 A missing toolchain is a named failure, never a silent skip: this gate
 exists because JS/Rust v2 conformance sat red on main (ABI 2.1.0 bump
@@ -173,6 +177,7 @@ def samples(root):
         "catalog/seeds/waveform-pq/manifest.json",
         "catalog/seeds/taiqu-pack/manifest.json",
         "catalog/seeds/carbon-metering-pack/manifest.json",
+        "catalog/seeds/basestation-energy-pack/manifest.json",
     ]
     for manifest in manifests:
         errors = check_catalog.manifest_schema_errors(
@@ -186,7 +191,8 @@ def samples(root):
                  "lang-python", "lang-rust",
                  "northbound-mqtt", "northbound-698",
                  "iems-demand-control", "ess-pv-pack", "waveform-pq",
-                 "taiqu-pack", "carbon-metering-pack"):
+                 "taiqu-pack", "carbon-metering-pack",
+                 "basestation-energy-pack"):
         try:
             detail = eapp_harness.run_scenario(root, name)
             print(f"  ok {name}: {detail}")
@@ -418,6 +424,7 @@ def main():
     print("✅ [EAPP_CI] 6/6 language conformance green; 6 language .eapp "
           "samples + MQTT/698 northbound + iems-demand-control + "
           "waveform-pq + ess-pv-pack + taiqu-pack + carbon-metering-pack "
+          "+ basestation-energy-pack "
           "samples built, ran, asserted; TS main.ts stripped and run on "
           "the QuickJS script host; taiqu-algo synthetic regression in "
           "baseline; southbound-xbus loopback suite + mapping check "

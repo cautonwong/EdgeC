@@ -1546,7 +1546,166 @@ def run_carbon_metering_pack(root):
             "loopback fake broker, not a real broker)")
 
 
+# --------------------------------------------------------------------------
+# basestation-energy-pack: synthetic hybrid power -> 7-tick state assertions
+# --------------------------------------------------------------------------
+
+def run_basestation_energy_pack(root):
+    input_names = (
+        "GRID_AVAILABLE", "LOAD_KW", "PV_KW", "BATTERY_SOC_PCT",
+        "FUEL_PCT", "GENSET_RUNNING", "NOW_S", "DATA_AGE_S",
+    )
+    input_handles = {name: 61 + i for i, name in enumerate(input_names)}
+    output_names = (
+        "app.basestation-energy-pack.mode",
+        "app.basestation-energy-pack.backup_hours",
+        "app.basestation-energy-pack.usable_kwh",
+        "app.basestation-energy-pack.net_load_kw",
+        "app.basestation-energy-pack.battery_power_kw",
+        "app.basestation-energy-pack.grid_import_kw",
+        "app.basestation-energy-pack.genset_cmd",
+        "app.basestation-energy-pack.alarm",
+        "app.basestation-energy-pack.valid",
+    )
+    output_handles = {name: 71 + i for i, name in enumerate(output_names)}
+    base = 1728000000.0  # multiple of 86400 -> hour-of-day = 0
+
+    # Synthetic ticks on the default config (capacity 100, reserve 20,
+    # start 30, stop 80, min_run 1800, min_off 300, max_charge 3,
+    # max_discharge 4, valley target 80, peak 18..22, valley 0..6,
+    # warn 6, critical 2, max_age 60, fuel warn 20).
+    # publish tuple follows output_names order.
+    ticks = [
+        # 12:00 flat, grid present: usable=(60-20)=40, net=5-1=4,
+        # backup=10, battery 0, grid 4 -> mode grid, hold, ok.
+        dict(now=base + 12 * 3600, grid=1.0, load=5.0, pv=1.0, soc=60.0,
+             fuel=80.0, genset=0.0, age=1.0, quality="good",
+             publish=(1.0, 10.0, 40.0, 4.0, 0.0, 4.0, 0.0, 0.0, 1.0),
+             mode="grid", cmd="hold", alarm="ok"),
+        # 18:00 peak: net=5, discharge=min(5,4)=4, grid 1 -> grid/hold/ok.
+        dict(now=base + 18 * 3600, grid=1.0, load=6.0, pv=1.0, soc=70.0,
+             fuel=80.0, genset=0.0, age=1.0, quality="good",
+             publish=(1.0, 10.0, 50.0, 5.0, 4.0, 1.0, 0.0, 0.0, 1.0),
+             mode="grid", cmd="hold", alarm="ok"),
+        # Next day 02:00 valley: net=3, charge=3, grid=6; backup=20/3.
+        dict(now=base + 86400 + 2 * 3600, grid=1.0, load=3.0, pv=0.0,
+             soc=40.0, fuel=80.0, genset=0.0, age=1.0, quality="good",
+             publish=(1.0, 20.0 / 3.0, 20.0, 3.0, -3.0, 6.0, 0.0, 0.0, 1.0),
+             mode="grid", cmd="hold", alarm="ok"),
+        # Bad quality on BATTERY_SOC_PCT -> fail-closed: mode invalid,
+        # backup -1 sentinel, genset hold, alarm data_invalid, valid 0.
+        dict(now=base + 86400 + 2 * 3600 + 60, grid=0.0, load=5.0, pv=0.0,
+             soc=25.0, fuel=80.0, genset=0.0, age=1.0,
+             quality="bad:BATTERY_SOC_PCT",
+             publish=(0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0),
+             mode="invalid", cmd="hold", alarm="data_invalid"),
+        # Grid absent, stopped long enough, soc 25 <= start 30 -> START;
+        # usable=5, net=10, backup=0.5 < critical 2 -> critical; battery
+        # discharge min(10,4)=4.
+        dict(now=base + 86400 + 5 * 3600, grid=0.0, load=10.0, pv=0.0,
+             soc=25.0, fuel=80.0, genset=0.0, age=1.0, quality="good",
+             publish=(2.0, 0.5, 5.0, 10.0, 4.0, 0.0, 1.0, 2.0, 1.0),
+             mode="battery", cmd="start", alarm="critical"),
+        # Genset feedback turns running: timer starts now -> run_elapsed 0,
+        # so soc 85 >= stop 80 still HOLD; usable=65, net=4, backup=16.25.
+        dict(now=base + 86400 + 5 * 3600 + 60, grid=0.0, load=4.0, pv=0.0,
+             soc=85.0, fuel=80.0, genset=1.0, age=1.0, quality="good",
+             publish=(3.0, 16.25, 65.0, 4.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+             mode="genset", cmd="hold", alarm="ok"),
+        # After 1800 s >= min_run -> STOP.
+        dict(now=base + 86400 + 5 * 3600 + 60 + 1800, grid=0.0, load=4.0,
+             pv=0.0, soc=85.0, fuel=80.0, genset=1.0, age=1.0,
+             quality="good",
+             publish=(3.0, 16.25, 65.0, 4.0, 0.0, 0.0, 2.0, 0.0, 1.0),
+             mode="genset", cmd="stop", alarm="ok"),
+    ]
+
+    def scenario(host):
+        host.hello()
+        for index, tick in enumerate(ticks):
+            host.send({"id": 9200 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for name in input_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": input_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"basestation resolve input mismatch: {args!r}")
+                for name in output_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": output_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"basestation resolve output mismatch: {args!r}")
+            readings = {
+                "GRID_AVAILABLE": tick["grid"],
+                "LOAD_KW": tick["load"],
+                "PV_KW": tick["pv"],
+                "BATTERY_SOC_PCT": tick["soc"],
+                "FUEL_PCT": tick["fuel"],
+                "GENSET_RUNNING": tick["genset"],
+                "NOW_S": tick["now"],
+                "DATA_AGE_S": tick["age"],
+            }
+            for name in input_names:
+                point_quality = "good"
+                if tick["quality"].startswith("bad:"):
+                    if tick["quality"].split(":", 1)[1] == name:
+                        point_quality = "bad"
+                args = host.expect_call("point_read", {
+                    "value": {"float": readings[name]},
+                    "quality": point_quality,
+                    "source_ts": 1720000000000})
+                if args.get("handle") != input_handles[name]:
+                    raise HarnessError(
+                        f"tick {index + 1} read handle mismatch: {args!r}")
+            for name, want in zip(output_names, tick["publish"]):
+                args = host.expect_call("point_publish", {})
+                sample = args.get("sample") or {}
+                value = (sample.get("value") or {}).get("float")
+                if args.get("handle") != output_handles[name] or \
+                        sample.get("quality") != "good" or \
+                        not isinstance(value, (int, float)) or \
+                        abs(value - want) > 1e-6:
+                    raise HarnessError(
+                        f"tick {index + 1} publish {name} mismatch: "
+                        f"{args!r}, want {want}")
+            args = host.expect_call("log", {})
+            msg = str(args.get("message", ""))
+            if not msg.startswith("basestation-energy-pack ") or \
+                    f"mode={tick['mode']}" not in msg or \
+                    f"genset_cmd={tick['cmd']}" not in msg or \
+                    f"alarm={tick['alarm']}" not in msg:
+                raise HarnessError(
+                    f"tick {index + 1} log mismatch: {args!r}")
+            ack = host.recv()
+            if ack.get("id") != 9200 + index or ack.get("ok") is not True:
+                raise HarnessError(
+                    f"tick {index + 1} ack mismatch: {ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "basestation-energy-pack",
+            ["catalog/seeds/basestation-energy-pack/"
+             "basestation_energy_app.c",
+             "catalog/seeds/basestation-energy-pack/basestation_energy.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/basestation-energy-pack",
+             LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("basestation-energy-pack built, ran, 7 ticks asserted "
+            "(flat backup / peak shave / valley charge / bad-quality "
+            "fail-closed / genset START with critical backup / running "
+            "HOLD / STOP after min_run)")
+
+
 SCENARIOS = {
+    "basestation-energy-pack": run_basestation_energy_pack,
     "carbon-metering-pack": run_carbon_metering_pack,
     "iems-demand-control": run_iems_demand_control,
     "ess-pv-pack": run_ess_pv_pack,
