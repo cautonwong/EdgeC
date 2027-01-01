@@ -323,7 +323,11 @@ static int mqtt_connect_handshake(int fd) {
 
 static int mqtt_publish(int fd, const char *topic, const char *payload,
                         size_t payload_len) {
-    unsigned char body[1024];
+    /* Static scratch: fully written and consumed within this call.  This app
+     * is a single-threaded frame loop (one on_event at a time, no threads),
+     * so mqtt_publish is never reentered; it is NOT safe for concurrent
+     * callers.  Static keeps 1 KiB off the stack (stack_usage guard). */
+    static unsigned char body[1024];
     size_t off = 0;
     if (mqtt_put_string(body, sizeof(body), &off, topic) != 0) return -1;
     if (off + payload_len > sizeof(body)) return -1;
@@ -371,7 +375,12 @@ static int mqtt_flush_queue(app_ctx_t *ctx, int *sent_out, int *reason_out) {
         *sent_out = sent;
         return -1;
     }
-    char payload[640];
+    /* Static scratch: cm_report_json rewrites it at the top of every loop
+     * iteration before mqtt_publish copies it out, so no state survives a
+     * call.  Single-threaded frame loop, never reentered; NOT safe for
+     * concurrent callers.  Static keeps 640 B off the stack (stack_usage
+     * guard). */
+    static char payload[640];
     for (;;) {
         cm_report_t report;
         if (cm_queue_peek(&ctx->state, &report) != 0) break;
