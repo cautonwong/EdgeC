@@ -6,6 +6,9 @@
 # Build and Temp
 build*/
 /build
+# Seed directory name starts with "build" but is source, not build output.
+!catalog/seeds/building-retrofit-pack/
+!catalog/seeds/building-retrofit-pack/**
 .cache/
 .vscode/
 

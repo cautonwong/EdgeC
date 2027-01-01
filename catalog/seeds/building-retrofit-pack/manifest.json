@@ -1,0 +1,88 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "command": {
+   "handle": {
+    "reason": "handles setpoint write with readback verification and rollback commands"
+   }
+  },
+  "device_io": {
+   "reason": "BACnet/IP UDP and legacy Modbus device fds are granted by the launcher"
+  },
+  "log": true,
+  "points": {
+   "publish": [
+    "app.building-retrofit-pack.zone_temp_c",
+    "app.building-retrofit-pack.zone_temp_setpoint_c",
+    "app.building-retrofit-pack.ahu_fan_status",
+    "app.building-retrofit-pack.device_online"
+   ],
+   "reason": "publishes building zone temperature, setpoint, AHU fan status and derived device online state"
+  },
+  "tags": {
+   "read": [],
+   "reason": "points come from launcher-granted BACnet/IP and Modbus device fds, not host tags",
+   "write": []
+  }
+ },
+ "contributes": {
+  "telemetry": {
+   "points": [
+    {
+     "contractVersion": 1,
+     "name": "zone_temp_c",
+     "retention": "latest",
+     "source": "measured",
+     "stability": "stable",
+     "staleAfterMs": 5000,
+     "type": "number",
+     "unit": "degC"
+    },
+    {
+     "contractVersion": 1,
+     "name": "zone_temp_setpoint_c",
+     "retention": "latest",
+     "source": "measured",
+     "stability": "stable",
+     "staleAfterMs": 5000,
+     "type": "number",
+     "unit": "degC"
+    },
+    {
+     "contractVersion": 1,
+     "name": "ahu_fan_status",
+     "retention": "latest",
+     "source": "measured",
+     "stability": "stable",
+     "staleAfterMs": 5000,
+     "type": "integer",
+     "unit": ""
+    },
+    {
+     "contractVersion": 1,
+     "name": "device_online",
+     "retention": "latest",
+     "source": "derived",
+     "stability": "stable",
+     "staleAfterMs": 5000,
+     "type": "boolean",
+     "unit": ""
+    }
+   ]
+  }
+ },
+ "entry": "bin/building-retrofit-pack",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "building-retrofit-pack",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 4,
+  "publishPerSec": 10,
+  "storage_kb": 16
+ },
+ "version": "1.0.0"
+}
