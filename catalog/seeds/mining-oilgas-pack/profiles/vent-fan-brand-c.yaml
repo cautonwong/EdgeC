@@ -1,0 +1,55 @@
+# Vent fan vendor C profile 'vent_fan_brand_c': declarative point mapping,
+# zero C code.
+# UNCHECKED: no real-hardware evidence, no real site/device evidence.  Every
+# addr/scale/reg_type/fc/unit below is an UNCHECKED placeholder for a generic
+# Modbus ventilation fan drive; fill them from the vendor manual on site
+# before shipping, then:
+#   hx schema validate catalog/seeds/mining-oilgas-pack/profiles/vent-fan-brand-c.yaml
+#   hx schema gen catalog/seeds/mining-oilgas-pack/profiles/vent-fan-brand-c.yaml -o <gen-dir>
+# Alarm/advisory seed only: all points are RO (no control/interlock write).
+kind: edge_point_mapping
+name: vent_fan_brand_c_map
+prefix: vent_fan_brand_c
+protocol: modbus
+schema_version: 1
+points:
+  - handle: 6301
+    name: VENT_FAN_KW
+    value_type: F64
+    access: RO
+    scale: 0.01           # UNCHECKED placeholder
+    unit: "kW"
+    min: 0.0
+    max: 500.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 3, fc: 3, addr: 200, reg_type: U32, count: 2 }
+  - handle: 6302
+    name: VENT_FAN_AIRFLOW_M3S
+    value_type: F64
+    access: RO
+    scale: 0.01           # UNCHECKED placeholder
+    unit: "m3/s"
+    min: 0.0
+    max: 500.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 3, fc: 3, addr: 202, reg_type: U32, count: 2 }
+  - handle: 6303
+    name: VENT_FAN_VIBRATION_MMS
+    value_type: F64
+    access: RO
+    scale: 0.001          # UNCHECKED placeholder
+    unit: "mm/s"
+    min: 0.0
+    max: 65.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 3, fc: 3, addr: 204, reg_type: U16, count: 1 }
+  - handle: 6304
+    name: VENT_FAN_RUNNING
+    value_type: U64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (1 = running)
+    unit: ""
+    min: 0.0
+    max: 1.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 3, fc: 3, addr: 205, reg_type: U16, count: 1 }

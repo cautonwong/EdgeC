@@ -76,7 +76,12 @@ One command proves, on every CI run:
      battery inputs: mode, advisory battery power and load-shed tier,
      voyage fuel/energy/distance accumulators, estimated FPI/SFC) is built
      and run against the fake host with per-tick publish/log assertions;
-     fake host, not a classification certificate and not marine hardware.
+     fake host, not a classification certificate and not marine hardware;
+ 20. the mining-oilgas-pack domain .eapp (油气/矿山站场用能与气体报警:
+     pumpjack/compressor/vent-fan load aggregation, demand headroom +
+     advisory shed, cumulative energy/peak, CH4/H2S alarm levels; alarm
+     surface only, no control write) manifest is schema-valid and its
+     pure-C suite builds warning-free and passes plain + ASAN/UBSAN.
 
 A missing toolchain is a named failure, never a silent skip: this gate
 exists because JS/Rust v2 conformance sat red on main (ABI 2.1.0 bump
@@ -480,6 +485,40 @@ def irrigation_pack(root):
 
 
 
+def mining_oilgas_pack(root):
+    """Mining/oil&gas seed: manifest + pure-C suite (+san)."""
+    import check_catalog
+
+    ok = True
+    pkg = os.path.join(root, "catalog/seeds/mining-oilgas-pack")
+    manifest = "catalog/seeds/mining-oilgas-pack/manifest.json"
+    errors = check_catalog.manifest_schema_errors(os.path.join(root, manifest))
+    if errors:
+        print(f"❌ [EAPP_CI] manifest {manifest}: {'; '.join(errors)}")
+        ok = False
+    else:
+        print(f"  ok manifest {manifest}")
+    sources = [
+        os.path.join(pkg, "mining_oilgas.c"),
+        os.path.join(pkg, "mining_oilgas_test.c"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        for label, extra in (("mining-oilgas build", []),
+                             ("mining-oilgas asan/ubsan build",
+                              ["-fsanitize=address,undefined"])):
+            exe = os.path.join(
+                tmp, "test_mining_oilgas_san" if extra else "test_mining_oilgas")
+            built = _run(label, [
+                _tool("gcc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{pkg}"] + extra + sources + ["-o", exe], root)
+            if not built:
+                ok = False
+                continue
+            ok = _run(label.replace("build", "run"), [exe], root) and ok
+    return ok
+
+
+
 def selftest(root):
     """Negative controls: broken manifest / frame / scenario must fail."""
     import check_catalog
@@ -559,7 +598,8 @@ def main():
                          ("coldchain-pack", coldchain_pack),
                          ("building-retrofit-pack",
                           building_retrofit_pack),
-                         ("irrigation-pack", irrigation_pack)):
+                         ("irrigation-pack", irrigation_pack),
+                         ("mining-oilgas-pack", mining_oilgas_pack)):
         try:
             ok = check(root) and ok
         except Exception as exc:
@@ -580,7 +620,8 @@ def main():
           "green; coldchain-pack cold-chain group control suite green; "
           "building-retrofit-pack BACnet subset + Modbus core suite + "
           "mapping check green; irrigation-pack zones/hysteresis/rotation/"
-          "protections suite green")
+          "protections suite green; mining-oilgas-pack load/gas-alarm "
+          "suite green")
     return 0
 
 
