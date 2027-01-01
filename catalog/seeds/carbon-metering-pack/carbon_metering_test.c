@@ -210,7 +210,11 @@ static void test_tou_accumulation(cm_state_t *st) {
 static void test_report_and_json(cm_state_t *st) {
     cm_report_t rep;
     cm_report_t peek;
-    char json[640];
+    /* Static scratch: the test binary is single-threaded and this function
+     * runs once from main, so no reentrancy.  Must stay a distinct buffer
+     * from `exact` below (json's content is printed after the exact-cap
+     * probes).  Static keeps 640 B off the stack (stack_usage guard). */
+    static char json[640];
 
     expect_true("make report seq1", cm_make_report(st, ts_at(37800), &rep) == 0);
     expect_u64("rep seq", rep.seq, 1);
@@ -255,7 +259,9 @@ static void test_report_and_json(cm_state_t *st) {
     expect_true("cap 0 rejected", cm_report_json(&rep, json, 0) == -1);
     expect_true("null buf rejected", cm_report_json(&rep, NULL, 64) == -1);
     {
-        char exact[640];
+        /* Static scratch, same single-threaded/once semantics as `json`
+         * above; distinct buffer so the json probes stay independent. */
+        static char exact[640];
         /* need is the JSON byte length without NUL, so cap must exceed it. */
         expect_true("cap need+1 works",
                     cm_report_json(&rep, exact, (size_t)need + 1) == need);
