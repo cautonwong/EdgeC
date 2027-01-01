@@ -33,7 +33,11 @@ One command proves, on every CI run:
  10. taiqu-pack （配电台区 .eapp：线损/不平衡/光伏群调/有序充电）
      manifest is schema-valid and its fake-host three-tick scenario
      passes (bad quality fails closed); core hand-checks run via the
-     catalog gcc-run verify step.
+     catalog gcc-run verify step;
+ 11. the ev-station-pack domain .eapp (充电场站能量管理: OCPP 1.6J
+     subset conversion, transformer-constrained allocation, TOU cap,
+     billing energy, VPP capacity) manifest is schema-valid and its
+     pure-C suite builds warning-free and passes plain + ASAN/UBSAN.
 
 A missing toolchain is a named failure, never a silent skip: this gate
 exists because JS/Rust v2 conformance sat red on main (ABI 2.1.0 bump
@@ -289,6 +293,39 @@ def southbound_xbus(root):
     return ok
 
 
+def ev_station_pack(root):
+    """EV charging station seed: manifest + pure-C suite (+san)."""
+    import check_catalog
+
+    ok = True
+    pkg = os.path.join(root, "catalog/seeds/ev-station-pack")
+    manifest = "catalog/seeds/ev-station-pack/manifest.json"
+    errors = check_catalog.manifest_schema_errors(os.path.join(root, manifest))
+    if errors:
+        print(f"❌ [EAPP_CI] manifest {manifest}: {'; '.join(errors)}")
+        ok = False
+    else:
+        print(f"  ok manifest {manifest}")
+    sources = [
+        os.path.join(pkg, "ev_station.c"),
+        os.path.join(pkg, "ev_station_test.c"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        for label, extra in (("ev-station build", []),
+                             ("ev-station asan/ubsan build",
+                              ["-fsanitize=address,undefined"])):
+            exe = os.path.join(
+                tmp, "test_ev_station_san" if extra else "test_ev_station")
+            built = _run(label, [
+                _tool("gcc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{pkg}"] + extra + sources + ["-o", exe], root)
+            if not built:
+                ok = False
+                continue
+            ok = _run(label.replace("build", "run"), [exe], root) and ok
+    return ok
+
+
 def selftest(root):
     """Negative controls: broken manifest / frame / scenario must fail."""
     import check_catalog
@@ -363,7 +400,8 @@ def main():
     ok = True
     for label, check in (("conformance", conformance), ("samples", samples),
                          ("ts-quickjs", ts_quickjs), ("taiqu-algo", taiqu_algo),
-                         ("southbound-xbus", southbound_xbus)):
+                         ("southbound-xbus", southbound_xbus),
+                         ("ev-station-pack", ev_station_pack)):
         try:
             ok = check(root) and ok
         except Exception as exc:
@@ -377,7 +415,9 @@ def main():
           "waveform-pq + ess-pv-pack + taiqu-pack samples built, ran, "
           "asserted; TS main.ts stripped and run on the QuickJS script "
           "host; taiqu-algo synthetic regression in baseline; "
-          "southbound-xbus loopback suite + mapping check green")
+          "southbound-xbus loopback suite + mapping check green; "
+          "ev-station-pack OCPP subset + allocation/billing/VPP suite "
+          "green")
     return 0
 
 
