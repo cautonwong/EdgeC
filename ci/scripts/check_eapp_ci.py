@@ -14,7 +14,12 @@ One command proves, on every CI run:
      run against the fake host with per-tick target assertions;
   5. taiqu-algo （台区算法包， TAIQU-001) manifest is schema-valid, the
      package builds warning-free, and its seeded synthetic regression
-     (clean / unbalanced / loss+theft injections) stays in baseline.
+     (clean / unbalanced / loss+theft injections) stays in baseline;
+  6. southbound-xbus (专有多从站串行总线 .eapp 范例) manifest is
+     schema-valid, its loopback scenario suite builds warning-free and
+     passes plain + ASAN/UBSAN, and the semantic mapping three-way check
+     (xbus.h / edge_point_mapping.yaml / manifest.json) passes with its
+     tamper selftest.
 
 A missing toolchain is a named failure, never a silent skip: this gate
 exists because JS/Rust v2 conformance sat red on main (ABI 2.1.0 bump
@@ -174,6 +179,48 @@ def taiqu_algo(root):
     return ok
 
 
+def southbound_xbus(root):
+    """Southbound XBus example: manifest, loopback suite (+san), mapping."""
+    import check_catalog
+
+    ok = True
+    pkg = os.path.join(root, "examples/extension_apps/southbound-xbus")
+    manifest = os.path.join(
+        "examples/extension_apps/southbound-xbus/manifest.json")
+    errors = check_catalog.manifest_schema_errors(os.path.join(root, manifest))
+    if errors:
+        print(f"❌ [EAPP_CI] manifest {manifest}: {'; '.join(errors)}")
+        ok = False
+    else:
+        print(f"  ok manifest {manifest}")
+    sources = [
+        os.path.join(pkg, "src/xbus_frame.c"),
+        os.path.join(pkg, "src/xbus_master.c"),
+        os.path.join(pkg, "src/xbus_slave_sim.c"),
+        os.path.join(pkg, "src/xbus_scenarios.c"),
+        os.path.join(pkg, "tests/test_xbus.c"),
+    ]
+    mapping = os.path.join(
+        pkg, "tools/check_mapping.py")
+    with tempfile.TemporaryDirectory() as tmp:
+        for label, extra in (("xbus build", []),
+                             ("xbus asan/ubsan build",
+                              ["-fsanitize=address,undefined"])):
+            exe = os.path.join(tmp, "test_xbus_san" if extra else "test_xbus")
+            built = _run(label, [
+                _tool("gcc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{pkg}/include"] + extra + sources + ["-o", exe], root)
+            if not built:
+                ok = False
+                continue
+            ok = _run(label.replace("build", "run"), [exe], root) and ok
+        ok = _run("xbus check_mapping",
+                  [sys.executable, mapping], root) and ok
+        ok = _run("xbus check_mapping selftest",
+                  [sys.executable, mapping, "--selftest"], root) and ok
+    return ok
+
+
 def selftest(root):
     """Negative controls: broken manifest / frame / scenario must fail."""
     import check_catalog
@@ -225,13 +272,14 @@ def main():
     ok = conformance(root)
     ok = samples(root) and ok
     ok = taiqu_algo(root) and ok
+    ok = southbound_xbus(root) and ok
     if not ok:
         print("❌ [EAPP_CI] six-language conformance / .eapp samples failed")
         return 1
     print("✅ [EAPP_CI] 6/6 language conformance green; 6 language .eapp "
           "samples + MQTT/698 northbound + iems-demand-control samples "
           "built, ran, asserted; taiqu-algo synthetic regression in "
-          "baseline")
+          "baseline; southbound-xbus loopback suite + mapping check green")
     return 0
 
 
