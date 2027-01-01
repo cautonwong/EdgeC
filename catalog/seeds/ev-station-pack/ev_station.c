@@ -7,30 +7,41 @@
 /* Names and profiles                                                  */
 /* ------------------------------------------------------------------ */
 
+/* Status names are a table, not a switch: a new ev_status_t value is a new
+ * row here, never a dispatch edit (OCP guard caps switch dispatch at 12
+ * cases).  Linear scan on a diagnostics-only path, bounded by enum size. */
+static const struct {
+    ev_status_t status;
+    const char *name;
+} EV_STATUS_NAMES[] = {
+    {EV_OK, "OK"},
+    {EV_ERR_INVALID_ARG, "INVALID_ARG"},
+    {EV_ERR_FRAME_TOO_LONG, "FRAME_TOO_LONG"},
+    {EV_ERR_JSON_SYNTAX, "JSON_SYNTAX"},
+    {EV_ERR_JSON_DEPTH, "JSON_DEPTH"},
+    {EV_ERR_JSON_TOKENS, "JSON_TOKENS"},
+    {EV_ERR_MSG_TYPE, "MSG_TYPE"},
+    {EV_ERR_UID, "UID"},
+    {EV_ERR_ACTION_UNKNOWN, "ACTION_UNKNOWN"},
+    {EV_ERR_FIELD_MISSING, "FIELD_MISSING"},
+    {EV_ERR_FIELD_TYPE, "FIELD_TYPE"},
+    {EV_ERR_NEG_METER, "NEG_METER"},
+    {EV_ERR_STATE, "STATE"},
+    {EV_ERR_METER_REGRESSION, "METER_REGRESSION"},
+    {EV_ERR_NOT_FOUND, "NOT_FOUND"},
+    {EV_ERR_FULL, "FULL"},
+    {EV_ERR_CONFIG, "CONFIG"},
+    {EV_ERR_BUFFER_SMALL, "BUFFER_SMALL"},
+    {EV_ERR_DUPLICATE, "DUPLICATE"},
+    {EV_ERR_JSON_STRING, "JSON_STRING"},
+};
+
 const char *ev_status_name(ev_status_t status) {
-    switch (status) {
-    case EV_OK: return "OK";
-    case EV_ERR_INVALID_ARG: return "INVALID_ARG";
-    case EV_ERR_FRAME_TOO_LONG: return "FRAME_TOO_LONG";
-    case EV_ERR_JSON_SYNTAX: return "JSON_SYNTAX";
-    case EV_ERR_JSON_DEPTH: return "JSON_DEPTH";
-    case EV_ERR_JSON_TOKENS: return "JSON_TOKENS";
-    case EV_ERR_MSG_TYPE: return "MSG_TYPE";
-    case EV_ERR_UID: return "UID";
-    case EV_ERR_ACTION_UNKNOWN: return "ACTION_UNKNOWN";
-    case EV_ERR_FIELD_MISSING: return "FIELD_MISSING";
-    case EV_ERR_FIELD_TYPE: return "FIELD_TYPE";
-    case EV_ERR_NEG_METER: return "NEG_METER";
-    case EV_ERR_STATE: return "STATE";
-    case EV_ERR_METER_REGRESSION: return "METER_REGRESSION";
-    case EV_ERR_NOT_FOUND: return "NOT_FOUND";
-    case EV_ERR_FULL: return "FULL";
-    case EV_ERR_CONFIG: return "CONFIG";
-    case EV_ERR_BUFFER_SMALL: return "BUFFER_SMALL";
-    case EV_ERR_DUPLICATE: return "DUPLICATE";
-    case EV_ERR_JSON_STRING: return "JSON_STRING";
-    default: return "UNKNOWN";
+    size_t n = sizeof(EV_STATUS_NAMES) / sizeof(EV_STATUS_NAMES[0]);
+    for (size_t i = 0; i < n; i++) {
+        if (EV_STATUS_NAMES[i].status == status) return EV_STATUS_NAMES[i].name;
     }
+    return "UNKNOWN";
 }
 
 const char *ev_pile_state_name(ev_pile_state_t state) {
