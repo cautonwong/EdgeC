@@ -95,27 +95,10 @@ coldchain_status_t coldchain_init(coldchain_t *st,
     return COLDCHAIN_OK;
 }
 
-coldchain_status_t coldchain_tick(coldchain_t *st, int64_t dt_s,
-                                  coldchain_tariff_t tariff,
-                                  const coldchain_room_input_t *inputs,
-                                  coldchain_output_t *out) {
-    if (!st || !inputs || !out) return COLDCHAIN_ERR_INVALID_ARG;
-    memset(out, 0, sizeof(*out));
-    if (dt_s <= 0) return COLDCHAIN_ERR_DT;
-    if (tariff != COLDCHAIN_TARIFF_VALLEY &&
-        tariff != COLDCHAIN_TARIFF_FLAT &&
-        tariff != COLDCHAIN_TARIFF_PEAK) {
-        return COLDCHAIN_ERR_TARIFF;
-    }
-
-    const coldchain_config_t *cfg = &st->cfg;
-    const int n = (int)cfg->room_count;
-    const int32_t eff = coldchain_eff_setpoint(cfg, tariff);
-    bool bad[COLDCHAIN_MAX_ROOMS];
-    bool fault[COLDCHAIN_MAX_ROOMS];
-    bool defrost_ended = false;
-
-    /* Classify inputs and advance run/off timers from the prior state. */
+/* Classify inputs and advance run/off timers from the prior state. */
+static void classify_inputs_and_advance_timers(
+    coldchain_t *st, const coldchain_room_input_t *inputs, int n,
+    int64_t dt_s, bool *bad, bool *fault) {
     for (int i = 0; i < n; i++) {
         coldchain_room_t *r = &st->rooms[i];
         int32_t t = inputs[i].temp_dc;
@@ -129,8 +112,15 @@ coldchain_status_t coldchain_tick(coldchain_t *st, int64_t dt_s,
             r->off_s = sat_add(r->off_s, dt_s);
         }
     }
+}
 
-    /* Forced-off safety handling and defrost timers. */
+/* Forced-off safety handling and defrost timers. Returns true when a
+ * defrost cycle ended this tick. */
+static bool apply_forced_off_and_defrost_timers(coldchain_t *st, int n,
+                                                int64_t dt_s,
+                                                const bool *bad,
+                                                const bool *fault) {
+    bool defrost_ended = false;
     for (int i = 0; i < n; i++) {
         coldchain_room_t *r = &st->rooms[i];
         if (bad[i] || fault[i]) {
@@ -159,8 +149,14 @@ coldchain_status_t coldchain_tick(coldchain_t *st, int64_t dt_s,
             r->defrost_elapsed_s = sat_add(r->defrost_elapsed_s, dt_s);
         }
     }
+    return defrost_ended;
+}
 
-    /* Sensor records, demand hysteresis latch and excursion/alarm surface. */
+/* Sensor records, demand hysteresis latch and excursion/alarm surface. */
+static void update_sensors_demand_and_alarms(
+    coldchain_t *st, const coldchain_config_t *cfg,
+    const coldchain_room_input_t *inputs, int n, int64_t dt_s, int32_t eff,
+    const bool *bad) {
     for (int i = 0; i < n; i++) {
         coldchain_room_t *r = &st->rooms[i];
         if (bad[i]) {
@@ -197,8 +193,13 @@ coldchain_status_t coldchain_tick(coldchain_t *st, int64_t dt_s,
             r->alarm_high = false;
         }
     }
+}
 
-    /* Defrost start selection: at most one room, most overdue, low index. */
+/* Defrost start selection: at most one room, most overdue, low index. */
+static void select_defrost_start(coldchain_t *st,
+                                 const coldchain_config_t *cfg, int n,
+                                 coldchain_tariff_t tariff, const bool *bad,
+                                 const bool *fault, bool defrost_ended) {
     bool skip_peak_start =
         (tariff == COLDCHAIN_TARIFF_PEAK && defrost_ended);
     if (!skip_peak_start) {
@@ -239,8 +240,15 @@ coldchain_status_t coldchain_tick(coldchain_t *st, int64_t dt_s,
             }
         }
     }
+}
 
-    /* Compressor start selection (priority + rotation cursor). */
+/* Compressor start selection (priority + rotation cursor). Returns the
+ * number of starts commanded this tick. */
+static int select_compressor_starts(coldchain_t *st,
+                                    const coldchain_config_t *cfg,
+                                    const coldchain_room_input_t *inputs,
+                                    int n, int32_t eff, const bool *bad,
+                                    const bool *fault) {
     int running_count = 0;
     for (int i = 0; i < n; i++) {
         if (st->rooms[i].running) running_count++;
@@ -277,8 +285,13 @@ coldchain_status_t coldchain_tick(coldchain_t *st, int64_t dt_s,
         running_count++;
         st->cursor = (best + 1) % n;
     }
+    return starts;
+}
 
-    /* Compressor stop selection (demand clear and min_on met). */
+/* Compressor stop selection (demand clear and min_on met). */
+static void stop_compressors_on_cleared_demand(coldchain_t *st,
+                                               const coldchain_config_t *cfg,
+                                               int n) {
     for (int i = 0; i < n; i++) {
         coldchain_room_t *r = &st->rooms[i];
         if (!r->running) continue;
@@ -288,8 +301,12 @@ coldchain_status_t coldchain_tick(coldchain_t *st, int64_t dt_s,
             r->off_s = 0;
         }
     }
+}
 
-    /* Build output masks and counters. */
+/* Build output masks and counters. */
+static void build_output(const coldchain_t *st, int n, const bool *bad,
+                         const bool *fault, int starts, int32_t eff,
+                         coldchain_output_t *out) {
     uint32_t run_mask = 0;
     uint32_t defrost_mask = 0;
     uint32_t alarm_high_mask = 0;
@@ -298,7 +315,7 @@ coldchain_status_t coldchain_tick(coldchain_t *st, int64_t dt_s,
     uint32_t degraded_mask = 0;
     int32_t final_running = 0;
     for (int i = 0; i < n; i++) {
-        coldchain_room_t *r = &st->rooms[i];
+        const coldchain_room_t *r = &st->rooms[i];
         uint32_t bit = 1u << (unsigned)i;
         if (r->running) {
             run_mask |= bit;
@@ -320,6 +337,36 @@ coldchain_status_t coldchain_tick(coldchain_t *st, int64_t dt_s,
     out->starts_this_tick = starts;
     out->eff_setpoint_dc = eff;
     out->excursion_total_s = st->excursion_total_s;
+}
+
+coldchain_status_t coldchain_tick(coldchain_t *st, int64_t dt_s,
+                                  coldchain_tariff_t tariff,
+                                  const coldchain_room_input_t *inputs,
+                                  coldchain_output_t *out) {
+    if (!st || !inputs || !out) return COLDCHAIN_ERR_INVALID_ARG;
+    memset(out, 0, sizeof(*out));
+    if (dt_s <= 0) return COLDCHAIN_ERR_DT;
+    if (tariff != COLDCHAIN_TARIFF_VALLEY &&
+        tariff != COLDCHAIN_TARIFF_FLAT &&
+        tariff != COLDCHAIN_TARIFF_PEAK) {
+        return COLDCHAIN_ERR_TARIFF;
+    }
+
+    const coldchain_config_t *cfg = &st->cfg;
+    const int n = (int)cfg->room_count;
+    const int32_t eff = coldchain_eff_setpoint(cfg, tariff);
+    bool bad[COLDCHAIN_MAX_ROOMS];
+    bool fault[COLDCHAIN_MAX_ROOMS];
+
+    classify_inputs_and_advance_timers(st, inputs, n, dt_s, bad, fault);
+    bool defrost_ended =
+        apply_forced_off_and_defrost_timers(st, n, dt_s, bad, fault);
+    update_sensors_demand_and_alarms(st, cfg, inputs, n, dt_s, eff, bad);
+    select_defrost_start(st, cfg, n, tariff, bad, fault, defrost_ended);
+    int starts =
+        select_compressor_starts(st, cfg, inputs, n, eff, bad, fault);
+    stop_compressors_on_cleared_demand(st, cfg, n);
+    build_output(st, n, bad, fault, starts, eff, out);
     return COLDCHAIN_OK;
 }
 
