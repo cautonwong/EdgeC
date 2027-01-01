@@ -356,9 +356,7 @@ static void run_event_scenario(const event_sig_t *esig, int total_frames,
                        true, last_feat);
 }
 
-static void test_events(void) {
-    printf("-- IEEE 1159 events + capture --\n");
-
+static void check_event_sag(void) {
     /* Sag: 8 cycles normal + 6 cycles Va 0.5 pu + 4 cycles recovery. */
     {
         event_sig_t e = {0};
@@ -454,7 +452,9 @@ static void test_events(void) {
                (unsigned long long)wpq_capture_trigger_seq(&g_state), pre_rms,
                post_rms);
     }
+}
 
+static void check_event_swell(void) {
     /* Swell: 8 cycles normal + 4 cycles Va 1.25 pu + 4 cycles recovery. */
     {
         event_sig_t e = {0};
@@ -505,7 +505,9 @@ static void test_events(void) {
         printf("evidence swell capture: post_rms=%.2fV (expect 275.00V)\n",
                swell_rms);
     }
+}
 
+static void check_event_interruption(void) {
     /* Interruption: 8 cycles normal + 40 cycles Va 0.05 pu + 4 cycles. */
     {
         event_sig_t e = {0};
@@ -542,7 +544,9 @@ static void test_events(void) {
                    wpq_duration_category_name(ev.category));
         }
     }
+}
 
+static void check_event_normal_band(void) {
     /* 0.95 pu stays inside the normal band: no event. */
     {
         event_sig_t e = {0};
@@ -564,7 +568,9 @@ static void test_events(void) {
         expect_true("0.95pu event count 0", wpq_event_count(&g_state) == 0);
         printf("evidence 0.95pu: events=%d (expect 0)\n", g_event_count);
     }
+}
 
+static void check_event_merge(void) {
     /* Multi-phase simultaneous sag merges into one event, worst phase A. */
     {
         event_sig_t e = {0};
@@ -592,7 +598,9 @@ static void test_events(void) {
                    g_event_count, 'A' + ev.worst_phase, ev.extreme_pu);
         }
     }
+}
 
+static void check_event_detail_truncation(void) {
     /* Formatting truncation safety. */
     {
         wpq_event_t ev;
@@ -612,6 +620,16 @@ static void test_events(void) {
                     tlen == sizeof(tiny) - 1 && strlen(tiny) == sizeof(tiny) - 1 &&
                         tiny[sizeof(tiny) - 1] == '\0');
     }
+}
+
+static void test_events(void) {
+    printf("-- IEEE 1159 events + capture --\n");
+    check_event_sag();
+    check_event_swell();
+    check_event_interruption();
+    check_event_normal_band();
+    check_event_merge();
+    check_event_detail_truncation();
 }
 
 static void test_dc(void) {
