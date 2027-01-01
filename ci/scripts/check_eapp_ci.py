@@ -26,7 +26,11 @@ One command proves, on every CI run:
      schema-valid, its loopback scenario suite builds warning-free and
      passes plain + ASAN/UBSAN, and the semantic mapping three-way check
      (xbus.h / edge_point_mapping.yaml / manifest.json) passes with its
-     tamper selftest.
+     tamper selftest;
+  9. the carbon-metering-pack energy/carbon .eapp (synthetic meters, TOU
+     buckets, placeholder emission factors, offline report queue + loopback
+     MQTT QoS0 broker) is built and run against the fake host with
+     per-tick publish/report/queue assertions.
 
 A missing toolchain is a named failure, never a silent skip: this gate
 exists because JS/Rust v2 conformance sat red on main (ABI 2.1.0 bump
@@ -155,6 +159,7 @@ def samples(root):
         "examples/extension_apps/northbound-698/manifest.json",
         "catalog/seeds/iems-demand-control/manifest.json",
         "catalog/seeds/waveform-pq/manifest.json",
+        "catalog/seeds/carbon-metering-pack/manifest.json",
     ]
     for manifest in manifests:
         errors = check_catalog.manifest_schema_errors(
@@ -167,7 +172,8 @@ def samples(root):
     for name in ("lang-c", "lang-cpp", "lang-go", "lang-js",
                  "lang-python", "lang-rust",
                  "northbound-mqtt", "northbound-698",
-                 "iems-demand-control", "waveform-pq"):
+                 "iems-demand-control", "waveform-pq",
+                 "carbon-metering-pack"):
         try:
             detail = eapp_harness.run_scenario(root, name)
             print(f"  ok {name}: {detail}")
@@ -367,7 +373,8 @@ def main():
           "waveform-pq samples built, ran, asserted; TS main.ts stripped "
           "and run on the QuickJS script host; taiqu-algo synthetic "
           "regression in baseline; southbound-xbus loopback suite + "
-          "mapping check green")
+          "mapping check green; carbon-metering-pack energy/carbon "
+          "queue + loopback MQTT QoS0 scenario green")
     return 0
 
 

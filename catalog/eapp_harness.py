@@ -457,6 +457,83 @@ class FakeBroker(threading.Thread):
             self.listener.close()
 
 
+class MultiFakeBroker(threading.Thread):
+    """Loopback MQTT 3.1.1 broker accepting multiple sequential connections.
+
+    Unlike FakeBroker (single connection, one PUBLISH), this broker serves
+    the carbon-metering-pack retry scenario: it accepts connections until
+    stopped, answers CONNECT with CONNACK, records every QoS0 PUBLISH
+    (topic + parsed JSON payload), answers PINGREQ with PINGRESP and closes
+    the connection on DISCONNECT before accepting the next one.
+    """
+
+    def __init__(self, port=0):
+        super().__init__(daemon=True)
+        self.listener = socket.socket()
+        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.listener.bind(("127.0.0.1", port))
+        self.listener.listen(8)
+        self.listener.settimeout(0.2)
+        self.port = self.listener.getsockname()[1]
+        self.connections = []
+        self.error = None
+        self._stop_event = threading.Event()
+
+    def run(self):
+        try:
+            while not self._stop_event.is_set():
+                try:
+                    conn, _ = self.listener.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    if self._stop_event.is_set():
+                        break
+                    raise
+                conn.settimeout(5)
+                with conn:
+                    first, body = _mqtt_read_packet(conn)
+                    if first >> 4 != 1:
+                        raise HarnessError(
+                            f"expected CONNECT, got type {first >> 4}")
+                    proto, off = _mqtt_string(body, 0)
+                    level = body[off]
+                    client_id, _ = _mqtt_string(body, off + 4)
+                    entry = {"proto": proto, "level": level,
+                             "client_id": client_id, "publishes": []}
+                    self.connections.append(entry)
+                    conn.sendall(b"\x20\x02\x00\x00")  # CONNACK accepted
+                    while True:
+                        first, body = _mqtt_read_packet(conn)
+                        packet_type = first >> 4
+                        if packet_type == 3:  # PUBLISH (must be QoS0)
+                            if ((first >> 1) & 0x3) != 0:
+                                raise HarnessError(
+                                    "expected QoS0 PUBLISH, got QoS "
+                                    f"{(first >> 1) & 0x3}")
+                            topic, off = _mqtt_string(body, 0)
+                            payload = json.loads(body[off:].decode("utf-8"))
+                            entry["publishes"].append(
+                                {"topic": topic, "payload": payload})
+                        elif packet_type == 12:  # PINGREQ
+                            conn.sendall(b"\xd0\x00")
+                        elif packet_type == 14:  # DISCONNECT
+                            break
+                        else:
+                            raise HarnessError(
+                                f"unexpected MQTT packet type {packet_type}")
+        except Exception as exc:
+            self.error = exc
+
+    def stop(self):
+        self._stop_event.set()
+        try:
+            self.listener.close()
+        except OSError:
+            pass
+        self.join(timeout=5)
+
+
 def run_northbound_mqtt(root):
     broker = FakeBroker()
     broker.start()
@@ -1021,7 +1098,243 @@ def run_waveform_pq(root):
             "stream_ack reached last cursor")
 
 
+# --------------------------------------------------------------------------
+# carbon-metering-pack: synthetic metering -> TOU/carbon -> MQTT QoS0 queue
+# --------------------------------------------------------------------------
+
+def run_carbon_metering_pack(root):
+    base = 1798732800  # 2027-01-01 00:00 +08:00 (spec local day baseline)
+    input_names = ("ELEC1_KWH", "ELEC2_KWH", "WATER_M3", "GAS_M3", "HEAT_GJ",
+                   "EPOCH_S")
+    input_handles = {name: 41 + i for i, name in enumerate(input_names)}
+    output_names = (
+        "app.carbon-metering-pack.carbon_kg_total",
+        "app.carbon-metering-pack.elec_peak_kwh",
+        "app.carbon-metering-pack.elec_flat_kwh",
+        "app.carbon-metering-pack.elec_valley_kwh",
+        "app.carbon-metering-pack.queued_reports",
+        "app.carbon-metering-pack.dropped_reports",
+    )
+    output_handles = {name: 51 + i for i, name in enumerate(output_names)}
+
+    # Bind then close a loopback port so ticks 1/2 connect-refuse fast; the
+    # same port is later bound by MultiFakeBroker for tick 3 onward.
+    probe = socket.socket()
+    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+
+    # Synthetic ticks; expected publish tuple follows output_names order:
+    # (carbon_kg_total, elec_peak, elec_flat, elec_valley, queued, dropped).
+    ticks = [
+        {"local": 21600,
+         "readings": (1000.0, 500.0, 100.0, 50.0, 10.0),
+         "publish": (0.0, 0.0, 0.0, 0.0, 1.0, 0.0),
+         "seq": "1", "carbon": 0.0, "queued": "1", "dropped": "0",
+         "jump": "0", "clock": "0", "bad": "0", "sent": "0",
+         "mqtt": "connect_failed"},
+        {"local": 23400,
+         "readings": (1010.0, 504.0, 102.0, 51.0, 10.2),
+         "publish": (19.5, 0.0, 0.0, 14.0, 2.0, 0.0),
+         "seq": "2", "carbon": 19.5, "queued": "2", "dropped": "0",
+         "jump": "0", "clock": "0", "bad": "0", "sent": "0",
+         "mqtt": "connect_failed"},
+        {"local": 37800, "start_broker": True,
+         "readings": (1030.0, 504.0, 103.0, 51.5, 10.2),
+         "publish": (30.75, 20.0, 0.0, 14.0, 0.0, 0.0),
+         "seq": "3", "carbon": 30.75, "queued": "0", "dropped": "0",
+         "jump": "0", "clock": "0", "bad": "0", "sent": "3",
+         "mqtt": "ok"},
+        {"local": 39600,
+         "readings": (99999.0, 504.0, 103.0, 51.5, 10.2),
+         "publish": (30.75, 20.0, 0.0, 14.0, 0.0, 0.0),
+         "seq": "4", "carbon": 30.75, "queued": "0", "dropped": "0",
+         "jump": "1", "clock": "0", "bad": "0", "sent": "1",
+         "mqtt": "ok"},
+        {"local": 36000,
+         "readings": (1035.0, 504.0, 103.0, 51.5, 10.2),
+         "publish": (30.75, 20.0, 0.0, 14.0, 0.0, 0.0),
+         "seq": "5", "carbon": 30.75, "queued": "0", "dropped": "0",
+         "jump": "1", "clock": "5", "bad": "0", "sent": "1",
+         "mqtt": "ok"},
+    ]
+
+    broker = None
+
+    def scenario(host):
+        nonlocal broker
+        host.hello()
+        for index, tick in enumerate(ticks):
+            if tick.get("start_broker"):
+                broker = MultiFakeBroker(port=port)
+                broker.start()
+            host.send({"id": 9200 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for name in input_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": input_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"carbon resolve input mismatch: {args!r}")
+                for name in output_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": output_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"carbon resolve output mismatch: {args!r}")
+            readings = dict(zip(
+                input_names[:5], tick["readings"]))
+            readings["EPOCH_S"] = float(base + tick["local"])
+            for name in input_names:
+                args = host.expect_call("point_read", {
+                    "value": {"float": readings[name]}, "quality": "good",
+                    "source_ts": 1720000000000})
+                if args.get("handle") != input_handles[name]:
+                    raise HarnessError(
+                        f"carbon read handle mismatch: {args!r}")
+            for name, want in zip(output_names, tick["publish"]):
+                args = host.expect_call("point_publish", {})
+                sample = args.get("sample") or {}
+                value = (sample.get("value") or {}).get("float")
+                if args.get("handle") != output_handles[name] or \
+                        sample.get("quality") != "good" or \
+                        not isinstance(value, (int, float)) or \
+                        abs(value - want) > 1e-6:
+                    raise HarnessError(
+                        f"tick {index + 1} publish {name} mismatch: "
+                        f"{args!r}, want {want}")
+            args = host.expect_call("log", {})
+            msg = str(args.get("message", ""))
+            if not msg.startswith("carbon-metering-pack "):
+                raise HarnessError(f"tick {index + 1} log mismatch: {args!r}")
+            fields = {}
+            for token in msg.split():
+                if "=" in token:
+                    key, value = token.split("=", 1)
+                    fields[key] = value
+            for key in ("seq", "carbon_kg", "queued", "dropped",
+                        "rejected_jump", "rejected_clock", "rejected_bad",
+                        "sent", "mqtt"):
+                if key not in fields:
+                    raise HarnessError(
+                        f"tick {index + 1} log missing {key}: {msg!r}")
+            if fields["seq"] != tick["seq"] or \
+                    fields["queued"] != tick["queued"] or \
+                    fields["dropped"] != tick["dropped"] or \
+                    fields["rejected_jump"] != tick["jump"] or \
+                    fields["rejected_clock"] != tick["clock"] or \
+                    fields["rejected_bad"] != tick["bad"] or \
+                    fields["sent"] != tick["sent"] or \
+                    fields["mqtt"] != tick["mqtt"] or \
+                    abs(float(fields["carbon_kg"]) - tick["carbon"]) > 1e-4:
+                raise HarnessError(
+                    f"tick {index + 1} log fields mismatch: {msg!r}")
+            if index in (0, 1) and "reason" not in msg:
+                raise HarnessError(
+                    f"tick {index + 1} failed MQTT log lacks reason: {msg!r}")
+            ack = host.recv()
+            if ack.get("id") != 9200 + index or ack.get("ok") is not True:
+                raise HarnessError(
+                    f"tick {index + 1} ack mismatch: {ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "carbon-metering-pack",
+            ["catalog/seeds/carbon-metering-pack/carbon_metering_app.c",
+             "catalog/seeds/carbon-metering-pack/carbon_metering.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/carbon-metering-pack", LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        try:
+            run_app(
+                root, [exe, "--fd", "{fd}"], scenario,
+                env_extra={"EDGEC_CARBON_MQTT_HOST": "127.0.0.1",
+                           "EDGEC_CARBON_MQTT_PORT": str(port),
+                           "EDGEC_CARBON_MQTT_DISABLE": "0"})
+        finally:
+            if broker is not None:
+                broker.stop()
+
+    if broker is None:
+        raise HarnessError("carbon-metering-pack broker was never started")
+    if broker.error is not None:
+        raise HarnessError(f"carbon fake broker: {broker.error}")
+    if len(broker.connections) != 3:
+        raise HarnessError(
+            f"carbon expected 3 MQTT connections, got "
+            f"{len(broker.connections)}")
+    sizes = [len(conn["publishes"]) for conn in broker.connections]
+    if sizes != [3, 1, 1]:
+        raise HarnessError(
+            f"carbon connection publish counts {sizes} != [3, 1, 1]")
+    payloads = []
+    for conn in broker.connections:
+        if conn.get("proto") != "MQTT" or conn.get("level") != 4:
+            raise HarnessError(f"carbon CONNECT mismatch: {conn!r}")
+        if conn.get("client_id") != "edgec-carbon-metering-pack":
+            raise HarnessError(f"carbon client_id mismatch: {conn!r}")
+        for pub in conn["publishes"]:
+            if pub.get("topic") != "edgec/carbon/report":
+                raise HarnessError(f"carbon topic mismatch: {pub!r}")
+            payloads.append(pub["payload"])
+    if [p.get("seq") for p in payloads] != [1, 2, 3, 4, 5]:
+        raise HarnessError(
+            f"carbon seq order mismatch: {[p.get('seq') for p in payloads]}")
+    for payload in payloads:
+        if payload.get("schema") != "carbon-metering-pack/v1" or \
+                payload.get("factor_source") != "placeholder-config" or \
+                payload.get("dropped_reports") != 0:
+            raise HarnessError(f"carbon payload header mismatch: {payload!r}")
+
+    def check_num(payload, key, want):
+        got = payload.get(key)
+        if not isinstance(got, (int, float)) or abs(got - want) > 1e-4:
+            raise HarnessError(
+                f"carbon payload seq={payload.get('seq')} {key}={got!r}, "
+                f"want {want}")
+
+    p1, p2, p3, p4, p5 = payloads
+    check_num(p1, "elec_total_kwh", 0.0)
+    check_num(p1, "carbon_kg_total", 0.0)
+    check_num(p2, "elec_valley_kwh", 14.0)
+    check_num(p2, "elec_flat_kwh", 0.0)
+    check_num(p2, "elec_peak_kwh", 0.0)
+    check_num(p2, "water_m3", 2.0)
+    check_num(p2, "gas_m3", 1.0)
+    check_num(p2, "heat_gj", 0.2)
+    check_num(p2, "carbon_kg_total", 19.5)
+    check_num(p3, "elec_peak_kwh", 20.0)
+    check_num(p3, "elec_flat_kwh", 0.0)
+    check_num(p3, "elec_valley_kwh", 14.0)
+    check_num(p3, "elec_total_kwh", 34.0)
+    check_num(p3, "water_m3", 3.0)
+    check_num(p3, "gas_m3", 1.5)
+    check_num(p3, "heat_gj", 0.2)
+    check_num(p3, "carbon_kg_total", 30.75)
+    check_num(p4, "carbon_kg_total", 30.75)
+    check_num(p4, "rejected_jump", 1.0)
+    check_num(p4, "rejected_clock", 0.0)
+    check_num(p4, "rejected_bad", 0.0)
+    check_num(p5, "carbon_kg_total", 30.75)
+    check_num(p5, "rejected_jump", 1.0)
+    check_num(p5, "rejected_clock", 5.0)
+    check_num(p5, "rejected_bad", 0.0)
+    print(f"carbon-metering-pack evidence: connections={sizes} "
+          f"seqs={[p.get('seq') for p in payloads]} "
+          f"carbon={[p.get('carbon_kg_total') for p in payloads]}")
+    return ("carbon-metering-pack built, ran, 5 ticks asserted "
+            "(broker down queueing -> connect refused, one-connection flush "
+            "of seq 1..3, jump rejection, clock rollback across 5 channels; "
+            "loopback fake broker, not a real broker)")
+
+
 SCENARIOS = {
+    "carbon-metering-pack": run_carbon_metering_pack,
     "iems-demand-control": run_iems_demand_control,
     "waveform-pq": run_waveform_pq,
     "ref-driver": run_ref_driver,
