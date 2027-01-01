@@ -554,6 +554,34 @@
      "profile_kind": "device-mapping"
     }
    ]
+  },
+  {
+   "name": "basestation-energy-pack",
+   "notes": "gcc-run 纯 C11 决策核手算对账(后备时长估算/油机 min_run+min_off 防频繁启停/峰谷削峰填谷/平段光伏盈余充电/断站分级告警/坏质量+NaN+越界+陈旧+配置错 fail-closed)+eapp-host-run 真构建对 fake host 七 tick 断言(状态机与 publish/log);市电/油机/蓄电池/光伏/时钟均为合成点位,未真机、未接真实油机/电池/光伏/市电;指令仅 publish 点位不直控设备;SOC/后备时长为估算口径(pv>=load 用 999.0 有限哨兵,故障用 -1.0 哨兵);entry_sha256 占位打包填充;不进 products 闭包",
+   "path": "catalog/seeds/basestation-energy-pack",
+   "purpose": "基站市电/油机/蓄电池/光伏混合供电监测 .eapp:后备时长估算、油机防频繁启停、峰谷削峰填谷与光伏盈余充电、断站分级告警",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/basestation-energy-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/basestation-energy-pack/basestation_energy.c",
+      "catalog/seeds/basestation-energy-pack/basestation_energy_test.c"
+     ]
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "basestation-energy-pack"
+    }
+   ]
   }
  ],
  "status_legend": {

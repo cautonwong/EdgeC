@@ -1,0 +1,48 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true,
+  "points": {
+   "publish": [
+    "app.basestation-energy-pack.mode",
+    "app.basestation-energy-pack.backup_hours",
+    "app.basestation-energy-pack.usable_kwh",
+    "app.basestation-energy-pack.net_load_kw",
+    "app.basestation-energy-pack.battery_power_kw",
+    "app.basestation-energy-pack.grid_import_kw",
+    "app.basestation-energy-pack.genset_cmd",
+    "app.basestation-energy-pack.alarm",
+    "app.basestation-energy-pack.valid"
+   ],
+   "reason": "publishes operating mode, estimated backup hours, usable energy, net load, advisory battery/grid power, genset start/stop command, alarm and validity flag"
+  },
+  "tags": {
+   "read": [
+    "GRID_AVAILABLE",
+    "LOAD_KW",
+    "PV_KW",
+    "BATTERY_SOC_PCT",
+    "FUEL_PCT",
+    "GENSET_RUNNING",
+    "NOW_S",
+    "DATA_AGE_S"
+   ],
+   "reason": "synthetic grid/genset/battery/PV operating inputs, clock and sample age; no write access and no egress",
+   "write": []
+  }
+ },
+ "entry": "bin/basestation-energy-pack",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "basestation-energy-pack",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 4,
+  "publishPerSec": 10,
+  "storage_kb": 16
+ },
+ "version": "1.0.0"
+}
