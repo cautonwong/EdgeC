@@ -1312,6 +1312,128 @@ def run_ess_pv_pack(root):
 
 
 # --------------------------------------------------------------------------
+# microgrid-pack seed: 园区微电网/源网荷储 six-tick assertion
+# --------------------------------------------------------------------------
+
+def run_microgrid_pack(root):
+    input_names = (
+        "PV_KW", "SOC_PCT", "ESS_ONLINE", "LOAD_CRITICAL_KW",
+        "LOAD_TIER2_KW", "LOAD_TIER3_KW", "GRID_VOLTAGE_OK",
+        "GRID_FREQ_OK", "PCC_BREAKER_CLOSED", "BUS_ENERGIZED",
+    )
+    output_names = (
+        "app.microgrid-pack.mode_code",
+        "app.microgrid-pack.ess_target_kw",
+        "app.microgrid-pack.pv_limit_kw",
+        "app.microgrid-pack.shed_kw",
+        "app.microgrid-pack.pcc_target_kw",
+        "app.microgrid-pack.vpp_up_kw",
+        "app.microgrid-pack.vpp_down_kw",
+    )
+    handles = {name: 61 + i for i, name in enumerate(input_names)}
+    handles.update(
+        {name: 71 + i for i, name in enumerate(output_names)})
+    resolve_order = [handles[name] for name in input_names]
+    resolve_order += [handles[name] for name in output_names]
+    read_order = [handles[name] for name in input_names]
+    publish_order = [handles[name] for name in output_names]
+    # (pv, soc, ess_online, lc, l2, l3, gv, gf, pcc, bus, soc_quality,
+    #  (mode_code, ess_target, pv_limit, shed, pcc_target, vpp_up,
+    #   vpp_down), mode_name, reason)
+    ticks = [
+        (200.0, 50.0, 1.0, 300.0, 100.0, 100.0, 1.0, 1.0, 1.0, 1.0,
+         "good", (0.0, 0.0, 400.0, 0.0, 300.0, 400.0, 400.0),
+         "grid_connected", "standby"),
+        (200.0, 50.0, 1.0, 300.0, 100.0, 100.0, 0.0, 1.0, 1.0, 1.0,
+         "good", (0.0, 0.0, 400.0, 0.0, 300.0, 400.0, 400.0),
+         "grid_connected", "grid_disturbance_hold"),
+        (200.0, 50.0, 1.0, 300.0, 100.0, 100.0, 0.0, 1.0, 1.0, 1.0,
+         "good", (0.0, 0.0, 400.0, 0.0, 300.0, 400.0, 400.0),
+         "grid_connected", "grid_disturbance_hold"),
+        (200.0, 50.0, 1.0, 300.0, 100.0, 100.0, 0.0, 1.0, 1.0, 1.0,
+         "good", (1.0, 200.0, 400.0, 100.0, 0.0, 0.0, 0.0),
+         "islanded", "island_shed"),
+        (200.0, 50.0, 1.0, 300.0, 100.0, 100.0, 1.0, 1.0, 1.0, 1.0,
+         "good", (1.0, 200.0, 400.0, 100.0, 0.0, 0.0, 0.0),
+         "islanded", "island_shed"),
+        (200.0, 50.0, 1.0, 300.0, 100.0, 100.0, 1.0, 1.0, 1.0, 1.0,
+         "bad", (1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+         "islanded", "invalid"),
+    ]
+
+    def scenario(host):
+        host.hello()
+        for index, tick in enumerate(ticks):
+            (pv, soc, ess_online, lc, l2, l3, gv, gf, pcc, bus,
+             soc_quality, want_values, mode_name, reason) = tick
+            host.send({"id": 9200 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for handle in resolve_order:
+                    host.expect_call(
+                        "point_resolve",
+                        {"handle": handle, "access": "rw"})
+            values = {
+                handles["PV_KW"]: (pv, "good"),
+                handles["SOC_PCT"]: (soc, soc_quality),
+                handles["ESS_ONLINE"]: (ess_online, "good"),
+                handles["LOAD_CRITICAL_KW"]: (lc, "good"),
+                handles["LOAD_TIER2_KW"]: (l2, "good"),
+                handles["LOAD_TIER3_KW"]: (l3, "good"),
+                handles["GRID_VOLTAGE_OK"]: (gv, "good"),
+                handles["GRID_FREQ_OK"]: (gf, "good"),
+                handles["PCC_BREAKER_CLOSED"]: (pcc, "good"),
+                handles["BUS_ENERGIZED"]: (bus, "good"),
+            }
+            for handle in read_order:
+                value, point_quality = values[handle]
+                args = host.expect_call("point_read", {
+                    "value": {"float": value}, "quality": point_quality,
+                    "source_ts": 1720000000000})
+                if args.get("handle") != handle:
+                    raise HarnessError(
+                        f"microgrid tick {index} read handle "
+                        f"{args.get('handle')!r} != {handle}")
+            for handle, want in zip(publish_order, want_values):
+                args = host.expect_call("point_publish", {})
+                sample = args.get("sample") or {}
+                published = (sample.get("value") or {}).get("float")
+                if args.get("handle") != handle or \
+                        not isinstance(published, (int, float)) or \
+                        abs(published - want) > 1e-9:
+                    raise HarnessError(
+                        f"microgrid tick {index} publish {args!r}, want "
+                        f"handle {handle} value {want}")
+            args = host.expect_call("log", {})
+            message = str(args.get("message", ""))
+            if "microgrid-pack" not in message or \
+                    f"mode={mode_name}" not in message or \
+                    f"reason={reason}" not in message:
+                raise HarnessError(
+                    f"microgrid tick {index} log mismatch: {args!r} "
+                    f"(want mode={mode_name} reason={reason})")
+            ack = host.recv()
+            if ack.get("id") != 9200 + index or ack.get("ok") is not True:
+                raise HarnessError(
+                    f"microgrid tick {index} ack mismatch: {ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "microgrid-pack",
+            ["catalog/seeds/microgrid-pack/microgrid_app.c",
+             "catalog/seeds/microgrid-pack/microgrid.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/microgrid-pack", LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("microgrid-pack built, ran, 6 ticks asserted "
+            "(grid standby -> disturbance hold x2 -> island transition "
+            "island_shed -> island good-step hold -> bad-quality invalid "
+            "with mode preserved)")
+
+
+# --------------------------------------------------------------------------
 # carbon-metering-pack: synthetic metering -> TOU/carbon -> MQTT QoS0 queue
 # --------------------------------------------------------------------------
 
@@ -1550,6 +1672,7 @@ SCENARIOS = {
     "carbon-metering-pack": run_carbon_metering_pack,
     "iems-demand-control": run_iems_demand_control,
     "ess-pv-pack": run_ess_pv_pack,
+    "microgrid-pack": run_microgrid_pack,
     "taiqu-pack": run_taiqu_pack,
     "waveform-pq": run_waveform_pq,
     "ref-driver": run_ref_driver,

@@ -474,6 +474,34 @@
      "scenario": "carbon-metering-pack"
     }
    ]
+  },
+  {
+   "name": "microgrid-pack",
+   "notes": "gcc-run 纯核手算对账(并网/孤岛协调、购电/上送限、SOC 门、防误判计数、恢复防抖、黑启动占位、坏数据/陈旧/配置越界、ESS 离线)+eapp-host-run 真构建对 fake host 六 tick 断言(并网→扰动保持→孤岛→恢复计数→坏质量保持模式)；黑启动仅状态机占位(不建压/不同期/不合闸,不发建压或同期指令),真黑启动需 PCS 构网/同期装置/保护配合；同期未实现(仅 resync_ready 就绪标志,不检相位/幅值)；默认限值为示例,上站须按并网协议与 PCS 额定重整定；未真机/未接真实品牌或平台；entry_sha256 占位打包填充；不进 products 闭包",
+   "path": "catalog/seeds/microgrid-pack",
+   "purpose": "园区微电网/源网荷储 .eapp:并网购售电限协调、孤岛功率平衡与三级负荷分级切除、防误判/恢复防抖状态机、光伏限发、VPP 可调容量上报(黑启动仅占位,不进 iems 主二进制)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/microgrid-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/microgrid-pack/microgrid.c",
+      "catalog/seeds/microgrid-pack/microgrid_test.c"
+     ]
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "microgrid-pack"
+    }
+   ]
   }
  ],
  "status_legend": {

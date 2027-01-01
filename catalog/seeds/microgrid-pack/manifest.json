@@ -1,0 +1,48 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true,
+  "points": {
+   "publish": [
+    "app.microgrid-pack.mode_code",
+    "app.microgrid-pack.ess_target_kw",
+    "app.microgrid-pack.pv_limit_kw",
+    "app.microgrid-pack.shed_kw",
+    "app.microgrid-pack.pcc_target_kw",
+    "app.microgrid-pack.vpp_up_kw",
+    "app.microgrid-pack.vpp_down_kw"
+   ],
+   "reason": "publishes mode code (0 grid_connected, 1 islanded, 2 black-start placeholder), signed ESS target (+ discharge, - charge), PV active-power limit, total shed load (tier2+tier3), signed PCC target (+ import, - export), and VPP upward/downward adjustable capacity"
+  },
+  "tags": {
+   "read": [
+    "PV_KW",
+    "SOC_PCT",
+    "ESS_ONLINE",
+    "LOAD_CRITICAL_KW",
+    "LOAD_TIER2_KW",
+    "LOAD_TIER3_KW",
+    "GRID_VOLTAGE_OK",
+    "GRID_FREQ_OK",
+    "PCC_BREAKER_CLOSED",
+    "BUS_ENERGIZED"
+   ],
+   "reason": "PV/ESS SOC & online, three-tier load (critical/tier2/tier3), grid voltage/frequency health, PCC breaker and bus energized status for park microgrid grid-connected/islanded coordination, island debounce state machine and black-start placeholder",
+   "write": []
+  }
+ },
+ "entry": "bin/microgrid-pack",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "microgrid-pack",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 4,
+  "publishPerSec": 10,
+  "storage_kb": 16
+ },
+ "version": "1.0.0"
+}
