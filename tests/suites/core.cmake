@@ -11,6 +11,15 @@ add_edge_test(test_net_buf test_net_buf.c)
 
 add_edge_test(test_shmring test_shmring.c)
 
+add_edge_test(test_waveform_shm_hotpath test_waveform_shm_hotpath.c
+    ${CMAKE_SOURCE_DIR}/catalog/seeds/waveform-pq/waveform_pq.c
+    ${CMAKE_SOURCE_DIR}/catalog/seeds/waveform-pq/waveform_shm.c)
+target_include_directories(test_waveform_shm_hotpath PRIVATE
+    ${CMAKE_SOURCE_DIR}/catalog/seeds/waveform-pq)
+if(ENABLE_ASAN OR ENABLE_TSAN OR ENABLE_UBSAN)
+    target_compile_definitions(test_waveform_shm_hotpath PRIVATE EDGE_SANITIZER_BUILD=1)
+endif()
+
 add_edge_test(test_edge_tlv test_edge_tlv.c)
 
 add_edge_test(test_arbiter test_arbiter.c)
