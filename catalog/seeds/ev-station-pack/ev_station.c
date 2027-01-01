@@ -7,30 +7,41 @@
 /* Names and profiles                                                  */
 /* ------------------------------------------------------------------ */
 
+/* Status names are a table, not a switch: a new ev_status_t value is a new
+ * row here, never a dispatch edit (OCP guard caps switch dispatch at 12
+ * cases).  Linear scan on a diagnostics-only path, bounded by enum size. */
+static const struct {
+    ev_status_t status;
+    const char *name;
+} EV_STATUS_NAMES[] = {
+    {EV_OK, "OK"},
+    {EV_ERR_INVALID_ARG, "INVALID_ARG"},
+    {EV_ERR_FRAME_TOO_LONG, "FRAME_TOO_LONG"},
+    {EV_ERR_JSON_SYNTAX, "JSON_SYNTAX"},
+    {EV_ERR_JSON_DEPTH, "JSON_DEPTH"},
+    {EV_ERR_JSON_TOKENS, "JSON_TOKENS"},
+    {EV_ERR_MSG_TYPE, "MSG_TYPE"},
+    {EV_ERR_UID, "UID"},
+    {EV_ERR_ACTION_UNKNOWN, "ACTION_UNKNOWN"},
+    {EV_ERR_FIELD_MISSING, "FIELD_MISSING"},
+    {EV_ERR_FIELD_TYPE, "FIELD_TYPE"},
+    {EV_ERR_NEG_METER, "NEG_METER"},
+    {EV_ERR_STATE, "STATE"},
+    {EV_ERR_METER_REGRESSION, "METER_REGRESSION"},
+    {EV_ERR_NOT_FOUND, "NOT_FOUND"},
+    {EV_ERR_FULL, "FULL"},
+    {EV_ERR_CONFIG, "CONFIG"},
+    {EV_ERR_BUFFER_SMALL, "BUFFER_SMALL"},
+    {EV_ERR_DUPLICATE, "DUPLICATE"},
+    {EV_ERR_JSON_STRING, "JSON_STRING"},
+};
+
 const char *ev_status_name(ev_status_t status) {
-    switch (status) {
-    case EV_OK: return "OK";
-    case EV_ERR_INVALID_ARG: return "INVALID_ARG";
-    case EV_ERR_FRAME_TOO_LONG: return "FRAME_TOO_LONG";
-    case EV_ERR_JSON_SYNTAX: return "JSON_SYNTAX";
-    case EV_ERR_JSON_DEPTH: return "JSON_DEPTH";
-    case EV_ERR_JSON_TOKENS: return "JSON_TOKENS";
-    case EV_ERR_MSG_TYPE: return "MSG_TYPE";
-    case EV_ERR_UID: return "UID";
-    case EV_ERR_ACTION_UNKNOWN: return "ACTION_UNKNOWN";
-    case EV_ERR_FIELD_MISSING: return "FIELD_MISSING";
-    case EV_ERR_FIELD_TYPE: return "FIELD_TYPE";
-    case EV_ERR_NEG_METER: return "NEG_METER";
-    case EV_ERR_STATE: return "STATE";
-    case EV_ERR_METER_REGRESSION: return "METER_REGRESSION";
-    case EV_ERR_NOT_FOUND: return "NOT_FOUND";
-    case EV_ERR_FULL: return "FULL";
-    case EV_ERR_CONFIG: return "CONFIG";
-    case EV_ERR_BUFFER_SMALL: return "BUFFER_SMALL";
-    case EV_ERR_DUPLICATE: return "DUPLICATE";
-    case EV_ERR_JSON_STRING: return "JSON_STRING";
-    default: return "UNKNOWN";
+    size_t n = sizeof(EV_STATUS_NAMES) / sizeof(EV_STATUS_NAMES[0]);
+    for (size_t i = 0; i < n; i++) {
+        if (EV_STATUS_NAMES[i].status == status) return EV_STATUS_NAMES[i].name;
     }
+    return "UNKNOWN";
 }
 
 const char *ev_pile_state_name(ev_pile_state_t state) {
@@ -425,6 +436,197 @@ static ev_ocpp_action_t action_lookup(const char *name) {
     return EV_ACTION_NONE;
 }
 
+/* CALLERROR payload: [4, uid, code, desc, details]. */
+static ev_status_t parse_callerror(const jdoc_t *d, int root, int count,
+                                   ev_ocpp_msg_t *out) {
+    if (count != 5) return EV_ERR_JSON_SYNTAX;
+    int n2 = jchild(d, root, 2);
+    int n3 = jchild(d, root, 3);
+    int n4 = jchild(d, root, 4);
+    if (d->nodes[n2].type != J_STR || d->nodes[n3].type != J_STR ||
+        d->nodes[n4].type != J_OBJ) {
+        return EV_ERR_FIELD_TYPE;
+    }
+    size_t l2 = strlen(d->nodes[n2].str);
+    size_t l3 = strlen(d->nodes[n3].str);
+    if (l2 + 1 > sizeof(out->error_code) ||
+        l3 + 1 > sizeof(out->error_desc)) {
+        return EV_ERR_FIELD_TYPE;
+    }
+    memcpy(out->error_code, d->nodes[n2].str, l2 + 1);
+    memcpy(out->error_desc, d->nodes[n3].str, l3 + 1);
+    return EV_OK;
+}
+
+/* CALLRESULT payload: status (top-level or idTagInfo.status) + optional
+ * transactionId. */
+static ev_status_t parse_callresult(const jdoc_t *d, int root, int count,
+                                    ev_ocpp_msg_t *out) {
+    if (count != 3) return EV_ERR_JSON_SYNTAX;
+    int n2 = jchild(d, root, 2);
+    if (d->nodes[n2].type != J_OBJ) return EV_ERR_FIELD_TYPE;
+    int sn = jget(d, n2, "status");
+    if (sn < 0) {
+        int iti = jget(d, n2, "idTagInfo");
+        if (iti >= 0 && d->nodes[iti].type == J_OBJ) {
+            sn = jget(d, iti, "status");
+        }
+    }
+    if (sn >= 0) {
+        if (d->nodes[sn].type != J_STR) return EV_ERR_FIELD_TYPE;
+        size_t sl = strlen(d->nodes[sn].str);
+        if (sl + 1 > sizeof(out->status)) return EV_ERR_FIELD_TYPE;
+        memcpy(out->status, d->nodes[sn].str, sl + 1);
+        out->has_status = true;
+    }
+    int txn = jget(d, n2, "transactionId");
+    if (txn >= 0) {
+        if (d->nodes[txn].type != J_NUM) return EV_ERR_FIELD_TYPE;
+        out->transaction_id = d->nodes[txn].num;
+        out->has_transaction_id = true;
+    }
+    return EV_OK;
+}
+
+/* CALL payload per action: p is the payload object node. */
+static ev_status_t parse_call_boot(const jdoc_t *d, int p,
+                                   ev_ocpp_msg_t *out) {
+    ev_status_t st;
+    bool hv = false, hm = false;
+    st = jget_opt_str(d, p, "chargePointVendor", out->vendor,
+                      sizeof(out->vendor), &hv);
+    if (st != EV_OK) return st;
+    st = jget_opt_str(d, p, "chargePointModel", out->model,
+                      sizeof(out->model), &hm);
+    if (st != EV_OK) return st;
+    if (!hv || !hm || out->vendor[0] == '\0' || out->model[0] == '\0') {
+        return EV_ERR_FIELD_MISSING;
+    }
+    out->has_vendor = true;
+    out->has_model = true;
+    return EV_OK;
+}
+
+static ev_status_t parse_call_start(const jdoc_t *d, int p,
+                                    ev_ocpp_msg_t *out) {
+    ev_status_t st;
+    st = jget_opt_int(d, p, "connectorId", &out->connector_id,
+                      &out->has_connector_id);
+    if (st != EV_OK) return st;
+    st = jget_opt_int(d, p, "meterStart", &out->meter_wh,
+                      &out->has_meter);
+    if (st != EV_OK) return st;
+    bool has_tag = false;
+    st = jget_opt_str(d, p, "idTag", out->id_tag,
+                      sizeof(out->id_tag), &has_tag);
+    if (st != EV_OK) return st;
+    bool has_ts = false;
+    st = jget_opt_str(d, p, "timestamp", out->timestamp,
+                      sizeof(out->timestamp), &has_ts);
+    if (st != EV_OK) return st;
+    if (!out->has_connector_id || !out->has_meter || !has_tag || !has_ts) {
+        return EV_ERR_FIELD_MISSING;
+    }
+    if (out->meter_wh < 0) return EV_ERR_NEG_METER;
+    if (out->connector_id <= 0) return EV_ERR_FIELD_TYPE;
+    out->has_id_tag = true;
+    return EV_OK;
+}
+
+static ev_status_t parse_call_stop(const jdoc_t *d, int p,
+                                   ev_ocpp_msg_t *out) {
+    ev_status_t st;
+    st = jget_opt_int(d, p, "transactionId", &out->transaction_id,
+                      &out->has_transaction_id);
+    if (st != EV_OK) return st;
+    st = jget_opt_int(d, p, "meterStop", &out->meter_wh,
+                      &out->has_meter);
+    if (st != EV_OK) return st;
+    bool has_ts = false;
+    st = jget_opt_str(d, p, "timestamp", out->timestamp,
+                      sizeof(out->timestamp), &has_ts);
+    if (st != EV_OK) return st;
+    if (!out->has_transaction_id || !out->has_meter || !has_ts) {
+        return EV_ERR_FIELD_MISSING;
+    }
+    if (out->meter_wh < 0) return EV_ERR_NEG_METER;
+    if (out->transaction_id <= 0) return EV_ERR_FIELD_TYPE;
+    return EV_OK;
+}
+
+static ev_status_t parse_call_meter(const jdoc_t *d, int p,
+                                    ev_ocpp_msg_t *out) {
+    ev_status_t st;
+    st = jget_opt_int(d, p, "connectorId", &out->connector_id,
+                      &out->has_connector_id);
+    if (st != EV_OK) return st;
+    if (!out->has_connector_id) return EV_ERR_FIELD_MISSING;
+    if (out->connector_id <= 0) return EV_ERR_FIELD_TYPE;
+    st = jget_opt_int(d, p, "transactionId", &out->transaction_id,
+                      &out->has_transaction_id);
+    if (st != EV_OK) return st;
+    int mv = jget(d, p, "meterValue");
+    if (mv < 0) return EV_ERR_FIELD_MISSING;
+    if (d->nodes[mv].type != J_ARR) return EV_ERR_FIELD_TYPE;
+    int first_mv = jchild(d, mv, 0);
+    if (first_mv < 0) return EV_ERR_FIELD_MISSING;
+    if (d->nodes[first_mv].type != J_OBJ) return EV_ERR_FIELD_TYPE;
+    int sv = jget(d, first_mv, "sampledValue");
+    if (sv < 0) return EV_ERR_FIELD_MISSING;
+    if (d->nodes[sv].type != J_ARR) return EV_ERR_FIELD_TYPE;
+    int first_sv = jchild(d, sv, 0);
+    if (first_sv < 0) return EV_ERR_FIELD_MISSING;
+    if (d->nodes[first_sv].type != J_OBJ) return EV_ERR_FIELD_TYPE;
+    int val = jget(d, first_sv, "value");
+    if (val < 0) return EV_ERR_FIELD_MISSING;
+    if (d->nodes[val].type != J_STR) return EV_ERR_FIELD_TYPE;
+    char meas[EV_TEXT_MAX];
+    bool has_meas = false;
+    st = jget_opt_str(d, first_sv, "measurand", meas, sizeof(meas),
+                      &has_meas);
+    if (st != EV_OK) return st;
+    if (has_meas && strcmp(meas, "Energy.Active.Import.Register") != 0) {
+        return EV_ERR_FIELD_TYPE;
+    }
+    char unit[16];
+    bool has_unit = false;
+    st = jget_opt_str(d, first_sv, "unit", unit, sizeof(unit),
+                      &has_unit);
+    if (st != EV_OK) return st;
+    if (has_unit && strcmp(unit, "Wh") != 0) return EV_ERR_FIELD_TYPE;
+    st = parse_wh_string(d->nodes[val].str, &out->meter_wh);
+    if (st != EV_OK) return st;
+    out->has_meter = true;
+    return EV_OK;
+}
+
+static ev_status_t parse_call_remote_start(const jdoc_t *d, int p,
+                                           ev_ocpp_msg_t *out) {
+    ev_status_t st;
+    st = jget_opt_int(d, p, "connectorId", &out->connector_id,
+                      &out->has_connector_id);
+    if (st != EV_OK) return st;
+    bool has_tag = false;
+    st = jget_opt_str(d, p, "idTag", out->id_tag,
+                      sizeof(out->id_tag), &has_tag);
+    if (st != EV_OK) return st;
+    if (!out->has_connector_id || !has_tag) return EV_ERR_FIELD_MISSING;
+    if (out->connector_id <= 0) return EV_ERR_FIELD_TYPE;
+    out->has_id_tag = true;
+    return EV_OK;
+}
+
+static ev_status_t parse_call_remote_stop(const jdoc_t *d, int p,
+                                          ev_ocpp_msg_t *out) {
+    ev_status_t st;
+    st = jget_opt_int(d, p, "transactionId", &out->transaction_id,
+                      &out->has_transaction_id);
+    if (st != EV_OK) return st;
+    if (!out->has_transaction_id) return EV_ERR_FIELD_MISSING;
+    if (out->transaction_id <= 0) return EV_ERR_FIELD_TYPE;
+    return EV_OK;
+}
+
 ev_status_t ev_ocpp_parse_frame(const char *frame, size_t len,
                                 ev_ocpp_msg_t *out) {
     if (!frame || !out) return EV_ERR_INVALID_ARG;
@@ -449,50 +651,10 @@ ev_status_t ev_ocpp_parse_frame(const char *frame, size_t len,
     memcpy(out->uid, doc.nodes[n1].str, uidlen + 1);
 
     if (out->type == EV_MSG_CALLERROR) {
-        if (count != 5) return EV_ERR_JSON_SYNTAX;
-        int n2 = jchild(&doc, root, 2);
-        int n3 = jchild(&doc, root, 3);
-        int n4 = jchild(&doc, root, 4);
-        if (doc.nodes[n2].type != J_STR || doc.nodes[n3].type != J_STR ||
-            doc.nodes[n4].type != J_OBJ) {
-            return EV_ERR_FIELD_TYPE;
-        }
-        size_t l2 = strlen(doc.nodes[n2].str);
-        size_t l3 = strlen(doc.nodes[n3].str);
-        if (l2 + 1 > sizeof(out->error_code) ||
-            l3 + 1 > sizeof(out->error_desc)) {
-            return EV_ERR_FIELD_TYPE;
-        }
-        memcpy(out->error_code, doc.nodes[n2].str, l2 + 1);
-        memcpy(out->error_desc, doc.nodes[n3].str, l3 + 1);
-        return EV_OK;
+        return parse_callerror(&doc, root, count, out);
     }
-
     if (out->type == EV_MSG_CALLRESULT) {
-        if (count != 3) return EV_ERR_JSON_SYNTAX;
-        int n2 = jchild(&doc, root, 2);
-        if (doc.nodes[n2].type != J_OBJ) return EV_ERR_FIELD_TYPE;
-        int sn = jget(&doc, n2, "status");
-        if (sn < 0) {
-            int iti = jget(&doc, n2, "idTagInfo");
-            if (iti >= 0 && doc.nodes[iti].type == J_OBJ) {
-                sn = jget(&doc, iti, "status");
-            }
-        }
-        if (sn >= 0) {
-            if (doc.nodes[sn].type != J_STR) return EV_ERR_FIELD_TYPE;
-            size_t sl = strlen(doc.nodes[sn].str);
-            if (sl + 1 > sizeof(out->status)) return EV_ERR_FIELD_TYPE;
-            memcpy(out->status, doc.nodes[sn].str, sl + 1);
-            out->has_status = true;
-        }
-        int txn = jget(&doc, n2, "transactionId");
-        if (txn >= 0) {
-            if (doc.nodes[txn].type != J_NUM) return EV_ERR_FIELD_TYPE;
-            out->transaction_id = doc.nodes[txn].num;
-            out->has_transaction_id = true;
-        }
-        return EV_OK;
+        return parse_callresult(&doc, root, count, out);
     }
 
     /* CALL: [2, uid, action, payload] */
@@ -509,126 +671,18 @@ ev_status_t ev_ocpp_parse_frame(const char *frame, size_t len,
 
     int p = n3;
     switch (out->action) {
-    case EV_ACTION_BOOT_NOTIFICATION: {
-        bool hv = false, hm = false;
-        st = jget_opt_str(&doc, p, "chargePointVendor", out->vendor,
-                          sizeof(out->vendor), &hv);
-        if (st != EV_OK) return st;
-        st = jget_opt_str(&doc, p, "chargePointModel", out->model,
-                          sizeof(out->model), &hm);
-        if (st != EV_OK) return st;
-        if (!hv || !hm || out->vendor[0] == '\0' || out->model[0] == '\0') {
-            return EV_ERR_FIELD_MISSING;
-        }
-        out->has_vendor = true;
-        out->has_model = true;
-        return EV_OK;
-    }
-    case EV_ACTION_START_TRANSACTION: {
-        st = jget_opt_int(&doc, p, "connectorId", &out->connector_id,
-                          &out->has_connector_id);
-        if (st != EV_OK) return st;
-        st = jget_opt_int(&doc, p, "meterStart", &out->meter_wh,
-                          &out->has_meter);
-        if (st != EV_OK) return st;
-        bool has_tag = false;
-        st = jget_opt_str(&doc, p, "idTag", out->id_tag,
-                          sizeof(out->id_tag), &has_tag);
-        if (st != EV_OK) return st;
-        bool has_ts = false;
-        st = jget_opt_str(&doc, p, "timestamp", out->timestamp,
-                          sizeof(out->timestamp), &has_ts);
-        if (st != EV_OK) return st;
-        if (!out->has_connector_id || !out->has_meter || !has_tag || !has_ts) {
-            return EV_ERR_FIELD_MISSING;
-        }
-        if (out->meter_wh < 0) return EV_ERR_NEG_METER;
-        if (out->connector_id <= 0) return EV_ERR_FIELD_TYPE;
-        out->has_id_tag = true;
-        return EV_OK;
-    }
-    case EV_ACTION_STOP_TRANSACTION: {
-        st = jget_opt_int(&doc, p, "transactionId", &out->transaction_id,
-                          &out->has_transaction_id);
-        if (st != EV_OK) return st;
-        st = jget_opt_int(&doc, p, "meterStop", &out->meter_wh,
-                          &out->has_meter);
-        if (st != EV_OK) return st;
-        bool has_ts = false;
-        st = jget_opt_str(&doc, p, "timestamp", out->timestamp,
-                          sizeof(out->timestamp), &has_ts);
-        if (st != EV_OK) return st;
-        if (!out->has_transaction_id || !out->has_meter || !has_ts) {
-            return EV_ERR_FIELD_MISSING;
-        }
-        if (out->meter_wh < 0) return EV_ERR_NEG_METER;
-        if (out->transaction_id <= 0) return EV_ERR_FIELD_TYPE;
-        return EV_OK;
-    }
-    case EV_ACTION_METER_VALUES: {
-        st = jget_opt_int(&doc, p, "connectorId", &out->connector_id,
-                          &out->has_connector_id);
-        if (st != EV_OK) return st;
-        if (!out->has_connector_id) return EV_ERR_FIELD_MISSING;
-        if (out->connector_id <= 0) return EV_ERR_FIELD_TYPE;
-        st = jget_opt_int(&doc, p, "transactionId", &out->transaction_id,
-                          &out->has_transaction_id);
-        if (st != EV_OK) return st;
-        int mv = jget(&doc, p, "meterValue");
-        if (mv < 0) return EV_ERR_FIELD_MISSING;
-        if (doc.nodes[mv].type != J_ARR) return EV_ERR_FIELD_TYPE;
-        int first_mv = jchild(&doc, mv, 0);
-        if (first_mv < 0) return EV_ERR_FIELD_MISSING;
-        if (doc.nodes[first_mv].type != J_OBJ) return EV_ERR_FIELD_TYPE;
-        int sv = jget(&doc, first_mv, "sampledValue");
-        if (sv < 0) return EV_ERR_FIELD_MISSING;
-        if (doc.nodes[sv].type != J_ARR) return EV_ERR_FIELD_TYPE;
-        int first_sv = jchild(&doc, sv, 0);
-        if (first_sv < 0) return EV_ERR_FIELD_MISSING;
-        if (doc.nodes[first_sv].type != J_OBJ) return EV_ERR_FIELD_TYPE;
-        int val = jget(&doc, first_sv, "value");
-        if (val < 0) return EV_ERR_FIELD_MISSING;
-        if (doc.nodes[val].type != J_STR) return EV_ERR_FIELD_TYPE;
-        char meas[EV_TEXT_MAX];
-        bool has_meas = false;
-        st = jget_opt_str(&doc, first_sv, "measurand", meas, sizeof(meas),
-                          &has_meas);
-        if (st != EV_OK) return st;
-        if (has_meas && strcmp(meas, "Energy.Active.Import.Register") != 0) {
-            return EV_ERR_FIELD_TYPE;
-        }
-        char unit[16];
-        bool has_unit = false;
-        st = jget_opt_str(&doc, first_sv, "unit", unit, sizeof(unit),
-                          &has_unit);
-        if (st != EV_OK) return st;
-        if (has_unit && strcmp(unit, "Wh") != 0) return EV_ERR_FIELD_TYPE;
-        st = parse_wh_string(doc.nodes[val].str, &out->meter_wh);
-        if (st != EV_OK) return st;
-        out->has_meter = true;
-        return EV_OK;
-    }
-    case EV_ACTION_REMOTE_START_TRANSACTION: {
-        st = jget_opt_int(&doc, p, "connectorId", &out->connector_id,
-                          &out->has_connector_id);
-        if (st != EV_OK) return st;
-        bool has_tag = false;
-        st = jget_opt_str(&doc, p, "idTag", out->id_tag,
-                          sizeof(out->id_tag), &has_tag);
-        if (st != EV_OK) return st;
-        if (!out->has_connector_id || !has_tag) return EV_ERR_FIELD_MISSING;
-        if (out->connector_id <= 0) return EV_ERR_FIELD_TYPE;
-        out->has_id_tag = true;
-        return EV_OK;
-    }
-    case EV_ACTION_REMOTE_STOP_TRANSACTION: {
-        st = jget_opt_int(&doc, p, "transactionId", &out->transaction_id,
-                          &out->has_transaction_id);
-        if (st != EV_OK) return st;
-        if (!out->has_transaction_id) return EV_ERR_FIELD_MISSING;
-        if (out->transaction_id <= 0) return EV_ERR_FIELD_TYPE;
-        return EV_OK;
-    }
+    case EV_ACTION_BOOT_NOTIFICATION:
+        return parse_call_boot(&doc, p, out);
+    case EV_ACTION_START_TRANSACTION:
+        return parse_call_start(&doc, p, out);
+    case EV_ACTION_STOP_TRANSACTION:
+        return parse_call_stop(&doc, p, out);
+    case EV_ACTION_METER_VALUES:
+        return parse_call_meter(&doc, p, out);
+    case EV_ACTION_REMOTE_START_TRANSACTION:
+        return parse_call_remote_start(&doc, p, out);
+    case EV_ACTION_REMOTE_STOP_TRANSACTION:
+        return parse_call_remote_stop(&doc, p, out);
     default:
         return EV_ERR_ACTION_UNKNOWN;
     }
@@ -1151,6 +1205,226 @@ static ev_status_t build_remote_payload(char *buf, size_t cap,
     return EV_OK;
 }
 
+/* Per-action CALL handlers: validate the pile state machine transition,
+ * emit the response frame, mutate pile/station bookkeeping, then reallocate.
+ * Each handler owns one action; the dispatch table below stays flat. */
+static ev_status_t handle_boot_notification(ev_station_t *st, ev_pile_t *pile,
+                                            const ev_ocpp_msg_t *msg,
+                                            uint64_t now_ms, char *resp,
+                                            size_t resp_cap,
+                                            size_t *resp_len) {
+    if (pile->state != EV_PILE_OFFLINE) {
+        emit_error(resp, resp_cap, resp_len, msg->uid,
+                   "OccurrenceConstraintViolation",
+                   "BootNotification in non-Offline state");
+        return EV_ERR_STATE;
+    }
+    static const char payload[] =
+        "{\"status\":\"Accepted\","
+        "\"currentTime\":\"1970-01-01T00:00:00Z\",\"interval\":300}";
+    ev_status_t rc = respond_result(resp, resp_cap, resp_len, msg->uid,
+                                    payload);
+    if (rc != EV_OK) return rc;
+    pile->state = EV_PILE_AVAILABLE;
+    pile->has_last_seen = true;
+    pile->last_seen_ms = now_ms;
+    return ev_station_allocate(st, now_ms);
+}
+
+static ev_status_t handle_start_transaction(ev_station_t *st, ev_pile_t *pile,
+                                            const ev_ocpp_msg_t *msg,
+                                            uint64_t now_ms, char *resp,
+                                            size_t resp_cap,
+                                            size_t *resp_len) {
+    if (pile->state != EV_PILE_AVAILABLE) {
+        emit_error(resp, resp_cap, resp_len, msg->uid,
+                   "OccurrenceConstraintViolation",
+                   "StartTransaction in non-Available state");
+        return EV_ERR_STATE;
+    }
+    if (msg->connector_id < 1 ||
+        msg->connector_id > (int64_t)pile->connectors) {
+        emit_error(resp, resp_cap, resp_len, msg->uid,
+                   "PropertyConstraintViolation",
+                   "connectorId out of range");
+        return EV_ERR_FIELD_TYPE;
+    }
+    if (msg->meter_wh < pile->meter_wh) {
+        emit_error(resp, resp_cap, resp_len, msg->uid,
+                   "OccurrenceConstraintViolation",
+                   "meterStart regression");
+        return EV_ERR_METER_REGRESSION;
+    }
+    int64_t tid = st->next_transaction_id + 1;
+    if (tid <= 0) return EV_ERR_INVALID_ARG;
+    char payload[160];
+    ev_status_t rc = build_start_payload(payload, sizeof(payload), tid);
+    if (rc != EV_OK) return rc;
+    rc = respond_result(resp, resp_cap, resp_len, msg->uid, payload);
+    if (rc != EV_OK) return rc;
+    st->next_transaction_id = tid;
+    pile->has_transaction = true;
+    pile->transaction_id = tid;
+    pile->meter_start_wh = msg->meter_wh;
+    pile->meter_wh = msg->meter_wh;
+    pile->current_connector = (int)msg->connector_id;
+    pile->state = EV_PILE_CHARGING;
+    pile->has_last_seen = true;
+    pile->last_seen_ms = now_ms;
+    return ev_station_allocate(st, now_ms);
+}
+
+static ev_status_t handle_stop_transaction(ev_station_t *st, ev_pile_t *pile,
+                                           const ev_ocpp_msg_t *msg,
+                                           uint64_t now_ms, char *resp,
+                                           size_t resp_cap,
+                                           size_t *resp_len) {
+    if (pile->state != EV_PILE_CHARGING || !pile->has_transaction) {
+        emit_error(resp, resp_cap, resp_len, msg->uid,
+                   "OccurrenceConstraintViolation",
+                   "StopTransaction without active transaction");
+        return EV_ERR_STATE;
+    }
+    if (msg->transaction_id != pile->transaction_id) {
+        emit_error(resp, resp_cap, resp_len, msg->uid,
+                   "OccurrenceConstraintViolation",
+                   "unknown transactionId");
+        return EV_ERR_NOT_FOUND;
+    }
+    if (msg->meter_wh < pile->meter_start_wh ||
+        msg->meter_wh < pile->meter_wh) {
+        emit_error(resp, resp_cap, resp_len, msg->uid,
+                   "OccurrenceConstraintViolation", "meterStop regression");
+        return EV_ERR_METER_REGRESSION;
+    }
+    static const char payload[] =
+        "{\"idTagInfo\":{\"status\":\"Accepted\"}}";
+    ev_status_t rc = respond_result(resp, resp_cap, resp_len, msg->uid,
+                                    payload);
+    if (rc != EV_OK) return rc;
+    int64_t session = msg->meter_wh - pile->meter_start_wh;
+    if (st->total_energy_wh > INT64_MAX - session) {
+        return EV_ERR_INVALID_ARG;
+    }
+    st->total_energy_wh += session;
+    st->total_sessions++;
+    pile->meter_wh = msg->meter_wh;
+    pile->has_transaction = false;
+    pile->transaction_id = 0;
+    pile->current_connector = 0;
+    pile->state = EV_PILE_AVAILABLE;
+    pile->has_last_seen = true;
+    pile->last_seen_ms = now_ms;
+    return ev_station_allocate(st, now_ms);
+}
+
+static ev_status_t handle_meter_values(ev_station_t *st, ev_pile_t *pile,
+                                       const ev_ocpp_msg_t *msg,
+                                       uint64_t now_ms, char *resp,
+                                       size_t resp_cap, size_t *resp_len) {
+    (void)st;
+    if (pile->state != EV_PILE_CHARGING || !pile->has_transaction) {
+        emit_error(resp, resp_cap, resp_len, msg->uid,
+                   "OccurrenceConstraintViolation",
+                   "MeterValues without active transaction");
+        return EV_ERR_STATE;
+    }
+    if (msg->has_transaction_id &&
+        msg->transaction_id != pile->transaction_id) {
+        emit_error(resp, resp_cap, resp_len, msg->uid,
+                   "OccurrenceConstraintViolation",
+                   "unknown transactionId");
+        return EV_ERR_NOT_FOUND;
+    }
+    if (msg->connector_id != (int64_t)pile->current_connector) {
+        emit_error(resp, resp_cap, resp_len, msg->uid,
+                   "PropertyConstraintViolation",
+                   "connectorId does not match active connector");
+        return EV_ERR_FIELD_TYPE;
+    }
+    if (msg->meter_wh < pile->meter_wh) {
+        emit_error(resp, resp_cap, resp_len, msg->uid,
+                   "OccurrenceConstraintViolation", "meter regression");
+        return EV_ERR_METER_REGRESSION;
+    }
+    ev_status_t rc = respond_result(resp, resp_cap, resp_len, msg->uid, "{}");
+    if (rc != EV_OK) return rc;
+    pile->meter_wh = msg->meter_wh;
+    pile->has_last_seen = true;
+    pile->last_seen_ms = now_ms;
+    return EV_OK;
+}
+
+static ev_status_t handle_remote_start(ev_station_t *st, ev_pile_t *pile,
+                                       const ev_ocpp_msg_t *msg,
+                                       uint64_t now_ms, char *resp,
+                                       size_t resp_cap, size_t *resp_len) {
+    char payload[48];
+    ev_status_t rc = build_remote_payload(payload, sizeof(payload), false);
+    if (rc != EV_OK) return rc;
+    if (pile->state != EV_PILE_AVAILABLE) {
+        (void)respond_result(resp, resp_cap, resp_len, msg->uid, payload);
+        return EV_ERR_STATE;
+    }
+    if (msg->connector_id < 1 ||
+        msg->connector_id > (int64_t)pile->connectors) {
+        emit_error(resp, resp_cap, resp_len, msg->uid,
+                   "PropertyConstraintViolation",
+                   "connectorId out of range");
+        return EV_ERR_FIELD_TYPE;
+    }
+    rc = build_remote_payload(payload, sizeof(payload), true);
+    if (rc != EV_OK) return rc;
+    rc = respond_result(resp, resp_cap, resp_len, msg->uid, payload);
+    if (rc != EV_OK) return rc;
+    int64_t tid = st->next_transaction_id + 1;
+    if (tid <= 0) return EV_ERR_INVALID_ARG;
+    st->next_transaction_id = tid;
+    pile->has_transaction = true;
+    pile->transaction_id = tid;
+    pile->meter_start_wh = pile->meter_wh;
+    pile->current_connector = (int)msg->connector_id;
+    pile->state = EV_PILE_CHARGING;
+    pile->has_last_seen = true;
+    pile->last_seen_ms = now_ms;
+    return ev_station_allocate(st, now_ms);
+}
+
+static ev_status_t handle_remote_stop(ev_station_t *st, ev_pile_t *pile,
+                                      const ev_ocpp_msg_t *msg,
+                                      uint64_t now_ms, char *resp,
+                                      size_t resp_cap, size_t *resp_len) {
+    char payload[48];
+    ev_status_t rc = build_remote_payload(payload, sizeof(payload), false);
+    if (rc != EV_OK) return rc;
+    if (pile->state != EV_PILE_CHARGING || !pile->has_transaction) {
+        (void)respond_result(resp, resp_cap, resp_len, msg->uid, payload);
+        return EV_ERR_STATE;
+    }
+    if (msg->transaction_id != pile->transaction_id) {
+        (void)respond_result(resp, resp_cap, resp_len, msg->uid, payload);
+        return EV_ERR_NOT_FOUND;
+    }
+    rc = build_remote_payload(payload, sizeof(payload), true);
+    if (rc != EV_OK) return rc;
+    rc = respond_result(resp, resp_cap, resp_len, msg->uid, payload);
+    if (rc != EV_OK) return rc;
+    int64_t session = pile->meter_wh - pile->meter_start_wh;
+    if (session < 0) return EV_ERR_METER_REGRESSION;
+    if (st->total_energy_wh > INT64_MAX - session) {
+        return EV_ERR_INVALID_ARG;
+    }
+    st->total_energy_wh += session;
+    st->total_sessions++;
+    pile->has_transaction = false;
+    pile->transaction_id = 0;
+    pile->current_connector = 0;
+    pile->state = EV_PILE_AVAILABLE;
+    pile->has_last_seen = true;
+    pile->last_seen_ms = now_ms;
+    return ev_station_allocate(st, now_ms);
+}
+
 ev_status_t ev_station_handle_frame(ev_station_t *st, int pile_id,
                                     const char *frame, size_t len,
                                     uint64_t now_ms, char *resp,
@@ -1171,193 +1445,24 @@ ev_status_t ev_station_handle_frame(ev_station_t *st, int pile_id,
     if (!pile) return EV_ERR_NOT_FOUND;
 
     switch (msg.action) {
-    case EV_ACTION_BOOT_NOTIFICATION: {
-        if (pile->state != EV_PILE_OFFLINE) {
-            emit_error(resp, resp_cap, resp_len, msg.uid,
-                       "OccurrenceConstraintViolation",
-                       "BootNotification in non-Offline state");
-            return EV_ERR_STATE;
-        }
-        static const char payload[] =
-            "{\"status\":\"Accepted\","
-            "\"currentTime\":\"1970-01-01T00:00:00Z\",\"interval\":300}";
-        rc = respond_result(resp, resp_cap, resp_len, msg.uid, payload);
-        if (rc != EV_OK) return rc;
-        pile->state = EV_PILE_AVAILABLE;
-        pile->has_last_seen = true;
-        pile->last_seen_ms = now_ms;
-        return ev_station_allocate(st, now_ms);
-    }
-    case EV_ACTION_START_TRANSACTION: {
-        if (pile->state != EV_PILE_AVAILABLE) {
-            emit_error(resp, resp_cap, resp_len, msg.uid,
-                       "OccurrenceConstraintViolation",
-                       "StartTransaction in non-Available state");
-            return EV_ERR_STATE;
-        }
-        if (msg.connector_id < 1 ||
-            msg.connector_id > (int64_t)pile->connectors) {
-            emit_error(resp, resp_cap, resp_len, msg.uid,
-                       "PropertyConstraintViolation",
-                       "connectorId out of range");
-            return EV_ERR_FIELD_TYPE;
-        }
-        if (msg.meter_wh < pile->meter_wh) {
-            emit_error(resp, resp_cap, resp_len, msg.uid,
-                       "OccurrenceConstraintViolation",
-                       "meterStart regression");
-            return EV_ERR_METER_REGRESSION;
-        }
-        int64_t tid = st->next_transaction_id + 1;
-        if (tid <= 0) return EV_ERR_INVALID_ARG;
-        char payload[160];
-        rc = build_start_payload(payload, sizeof(payload), tid);
-        if (rc != EV_OK) return rc;
-        rc = respond_result(resp, resp_cap, resp_len, msg.uid, payload);
-        if (rc != EV_OK) return rc;
-        st->next_transaction_id = tid;
-        pile->has_transaction = true;
-        pile->transaction_id = tid;
-        pile->meter_start_wh = msg.meter_wh;
-        pile->meter_wh = msg.meter_wh;
-        pile->current_connector = (int)msg.connector_id;
-        pile->state = EV_PILE_CHARGING;
-        pile->has_last_seen = true;
-        pile->last_seen_ms = now_ms;
-        return ev_station_allocate(st, now_ms);
-    }
-    case EV_ACTION_STOP_TRANSACTION: {
-        if (pile->state != EV_PILE_CHARGING || !pile->has_transaction) {
-            emit_error(resp, resp_cap, resp_len, msg.uid,
-                       "OccurrenceConstraintViolation",
-                       "StopTransaction without active transaction");
-            return EV_ERR_STATE;
-        }
-        if (msg.transaction_id != pile->transaction_id) {
-            emit_error(resp, resp_cap, resp_len, msg.uid,
-                       "OccurrenceConstraintViolation",
-                       "unknown transactionId");
-            return EV_ERR_NOT_FOUND;
-        }
-        if (msg.meter_wh < pile->meter_start_wh ||
-            msg.meter_wh < pile->meter_wh) {
-            emit_error(resp, resp_cap, resp_len, msg.uid,
-                       "OccurrenceConstraintViolation", "meterStop regression");
-            return EV_ERR_METER_REGRESSION;
-        }
-        static const char payload[] =
-            "{\"idTagInfo\":{\"status\":\"Accepted\"}}";
-        rc = respond_result(resp, resp_cap, resp_len, msg.uid, payload);
-        if (rc != EV_OK) return rc;
-        int64_t session = msg.meter_wh - pile->meter_start_wh;
-        if (st->total_energy_wh > INT64_MAX - session) {
-            return EV_ERR_INVALID_ARG;
-        }
-        st->total_energy_wh += session;
-        st->total_sessions++;
-        pile->meter_wh = msg.meter_wh;
-        pile->has_transaction = false;
-        pile->transaction_id = 0;
-        pile->current_connector = 0;
-        pile->state = EV_PILE_AVAILABLE;
-        pile->has_last_seen = true;
-        pile->last_seen_ms = now_ms;
-        return ev_station_allocate(st, now_ms);
-    }
-    case EV_ACTION_METER_VALUES: {
-        if (pile->state != EV_PILE_CHARGING || !pile->has_transaction) {
-            emit_error(resp, resp_cap, resp_len, msg.uid,
-                       "OccurrenceConstraintViolation",
-                       "MeterValues without active transaction");
-            return EV_ERR_STATE;
-        }
-        if (msg.has_transaction_id &&
-            msg.transaction_id != pile->transaction_id) {
-            emit_error(resp, resp_cap, resp_len, msg.uid,
-                       "OccurrenceConstraintViolation",
-                       "unknown transactionId");
-            return EV_ERR_NOT_FOUND;
-        }
-        if (msg.connector_id != (int64_t)pile->current_connector) {
-            emit_error(resp, resp_cap, resp_len, msg.uid,
-                       "PropertyConstraintViolation",
-                       "connectorId does not match active connector");
-            return EV_ERR_FIELD_TYPE;
-        }
-        if (msg.meter_wh < pile->meter_wh) {
-            emit_error(resp, resp_cap, resp_len, msg.uid,
-                       "OccurrenceConstraintViolation", "meter regression");
-            return EV_ERR_METER_REGRESSION;
-        }
-        rc = respond_result(resp, resp_cap, resp_len, msg.uid, "{}");
-        if (rc != EV_OK) return rc;
-        pile->meter_wh = msg.meter_wh;
-        pile->has_last_seen = true;
-        pile->last_seen_ms = now_ms;
-        return EV_OK;
-    }
-    case EV_ACTION_REMOTE_START_TRANSACTION: {
-        char payload[48];
-        rc = build_remote_payload(payload, sizeof(payload), false);
-        if (rc != EV_OK) return rc;
-        if (pile->state != EV_PILE_AVAILABLE) {
-            (void)respond_result(resp, resp_cap, resp_len, msg.uid, payload);
-            return EV_ERR_STATE;
-        }
-        if (msg.connector_id < 1 ||
-            msg.connector_id > (int64_t)pile->connectors) {
-            emit_error(resp, resp_cap, resp_len, msg.uid,
-                       "PropertyConstraintViolation",
-                       "connectorId out of range");
-            return EV_ERR_FIELD_TYPE;
-        }
-        rc = build_remote_payload(payload, sizeof(payload), true);
-        if (rc != EV_OK) return rc;
-        rc = respond_result(resp, resp_cap, resp_len, msg.uid, payload);
-        if (rc != EV_OK) return rc;
-        int64_t tid = st->next_transaction_id + 1;
-        if (tid <= 0) return EV_ERR_INVALID_ARG;
-        st->next_transaction_id = tid;
-        pile->has_transaction = true;
-        pile->transaction_id = tid;
-        pile->meter_start_wh = pile->meter_wh;
-        pile->current_connector = (int)msg.connector_id;
-        pile->state = EV_PILE_CHARGING;
-        pile->has_last_seen = true;
-        pile->last_seen_ms = now_ms;
-        return ev_station_allocate(st, now_ms);
-    }
-    case EV_ACTION_REMOTE_STOP_TRANSACTION: {
-        char payload[48];
-        rc = build_remote_payload(payload, sizeof(payload), false);
-        if (rc != EV_OK) return rc;
-        if (pile->state != EV_PILE_CHARGING || !pile->has_transaction) {
-            (void)respond_result(resp, resp_cap, resp_len, msg.uid, payload);
-            return EV_ERR_STATE;
-        }
-        if (msg.transaction_id != pile->transaction_id) {
-            (void)respond_result(resp, resp_cap, resp_len, msg.uid, payload);
-            return EV_ERR_NOT_FOUND;
-        }
-        rc = build_remote_payload(payload, sizeof(payload), true);
-        if (rc != EV_OK) return rc;
-        rc = respond_result(resp, resp_cap, resp_len, msg.uid, payload);
-        if (rc != EV_OK) return rc;
-        int64_t session = pile->meter_wh - pile->meter_start_wh;
-        if (session < 0) return EV_ERR_METER_REGRESSION;
-        if (st->total_energy_wh > INT64_MAX - session) {
-            return EV_ERR_INVALID_ARG;
-        }
-        st->total_energy_wh += session;
-        st->total_sessions++;
-        pile->has_transaction = false;
-        pile->transaction_id = 0;
-        pile->current_connector = 0;
-        pile->state = EV_PILE_AVAILABLE;
-        pile->has_last_seen = true;
-        pile->last_seen_ms = now_ms;
-        return ev_station_allocate(st, now_ms);
-    }
+    case EV_ACTION_BOOT_NOTIFICATION:
+        return handle_boot_notification(st, pile, &msg, now_ms, resp,
+                                        resp_cap, resp_len);
+    case EV_ACTION_START_TRANSACTION:
+        return handle_start_transaction(st, pile, &msg, now_ms, resp,
+                                        resp_cap, resp_len);
+    case EV_ACTION_STOP_TRANSACTION:
+        return handle_stop_transaction(st, pile, &msg, now_ms, resp,
+                                       resp_cap, resp_len);
+    case EV_ACTION_METER_VALUES:
+        return handle_meter_values(st, pile, &msg, now_ms, resp, resp_cap,
+                                   resp_len);
+    case EV_ACTION_REMOTE_START_TRANSACTION:
+        return handle_remote_start(st, pile, &msg, now_ms, resp, resp_cap,
+                                   resp_len);
+    case EV_ACTION_REMOTE_STOP_TRANSACTION:
+        return handle_remote_stop(st, pile, &msg, now_ms, resp, resp_cap,
+                                  resp_len);
     default:
         return EV_ERR_ACTION_UNKNOWN;
     }
