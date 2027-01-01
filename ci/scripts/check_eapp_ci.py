@@ -26,7 +26,11 @@ One command proves, on every CI run:
      schema-valid, its loopback scenario suite builds warning-free and
      passes plain + ASAN/UBSAN, and the semantic mapping three-way check
      (xbus.h / edge_point_mapping.yaml / manifest.json) passes with its
-     tamper selftest.
+     tamper selftest;
+  9. taiqu-pack （配电台区 .eapp：线损/不平衡/光伏群调/有序充电）
+     manifest is schema-valid and its fake-host three-tick scenario
+     passes (bad quality fails closed); core hand-checks run via the
+     catalog gcc-run verify step.
 
 A missing toolchain is a named failure, never a silent skip: this gate
 exists because JS/Rust v2 conformance sat red on main (ABI 2.1.0 bump
@@ -155,6 +159,7 @@ def samples(root):
         "examples/extension_apps/northbound-698/manifest.json",
         "catalog/seeds/iems-demand-control/manifest.json",
         "catalog/seeds/waveform-pq/manifest.json",
+        "catalog/seeds/taiqu-pack/manifest.json",
     ]
     for manifest in manifests:
         errors = check_catalog.manifest_schema_errors(
@@ -167,7 +172,7 @@ def samples(root):
     for name in ("lang-c", "lang-cpp", "lang-go", "lang-js",
                  "lang-python", "lang-rust",
                  "northbound-mqtt", "northbound-698",
-                 "iems-demand-control", "waveform-pq"):
+                 "iems-demand-control", "waveform-pq", "taiqu-pack"):
         try:
             detail = eapp_harness.run_scenario(root, name)
             print(f"  ok {name}: {detail}")

@@ -682,6 +682,121 @@ def run_iems_demand_control(root):
 
 
 # --------------------------------------------------------------------------
+# taiqu-pack seed: single-window line loss / unbalance / PV / charging
+# --------------------------------------------------------------------------
+
+def run_taiqu_pack(root):
+    input_names = ("TAIQU_SUPPLY_WH", "TAIQU_USER_WH", "TAIQU_IA_MA",
+                   "TAIQU_IB_MA", "TAIQU_IC_MA", "TAIQU_PV_VOLTAGE_DV",
+                   "TAIQU_PV_RATED_W", "TAIQU_BASE_LOAD_W",
+                   "TAIQU_CHARGE_DEMAND_W")
+    input_handles = {name: 11 + i for i, name in enumerate(input_names)}
+    publish_names = (
+        "app.taiqu-pack.loss_rate_permille",
+        "app.taiqu-pack.unbalance_permille",
+        "app.taiqu-pack.pv_limit_w",
+        "app.taiqu-pack.pv_pf_permille",
+        "app.taiqu-pack.charge_alloc_w",
+        "app.taiqu-pack.status_code",
+    )
+    publish_handles = {name: 21 + i for i, name in enumerate(publish_names)}
+    base_values = {
+        "TAIQU_SUPPLY_WH": 100000.0,
+        "TAIQU_USER_WH": 92000.0,
+        "TAIQU_IA_MA": 120000.0,
+        "TAIQU_IB_MA": 100000.0,
+        "TAIQU_IC_MA": 80000.0,
+        "TAIQU_PV_VOLTAGE_DV": 2300.0,
+        "TAIQU_PV_RATED_W": 10000.0,
+        "TAIQU_BASE_LOAD_W": 50000.0,
+        "TAIQU_CHARGE_DEMAND_W": 30000.0,
+    }
+    # Independent hand-computed expectations from the taiqu-pack spec:
+    # tick1: loss = (100000-92000)*1000/100000 = 80;
+    #        unbalance 120/100/80 A -> 200 permille;
+    #        PV V=2300 <= V1=2420 -> limit 10000 W, V<=2350 -> pf 1000;
+    #        cap = 100000*900/1000 = 90000, avail = 90000-50000 = 40000,
+    #        alloc = min(30000, 40000) = 30000; status 0.
+    # tick2: same loss/unbalance; V=2475 -> 10000*(2530-2475)/110 = 5000 W,
+    #        V>2420 -> pf -950; base=70000 -> avail=20000 < demand 30000
+    #        -> alloc 20000; status 0.
+    # tick3: any input quality bad -> status=1 and the other five 0.
+    ticks = [
+        ({}, None, [80.0, 200.0, 10000.0, 1000.0, 30000.0, 0.0], "ok"),
+        ({"TAIQU_PV_VOLTAGE_DV": 2475.0, "TAIQU_BASE_LOAD_W": 70000.0},
+         None, [80.0, 200.0, 5000.0, -950.0, 20000.0, 0.0], "ok"),
+        ({}, "TAIQU_IA_MA", [0.0, 0.0, 0.0, 0.0, 0.0, 1.0], "invalid"),
+    ]
+
+    def scenario(host):
+        host.hello()
+        for index, (overrides, bad_tag, wants, reason) in enumerate(ticks):
+            values = dict(base_values)
+            values.update(overrides)
+            host.send({"id": 9200 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for name in input_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": input_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"taiqu-pack input resolve mismatch: {args!r}")
+                for name in publish_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": publish_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"taiqu-pack publish resolve mismatch: {args!r}")
+            for name in input_names:
+                quality = "bad" if name == bad_tag else "good"
+                args = host.expect_call("point_read", {
+                    "value": {"float": values[name]},
+                    "quality": quality,
+                    "source_ts": 1720000000000})
+                if args.get("handle") != input_handles[name]:
+                    raise HarnessError(
+                        f"taiqu-pack read handle mismatch: {args!r}")
+            for name, want in zip(publish_names, wants):
+                args = host.expect_call("point_publish", {})
+                sample = args.get("sample") or {}
+                got = (sample.get("value") or {}).get("float")
+                if args.get("handle") != publish_handles[name] \
+                        or got != want:
+                    raise HarnessError(
+                        f"taiqu-pack tick {index} publish {name} mismatch: "
+                        f"{args!r} (want {want})")
+                if sample.get("quality") != "good":
+                    raise HarnessError(
+                        f"taiqu-pack tick {index} publish quality: {args!r}")
+            args = host.expect_call("log", {})
+            if f"reason={reason}" not in str(args.get("message", "")):
+                raise HarnessError(
+                    f"taiqu-pack tick {index} log mismatch: {args!r}")
+            ack = host.recv()
+            if ack.get("id") != 9200 + index or ack.get("ok") is not True:
+                raise HarnessError(
+                    f"taiqu-pack tick {index} ack mismatch: {ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "taiqu-pack",
+            ["catalog/seeds/taiqu-pack/taiqu_pack_app.c",
+             "catalog/seeds/taiqu-pack/taiqu_pack.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/taiqu-pack", LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("taiqu-pack built, ran, 3 ticks asserted "
+            "(loss=80 permille, unbalance=200, PV 10000/1000 and "
+            "5000/-950, charging 30000/20000 W, bad-quality "
+            "fail-closed status=1; fake host, not real hardware)")
+
+
+# --------------------------------------------------------------------------
 # TypeScript script-profile seed: strip main.ts -> embedded QuickJS host
 # --------------------------------------------------------------------------
 
@@ -1023,6 +1138,7 @@ def run_waveform_pq(root):
 
 SCENARIOS = {
     "iems-demand-control": run_iems_demand_control,
+    "taiqu-pack": run_taiqu_pack,
     "waveform-pq": run_waveform_pq,
     "ref-driver": run_ref_driver,
     "ref-connector": run_ref_connector,
