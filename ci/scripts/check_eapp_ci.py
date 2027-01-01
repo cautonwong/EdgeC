@@ -12,7 +12,10 @@ One command proves, on every CI run:
      against loopback fake peers (explicitly not real hardware/broker);
   4. the iems-demand-control domain .eapp (需量/防逆流/峰谷) built and
      run against the fake host with per-tick target assertions;
-  5. taiqu-algo （台区算法包， TAIQU-001) manifest is schema-valid, the
+  5. the waveform-pq domain .eapp (FFT harmonics/THD, unbalance, IEEE 1159
+     events + fault capture) built and run against the fake host with
+     stream_pull/publish/alarm assertions;
+  6. taiqu-algo （台区算法包， TAIQU-001) manifest is schema-valid, the
      package builds warning-free, and its seeded synthetic regression
      (clean / unbalanced / loss+theft injections) stays in baseline.
 
@@ -117,6 +120,7 @@ def samples(root):
         "examples/extension_apps/northbound-mqtt/manifest.json",
         "examples/extension_apps/northbound-698/manifest.json",
         "catalog/seeds/iems-demand-control/manifest.json",
+        "catalog/seeds/waveform-pq/manifest.json",
     ]
     for manifest in manifests:
         errors = check_catalog.manifest_schema_errors(
@@ -129,7 +133,7 @@ def samples(root):
     for name in ("lang-c", "lang-cpp", "lang-go", "lang-js",
                  "lang-python", "lang-rust",
                  "northbound-mqtt", "northbound-698",
-                 "iems-demand-control"):
+                 "iems-demand-control", "waveform-pq"):
         try:
             detail = eapp_harness.run_scenario(root, name)
             print(f"  ok {name}: {detail}")
@@ -229,9 +233,9 @@ def main():
         print("❌ [EAPP_CI] six-language conformance / .eapp samples failed")
         return 1
     print("✅ [EAPP_CI] 6/6 language conformance green; 6 language .eapp "
-          "samples + MQTT/698 northbound + iems-demand-control samples "
-          "built, ran, asserted; taiqu-algo synthetic regression in "
-          "baseline")
+          "samples + MQTT/698 northbound + iems-demand-control samples + "
+          "waveform-pq sample built, ran, asserted; taiqu-algo synthetic "
+          "regression in baseline")
     return 0
 
 

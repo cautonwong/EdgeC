@@ -1,0 +1,47 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "alarms.emit": {
+   "reason": "raises waveform_pq_event for IEEE 1159 voltage sag/swell/interruption events"
+  },
+  "log": true,
+  "points": {
+   "publish": [
+    "app.waveform-pq.thd_v_pct",
+    "app.waveform-pq.freq_hz",
+    "app.waveform-pq.unbalance_v_pct",
+    "app.waveform-pq.event_code"
+   ],
+   "reason": "publishes compressed waveform/PQ features (worst-phase voltage THD, tracked frequency, voltage unbalance, event code)"
+  },
+  "stream.read": {
+   "reason": "pulls six-channel waveform samples (WAVE_VA..WAVE_IC) from the host stream"
+  },
+  "tags": {
+   "read": [
+    "WAVE_VA",
+    "WAVE_VB",
+    "WAVE_VC",
+    "WAVE_IA",
+    "WAVE_IB",
+    "WAVE_IC"
+   ],
+   "reason": "six-channel voltage/current waveform inputs for FFT harmonics/THD, unbalance and event detection",
+   "write": []
+  }
+ },
+ "entry": "bin/waveform-pq",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "waveform-pq",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 200,
+  "cpuMsPerSec": 500,
+  "heapKb": 256,
+  "pidsMax": 4,
+  "publishPerSec": 20,
+  "storage_kb": 16
+ },
+ "version": "1.0.0"
+}
