@@ -130,7 +130,8 @@ static void expect_default_fail(const char *name, const marine_state_t *st,
     expect_fail_closed(name, &marine_default_config, st, in);
 }
 
-int main(void) {
+/* Default config must be valid and symbolic names must round-trip. */
+static void test_defaults(void) {
     const marine_config_t *cfg = &marine_default_config;
     if (!marine_config_valid(cfg)) {
         fprintf(stderr, "FAIL default config must be valid\n");
@@ -143,20 +144,29 @@ int main(void) {
         fprintf(stderr, "FAIL symbolic names mismatch\n");
         failures++;
     }
+}
 
+/* A: genset normal, cable 0, shore 0, dt 3600, genset 600, load 800,
+ * soc 50, flow 150, speed 10, reset 1, age 0.
+ * load_pct = 600/1000*100 = 60 <= 85 -> genset mode.
+ * battery: soc 50 < 80 -> charge min(100, 850-600)=100 -> -100.
+ * tier: 60 < 95 and not > 85 -> 0. alarm: no warn condition -> ok.
+ * fuel = 150*3600/3600 = 150; load_energy = 800; genset_energy = 600;
+ * distance = 10*1 = 10; fuel_per_nm = 150/10 = 15;
+ * sfc = 150*0.85*1000/600 = 212.5.
+ * B: shore, connected 1, shore 300, genset 0, load 300, soc 50, flow 0,
+ * speed 0, dt 3600, reset 1.
+ * mode = shore. load 300 <= 500 and soc 50 < 80 ->
+ * charge min(100, 500-300=200) = 100 -> -100. shore_import = 300.
+ * tier 0, alarm ok. fuel 0, load_energy 300, genset_energy 0, dist 0.
+ * fuel_per_nm = -1 (no distance), sfc = -1 (no genset energy). */
+static void test_genset_normal_and_shore_charge(void) {
+    const marine_config_t *cfg = &marine_default_config;
     marine_state_t state;
     marine_input_t in;
     marine_decision_t d;
     want_t w;
 
-    /* A: genset normal, cable 0, shore 0, dt 3600, genset 600, load 800,
-     * soc 50, flow 150, speed 10, reset 1, age 0.
-     * load_pct = 600/1000*100 = 60 <= 85 -> genset mode.
-     * battery: soc 50 < 80 -> charge min(100, 850-600)=100 -> -100.
-     * tier: 60 < 95 and not > 85 -> 0. alarm: no warn condition -> ok.
-     * fuel = 150*3600/3600 = 150; load_energy = 800; genset_energy = 600;
-     * distance = 10*1 = 10; fuel_per_nm = 150/10 = 15;
-     * sfc = 150*0.85*1000/600 = 212.5. */
     marine_state_init(&state);
     in = base_input();
     in.genset_kw = 600.0;
@@ -175,12 +185,6 @@ int main(void) {
     };
     check_decision("A-genset-normal", d, &w);
 
-    /* B: shore, connected 1, shore 300, genset 0, load 300, soc 50, flow 0,
-     * speed 0, dt 3600, reset 1.
-     * mode = shore. load 300 <= 500 and soc 50 < 80 ->
-     * charge min(100, 500-300=200) = 100 -> -100. shore_import = 300.
-     * tier 0, alarm ok. fuel 0, load_energy 300, genset_energy 0, dist 0.
-     * fuel_per_nm = -1 (no distance), sfc = -1 (no genset energy). */
     marine_state_init(&state);
     in = base_input();
     in.shore_connected = 1.0;
@@ -196,15 +200,29 @@ int main(void) {
         .ns_genset = 0.0, .ns_dist = 0.0
     };
     check_decision("B-shore-charge", d, &w);
+}
 
-    /* C: hybrid assist, genset 920, load 920, soc 60, flow 230, speed 12,
-     * dt 1800 (= 0.5 h), reset 1.
-     * load_pct = 92 > 85 -> hybrid_assist.
-     * battery: soc 60 > 30 -> min(150, 920 - 850) = 70 -> +70.
-     * tier: 85 < 92 < 95 -> 1. alarm: tier 1 -> warn.
-     * fuel = 230*0.5 = 115; load_energy = 920*0.5 = 460;
-     * genset_energy = 920*0.5 = 460; distance = 12*0.5 = 6;
-     * fuel_per_nm = 115/6; sfc = 115*0.85*1000/460 = 97750/460 = 212.5. */
+/* C: hybrid assist, genset 920, load 920, soc 60, flow 230, speed 12,
+ * dt 1800 (= 0.5 h), reset 1.
+ * load_pct = 92 > 85 -> hybrid_assist.
+ * battery: soc 60 > 30 -> min(150, 920 - 850) = 70 -> +70.
+ * tier: 85 < 92 < 95 -> 1. alarm: tier 1 -> warn.
+ * fuel = 230*0.5 = 115; load_energy = 920*0.5 = 460;
+ * genset_energy = 920*0.5 = 460; distance = 12*0.5 = 6;
+ * fuel_per_nm = 115/6; sfc = 115*0.85*1000/460 = 97750/460 = 212.5.
+ * D: overload, genset 980, load 980, soc 25 (<= reserve 30), flow 245,
+ * speed 0, dt 3600, reset 1.
+ * load_pct = 98 > 85 -> hybrid_assist; soc <= 30 -> battery 0.
+ * tier: 98 >= 95 -> 2; alarm: tier 2 -> critical.
+ * fuel = 245, load_energy = 980, genset_energy = 980, dist 0.
+ * fuel_per_nm = -1; sfc = 245*0.85*1000/980 = 212.5. */
+static void test_hybrid_assist_and_overload(void) {
+    const marine_config_t *cfg = &marine_default_config;
+    marine_state_t state;
+    marine_input_t in;
+    marine_decision_t d;
+    want_t w;
+
     marine_state_init(&state);
     in = base_input();
     in.genset_kw = 920.0;
@@ -224,12 +242,6 @@ int main(void) {
     };
     check_decision("C-hybrid-assist", d, &w);
 
-    /* D: overload, genset 980, load 980, soc 25 (<= reserve 30), flow 245,
-     * speed 0, dt 3600, reset 1.
-     * load_pct = 98 > 85 -> hybrid_assist; soc <= 30 -> battery 0.
-     * tier: 98 >= 95 -> 2; alarm: tier 2 -> critical.
-     * fuel = 245, load_energy = 980, genset_energy = 980, dist 0.
-     * fuel_per_nm = -1; sfc = 245*0.85*1000/980 = 212.5. */
     marine_state_init(&state);
     in = base_input();
     in.genset_kw = 980.0;
@@ -246,13 +258,27 @@ int main(void) {
         .ns_load = 980.0, .ns_genset = 980.0, .ns_dist = 0.0
     };
     check_decision("D-overload-critical", d, &w);
+}
 
-    /* E: battery only, genset 0, not connected, load 100, soc 90, flow 0,
-     * dt 3600, reset 1, speed 0.
-     * mode battery_only. soc 90 > 30 -> min(150, 100) = 100 -> +100.
-     * tier: load 100 <= 150, soc 90 > reserve+10=40 -> 0.
-     * alarm: battery_only -> warn. fuel 0, load_energy 100, dist 0,
-     * fuel_per_nm = -1, sfc = -1. */
+/* E: battery only, genset 0, not connected, load 100, soc 90, flow 0,
+ * dt 3600, reset 1, speed 0.
+ * mode battery_only. soc 90 > 30 -> min(150, 100) = 100 -> +100.
+ * tier: load 100 <= 150, soc 90 > reserve+10=40 -> 0.
+ * alarm: battery_only -> warn. fuel 0, load_energy 100, dist 0,
+ * fuel_per_nm = -1, sfc = -1.
+ * F: shore + genset, connected 1, shore 200, genset 500, load 500,
+ * soc 90, flow 50, speed 0, dt 3600, reset 1.
+ * load_pct = 50 <= 85 -> shore_genset; battery 0 (shore_genset).
+ * tier 0; alarm: genset>0 and flow>0, soc>30 -> ok.
+ * shore_import = 200; fuel 50; load_energy 500; genset_energy 500;
+ * fuel_per_nm -1; sfc = 50*0.85*1000/500 = 85.0. */
+static void test_battery_only_and_shore_genset(void) {
+    const marine_config_t *cfg = &marine_default_config;
+    marine_state_t state;
+    marine_input_t in;
+    marine_decision_t d;
+    want_t w;
+
     marine_state_init(&state);
     in = base_input();
     in.genset_kw = 0.0;
@@ -270,12 +296,6 @@ int main(void) {
     };
     check_decision("E-battery-only", d, &w);
 
-    /* F: shore + genset, connected 1, shore 200, genset 500, load 500,
-     * soc 90, flow 50, speed 0, dt 3600, reset 1.
-     * load_pct = 50 <= 85 -> shore_genset; battery 0 (shore_genset).
-     * tier 0; alarm: genset>0 and flow>0, soc>30 -> ok.
-     * shore_import = 200; fuel 50; load_energy 500; genset_energy 500;
-     * fuel_per_nm -1; sfc = 50*0.85*1000/500 = 85.0. */
     marine_state_init(&state);
     in = base_input();
     in.shore_connected = 1.0;
@@ -294,11 +314,24 @@ int main(void) {
         .ns_genset = 500.0, .ns_dist = 0.0
     };
     check_decision("F-shore-genset", d, &w);
+}
 
-    /* F2: genset charge headroom cap, genset 800, load 800, soc 50,
-     * flow 100, dt 3600, reset 1.
-     * load_pct 80 <= 85 -> genset; charge min(100, 850-800=50) = 50 ->
-     * battery -50. tier 0, alarm ok. sfc = 100*0.85*1000/800 = 106.25. */
+/* F2: genset charge headroom cap, genset 800, load 800, soc 50,
+ * flow 100, dt 3600, reset 1.
+ * load_pct 80 <= 85 -> genset; charge min(100, 850-800=50) = 50 ->
+ * battery -50. tier 0, alarm ok. sfc = 100*0.85*1000/800 = 106.25.
+ * F3: shore overload, connected 1, shore 400, genset 0, load 600,
+ * soc 50, flow 0, dt 3600, reset 1.
+ * mode shore; load 600 > 500, soc 50 > 30 ->
+ * discharge min(150, 600-500=100) = 100.
+ * tier: 500 < 600 <= 650 -> 1; alarm warn. shore_import 400. */
+static void test_genset_charge_cap_and_shore_overload(void) {
+    const marine_config_t *cfg = &marine_default_config;
+    marine_state_t state;
+    marine_input_t in;
+    marine_decision_t d;
+    want_t w;
+
     marine_state_init(&state);
     in = base_input();
     in.genset_kw = 800.0;
@@ -316,11 +349,6 @@ int main(void) {
     };
     check_decision("F2-genset-charge-cap", d, &w);
 
-    /* F3: shore overload, connected 1, shore 400, genset 0, load 600,
-     * soc 50, flow 0, dt 3600, reset 1.
-     * mode shore; load 600 > 500, soc 50 > 30 ->
-     * discharge min(150, 600-500=100) = 100.
-     * tier: 500 < 600 <= 650 -> 1; alarm warn. shore_import 400. */
     marine_state_init(&state);
     in = base_input();
     in.shore_connected = 1.0;
@@ -337,11 +365,24 @@ int main(void) {
         .ns_genset = 0.0, .ns_dist = 0.0
     };
     check_decision("F3-shore-overload-tier1", d, &w);
+}
 
-    /* F4: genset flow meter suspect: genset 600 > 0, flow 0, load 600,
-     * connected 0, soc 50, dt 3600, reset 1.
-     * mode genset, battery -100 (charge min(100, 250)), tier 0,
-     * alarm: genset>0 && flow==0 -> warn. fuel 0; sfc = 0*.../600 = 0. */
+/* F4: genset flow meter suspect: genset 600 > 0, flow 0, load 600,
+ * connected 0, soc 50, dt 3600, reset 1.
+ * mode genset, battery -100 (charge min(100, 250)), tier 0,
+ * alarm: genset>0 && flow==0 -> warn. fuel 0; sfc = 0*.../600 = 0.
+ * F5: battery only with soc at reserve boundary: load 100, soc 30,
+ * genset 0, not connected.
+ * mode battery_only; soc <= 30 -> battery 0, tier 2, alarm critical.
+ * F6: battery only soc 35 (reserve < soc <= reserve+10): load 100.
+ * battery min(150, 100) = 100; tier 1 (35 <= 40), alarm warn. */
+static void test_flow_sensor_and_battery_boundaries(void) {
+    const marine_config_t *cfg = &marine_default_config;
+    marine_state_t state;
+    marine_input_t in;
+    marine_decision_t d;
+    want_t w;
+
     marine_state_init(&state);
     in = base_input();
     in.genset_kw = 600.0;
@@ -359,9 +400,6 @@ int main(void) {
     };
     check_decision("F4-flow-sensor-suspect", d, &w);
 
-    /* F5: battery only with soc at reserve boundary: load 100, soc 30,
-     * genset 0, not connected.
-     * mode battery_only; soc <= 30 -> battery 0, tier 2, alarm critical. */
     marine_state_init(&state);
     in = base_input();
     in.load_kw = 100.0;
@@ -377,8 +415,6 @@ int main(void) {
     };
     check_decision("F5-battery-reserve-boundary", d, &w);
 
-    /* F6: battery only soc 35 (reserve < soc <= reserve+10): load 100.
-     * battery min(150, 100) = 100; tier 1 (35 <= 40), alarm warn. */
     marine_state_init(&state);
     in = base_input();
     in.load_kw = 100.0;
@@ -393,12 +429,17 @@ int main(void) {
         .ns_genset = 0.0, .ns_dist = 0.0
     };
     check_decision("F6-battery-low-warn", d, &w);
+}
 
-    /* ---- Negative class 1: bad data (quality false / NaN / Inf) ---- */
-    state = (marine_state_t){
+/* ---- Negative classes 1 and 2: bad data and out-of-range inputs ---- */
+static void test_negative_data(void) {
+    marine_state_t state = (marine_state_t){
         .voyage_fuel_l = 12.5, .voyage_load_energy_kwh = 34.0,
         .voyage_genset_energy_kwh = 56.0, .voyage_distance_nm = 7.5
     };
+    marine_input_t in;
+
+    /* ---- Negative class 1: bad data (quality false / NaN / Inf) ---- */
     in = base_input();
     in.shore_connected = 1.0;
     in.shore_kw = 300.0;
@@ -492,6 +533,15 @@ int main(void) {
     in.load_kw = 300.0;
     in.voyage_reset = 2.0;
     expect_default_fail("N2-reset-not-flag", &state, &in);
+}
+
+/* ---- Negative classes 3 and 4: invalid config and interlock mismatch ---- */
+static void test_negative_config_and_interlock(void) {
+    marine_state_t state = (marine_state_t){
+        .voyage_fuel_l = 12.5, .voyage_load_energy_kwh = 34.0,
+        .voyage_genset_energy_kwh = 56.0, .voyage_distance_nm = 7.5
+    };
+    marine_input_t in;
 
     /* ---- Negative class 3: config invalid ---- */
     in = base_input();
@@ -578,6 +628,16 @@ int main(void) {
     in.load_kw = 300.0;
     in.voyage_reset = 1.0;
     expect_default_fail("N4-genset-off-but-flow", &state, &in);
+}
+
+/* ---- VOYAGE_RESET clears all four then integrates this tick; ----
+ * ---- two consecutive ticks accumulate. ---- */
+static void test_voyage_reset_and_accumulation(void) {
+    const marine_config_t *cfg = &marine_default_config;
+    marine_state_t state;
+    marine_input_t in;
+    marine_decision_t d;
+    want_t w;
 
     /* ---- VOYAGE_RESET clears all four then integrates this tick ---- */
     state = (marine_state_t){
@@ -639,9 +699,16 @@ int main(void) {
         .ns_genset = 600.0, .ns_dist = 10.0
     };
     check_decision("T-tick2-accumulated", d, &w);
+}
 
-    /* ---- State pollution: negative / non-finite accumulator fails closed
-     * and does not advance or clear (even with VOYAGE_RESET=1). ---- */
+/* ---- State pollution: negative / non-finite accumulator fails closed
+ * and does not advance or clear (even with VOYAGE_RESET=1). ---- */
+static void test_state_pollution(void) {
+    const marine_config_t *cfg = &marine_default_config;
+    marine_state_t state;
+    marine_input_t in;
+    marine_decision_t d;
+
     state = (marine_state_t){
         .voyage_fuel_l = -0.5, .voyage_load_energy_kwh = 34.0,
         .voyage_genset_energy_kwh = 56.0, .voyage_distance_nm = 7.5
@@ -674,6 +741,19 @@ int main(void) {
                 marine_alarm_name(d.alarm));
         failures++;
     }
+}
+
+int main(void) {
+    test_defaults();
+    test_genset_normal_and_shore_charge();
+    test_hybrid_assist_and_overload();
+    test_battery_only_and_shore_genset();
+    test_genset_charge_cap_and_shore_overload();
+    test_flow_sensor_and_battery_boundaries();
+    test_negative_data();
+    test_negative_config_and_interlock();
+    test_voyage_reset_and_accumulation();
+    test_state_pollution();
 
     if (failures) {
         fprintf(stderr, "marine-pack tests: %d failure(s)\n", failures);

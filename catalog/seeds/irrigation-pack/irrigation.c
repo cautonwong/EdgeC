@@ -108,31 +108,12 @@ void irrigation_new_day(irrigation_state_t *state) {
     }
 }
 
-irrigation_status_t irrigation_tick(irrigation_state_t *state,
-                                    const irrigation_input_t *input,
-                                    irrigation_output_t *out) {
-    if (!state || !input || !out) return IRRIGATION_ERR_INVALID_ARG;
-    if (!state->config_ok) return IRRIGATION_ERR_CONFIG;
-    if (input->dt_s <= 0) return IRRIGATION_ERR_DT;
-    if (input->rain_dmm_tick < 0 || input->pv_power_w < 0)
-        return IRRIGATION_ERR_INVALID_ARG;
-
+/* 1. Sensor classification and threshold / hysteresis logic. */
+static void classify_sensors(irrigation_state_t *state,
+                             const irrigation_input_t *input,
+                             int64_t dt) {
     const irrigation_config_t *cfg = &state->cfg;
     const int n = cfg->zone_count;
-    const int64_t dt = input->dt_s;
-    bool alarm_event[IRRIGATION_MAX_ZONES] = {false};
-
-    memset(out, 0, sizeof(*out));
-
-    state->rain_today_dmm += input->rain_dmm_tick;
-    const bool frost = input->air_temp_dc <= cfg->frost_temp_dc;
-    const bool pv_gate_ok =
-        (input->pv_power_w >= cfg->pv_min_w) || cfg->grid_assist;
-    bool rain_skip = cfg->rain_skip_dmm > 0 &&
-                     state->rain_today_dmm >= cfg->rain_skip_dmm;
-    if (input->forecast_rain) rain_skip = true;
-
-    /* 1. Sensor classification and threshold / hysteresis logic. */
     for (int i = 0; i < n; i++) {
         irrigation_zone_state_t *zone = &state->zones[i];
         const uint32_t bit = 1u << (unsigned)i;
@@ -171,10 +152,16 @@ irrigation_status_t irrigation_tick(irrigation_state_t *state,
         }
         if (!zone->demand) zone->paused = false;
     }
+}
 
-    /* 2. Protections / forced closures, evaluated before start selection
-     * so freed capacity can be reused by other zones in the same tick.
-     * Order: valve fault -> pump fault -> frost -> PV gate pause. */
+/* 2. Protections / forced closures, evaluated before start selection
+ * so freed capacity can be reused by other zones in the same tick.
+ * Order: valve fault -> pump fault -> frost -> PV gate pause. */
+static void apply_protections(const irrigation_input_t *input,
+                              irrigation_state_t *state, bool frost,
+                              bool pv_gate_ok, bool *alarm_event) {
+    const irrigation_config_t *cfg = &state->cfg;
+    const int n = cfg->zone_count;
     for (int i = 0; i < n; i++) {
         irrigation_zone_state_t *zone = &state->zones[i];
         if (zone->sensor_bad) continue; /* demand already cleared */
@@ -203,8 +190,13 @@ irrigation_status_t irrigation_tick(irrigation_state_t *state,
             }
         }
     }
+}
 
-    /* 3. Forced and normal stops for surviving running zones. */
+/* 3. Forced and normal stops for surviving running zones. */
+static void apply_running_stops(irrigation_state_t *state,
+                                bool *alarm_event) {
+    const irrigation_config_t *cfg = &state->cfg;
+    const int n = cfg->zone_count;
     for (int i = 0; i < n; i++) {
         irrigation_zone_state_t *zone = &state->zones[i];
         if (zone->running && zone->run_s >= cfg->max_run_s) {
@@ -235,10 +227,13 @@ irrigation_status_t irrigation_tick(irrigation_state_t *state,
             stop_zone(zone);
         }
     }
+}
 
-    /* 4. Rotation scheduler for new starts. */
-    const bool start_forbidden =
-        input->pump_fault || frost || !pv_gate_ok || rain_skip;
+/* 4. Rotation scheduler for new starts. */
+static void schedule_starts(irrigation_state_t *state,
+                            bool start_forbidden) {
+    const irrigation_config_t *cfg = &state->cfg;
+    const int n = cfg->zone_count;
     int running_count = 0;
     for (int i = 0; i < n; i++) {
         if (state->zones[i].running) running_count++;
@@ -279,8 +274,13 @@ irrigation_status_t irrigation_tick(irrigation_state_t *state,
             budget--;
         }
     }
+}
 
-    /* 5. Accounting for this tick. */
+/* 5. Accounting for this tick; returns the number of running zones. */
+static int account_tick(irrigation_state_t *state,
+                        const irrigation_input_t *input, int64_t dt) {
+    const irrigation_config_t *cfg = &state->cfg;
+    const int n = cfg->zone_count;
     int running_after = 0;
     for (int i = 0; i < n; i++) {
         irrigation_zone_state_t *zone = &state->zones[i];
@@ -294,7 +294,7 @@ irrigation_status_t irrigation_tick(irrigation_state_t *state,
                 zone->off_s += dt;
         }
     }
-    bool pump_on = running_after > 0;
+    const bool pump_on = running_after > 0;
     if (pump_on) {
         int64_t pv_used = input->pv_power_w < cfg->pump_rated_w
                               ? input->pv_power_w
@@ -303,15 +303,23 @@ irrigation_status_t irrigation_tick(irrigation_state_t *state,
         state->pv_energy_num += pv_used * dt;
         state->grid_energy_num += grid_used * dt;
     }
+    return running_after;
+}
 
-    /* 6. Output projection. */
+/* 6. Output projection. */
+static void project_output(const irrigation_state_t *state,
+                           const irrigation_input_t *input,
+                           const bool *alarm_event, bool pump_on,
+                           int running_after, irrigation_output_t *out) {
+    const irrigation_config_t *cfg = &state->cfg;
+    const int n = cfg->zone_count;
     out->pump_on = pump_on;
     out->running_count = running_after;
     out->rain_today_dmm = state->rain_today_dmm;
     out->pv_energy_wh = state->pv_energy_num / 3600;
     out->grid_energy_wh = state->grid_energy_num / 3600;
     for (int i = 0; i < n; i++) {
-        irrigation_zone_state_t *zone = &state->zones[i];
+        const irrigation_zone_state_t *zone = &state->zones[i];
         irrigation_zone_output_t *zo = &out->zones[i];
         const uint32_t bit = 1u << (unsigned)i;
         if (zone->running) out->valve_mask |= bit;
@@ -346,5 +354,42 @@ irrigation_status_t irrigation_tick(irrigation_state_t *state,
         zo->volume_today_l = volume_today_l;
         zo->alarm_episodes = zone->alarm_episodes;
     }
+}
+
+irrigation_status_t irrigation_tick(irrigation_state_t *state,
+                                    const irrigation_input_t *input,
+                                    irrigation_output_t *out) {
+    if (!state || !input || !out) return IRRIGATION_ERR_INVALID_ARG;
+    if (!state->config_ok) return IRRIGATION_ERR_CONFIG;
+    if (input->dt_s <= 0) return IRRIGATION_ERR_DT;
+    if (input->rain_dmm_tick < 0 || input->pv_power_w < 0)
+        return IRRIGATION_ERR_INVALID_ARG;
+
+    const irrigation_config_t *cfg = &state->cfg;
+    const int64_t dt = input->dt_s;
+    bool alarm_event[IRRIGATION_MAX_ZONES] = {false};
+
+    memset(out, 0, sizeof(*out));
+
+    state->rain_today_dmm += input->rain_dmm_tick;
+    const bool frost = input->air_temp_dc <= cfg->frost_temp_dc;
+    const bool pv_gate_ok =
+        (input->pv_power_w >= cfg->pv_min_w) || cfg->grid_assist;
+    bool rain_skip = cfg->rain_skip_dmm > 0 &&
+                     state->rain_today_dmm >= cfg->rain_skip_dmm;
+    if (input->forecast_rain) rain_skip = true;
+
+    classify_sensors(state, input, dt);
+    apply_protections(input, state, frost, pv_gate_ok, alarm_event);
+    apply_running_stops(state, alarm_event);
+
+    const bool start_forbidden =
+        input->pump_fault || frost || !pv_gate_ok || rain_skip;
+    schedule_starts(state, start_forbidden);
+
+    const int running_after = account_tick(state, input, dt);
+    const bool pump_on = running_after > 0;
+
+    project_output(state, input, alarm_event, pump_on, running_after, out);
     return IRRIGATION_OK;
 }
