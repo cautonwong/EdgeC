@@ -1021,8 +1021,107 @@ def run_waveform_pq(root):
             "stream_ack reached last cursor")
 
 
+# --------------------------------------------------------------------------
+# ess-pv-pack seed: 储能+光伏 four-tick assertion with carried state
+# --------------------------------------------------------------------------
+
+def run_ess_pv_pack(root):
+    handles = {
+        "GRID_KW": 21, "PV_KW": 22, "DEMAND_KW": 23,
+        "SOC_PCT": 24, "PCS_ONLINE": 25,
+        "app.ess-pv-pack.pcs_target_kw": 26,
+        "app.ess-pv-pack.pv_limit_kw": 27,
+        "app.ess-pv-pack.vpp_up_kw": 28,
+        "app.ess-pv-pack.vpp_down_kw": 29,
+    }
+    resolve_order = [
+        "GRID_KW", "PV_KW", "DEMAND_KW", "SOC_PCT", "PCS_ONLINE",
+        "app.ess-pv-pack.pcs_target_kw", "app.ess-pv-pack.pv_limit_kw",
+        "app.ess-pv-pack.vpp_up_kw", "app.ess-pv-pack.vpp_down_kw",
+    ]
+    read_order = (21, 22, 23, 24, 25)
+    publish_order = (26, 27, 28, 29)
+    # (grid, pv, demand, soc, online, soc_quality,
+    #  (target, pv_limit, vpp_up, vpp_down), reason)
+    ticks = [
+        (500.0, 50.0, 480.0, 50.0, 1.0, "good",
+         (50.0, 50.0, 50.0, 150.0), "demand_shave"),
+        (-60.0, 200.0, 0.0, 50.0, 1.0, "good",
+         (-70.0, 200.0, 0.0, 30.0), "anti_reverse_absorb"),
+        (300.0, 80.0, 300.0, 50.0, 1.0, "bad",
+         (0.0, 0.0, 0.0, 0.0), "invalid"),
+        (-30.0, 100.0, 0.0, 50.0, 0.0, "good",
+         (0.0, 60.0, 0.0, 0.0), "offline"),
+    ]
+
+    def scenario(host):
+        host.hello()
+        for index, (grid, pv, demand, soc, online, quality,
+                    want_values, reason) in enumerate(ticks):
+            host.send({"id": 9200 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for name in resolve_order:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"ess-pv-pack resolve mismatch: "
+                            f"{args.get('name')!r} != {name!r}")
+            values = {
+                21: (grid, "good"), 22: (pv, "good"),
+                23: (demand, "good"), 24: (soc, quality),
+                25: (online, "good"),
+            }
+            for handle in read_order:
+                value, point_quality = values[handle]
+                args = host.expect_call("point_read", {
+                    "value": {"float": value}, "quality": point_quality,
+                    "source_ts": 1720000000000})
+                if args.get("handle") != handle:
+                    raise HarnessError(
+                        f"tick {index} read handle {args.get('handle')!r} "
+                        f"!= {handle}")
+            for handle, want in zip(publish_order, want_values):
+                args = host.expect_call("point_publish", {})
+                sample = args.get("sample") or {}
+                published = (sample.get("value") or {}).get("float")
+                if args.get("handle") != handle or \
+                        not isinstance(published, (int, float)) or \
+                        abs(published - want) > 1e-9:
+                    raise HarnessError(
+                        f"tick {index} publish {args!r}, want handle "
+                        f"{handle} value {want}")
+            args = host.expect_call("log", {})
+            message = str(args.get("message", ""))
+            if "ess-pv-pack" not in message or \
+                    f"reason={reason}" not in message:
+                raise HarnessError(
+                    f"tick {index} log mismatch: {args!r} (want reason="
+                    f"{reason})")
+            ack = host.recv()
+            if ack.get("id") != 9200 + index or ack.get("ok") is not True:
+                raise HarnessError(f"tick {index} ack mismatch: {ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "ess-pv-pack",
+            ["catalog/seeds/ess-pv-pack/ess_pv_app.c",
+             "catalog/seeds/ess-pv-pack/ess_pv.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/ess-pv-pack", LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("ess-pv-pack built, ran, 4 ticks asserted "
+            "(demand shave / anti-reverse absorb / bad-quality invalid / "
+            "offline PV curtail)")
+
+
 SCENARIOS = {
     "iems-demand-control": run_iems_demand_control,
+    "ess-pv-pack": run_ess_pv_pack,
     "waveform-pq": run_waveform_pq,
     "ref-driver": run_ref_driver,
     "ref-connector": run_ref_connector,

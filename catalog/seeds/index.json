@@ -357,6 +357,49 @@
      "scenario": "waveform-pq"
     }
    ]
+  },
+  {
+   "name": "ess-pv-pack",
+   "notes": "gcc-run 决策核手算对账(防逆流吸收/光伏限发/需量削峰/死区/VPP/SOC 门/坏数据/掉线/陈旧/配置越界)+eapp-host-run 真构建对 fake host 四 tick 断言；三份品牌 Profile 为 UNCHECKED 占位(地址/scale/reg_type 无真机证据,上站按厂商手册填写)；entry_sha256 占位打包填充；不进 products 闭包；壳层 age 传 0 靠 quality 判坏,stale 检查在决策核；不声称真机闭环",
+   "path": "catalog/seeds/ess-pv-pack",
+   "purpose": "工商业储能+分布式光伏领域 .eapp:防逆流吸收与光伏限发、需量削峰、VPP 可调容量上报(无峰谷时段表,不进 iems 主二进制)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/ess-pv-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/ess-pv-pack/ess_pv.c",
+      "catalog/seeds/ess-pv-pack/ess_pv_test.c"
+     ]
+    },
+    {
+     "file": "catalog/seeds/ess-pv-pack/profiles/pcs-brand-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/ess-pv-pack/profiles/pcs-brand-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/ess-pv-pack/profiles/pv-brand-c.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "ess-pv-pack"
+    }
+   ]
   }
  ],
  "status_legend": {
