@@ -137,80 +137,82 @@ static void expect_cfg_fail(const char *name, const cm_config_t *cfg,
            (int)rc, cm_sample_status_name(CM_SAMPLE_ERR_INVALID));
 }
 
-int main(void) {
-    cm_state_t st;
+/* ---- items 1-4: TOU accumulation (baseline, valley, flat, peak) -------- */
+static void test_tou_accumulation(cm_state_t *st) {
+    /* ---- 1. baseline at 06:00 (21600 s local) -------------------------- */
+    expect_true("init default", cm_init(st, NULL) == CM_INIT_OK);
+    expect_true("init default valid", st->valid);
+    expect_status("baseline e1", cm_sample(st, 0, 1000.0, ts_at(21600), true),
+                  CM_SAMPLE_BASELINE);
+    expect_status("baseline e2", cm_sample(st, 1, 500.0, ts_at(21600), true),
+                  CM_SAMPLE_BASELINE);
+    expect_status("baseline water",
+                  cm_sample(st, 2, 100.0, ts_at(21600), true),
+                  CM_SAMPLE_BASELINE);
+    expect_status("baseline gas", cm_sample(st, 3, 50.0, ts_at(21600), true),
+                  CM_SAMPLE_BASELINE);
+    expect_status("baseline heat",
+                  cm_sample(st, 4, 10.0, ts_at(21600), true),
+                  CM_SAMPLE_BASELINE);
+    expect_near("t1 carbon", cm_carbon_total(st), 0.0);
+    expect_near("t1 elec total", cm_kind_total(st, CM_KIND_ELEC), 0.0);
+    expect_near("t1 elec valley",
+                cm_kind_tou_total(st, CM_KIND_ELEC, CM_TOU_VALLEY), 0.0);
+    printf("1 baseline 06:00: elec=1000/500 water=100 gas=50 heat=10 "
+           "carbon=%.4f all_deltas=0\n",
+           cm_carbon_total(st));
+
+    /* ---- 2. 06:30 valley: 1010/504/102/51/10.2 ------------------------- */
+    feed_all_5(st, ts_at(23400), 1010.0, 504.0, 102.0, 51.0, 10.2);
+    expect_near("t2 elec valley",
+                cm_kind_tou_total(st, CM_KIND_ELEC, CM_TOU_VALLEY), 14.0);
+    expect_near("t2 elec total", cm_kind_total(st, CM_KIND_ELEC), 14.0);
+    expect_near("t2 water", cm_kind_total(st, CM_KIND_WATER), 2.0);
+    expect_near("t2 gas", cm_kind_total(st, CM_KIND_GAS), 1.0);
+    expect_near("t2 heat", cm_kind_total(st, CM_KIND_HEAT), 0.2);
+    /* 14*0.5 + 2*0.25 + 1*2.0 + 0.2*50 = 7 + 0.5 + 2 + 10 = 19.5 kg */
+    expect_near("t2 carbon", cm_carbon_total(st), 19.5);
+    printf("2 06:30 valley: elec_valley=%.4f water=%.4f gas=%.4f heat=%.4f "
+           "carbon=%.4f\n",
+           cm_kind_tou_total(st, CM_KIND_ELEC, CM_TOU_VALLEY),
+           cm_kind_total(st, CM_KIND_WATER), cm_kind_total(st, CM_KIND_GAS),
+           cm_kind_total(st, CM_KIND_HEAT), cm_carbon_total(st));
+
+    /* ---- 3. 08:00 flat: elec1 1020 (+10), others delta 0 ---------------- */
+    feed_all_5(st, ts_at(28800), 1020.0, 504.0, 102.0, 51.0, 10.2);
+    expect_near("t3 elec flat",
+                cm_kind_tou_total(st, CM_KIND_ELEC, CM_TOU_FLAT), 10.0);
+    /* 19.5 + 10*0.5 = 24.5 kg */
+    expect_near("t3 carbon", cm_carbon_total(st), 24.5);
+    printf("3 08:00 flat: elec_flat=%.4f carbon=%.4f\n",
+           cm_kind_tou_total(st, CM_KIND_ELEC, CM_TOU_FLAT),
+           cm_carbon_total(st));
+
+    /* ---- 4. 10:30 peak: elec1 1040 (+20), water 103 (+1), gas 51.5 ----- */
+    feed_all_5(st, ts_at(37800), 1040.0, 504.0, 103.0, 51.5, 10.2);
+    expect_near("t4 elec peak",
+                cm_kind_tou_total(st, CM_KIND_ELEC, CM_TOU_PEAK), 20.0);
+    expect_near("t4 elec total", cm_kind_total(st, CM_KIND_ELEC), 44.0);
+    expect_near("t4 water", cm_kind_total(st, CM_KIND_WATER), 3.0);
+    expect_near("t4 gas", cm_kind_total(st, CM_KIND_GAS), 1.5);
+    expect_near("t4 heat", cm_kind_total(st, CM_KIND_HEAT), 0.2);
+    /* 24.5 + 20*0.5 + 1*0.25 + 0.5*2.0 = 24.5 + 10 + 0.25 + 1 = 35.75 kg */
+    expect_near("t4 carbon", cm_carbon_total(st), 35.75);
+    printf("4 10:30 peak: elec_peak=%.4f elec_total=%.4f water=%.4f "
+           "gas=%.4f heat=%.4f carbon=%.4f\n",
+           cm_kind_tou_total(st, CM_KIND_ELEC, CM_TOU_PEAK),
+           cm_kind_total(st, CM_KIND_ELEC),
+           cm_kind_total(st, CM_KIND_WATER), cm_kind_total(st, CM_KIND_GAS),
+           cm_kind_total(st, CM_KIND_HEAT), cm_carbon_total(st));
+}
+
+/* ---- item 5: report seq=1, JSON serialisation, queue pop --------------- */
+static void test_report_and_json(cm_state_t *st) {
     cm_report_t rep;
     cm_report_t peek;
     char json[640];
 
-    /* ---- 1. baseline at 06:00 (21600 s local) -------------------------- */
-    expect_true("init default", cm_init(&st, NULL) == CM_INIT_OK);
-    expect_true("init default valid", st.valid);
-    expect_status("baseline e1", cm_sample(&st, 0, 1000.0, ts_at(21600), true),
-                  CM_SAMPLE_BASELINE);
-    expect_status("baseline e2", cm_sample(&st, 1, 500.0, ts_at(21600), true),
-                  CM_SAMPLE_BASELINE);
-    expect_status("baseline water",
-                  cm_sample(&st, 2, 100.0, ts_at(21600), true),
-                  CM_SAMPLE_BASELINE);
-    expect_status("baseline gas", cm_sample(&st, 3, 50.0, ts_at(21600), true),
-                  CM_SAMPLE_BASELINE);
-    expect_status("baseline heat",
-                  cm_sample(&st, 4, 10.0, ts_at(21600), true),
-                  CM_SAMPLE_BASELINE);
-    expect_near("t1 carbon", cm_carbon_total(&st), 0.0);
-    expect_near("t1 elec total", cm_kind_total(&st, CM_KIND_ELEC), 0.0);
-    expect_near("t1 elec valley",
-                cm_kind_tou_total(&st, CM_KIND_ELEC, CM_TOU_VALLEY), 0.0);
-    printf("1 baseline 06:00: elec=1000/500 water=100 gas=50 heat=10 "
-           "carbon=%.4f all_deltas=0\n",
-           cm_carbon_total(&st));
-
-    /* ---- 2. 06:30 valley: 1010/504/102/51/10.2 ------------------------- */
-    feed_all_5(&st, ts_at(23400), 1010.0, 504.0, 102.0, 51.0, 10.2);
-    expect_near("t2 elec valley",
-                cm_kind_tou_total(&st, CM_KIND_ELEC, CM_TOU_VALLEY), 14.0);
-    expect_near("t2 elec total", cm_kind_total(&st, CM_KIND_ELEC), 14.0);
-    expect_near("t2 water", cm_kind_total(&st, CM_KIND_WATER), 2.0);
-    expect_near("t2 gas", cm_kind_total(&st, CM_KIND_GAS), 1.0);
-    expect_near("t2 heat", cm_kind_total(&st, CM_KIND_HEAT), 0.2);
-    /* 14*0.5 + 2*0.25 + 1*2.0 + 0.2*50 = 7 + 0.5 + 2 + 10 = 19.5 kg */
-    expect_near("t2 carbon", cm_carbon_total(&st), 19.5);
-    printf("2 06:30 valley: elec_valley=%.4f water=%.4f gas=%.4f heat=%.4f "
-           "carbon=%.4f\n",
-           cm_kind_tou_total(&st, CM_KIND_ELEC, CM_TOU_VALLEY),
-           cm_kind_total(&st, CM_KIND_WATER), cm_kind_total(&st, CM_KIND_GAS),
-           cm_kind_total(&st, CM_KIND_HEAT), cm_carbon_total(&st));
-
-    /* ---- 3. 08:00 flat: elec1 1020 (+10), others delta 0 ---------------- */
-    feed_all_5(&st, ts_at(28800), 1020.0, 504.0, 102.0, 51.0, 10.2);
-    expect_near("t3 elec flat",
-                cm_kind_tou_total(&st, CM_KIND_ELEC, CM_TOU_FLAT), 10.0);
-    /* 19.5 + 10*0.5 = 24.5 kg */
-    expect_near("t3 carbon", cm_carbon_total(&st), 24.5);
-    printf("3 08:00 flat: elec_flat=%.4f carbon=%.4f\n",
-           cm_kind_tou_total(&st, CM_KIND_ELEC, CM_TOU_FLAT),
-           cm_carbon_total(&st));
-
-    /* ---- 4. 10:30 peak: elec1 1040 (+20), water 103 (+1), gas 51.5 ----- */
-    feed_all_5(&st, ts_at(37800), 1040.0, 504.0, 103.0, 51.5, 10.2);
-    expect_near("t4 elec peak",
-                cm_kind_tou_total(&st, CM_KIND_ELEC, CM_TOU_PEAK), 20.0);
-    expect_near("t4 elec total", cm_kind_total(&st, CM_KIND_ELEC), 44.0);
-    expect_near("t4 water", cm_kind_total(&st, CM_KIND_WATER), 3.0);
-    expect_near("t4 gas", cm_kind_total(&st, CM_KIND_GAS), 1.5);
-    expect_near("t4 heat", cm_kind_total(&st, CM_KIND_HEAT), 0.2);
-    /* 24.5 + 20*0.5 + 1*0.25 + 0.5*2.0 = 24.5 + 10 + 0.25 + 1 = 35.75 kg */
-    expect_near("t4 carbon", cm_carbon_total(&st), 35.75);
-    printf("4 10:30 peak: elec_peak=%.4f elec_total=%.4f water=%.4f "
-           "gas=%.4f heat=%.4f carbon=%.4f\n",
-           cm_kind_tou_total(&st, CM_KIND_ELEC, CM_TOU_PEAK),
-           cm_kind_total(&st, CM_KIND_ELEC),
-           cm_kind_total(&st, CM_KIND_WATER), cm_kind_total(&st, CM_KIND_GAS),
-           cm_kind_total(&st, CM_KIND_HEAT), cm_carbon_total(&st));
-
-    /* ---- 5. report seq=1 + JSON + small buffer ------------------------- */
-    expect_true("make report seq1", cm_make_report(&st, ts_at(37800), &rep) == 0);
+    expect_true("make report seq1", cm_make_report(st, ts_at(37800), &rep) == 0);
     expect_u64("rep seq", rep.seq, 1);
     expect_u64("rep ts_ms", rep.ts_ms, ts_at(37800));
     expect_near("rep elec peak", rep.elec_peak_kwh, 20.0);
@@ -226,8 +228,8 @@ int main(void) {
     expect_u64("rep rej clock", rep.rejected_clock, 0);
     expect_u64("rep rej bad", rep.rejected_bad, 0);
     expect_true("rep queued==1", rep.queued == 1);
-    expect_true("queue depth 1", cm_queue_depth(&st) == 1);
-    expect_true("peek seq1", cm_queue_peek(&st, &peek) == 0 && peek.seq == 1);
+    expect_true("queue depth 1", cm_queue_depth(st) == 1);
+    expect_true("peek seq1", cm_queue_peek(st, &peek) == 0 && peek.seq == 1);
 
     int need = cm_report_json(&rep, json, sizeof(json));
     expect_true("json fits", need > 0 && (size_t)need == strlen(json));
@@ -272,78 +274,84 @@ int main(void) {
 
     /* Seq ledger: seq=1 was generated and is now popped/drained so the queue
      * is empty; the next generated report will be seq=2. */
-    expect_true("pop seq1", cm_queue_pop(&st) == 0);
-    expect_true("queue empty after pop", cm_queue_depth(&st) == 0);
-    expect_true("empty peek error", cm_queue_peek(&st, &peek) == -1);
-    expect_true("empty pop error", cm_queue_pop(&st) == -1);
+    expect_true("pop seq1", cm_queue_pop(st) == 0);
+    expect_true("queue empty after pop", cm_queue_depth(st) == 0);
+    expect_true("empty peek error", cm_queue_peek(st, &peek) == -1);
+    expect_true("empty pop error", cm_queue_pop(st) == -1);
+}
 
+/* ---- items 6-8: jump / clock rollback / bad-data rejection ------------- */
+static void test_rejections(cm_state_t *st) {
     /* ---- 6. jump rejection + recovery + negative delta ----------------- */
     /* 11:00 elec1=99999: delta 98959 > max_delta 1000 -> rejected_jump=1. */
     expect_status("jump 99999",
-                  cm_sample(&st, 0, 99999.0, ts_at(39600), true),
+                  cm_sample(st, 0, 99999.0, ts_at(39600), true),
                   CM_SAMPLE_REJECTED_JUMP);
-    expect_u64("jump counter 1", cm_rejected_jump_total(&st), 1);
-    expect_near("jump carbon unchanged", cm_carbon_total(&st), 35.75);
+    expect_u64("jump counter 1", cm_rejected_jump_total(st), 1);
+    expect_near("jump carbon unchanged", cm_carbon_total(st), 35.75);
     expect_near("jump elec unchanged",
-                cm_kind_tou_total(&st, CM_KIND_ELEC, CM_TOU_PEAK), 20.0);
+                cm_kind_tou_total(st, CM_KIND_ELEC, CM_TOU_PEAK), 20.0);
     /* 11:30 elec1=1045 compared with OLD baseline 1040 -> +5 peak. */
     expect_status("recover 1045",
-                  cm_sample(&st, 0, 1045.0, ts_at(41400), true),
+                  cm_sample(st, 0, 1045.0, ts_at(41400), true),
                   CM_SAMPLE_ACCEPTED);
-    expect_near("recover peak", cm_kind_tou_total(&st, CM_KIND_ELEC, CM_TOU_PEAK),
+    expect_near("recover peak", cm_kind_tou_total(st, CM_KIND_ELEC, CM_TOU_PEAK),
                 25.0);
-    expect_near("recover total", cm_kind_total(&st, CM_KIND_ELEC), 49.0);
+    expect_near("recover total", cm_kind_total(st, CM_KIND_ELEC), 49.0);
     /* 35.75 + 5*0.5 = 38.25 kg */
-    expect_near("recover carbon", cm_carbon_total(&st), 38.25);
+    expect_near("recover carbon", cm_carbon_total(st), 38.25);
     /* 11:40 elec1=100: delta -945 < 0 -> rejected_jump=2. */
     expect_status("negative delta",
-                  cm_sample(&st, 0, 100.0, ts_at(42000), true),
+                  cm_sample(st, 0, 100.0, ts_at(42000), true),
                   CM_SAMPLE_REJECTED_JUMP);
-    expect_u64("jump counter 2", cm_rejected_jump_total(&st), 2);
-    expect_near("negative carbon unchanged", cm_carbon_total(&st), 38.25);
+    expect_u64("jump counter 2", cm_rejected_jump_total(st), 2);
+    expect_near("negative carbon unchanged", cm_carbon_total(st), 38.25);
     printf("6 jump/recover: rejected_jump=%llu peak=%.4f carbon=%.4f\n",
-           (unsigned long long)cm_rejected_jump_total(&st),
-           cm_kind_tou_total(&st, CM_KIND_ELEC, CM_TOU_PEAK),
-           cm_carbon_total(&st));
+           (unsigned long long)cm_rejected_jump_total(st),
+           cm_kind_tou_total(st, CM_KIND_ELEC, CM_TOU_PEAK),
+           cm_carbon_total(st));
 
     /* ---- 7. clock rollback (last accepted ts is 11:30 = 41400 s) ------- */
     expect_status("clock rollback",
-                  cm_sample(&st, 0, 1050.0, ts_at(39600), true),
+                  cm_sample(st, 0, 1050.0, ts_at(39600), true),
                   CM_SAMPLE_REJECTED_CLOCK);
-    expect_u64("clock counter 1", cm_rejected_clock_total(&st), 1);
-    expect_near("clock carbon unchanged", cm_carbon_total(&st), 38.25);
+    expect_u64("clock counter 1", cm_rejected_clock_total(st), 1);
+    expect_near("clock carbon unchanged", cm_carbon_total(st), 38.25);
     expect_status("clock equal ts",
-                  cm_sample(&st, 0, 1050.0, ts_at(41400), true),
+                  cm_sample(st, 0, 1050.0, ts_at(41400), true),
                   CM_SAMPLE_REJECTED_CLOCK);
-    expect_u64("clock counter 2", cm_rejected_clock_total(&st), 2);
-    expect_near("clock equal carbon unchanged", cm_carbon_total(&st), 38.25);
+    expect_u64("clock counter 2", cm_rejected_clock_total(st), 2);
+    expect_near("clock equal carbon unchanged", cm_carbon_total(st), 38.25);
     printf("7 clock rollback: rejected_clock=%llu carbon=%.4f\n",
-           (unsigned long long)cm_rejected_clock_total(&st),
-           cm_carbon_total(&st));
+           (unsigned long long)cm_rejected_clock_total(st),
+           cm_carbon_total(st));
 
     /* ---- 8. bad data: NaN, -1, bad quality, disabled, OOB --------------- */
-    expect_status("bad NaN", cm_sample(&st, 0, NAN, ts_at(43200), true),
+    expect_status("bad NaN", cm_sample(st, 0, NAN, ts_at(43200), true),
                   CM_SAMPLE_REJECTED_BAD);
-    expect_status("bad negative", cm_sample(&st, 0, -1.0, ts_at(43201), true),
+    expect_status("bad negative", cm_sample(st, 0, -1.0, ts_at(43201), true),
                   CM_SAMPLE_REJECTED_BAD);
-    expect_status("bad quality", cm_sample(&st, 0, 1050.0, ts_at(43202), false),
+    expect_status("bad quality", cm_sample(st, 0, 1050.0, ts_at(43202), false),
                   CM_SAMPLE_REJECTED_BAD);
     expect_status("bad disabled ch7",
-                  cm_sample(&st, 7, 1.0, ts_at(43203), true),
+                  cm_sample(st, 7, 1.0, ts_at(43203), true),
                   CM_SAMPLE_REJECTED_BAD);
     expect_status("bad OOB ch99",
-                  cm_sample(&st, 99, 1.0, ts_at(43204), true),
+                  cm_sample(st, 99, 1.0, ts_at(43204), true),
                   CM_SAMPLE_REJECTED_BAD);
-    expect_u64("bad counter 5", cm_rejected_bad_total(&st), 5);
-    expect_near("bad carbon unchanged", cm_carbon_total(&st), 38.25);
+    expect_u64("bad counter 5", cm_rejected_bad_total(st), 5);
+    expect_near("bad carbon unchanged", cm_carbon_total(st), 38.25);
     expect_near("bad peak unchanged",
-                cm_kind_tou_total(&st, CM_KIND_ELEC, CM_TOU_PEAK), 25.0);
+                cm_kind_tou_total(st, CM_KIND_ELEC, CM_TOU_PEAK), 25.0);
     printf("8 bad data: rejected_bad=%llu carbon=%.4f peak=%.4f\n",
-           (unsigned long long)cm_rejected_bad_total(&st),
-           cm_carbon_total(&st),
-           cm_kind_tou_total(&st, CM_KIND_ELEC, CM_TOU_PEAK));
+           (unsigned long long)cm_rejected_bad_total(st),
+           cm_carbon_total(st),
+           cm_kind_tou_total(st, CM_KIND_ELEC, CM_TOU_PEAK));
+}
 
-    /* ---- 9. configuration errors fail closed --------------------------- */
+/* ---- item 9: configuration errors fail closed --------------------------- */
+static void test_config_errors(cm_state_t *st) {
+    cm_report_t rep;
     {
         cm_config_t bad;
         int rc_total = 0;
@@ -388,52 +396,56 @@ int main(void) {
          * state must be rejected too (one more direct check). */
         bad = cm_default_config;
         bad.channel[2].factor_kg_per_unit = INFINITY;
-        rc = cm_init(&st, &bad);
+        rc = cm_init(st, &bad);
         expect_true("factor=inf rejected", rc != CM_INIT_OK);
-        expect_status("post-fail sample", cm_sample(&st, 0, 1.0, ts_at(1), true),
+        expect_status("post-fail sample", cm_sample(st, 0, 1.0, ts_at(1), true),
                       CM_SAMPLE_ERR_INVALID);
         expect_true("post-fail report rejected",
-                    cm_make_report(&st, ts_at(1), &rep) == -1);
+                    cm_make_report(st, ts_at(1), &rep) == -1);
         printf("9 config errors: rejected=%d+1 (factor=0/-1/NaN/inf/max_delta=0/"
                "tou=99/tz=9999/all_disabled)\n",
                rc_total);
     }
+}
 
-    /* The failed init above clobbered st; rebuild a fresh state for item 10.
+/* ---- item 10: report queue overflow and drain --------------------------- */
+static void test_queue_full(cm_state_t *st) {
+    cm_report_t peek;
+    /* The failed init in item 9 clobbered st; rebuild a fresh state here.
      * Seq ledger for item 10 (fresh state): reports are seq 1..20.  The first
      * 16 fill the queue (seq 1..16); seq 17 drops seq 1, seq 18 drops seq 2,
      * seq 19 drops seq 3, seq 20 drops seq 4 -> depth 16, dropped 4, head is
      * seq 20-15 = 5.  (Items 5 and 11 use their own seq accounts.) */
-    expect_true("re-init for item10", cm_init(&st, NULL) == CM_INIT_OK);
+    expect_true("re-init for item10", cm_init(st, NULL) == CM_INIT_OK);
     for (int i = 0; i < 20; i++) {
         expect_true("make report item10",
-                    cm_make_report(&st, ts_at(43210) + (uint64_t)i * 1000ULL,
+                    cm_make_report(st, ts_at(43210) + (uint64_t)i * 1000ULL,
                                    NULL) == 0);
     }
     {
-        uint64_t total_seq = cm_latest_seq(&st);
+        uint64_t total_seq = cm_latest_seq(st);
         expect_u64("item10 total seq", total_seq, 20);
-        expect_true("item10 depth 16", cm_queue_depth(&st) == 16);
-        expect_u64("item10 dropped 4", cm_dropped_reports(&st), 4);
-        expect_true("item10 peek head", cm_queue_peek(&st, &peek) == 0);
+        expect_true("item10 depth 16", cm_queue_depth(st) == 16);
+        expect_u64("item10 dropped 4", cm_dropped_reports(st), 4);
+        expect_true("item10 peek head", cm_queue_peek(st, &peek) == 0);
         expect_u64("item10 head seq = total-15", peek.seq, total_seq - 15);
         uint64_t head_before = peek.seq;
-        expect_true("item10 pop ok", cm_queue_pop(&st) == 0);
-        expect_true("item10 depth 15", cm_queue_depth(&st) == 15);
-        expect_true("item10 next peek", cm_queue_peek(&st, &peek) == 0);
+        expect_true("item10 pop ok", cm_queue_pop(st) == 0);
+        expect_true("item10 depth 15", cm_queue_depth(st) == 15);
+        expect_true("item10 next peek", cm_queue_peek(st, &peek) == 0);
         expect_u64("item10 head seq+1", peek.seq, head_before + 1);
         uint64_t last_seq = 0;
         unsigned long long last_dropped = 0;
-        while (cm_queue_depth(&st) > 0) {
-            expect_true("item10 drain peek", cm_queue_peek(&st, &peek) == 0);
+        while (cm_queue_depth(st) > 0) {
+            expect_true("item10 drain peek", cm_queue_peek(st, &peek) == 0);
             last_seq = peek.seq;
             last_dropped = (unsigned long long)peek.dropped_reports;
-            expect_true("item10 drain pop", cm_queue_pop(&st) == 0);
+            expect_true("item10 drain pop", cm_queue_pop(st) == 0);
         }
         expect_u64("item10 last popped seq", last_seq, 20);
         expect_u64("item10 last dropped snapshot", last_dropped, 4);
-        expect_true("item10 empty peek", cm_queue_peek(&st, &peek) == -1);
-        expect_true("item10 empty pop", cm_queue_pop(&st) == -1);
+        expect_true("item10 empty peek", cm_queue_peek(st, &peek) == -1);
+        expect_true("item10 empty pop", cm_queue_pop(st) == -1);
         printf("10 queue full: total_seq=%llu depth_after=16 dropped=4 "
                "head_seq=%llu pop_depth=15 next_head=%llu last_seq=%llu "
                "last_dropped=%llu empty_peek/pop=-1\n",
@@ -441,10 +453,13 @@ int main(void) {
                (unsigned long long)(head_before + 1),
                (unsigned long long)last_seq, last_dropped);
     }
+}
 
-    /* ---- 11. retransmit semantics (independent state) ------------------ */
+/* ---- item 11: retransmit semantics (independent state) ------------------ */
+static void test_retransmit(void) {
     {
         cm_state_t rt;
+        cm_report_t peek;
         expect_true("item11 init", cm_init(&rt, NULL) == CM_INIT_OK);
         expect_true("item11 make1", cm_make_report(&rt, ts_at(21600), NULL) == 0);
         expect_true("item11 make2", cm_make_report(&rt, ts_at(23400), NULL) == 0);
@@ -462,8 +477,10 @@ int main(void) {
                                         cm_queue_peek(&rt, &peek) == -1);
         printf("11 retransmit: peek1=1 peek2=1 pop->head=2 pop->empty(-1)\n");
     }
+}
 
-    /* ---- 12. TOU boundary: 23:59 flat vs next-day 00:30 valley --------- */
+/* ---- item 12: TOU boundary 23:59 flat vs next-day 00:30 valley ---------- */
+static void test_tou_boundary(void) {
     {
         cm_state_t b;
         expect_true("item12 init", cm_init(&b, NULL) == CM_INIT_OK);
@@ -499,6 +516,17 @@ int main(void) {
                cm_kind_tou_total(&b, CM_KIND_ELEC, CM_TOU_PEAK),
                cm_kind_total(&b, CM_KIND_ELEC), cm_carbon_total(&b));
     }
+}
+
+int main(void) {
+    cm_state_t st;
+    test_tou_accumulation(&st); /* items 1-4: initialises st */
+    test_report_and_json(&st);  /* item 5 */
+    test_rejections(&st);       /* items 6-8 */
+    test_config_errors(&st);    /* item 9: leaves st invalid */
+    test_queue_full(&st);       /* item 10: re-initialises st */
+    test_retransmit();          /* item 11 */
+    test_tou_boundary();        /* item 12 */
 
     if (g_failures) {
         fprintf(stderr, "carbon-metering-pack core test: %d failures\n",
