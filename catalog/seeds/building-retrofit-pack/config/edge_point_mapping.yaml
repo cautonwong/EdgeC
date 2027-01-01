@@ -1,0 +1,62 @@
+# Building retrofit BACnet point mapping: hx edge_point_mapping style sample
+# (scheme B: hx edge_point_mapping + semantic mapping, no point-table
+# generator).  Must stay three-way consistent with building_retrofit.h
+# BR_POINTS(X) and manifest.json contributes.telemetry.points +
+# capabilities.points.publish (checked by tools/check_mapping.py).
+# semantic_id uses the provisional building.* namespace; it becomes official
+# only after registration in catalog/semantic-dict (not done by this seed).
+kind: edge_point_mapping
+name: building_retrofit_map
+prefix: building_retrofit
+protocol: bacnet
+schema_version: 1
+points:
+  - handle: 1
+    name: zone_temp_c
+    semantic_id: building.hvac.zone_temp_c
+    value_type: Real
+    access: RO
+    unit: degC
+    min: -50.0
+    max: 150.0
+    bacnet_object_type: analog-input
+    bacnet_instance: 1
+    bacnet_property: present-value
+    doc: "Zone temperature from BACnet AI-1 present-value (Real, degC)"
+  - handle: 2
+    name: zone_temp_setpoint_c
+    semantic_id: building.hvac.zone_temp_setpoint_c
+    value_type: Real
+    access: RW
+    unit: degC
+    min: 5.0
+    max: 40.0
+    bacnet_object_type: analog-output
+    bacnet_instance: 2
+    bacnet_property: present-value
+    doc: "Zone temperature setpoint from BACnet AO-2 present-value (Real, degC); writes use readback verification and rollback"
+  - handle: 3
+    name: ahu_fan_status
+    semantic_id: building.hvac.ahu_fan_status
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    bacnet_object_type: binary-input
+    bacnet_instance: 1
+    bacnet_property: present-value
+    doc: "AHU fan status from BACnet BI-1 present-value (Enumerated; 1=active, 0=inactive)"
+  - handle: 4
+    name: device_online
+    semantic_id: building.site.device_online
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    bacnet_object_type: device
+    bacnet_instance: 1234
+    bacnet_property: derived-online
+    source: derived
+    doc: "Derived online flag from Who-Is/I-Am Device-1234 reconciliation and request liveness"

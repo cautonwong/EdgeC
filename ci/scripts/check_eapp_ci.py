@@ -41,7 +41,29 @@ One command proves, on every CI run:
  12. the carbon-metering-pack energy/carbon .eapp (synthetic meters, TOU
      buckets, placeholder emission factors, offline report queue + loopback
      MQTT QoS0 broker) is built and run against the fake host with
-     per-tick publish/report/queue assertions.
+     per-tick publish/report/queue assertions;
+ 13. the microgrid-pack park microgrid/source-grid-load-storage domain .eapp
+     (grid-connected import/export coordination, island balance with
+     tiered load shedding, island/resync debounce, black-start placeholder
+     only) manifest is schema-valid and its fake-host six-tick scenario
+     passes (grid disturbance hold -> island -> bad-quality invalid with
+     mode preserved); core hand-checks run via the catalog gcc-run verify
+     step;
+ 14. the coldchain-pack cold-chain group-control .eapp (up to 8 cold rooms:
+     demand hysteresis, rotation/anti-short-cycle, valley precool, peak
+     setpoint raise, peak-deferred defrost scheduling, high-temperature
+     excursion recording) manifest is schema-valid and its pure-C suite
+     builds warning-free and passes plain + ASAN/UBSAN;
+ 15. the building-retrofit-pack seed (BACnet/IP object read/write subset +
+     loopback simulated device + bounded-retry rollback client + Modbus
+     legacy register decode) manifest is schema-valid, its pure-C suite
+     builds warning-free and passes plain + ASAN/UBSAN, and the semantic
+     mapping three-way check (building_retrofit.h / edge_point_mapping.yaml /
+     manifest.json) passes with its tamper selftest;
+ 16. the basestation-energy-pack domain .eapp (synthetic grid/genset/
+     battery/PV hybrid power: backup estimate, genset anti-cycling,
+     peak/valley/PV-surplus dispatch, outage alarms) is built and run
+     against the fake host with per-tick publish/log assertions.
 
 A missing toolchain is a named failure, never a silent skip: this gate
 exists because JS/Rust v2 conformance sat red on main (ABI 2.1.0 bump
@@ -173,6 +195,8 @@ def samples(root):
         "catalog/seeds/waveform-pq/manifest.json",
         "catalog/seeds/taiqu-pack/manifest.json",
         "catalog/seeds/carbon-metering-pack/manifest.json",
+        "catalog/seeds/microgrid-pack/manifest.json",
+        "catalog/seeds/basestation-energy-pack/manifest.json",
     ]
     for manifest in manifests:
         errors = check_catalog.manifest_schema_errors(
@@ -186,7 +210,8 @@ def samples(root):
                  "lang-python", "lang-rust",
                  "northbound-mqtt", "northbound-698",
                  "iems-demand-control", "ess-pv-pack", "waveform-pq",
-                 "taiqu-pack", "carbon-metering-pack"):
+                 "taiqu-pack", "carbon-metering-pack", "microgrid-pack",
+                 "basestation-energy-pack"):
         try:
             detail = eapp_harness.run_scenario(root, name)
             print(f"  ok {name}: {detail}")
@@ -331,6 +356,80 @@ def ev_station_pack(root):
     return ok
 
 
+def coldchain_pack(root):
+    """Cold-chain group control seed: manifest + pure-C suite (+san)."""
+    import check_catalog
+
+    ok = True
+    pkg = os.path.join(root, "catalog/seeds/coldchain-pack")
+    manifest = "catalog/seeds/coldchain-pack/manifest.json"
+    errors = check_catalog.manifest_schema_errors(os.path.join(root, manifest))
+    if errors:
+        print(f"❌ [EAPP_CI] manifest {manifest}: {'; '.join(errors)}")
+        ok = False
+    else:
+        print(f"  ok manifest {manifest}")
+    sources = [
+        os.path.join(pkg, "coldchain.c"),
+        os.path.join(pkg, "coldchain_test.c"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        for label, extra in (("coldchain build", []),
+                             ("coldchain asan/ubsan build",
+                              ["-fsanitize=address,undefined"])):
+            exe = os.path.join(
+                tmp, "test_coldchain_san" if extra else "test_coldchain")
+            built = _run(label, [
+                _tool("gcc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{pkg}"] + extra + sources + ["-o", exe], root)
+            if not built:
+                ok = False
+                continue
+            ok = _run(label.replace("build", "run"), [exe], root) and ok
+    return ok
+
+
+def building_retrofit_pack(root):
+    """Building retrofit seed: BACnet subset + Modbus core, mapping check."""
+    import check_catalog
+
+    ok = True
+    pkg = os.path.join(root, "catalog/seeds/building-retrofit-pack")
+    manifest = "catalog/seeds/building-retrofit-pack/manifest.json"
+    errors = check_catalog.manifest_schema_errors(os.path.join(root, manifest))
+    if errors:
+        print(f"❌ [EAPP_CI] manifest {manifest}: {'; '.join(errors)}")
+        ok = False
+    else:
+        print(f"  ok manifest {manifest}")
+    sources = [
+        os.path.join(pkg, "building_retrofit.c"),
+        os.path.join(pkg, "building_retrofit_test.c"),
+    ]
+    mapping = os.path.join(pkg, "tools", "check_mapping.py")
+    with tempfile.TemporaryDirectory() as tmp:
+        for build_label, run_label, extra in (
+                ("building-retrofit build", "building-retrofit run", []),
+                ("building-retrofit asan/ubsan build",
+                 "building-retrofit asan/ubsan run",
+                 ["-fsanitize=address,undefined"])):
+            exe = os.path.join(
+                tmp, "test_building_retrofit_san" if extra
+                else "test_building_retrofit")
+            built = _run(build_label, [
+                _tool("gcc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{pkg}"] + extra + sources + ["-o", exe], root)
+            if not built:
+                ok = False
+                continue
+            ok = _run(run_label, [exe], root) and ok
+        ok = _run("building-retrofit check_mapping",
+                  [sys.executable, mapping], root) and ok
+        ok = _run("building-retrofit check_mapping selftest",
+                  [sys.executable, mapping, "--selftest"], root) and ok
+    return ok
+
+
 def selftest(root):
     """Negative controls: broken manifest / frame / scenario must fail."""
     import check_catalog
@@ -406,7 +505,10 @@ def main():
     for label, check in (("conformance", conformance), ("samples", samples),
                          ("ts-quickjs", ts_quickjs), ("taiqu-algo", taiqu_algo),
                          ("southbound-xbus", southbound_xbus),
-                         ("ev-station-pack", ev_station_pack)):
+                         ("ev-station-pack", ev_station_pack),
+                         ("coldchain-pack", coldchain_pack),
+                         ("building-retrofit-pack",
+                          building_retrofit_pack)):
         try:
             ok = check(root) and ok
         except Exception as exc:
@@ -417,12 +519,15 @@ def main():
         return 1
     print("✅ [EAPP_CI] 6/6 language conformance green; 6 language .eapp "
           "samples + MQTT/698 northbound + iems-demand-control + "
-          "waveform-pq + ess-pv-pack + taiqu-pack + carbon-metering-pack "
-          "samples built, ran, asserted; TS main.ts stripped and run on "
-          "the QuickJS script host; taiqu-algo synthetic regression in "
-          "baseline; southbound-xbus loopback suite + mapping check "
-          "green; ev-station-pack OCPP subset + allocation/billing/VPP "
-          "suite green")
+          "waveform-pq + ess-pv-pack + taiqu-pack + carbon-metering-pack + "
+          "microgrid-pack + basestation-energy-pack samples built, ran, "
+          "asserted; TS main.ts stripped and run on the QuickJS script "
+          "host; taiqu-algo synthetic regression in baseline; "
+          "southbound-xbus loopback suite + mapping check green; "
+          "ev-station-pack OCPP subset + allocation/billing/VPP suite "
+          "green; coldchain-pack cold-chain group control suite green; "
+          "building-retrofit-pack BACnet subset + Modbus core suite + "
+          "mapping check green")
     return 0
 
 
