@@ -1546,8 +1546,183 @@ def run_carbon_metering_pack(root):
             "loopback fake broker, not a real broker)")
 
 
+# --------------------------------------------------------------------------
+# datacenter-pack seed: dual feeds/UPS/PDU monitoring, PUE, alarms, runtime
+# --------------------------------------------------------------------------
+
+def run_datacenter_pack(root):
+    input_names = (
+        "DC_FEED_A_W", "DC_FEED_B_W", "DC_UPS_INPUT_W",
+        "DC_UPS_OUTPUT_W", "DC_IT_LOAD_W",
+        "DC_BRANCH1_IA_A", "DC_BRANCH1_IB_A", "DC_BRANCH1_IC_A",
+        "DC_BRANCH2_IA_A", "DC_BRANCH2_IB_A", "DC_BRANCH2_IC_A",
+        "DC_BRANCH3_IA_A", "DC_BRANCH3_IB_A", "DC_BRANCH3_IC_A",
+        "DC_BRANCH4_IA_A", "DC_BRANCH4_IB_A", "DC_BRANCH4_IC_A",
+    )
+    input_handles = {name: 61 + i for i, name in enumerate(input_names)}
+    publish_names = (
+        "app.datacenter-pack.pue",
+        "app.datacenter-pack.ups_runtime_min",
+        "app.datacenter-pack.max_branch_load_permille",
+        "app.datacenter-pack.max_unbalance_permille",
+        "app.datacenter-pack.alarm_flags",
+        "app.datacenter-pack.status_code",
+    )
+    publish_handles = {name: 81 + i for i, name in enumerate(publish_names)}
+    base_values = {
+        "DC_FEED_A_W": 2400.0,
+        "DC_FEED_B_W": 600.0,
+        "DC_UPS_INPUT_W": 3000.0,
+        "DC_UPS_OUTPUT_W": 2000.0,
+        "DC_IT_LOAD_W": 2000.0,
+        "DC_BRANCH1_IA_A": 20.0, "DC_BRANCH1_IB_A": 20.0,
+        "DC_BRANCH1_IC_A": 20.0,
+        "DC_BRANCH2_IA_A": 10.0, "DC_BRANCH2_IB_A": 10.0,
+        "DC_BRANCH2_IC_A": 10.0,
+        "DC_BRANCH3_IA_A": 5.0, "DC_BRANCH3_IB_A": 5.0,
+        "DC_BRANCH3_IC_A": 5.0,
+        "DC_BRANCH4_IA_A": 0.0, "DC_BRANCH4_IB_A": 0.0,
+        "DC_BRANCH4_IC_A": 0.0,
+    }
+    # Independent hand-computed expectations from the datacenter-pack spec:
+    # tick0: PUE = (2400+600)/2000 = 1.5; runtime floor(1000*0.8*0.9*0.95*
+    #        60/2000) = floor(20.52) = 20; b0 20/32*1000 = 625 max load;
+    #        balanced branches -> unbalance 0; alarms 0.
+    # tick1: PUE = (3600+1200)/2000 = 2.4 > 1.5 (bit 0x08);
+    #        runtime floor(41040/2400) = 17; b0 30/30/35 on 32 A ->
+    #        35/32*1000 = 1093.75 -> 1094 > 1000 (overload 0x01);
+    #        b2 20/10/20 sum 50, dev max(|60-50|,|30-50|,|60-50|) = 20 ->
+    #        20*1000/50 = 400 > 200 (unbalance 0x02); alarms 0x0b = 11.
+    # tick2: UPS 4800 W -> floor(41040/4800) = floor(8.55) = 8 < 10
+    #        (low runtime 0x04); feeds 3000/IT 2000 -> PUE 1.5 boundary
+    #        (strict > means no PUE alarm); clean branches.
+    # tick3: point_read error -> fail-closed status 1, other five 0.
+    # tick4: bad quality branch current -> fail-closed status 1, others 0.
+    ticks = [
+        {"wants": [1.5, 20.0, 625.0, 0.0, 0.0, 0.0], "reason": "ok"},
+        {"overrides": {
+            "DC_FEED_A_W": 3600.0, "DC_FEED_B_W": 1200.0,
+            "DC_UPS_INPUT_W": 3600.0, "DC_UPS_OUTPUT_W": 2400.0,
+            "DC_BRANCH1_IA_A": 30.0, "DC_BRANCH1_IB_A": 30.0,
+            "DC_BRANCH1_IC_A": 35.0,
+            "DC_BRANCH2_IA_A": 20.0, "DC_BRANCH2_IB_A": 10.0,
+            "DC_BRANCH2_IC_A": 20.0,
+            "DC_BRANCH3_IA_A": 8.0, "DC_BRANCH3_IB_A": 8.0,
+            "DC_BRANCH3_IC_A": 8.0,
+        }, "wants": [2.4, 17.0, 1094.0, 400.0, 11.0, 0.0], "reason": "ok"},
+        {"overrides": {"DC_UPS_INPUT_W": 4800.0, "DC_UPS_OUTPUT_W": 4800.0},
+         "wants": [1.5, 8.0, 625.0, 0.0, 4.0, 0.0], "reason": "ok"},
+        {"read_fail": "DC_UPS_OUTPUT_W",
+         "wants": [0.0, 0.0, 0.0, 0.0, 0.0, 1.0], "reason": "invalid"},
+        {"bad_quality": "DC_BRANCH2_IC_A",
+         "wants": [0.0, 0.0, 0.0, 0.0, 0.0, 1.0], "reason": "invalid"},
+    ]
+
+    def scenario(host):
+        host.hello()
+        for index, tick in enumerate(ticks):
+            values = dict(base_values)
+            values.update(tick.get("overrides", {}))
+            host.send({"id": 9300 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for name in input_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": input_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"datacenter-pack resolve input mismatch: {args!r}")
+                for name in publish_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": publish_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"datacenter-pack resolve publish mismatch: "
+                            f"{args!r}")
+            for name in input_names:
+                if name == tick.get("read_fail"):
+                    args = host.expect_call("point_read", code="internal")
+                    if args.get("handle") != input_handles[name]:
+                        raise HarnessError(
+                            f"datacenter-pack read-fail handle mismatch: "
+                            f"{args!r}")
+                    continue
+                quality = "bad" if name == tick.get("bad_quality") else "good"
+                args = host.expect_call("point_read", {
+                    "value": {"float": values[name]},
+                    "quality": quality,
+                    "source_ts": 1720000000000})
+                if args.get("handle") != input_handles[name]:
+                    raise HarnessError(
+                        f"datacenter-pack read handle mismatch: {args!r}")
+            for name, want in zip(publish_names, tick["wants"]):
+                args = host.expect_call("point_publish", {})
+                sample = args.get("sample") or {}
+                got = (sample.get("value") or {}).get("float")
+                if args.get("handle") != publish_handles[name] or \
+                        sample.get("quality") != "good" or \
+                        not isinstance(got, (int, float)) or \
+                        abs(got - want) > 1e-6:
+                    raise HarnessError(
+                        f"datacenter-pack tick {index} publish {name} "
+                        f"mismatch: {args!r} (want {want})")
+            args = host.expect_call("log", {})
+            msg = str(args.get("message", ""))
+            if not msg.startswith("datacenter-pack "):
+                raise HarnessError(
+                    f"datacenter-pack tick {index} log mismatch: {args!r}")
+            if f"reason={tick['reason']}" not in msg:
+                raise HarnessError(
+                    f"datacenter-pack tick {index} reason mismatch: {msg!r}")
+            if tick["reason"] == "ok":
+                fields = {}
+                for token in msg.split():
+                    if "=" in token:
+                        key, value = token.split("=", 1)
+                        fields[key] = value
+                if abs(float(fields.get("pue", "nan")) -
+                       tick["wants"][0]) > 1e-4 or \
+                        int(fields.get("runtime_min", "-1")) != \
+                        int(tick["wants"][1]) or \
+                        int(fields.get("max_branch_permille", "-1")) != \
+                        int(tick["wants"][2]) or \
+                        int(fields.get("max_unbalance_permille", "-1")) != \
+                        int(tick["wants"][3]) or \
+                        fields.get("alarms") != \
+                        f"0x{int(tick['wants'][4]):x}":
+                    raise HarnessError(
+                        f"datacenter-pack tick {index} log fields mismatch: "
+                        f"{msg!r}")
+            elif "status=1" not in msg:
+                raise HarnessError(
+                    f"datacenter-pack tick {index} invalid log mismatch: "
+                    f"{msg!r}")
+            ack = host.recv()
+            if ack.get("id") != 9300 + index or ack.get("ok") is not True:
+                raise HarnessError(
+                    f"datacenter-pack tick {index} ack mismatch: {ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "datacenter-pack",
+            ["catalog/seeds/datacenter-pack/datacenter_pack_app.c",
+             "catalog/seeds/datacenter-pack/datacenter_pack.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/datacenter-pack", LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("datacenter-pack built, ran, 5 ticks asserted "
+            "(PUE 1.5/2.4, runtime 20/17/8 min, branch load 1094 and "
+            "unbalance 400 alarms, read-fail and bad-quality fail-closed; "
+            "fake host, not real hardware)")
+
+
 SCENARIOS = {
     "carbon-metering-pack": run_carbon_metering_pack,
+    "datacenter-pack": run_datacenter_pack,
     "iems-demand-control": run_iems_demand_control,
     "ess-pv-pack": run_ess_pv_pack,
     "taiqu-pack": run_taiqu_pack,

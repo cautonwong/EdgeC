@@ -474,6 +474,34 @@
      "scenario": "carbon-metering-pack"
     }
    ]
+  },
+  {
+   "name": "datacenter-pack",
+   "notes": "gcc-run 纯核手算对账(PUE/支路过载/三相不平衡/配置化 UPS 后备时间近似/坏数据+测量不一致+配置错误+空指针 fail-closed,177 checks)+eapp-host-run 真构建对 fake host 五 tick 断言(正常/过载+不平衡+PUE 高/后备时间低/读失败/坏质量 fail-closed);4 支路与 5 路功率均为合成点位,默认额定/阈值/电池参数为示例须上站重整定;后备时间为配置化近似(恒功率、忽略 Peukert/温度/老化非线性/逆变器曲线),非厂商放电曲线或保证时间;未真机/未接真实配电表/UPS/PDU/动环平台;entry_sha256 占位打包填充;不进 product 闭包",
+   "path": "catalog/seeds/datacenter-pack",
+   "purpose": "数据中心中小机房配电监测 .eapp:双路市电/UPS/列头柜配电监测、PUE 计算、支路过载与三相不平衡告警、配置化近似的 UPS 后备时间估算(核心零改动)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/datacenter-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/datacenter-pack/datacenter_pack.c",
+      "catalog/seeds/datacenter-pack/datacenter_pack_test.c"
+     ]
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "datacenter-pack"
+    }
+   ]
   }
  ],
  "status_legend": {

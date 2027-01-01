@@ -11,7 +11,7 @@ python3 catalog/check_catalog.py --root .
 
 ## 状态口径（不夸大）
 
-当前 16 个种子**全部 `runnable`**，校验器强制：任何种子不是
+当前 21 个种子**全部 `runnable`**，校验器强制：任何种子不是
 `runnable` 即失败。`runnable` 是硬规则，不是标签：
 
 - `.eapp` / sidecar 种子：必须有 `manifest-schema` 校验，且有真实
