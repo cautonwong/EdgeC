@@ -1,0 +1,37 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true,
+  "points": {
+   "publish": [
+    "app.ev-station-pack.total_alloc_w",
+    "app.ev-station-pack.total_energy_wh",
+    "app.ev-station-pack.vpp_up_w",
+    "app.ev-station-pack.vpp_down_w"
+   ],
+   "reason": "publishes station total allocated charging power (W), cumulative billed energy (Wh), and VPP up/down regulation headroom (W)"
+  },
+  "tags": {
+   "read": [
+    "EV_TRANSFORMER_CAPACITY_W",
+    "EV_OTHER_LOAD_W"
+   ],
+   "reason": "reads transformer capacity and other station load to compute available charging power",
+   "write": []
+  }
+ },
+ "entry": "bin/ev-station-pack",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "ev-station-pack",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 200,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 4,
+  "publishPerSec": 20,
+  "storage_kb": 16
+ },
+ "version": "1.0.0"
+}

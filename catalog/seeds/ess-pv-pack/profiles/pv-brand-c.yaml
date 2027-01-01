@@ -1,0 +1,63 @@
+# PV inverter vendor C profile 'pv_brand_c': declarative point mapping,
+# zero C code.
+# UNCHECKED: no real-hardware evidence. addr/scale/reg_type/fc/unit below
+# are UNCHECKED placeholders for a generic Modbus PV inverter; fill them
+# from the vendor manual on site before shipping, then:
+#   hx schema validate catalog/seeds/ess-pv-pack/profiles/pv-brand-c.yaml
+#   hx schema gen catalog/seeds/ess-pv-pack/profiles/pv-brand-c.yaml -o <gen-dir>
+kind: edge_point_mapping
+name: pv_brand_c_map
+prefix: pv_brand_c
+protocol: modbus
+schema_version: 1
+points:
+  - handle: 7001
+    name: PV_POWER_KW
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder
+    unit: "kW"
+    min: 0.0
+    max: 2000.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 2000, reg_type: U32, count: 2 }
+  - handle: 7002
+    name: PV_LIMIT_KW
+    value_type: F64
+    access: RW
+    scale: 0.01           # UNCHECKED placeholder
+    unit: "kW"
+    min: 0.0
+    max: 2000.0
+    # UNCHECKED placeholder address (write function code is vendor-specific)
+    address: { unit_id: 2, fc: 16, addr: 2002, reg_type: U32, count: 2 }
+  - handle: 7003
+    name: PV_DAILY_ENERGY_KWH
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder
+    unit: "kWh"
+    min: 0.0
+    max: 20000.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 2004, reg_type: U32, count: 2 }
+  - handle: 7004
+    name: PV_FAULT_CODE
+    value_type: U64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 65535.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 2006, reg_type: U16, count: 1 }
+  - handle: 7005
+    name: PV_ONLINE
+    value_type: U64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (1 = online)
+    unit: ""
+    min: 0.0
+    max: 1.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 2007, reg_type: U16, count: 1 }

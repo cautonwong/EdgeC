@@ -1,0 +1,40 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true,
+  "points": {
+   "publish": [
+    "app.ess-pv-pack.pcs_target_kw",
+    "app.ess-pv-pack.pv_limit_kw",
+    "app.ess-pv-pack.vpp_up_kw",
+    "app.ess-pv-pack.vpp_down_kw"
+   ],
+   "reason": "publishes signed PCS target (positive discharge, negative charge), PV active-power limit, and VPP upward/downward adjustable capacity"
+  },
+  "tags": {
+   "read": [
+    "GRID_KW",
+    "PV_KW",
+    "DEMAND_KW",
+    "SOC_PCT",
+    "PCS_ONLINE"
+   ],
+   "reason": "grid/PV/demand/SOC/online inputs for anti-reverse absorption, PV curtailment, demand shaving and VPP capacity reporting",
+   "write": []
+  }
+ },
+ "entry": "bin/ess-pv-pack",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "ess-pv-pack",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 4,
+  "publishPerSec": 10,
+  "storage_kb": 16
+ },
+ "version": "1.0.0"
+}

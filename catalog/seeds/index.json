@@ -357,12 +357,129 @@
      "scenario": "waveform-pq"
     }
    ]
+  },
+  {
+   "name": "ess-pv-pack",
+   "notes": "gcc-run 决策核手算对账(防逆流吸收/光伏限发/需量削峰/死区/VPP/SOC 门/坏数据/掉线/陈旧/配置越界)+eapp-host-run 真构建对 fake host 四 tick 断言；三份品牌 Profile 为 UNCHECKED 占位(地址/scale/reg_type 无真机证据,上站按厂商手册填写)；entry_sha256 占位打包填充；不进 products 闭包；壳层 age 传 0 靠 quality 判坏,stale 检查在决策核；不声称真机闭环",
+   "path": "catalog/seeds/ess-pv-pack",
+   "purpose": "工商业储能+分布式光伏领域 .eapp:防逆流吸收与光伏限发、需量削峰、VPP 可调容量上报(无峰谷时段表,不进 iems 主二进制)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/ess-pv-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/ess-pv-pack/ess_pv.c",
+      "catalog/seeds/ess-pv-pack/ess_pv_test.c"
+     ]
+    },
+    {
+     "file": "catalog/seeds/ess-pv-pack/profiles/pcs-brand-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/ess-pv-pack/profiles/pcs-brand-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/ess-pv-pack/profiles/pv-brand-c.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "ess-pv-pack"
+    }
+   ]
+  },
+  {
+   "name": "taiqu-pack",
+   "notes": "gcc-run 纯核手算对账(线损率/三相不平衡/光伏 Volt-Watt+PF 指令/有序充电 PRIORITY+FAIR/坏数据与配置越界 fail-closed)+eapp-host-run 真构建对 fake host 三 tick 断言(两正向 tick 精确值+坏质量 fail-closed);单窗口实时整合面,时序统计/技术线损残差/异常用电分析由 taiqu-algo 承担;app 为 1 聚合分户表+1 逆变器+1 充电桩演示口径,生产接入换真实数组;指令仅 publish 点位,未接真实逆变器/充电桩;entry_sha256 占位打包填充;不进 product 闭包",
+   "path": "catalog/seeds/taiqu-pack",
+   "purpose": "配电台区 .eapp:线损率/三相不平衡度/光伏群调(过电压限发+功率因数调节指令)/有序充电(变压器容量约束分配)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/taiqu-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "sources": [
+      "catalog/seeds/taiqu-pack/taiqu_pack.c",
+      "catalog/seeds/taiqu-pack/taiqu_pack_test.c"
+     ]
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "taiqu-pack"
+    }
+   ]
+  },
+  {
+   "name": "ev-station-pack",
+   "notes": "gcc-run 纯 C11 核手算对账(分配/峰谷封顶/计费/VPP/负向)+OCPP 1.6J 消息转换子集(BootNotification/StartTransaction/StopTransaction/MeterValues/RemoteStartTransaction/RemoteStopTransaction);仅转换子集,无 WebSocket/TLS/鉴权/完整 profile,非认证实现;品牌 Profile 为 UNCHECKED 占位,未接真实桩/CSMS,证据为 loopback 模拟口径;entry_sha256 占位打包填充;不进 product 闭包",
+   "path": "catalog/seeds/ev-station-pack",
+   "purpose": "充电场站能量管理种子:OCPP 转换子集 + 多品牌桩 Profile 占位 + 变压器约束多桩分配/峰谷时段封顶/计费电量/VPP 可调容量",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/ev-station-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "sources": [
+      "catalog/seeds/ev-station-pack/ev_station.c",
+      "catalog/seeds/ev-station-pack/ev_station_test.c"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "carbon-metering-pack",
+   "notes": "gcc-run 纯核手算对账(谷/平/峰累计+碳排+跳变/回拨/坏数据/配置错/队列满/重传/TOU 边界)+eapp-host-run 真构建对 fake host 五 tick 与 loopback fake broker 断言(断网入队/重连一次 flush seq1..3/跳变/时钟回拨);5 路表计与 EPOCH_S 为合成点位;默认碳因子为 PLACEHOLDER 占位值,非现行官方因子,上线前须按最新官方发布因子替换;loopback fake broker 非真实平台/未真机/未接真实表计;entry_sha256 占位打包填充;不进 product 闭包",
+   "path": "catalog/seeds/carbon-metering-pack",
+   "purpose": "能耗监测+碳计量上报 .eapp:按配置化 TOU 时段累计电/水/气/热用量与碳排放,断网缓存队列并经手写 MQTT QoS0 上报(核心零改动)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/carbon-metering-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/carbon-metering-pack/carbon_metering.c",
+      "catalog/seeds/carbon-metering-pack/carbon_metering_test.c"
+     ]
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "carbon-metering-pack"
+    }
+   ]
   }
  ],
  "status_legend": {
   "manifest-only": "legacy status, no longer accepted by check_catalog.py",
   "planned": "legacy status, no longer accepted by check_catalog.py",
-  "runnable": "declaration evidence (manifest-schema for .eapp/sidecar, profile-run for profile/library) AND real build/run evidence (gcc-run, clang-wasm, python-run, eapp-host-run or profile-run) pass; enforced by check_catalog.py; all 16 seeds must be runnable",
+  "runnable": "declaration evidence (manifest-schema for .eapp/sidecar, profile-run for profile/library) AND real build/run evidence (gcc-run, clang-wasm, python-run, eapp-host-run or profile-run) pass; enforced by check_catalog.py; all seeds must be runnable",
   "validated": "legacy status, no longer accepted by check_catalog.py"
  }
 }

@@ -2,7 +2,7 @@
 """Validate catalog/seeds/index.json against the repo and run verifies.
 
 Checks:
-- index parses; 10-16 seeds; names unique; type/status in vocabulary
+- index parses; 10-32 seeds; names unique; type/status in vocabulary
 - every non-planned seed path exists; planned seeds must have path null
 - every seed is "runnable"; runnable is a hard rule, not a label: it
   requires declaration evidence (manifest-schema for .eapp/sidecar
@@ -344,8 +344,8 @@ def check(root, index):
     seeds = index.get("seeds")
     if not isinstance(seeds, list):
         return ["index.seeds is not a list"]
-    if not 10 <= len(seeds) <= 16:
-        errors.append(f"seed count {len(seeds)} outside 10-16")
+    if not 10 <= len(seeds) <= 32:
+        errors.append(f"seed count {len(seeds)} outside 10-32")
     names = [s.get("name") for s in seeds]
     if len(set(names)) != len(names):
         errors.append("duplicate seed names")
@@ -424,6 +424,17 @@ def selftest(root):
     assert "runnable requires a build/run" in joined, joined
     assert "all seeds must be runnable" in joined, joined
     assert "duplicate" not in joined  # names s0..s9 are unique
+    # Seed-count ceiling: 32 accepted (sprint wide-net raise from 16),
+    # 33 rejected; the runnable evidence rules are unchanged.
+    def _count_index(n):
+        return {"seeds": [{"name": f"n{i}", "purpose": "x",
+                           "type": "eapp-wasm", "status": "planned",
+                           "path": None, "verify": []}
+                          for i in range(n)]}
+    at_limit = "\n".join(check(root, _count_index(32)))
+    assert "seed count" not in at_limit, at_limit
+    over_limit = "\n".join(check(root, _count_index(33)))
+    assert "seed count 33 outside 10-32" in over_limit, over_limit
     # Fake ts-quickjs-run evidence (manifest hash not the stripped product)
     # must be rejected, not silently accepted.
     with tempfile.TemporaryDirectory() as tmp:

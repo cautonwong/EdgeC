@@ -1,0 +1,49 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "egress": {
+   "hosts": [
+    "localhost"
+   ],
+   "reason": "loopback fake broker in CI; real deployment must allowlist the broker host"
+  },
+  "log": true,
+  "points": {
+   "publish": [
+    "app.carbon-metering-pack.carbon_kg_total",
+    "app.carbon-metering-pack.elec_peak_kwh",
+    "app.carbon-metering-pack.elec_flat_kwh",
+    "app.carbon-metering-pack.elec_valley_kwh",
+    "app.carbon-metering-pack.queued_reports",
+    "app.carbon-metering-pack.dropped_reports"
+   ],
+   "reason": "publishes accumulated carbon/TOU totals and report queue depth/drop counters"
+  },
+  "tags": {
+   "read": [
+    "ELEC1_KWH",
+    "ELEC2_KWH",
+    "WATER_M3",
+    "GAS_M3",
+    "HEAT_GJ",
+    "EPOCH_S"
+   ],
+   "reason": "synthetic cumulative meter readings (5 channels) and synthetic epoch clock",
+   "write": []
+  }
+ },
+ "entry": "bin/carbon-metering-pack",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "carbon-metering-pack",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 256,
+  "pidsMax": 4,
+  "publishPerSec": 10,
+  "storage_kb": 16
+ },
+ "version": "1.0.0"
+}

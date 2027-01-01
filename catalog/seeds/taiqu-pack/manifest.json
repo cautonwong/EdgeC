@@ -1,0 +1,46 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true,
+  "points": {
+   "publish": [
+    "app.taiqu-pack.loss_rate_permille",
+    "app.taiqu-pack.unbalance_permille",
+    "app.taiqu-pack.pv_limit_w",
+    "app.taiqu-pack.pv_pf_permille",
+    "app.taiqu-pack.charge_alloc_w",
+    "app.taiqu-pack.status_code"
+   ],
+   "reason": "publishes single-window line loss, three-phase unbalance, PV Volt-Watt/Var setpoints and ordered-charging allocation"
+  },
+  "tags": {
+   "read": [
+    "TAIQU_SUPPLY_WH",
+    "TAIQU_USER_WH",
+    "TAIQU_IA_MA",
+    "TAIQU_IB_MA",
+    "TAIQU_IC_MA",
+    "TAIQU_PV_VOLTAGE_DV",
+    "TAIQU_PV_RATED_W",
+    "TAIQU_BASE_LOAD_W",
+    "TAIQU_CHARGE_DEMAND_W"
+   ],
+   "reason": "single-window supply/user energy, three-phase currents, PV point voltage/rating, base load and charger demand inputs",
+   "write": []
+  }
+ },
+ "entry": "bin/taiqu-pack",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "taiqu-pack",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 4,
+  "publishPerSec": 10,
+  "storage_kb": 16
+ },
+ "version": "1.0.0"
+}
