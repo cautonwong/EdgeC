@@ -652,6 +652,22 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_caller_allocated_storage.py (#412 ratchet new gap)",
+        "script": os.path.join(SCRIPTS_DIR, "check_caller_allocated_storage.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_caller_storage"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_caller_ratchet_new_gap"),
+        "arg_flag": "--root",
+        "expect_bad": "CREATE_WITHOUT_CREATE_IN"
+    },
+    {
+        "guard_name": "check_caller_allocated_storage.py (#412 ratchet stale baseline)",
+        "script": os.path.join(SCRIPTS_DIR, "check_caller_allocated_storage.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_caller_storage"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_caller_ratchet_stale_baseline"),
+        "arg_flag": "--root",
+        "expect_bad": "STALE_CREATE_IN_BASELINE"
+    },
+    {
         "guard_name": "check_point_store_purity.py",
         "script": os.path.join(SCRIPTS_DIR, "check_point_store_purity.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_point_store_purity"),

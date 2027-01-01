@@ -98,6 +98,10 @@ typedef struct {
 
 #define STAGE_CFG_CAP 256
 #define STAGE_STATE_CAP 2048
+_Static_assert(sizeof(struct pipeline_stage_s) <= sizeof(pipeline_stage_storage_t),
+               "pipeline_stage_s exceeds pipeline_stage_storage_t");
+_Static_assert(_Alignof(struct pipeline_stage_s) <= _Alignof(pipeline_stage_storage_t),
+               "pipeline_stage_s alignment exceeds pipeline_stage_storage_t");
 _Static_assert(sizeof(_range_cfg_t) <= STAGE_CFG_CAP, "range cfg exceeds stage cfg storage");
 _Static_assert(sizeof(_trans_cfg_t) <= STAGE_CFG_CAP, "transform cfg exceeds stage cfg storage");
 _Static_assert(sizeof(_ema_cfg_t) <= STAGE_CFG_CAP, "ema cfg exceeds stage cfg storage");
@@ -332,10 +336,17 @@ static stage_ret_t _foc_proc(pipeline_stage_t *s, pipe_msg_t *ev) {
 
 // --- V2 Factories (Primary) ---
 
-static pipeline_stage_t *_stage_node(stream_engine_t *engine, const char *name,
-                                      stage_proc_fn proc) {
-    pipeline_stage_t *s = stream_stage_alloc_node(engine);
-    if (!s) return NULL;
+static pipeline_stage_t *_stage_node(stream_engine_t *engine, pipeline_stage_storage_t *storage,
+                                      const char *name, stage_proc_fn proc) {
+    pipeline_stage_t *s;
+    if (storage) {
+        s = (pipeline_stage_t *)(void *)storage->raw;
+        memset(s, 0, sizeof(*s));
+        s->node_pooled = true;
+    } else {
+        s = stream_stage_alloc_node(engine);
+        if (!s) return NULL;
+    }
     strncpy(s->name, name, 31);
     s->name[sizeof(s->name) - 1] = '\0';
     s->process = proc;
@@ -365,74 +376,83 @@ __attribute__((weak)) pipeline_stage_t *stage_linear_system_create_v2(const edge
 __attribute__((weak)) pipeline_stage_t *stage_tf_s2z_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);
 pipeline_stage_t *stage_iir_filter_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);
 pipeline_stage_t *stage_advanced_pid_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);
-pipeline_stage_t *stage_filter_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL;
-    uint32_t tag_id = (uint32_t)def->params.u1;
-    pipeline_stage_t *s = _stage_node(engine, "filter", _filter_proc);
+static pipeline_stage_t *_filter_build(stream_engine_t *engine, pipeline_stage_storage_t *storage,
+                                       uint32_t tag_id) {
+    pipeline_stage_t *s = _stage_node(engine, storage, "filter", _filter_proc);
     if (!s) return NULL;
     s->priv_cfg = (void *)(uintptr_t)tag_id;
     return s;
 }
 
-pipeline_stage_t *stage_filter_range_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL;
-    pipeline_stage_t *s = _stage_node(engine, "filter_range", _range_proc);
+static pipeline_stage_t *_filter_range_build(stream_engine_t *engine,
+                                             pipeline_stage_storage_t *storage,
+                                             double min, double max) {
+    pipeline_stage_t *s = _stage_node(engine, storage, "filter_range", _range_proc);
     if (!s) return NULL;
     _range_cfg_t *c = (_range_cfg_t *)s->storage_cfg;
     memset(c, 0, sizeof(*c));
-    c->min = def->params.f1;
-    c->max = def->params.f2;
+    c->min = min;
+    c->max = max;
     s->priv_cfg = c;
     return s;
 }
 
-pipeline_stage_t *stage_transform_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL;
-    pipeline_stage_t *s = _stage_node(engine, "transform", _trans_proc);
+static pipeline_stage_t *_transform_build(stream_engine_t *engine,
+                                          pipeline_stage_storage_t *storage,
+                                          double alpha, double beta) {
+    pipeline_stage_t *s = _stage_node(engine, storage, "transform", _trans_proc);
     if (!s) return NULL;
     _trans_cfg_t *c = (_trans_cfg_t *)s->storage_cfg;
     memset(c, 0, sizeof(*c));
-    c->a = def->params.f1;
-    c->b = def->params.f2;
+    c->a = alpha;
+    c->b = beta;
     s->priv_cfg = c;
     return s;
 }
 
-pipeline_stage_t *stage_ema_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL;
-    pipeline_stage_t *s = _stage_node(engine, "ema", _ema_proc);
+static pipeline_stage_t *_ema_build(stream_engine_t *engine, pipeline_stage_storage_t *storage,
+                                    double alpha) {
+    pipeline_stage_t *s = _stage_node(engine, storage, "ema", _ema_proc);
     if (!s) return NULL;
     _ema_cfg_t *c = (_ema_cfg_t *)s->storage_cfg;
     _ema_st_t *st = (_ema_st_t *)s->storage_state;
     memset(c, 0, sizeof(*c));
     memset(st, 0, sizeof(*st));
-    c->alpha = def->params.f1;
+    c->alpha = alpha;
     s->priv_cfg = c;
     s->priv_state = st;
     return s;
 }
 
-pipeline_stage_t *stage_clamp_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL;
-    pipeline_stage_t *s = _stage_node(engine, "clamp", _clamp_proc);
+static pipeline_stage_t *_clamp_build(stream_engine_t *engine, pipeline_stage_storage_t *storage,
+                                      double min, double max) {
+    pipeline_stage_t *s = _stage_node(engine, storage, "clamp", _clamp_proc);
     if (!s) return NULL;
     _clamp_cfg_t *c = (_clamp_cfg_t *)s->storage_cfg;
     memset(c, 0, sizeof(*c));
-    c->min = def->params.f1;
-    c->max = def->params.f2;
+    c->min = min;
+    c->max = max;
     s->priv_cfg = c;
     return s;
 }
 
-pipeline_stage_t *stage_peak_shave_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL;
-    pipeline_stage_t *s = _stage_node(engine, "peak_shave", _shave_proc);
+static pipeline_stage_t *_peak_shave_build(stream_engine_t *engine,
+                                           pipeline_stage_storage_t *storage,
+                                           double threshold_w, uint32_t ctrl_tag) {
+    pipeline_stage_t *s = _stage_node(engine, storage, "peak_shave", _shave_proc);
     if (!s) return NULL;
     _shave_cfg_t *c = (_shave_cfg_t *)s->storage_state;
     memset(c, 0, sizeof(*c));
-    c->algo.upper_threshold = def->params.f1;
+    c->algo.upper_threshold = threshold_w;
     c->algo.max_discharge = 5000.0;
-    c->ctrl_tag = (uint32_t)def->params.u1;
+    c->ctrl_tag = ctrl_tag;
     s->priv_cfg = c;
     return s;
 }
 
-pipeline_stage_t *stage_accumulate_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL; (void)def;
-    pipeline_stage_t *s = _stage_node(engine, "accumulate", _acc_proc);
+static pipeline_stage_t *_accumulate_build(stream_engine_t *engine,
+                                           pipeline_stage_storage_t *storage) {
+    pipeline_stage_t *s = _stage_node(engine, storage, "accumulate", _acc_proc);
     if (!s) return NULL;
     double *acc = (double *)s->storage_state;
     *acc = 0.0;
@@ -440,23 +460,72 @@ pipeline_stage_t *stage_accumulate_create_v2(const edge_stage_def_t *def, pipeli
     return s;
 }
 
-pipeline_stage_t *stage_freeze_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL;
-    pipeline_stage_t *s = _stage_node(engine, "freeze", _freeze_proc);
+static pipeline_stage_t *_freeze_build(stream_engine_t *engine,
+                                       pipeline_stage_storage_t *storage, int kind) {
+    pipeline_stage_t *s = _stage_node(engine, storage, "freeze", _freeze_proc);
     if (!s) return NULL;
     _freeze_st_t *st = (_freeze_st_t *)s->storage_state;
     memset(st, 0, sizeof(*st));
-    st->kind = (int)def->params.u1;
+    st->kind = kind;
     s->priv_state = st;
     return s;
 }
 
-pipeline_stage_t *stage_time_guard_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL; (void)def;
-    pipeline_stage_t *s = _stage_node(engine, "time_guard", _tg_proc);
+static pipeline_stage_t *_time_guard_build(stream_engine_t *engine,
+                                           pipeline_stage_storage_t *storage) {
+    pipeline_stage_t *s = _stage_node(engine, storage, "time_guard", _tg_proc);
     if (!s) return NULL;
     _tg_st_t *st = (_tg_st_t *)s->storage_state;
     memset(st, 0, sizeof(*st));
     s->priv_state = st;
     return s;
+}
+
+pipeline_stage_t *stage_filter_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
+    stream_engine_t *engine = ctx ? ctx->engine : NULL;
+    return _filter_build(engine, NULL, (uint32_t)def->params.u1);
+}
+
+pipeline_stage_t *stage_filter_range_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
+    stream_engine_t *engine = ctx ? ctx->engine : NULL;
+    return _filter_range_build(engine, NULL, def->params.f1, def->params.f2);
+}
+
+pipeline_stage_t *stage_transform_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
+    stream_engine_t *engine = ctx ? ctx->engine : NULL;
+    return _transform_build(engine, NULL, def->params.f1, def->params.f2);
+}
+
+pipeline_stage_t *stage_ema_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
+    stream_engine_t *engine = ctx ? ctx->engine : NULL;
+    return _ema_build(engine, NULL, def->params.f1);
+}
+
+pipeline_stage_t *stage_clamp_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
+    stream_engine_t *engine = ctx ? ctx->engine : NULL;
+    return _clamp_build(engine, NULL, def->params.f1, def->params.f2);
+}
+
+pipeline_stage_t *stage_peak_shave_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
+    stream_engine_t *engine = ctx ? ctx->engine : NULL;
+    return _peak_shave_build(engine, NULL, def->params.f1, (uint32_t)def->params.u1);
+}
+
+pipeline_stage_t *stage_accumulate_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
+    (void)def;
+    stream_engine_t *engine = ctx ? ctx->engine : NULL;
+    return _accumulate_build(engine, NULL);
+}
+
+pipeline_stage_t *stage_freeze_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
+    stream_engine_t *engine = ctx ? ctx->engine : NULL;
+    return _freeze_build(engine, NULL, (int)def->params.u1);
+}
+
+pipeline_stage_t *stage_time_guard_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
+    (void)def;
+    stream_engine_t *engine = ctx ? ctx->engine : NULL;
+    return _time_guard_build(engine, NULL);
 }
 
 static bool _is_safe_table_name(const char *name) {
@@ -477,7 +546,7 @@ pipeline_stage_t *stage_sqlite_sink_create_v2(const edge_stage_def_t *def, pipel
         LOG_ERROR(LOG_CAT_CORE, "SQLite Sink: Invalid table name '%s'", def->params.s1);
         return NULL;
     }
-    pipeline_stage_t *s = _stage_node(engine, "sqlite_sink", _sink_proc);
+    pipeline_stage_t *s = _stage_node(engine, NULL, "sqlite_sink", _sink_proc);
     if (!s) return NULL;
     _sink_cfg_t *c = (_sink_cfg_t *)s->storage_state;
     memset(c, 0, sizeof(*c));
@@ -494,31 +563,41 @@ pipeline_stage_t *stage_sqlite_sink_create_v2(const edge_stage_def_t *def, pipel
     return s;
 }
 
-pipeline_stage_t *stage_reflex_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
-    if (!ctx || !def || !ctx->control_ops.submit_control) return NULL;
-    stream_engine_t *engine = ctx->engine;
-    pipeline_stage_t *s = _stage_node(engine, "reflex", _reflex_proc);
+static pipeline_stage_t *_reflex_build(stream_engine_t *engine, pipeline_stage_storage_t *storage,
+                                       stream_control_ops_t control_ops, const char *proto,
+                                       uint32_t target_tag, double threshold, bool greater_than,
+                                       double action_val) {
+    if (!control_ops.submit_control) return NULL;
+    pipeline_stage_t *s = _stage_node(engine, storage, "reflex", _reflex_proc);
     if (!s) return NULL;
     _reflex_cfg_t *c = (_reflex_cfg_t *)s->storage_cfg;
     memset(c, 0, sizeof(*c));
-    c->control_ops = ctx->control_ops;
+    c->control_ops = control_ops;
     c->bus_id = 0;
-    if (def->params.s1) {
-        strncpy(c->proto, def->params.s1, 15);
+    if (proto) {
+        strncpy(c->proto, proto, 15);
         c->proto[sizeof(c->proto) - 1] = '\0';
     }
-    c->target_tag = (uint32_t)def->params.u1;
-    c->threshold = def->params.f1;
-    c->greater_than = (def->params.f2 > 0.5);
-    c->action_value = def->params.f3;
+    c->target_tag = target_tag;
+    c->threshold = threshold;
+    c->greater_than = greater_than;
+    c->action_value = action_val;
     s->priv_cfg = c;
     return s;
+}
+
+pipeline_stage_t *stage_reflex_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
+    if (!ctx || !def || !ctx->control_ops.submit_control) return NULL;
+    stream_engine_t *engine = ctx->engine;
+    return _reflex_build(engine, NULL, ctx->control_ops, def->params.s1,
+                         (uint32_t)def->params.u1, def->params.f1,
+                         (def->params.f2 > 0.5), def->params.f3);
 }
 
 pipeline_stage_t *stage_moving_average_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL;
     uint32_t window_size = (uint32_t)def->params.u1;
     if (window_size == 0) window_size = 1;
-    pipeline_stage_t *s = _stage_node(engine, "moving_average", _ma_proc);
+    pipeline_stage_t *s = _stage_node(engine, NULL, "moving_average", _ma_proc);
     if (!s) return NULL;
     _ma_st_t *st = (_ma_st_t *)s->storage_state;
     memset(st, 0, sizeof(*st));
@@ -529,14 +608,20 @@ pipeline_stage_t *stage_moving_average_create_v2(const edge_stage_def_t *def, pi
     return s;
 }
 
-pipeline_stage_t *stage_rbe_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL;
-    pipeline_stage_t *s = _stage_node(engine, "rbe", _rbe_proc);
+static pipeline_stage_t *_rbe_build(stream_engine_t *engine, pipeline_stage_storage_t *storage,
+                                    double threshold_pct) {
+    pipeline_stage_t *s = _stage_node(engine, storage, "rbe", _rbe_proc);
     if (!s) return NULL;
     _rbe_st_t *st = (_rbe_st_t *)s->storage_state;
     memset(st, 0, sizeof(*st));
-    st->threshold_pct = def->params.f1;
+    st->threshold_pct = threshold_pct;
     s->priv_state = st;
     return s;
+}
+
+pipeline_stage_t *stage_rbe_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
+    stream_engine_t *engine = ctx ? ctx->engine : NULL;
+    return _rbe_build(engine, NULL, def->params.f1);
 }
 
 _Static_assert(sizeof(dsp_fir_storage_t) <= sizeof(((pipeline_stage_t *)0)->storage_state),
@@ -544,7 +629,7 @@ _Static_assert(sizeof(dsp_fir_storage_t) <= sizeof(((pipeline_stage_t *)0)->stor
 
 pipeline_stage_t *stage_fir_filter_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL; (void)def;
     double dummy_taps[] = {0.2, 0.2, 0.2, 0.2, 0.2};
-    pipeline_stage_t *s = _stage_node(engine, "fir_filter", _fir_proc);
+    pipeline_stage_t *s = _stage_node(engine, NULL, "fir_filter", _fir_proc);
     if (!s) return NULL;
     /* Own the FIR state inside the pooled stage's inline storage so two
      * FIR stages never share filter state. */
@@ -556,7 +641,7 @@ pipeline_stage_t *stage_fir_filter_create_v2(const edge_stage_def_t *def, pipeli
 
 pipeline_stage_t *stage_kf_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL;
     uint32_t n = (uint32_t)def->params.u1 ? (uint32_t)def->params.u1 : 1;
-    pipeline_stage_t *s = _stage_node(engine, "kalman_filter", _kf_proc);
+    pipeline_stage_t *s = _stage_node(engine, NULL, "kalman_filter", _kf_proc);
     if (!s) return NULL;
     _kf_st_t *st = (_kf_st_t *)s->storage_state;
     memset(st, 0, sizeof(*st));
@@ -572,14 +657,14 @@ pipeline_stage_t *stage_kf_create_v2(const edge_stage_def_t *def, pipeline_loade
 }
 
 pipeline_stage_t *stage_foc_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL;
-    pipeline_stage_t *s = _stage_node(engine, "foc_svpwm", _foc_proc);
+    pipeline_stage_t *s = _stage_node(engine, NULL, "foc_svpwm", _foc_proc);
     if (!s) return NULL;
     s->priv_cfg = (void *)(uintptr_t)def->params.f1;
     return s;
 }
 
 pipeline_stage_t *stage_battery_guard_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL;
-    pipeline_stage_t *s = _stage_node(engine, "batt_guard", _batt_proc);
+    pipeline_stage_t *s = _stage_node(engine, NULL, "batt_guard", _batt_proc);
     if (!s) return NULL;
     battery_limit_t *limits = (battery_limit_t *)s->storage_cfg;
     memset(limits, 0, sizeof(*limits));
@@ -602,58 +687,86 @@ pipeline_stage_t *stage_battery_guard_create(battery_limit_t *limits) {
 }
 
 pipeline_stage_t *stage_filter_create(stream_engine_t *engine, uint32_t tag_id) {
-    edge_stage_def_t def = {0}; def.params.u1 = tag_id;
-    pipeline_loader_ctx_t ctx = {.engine = engine};
-    return stage_filter_create_v2(&def, &ctx);
+    return _filter_build(engine, NULL, tag_id);
+}
+
+pipeline_stage_t *stage_filter_create_in(pipeline_stage_storage_t *storage, uint32_t tag_id) {
+    if (!storage) return NULL;
+    return _filter_build(NULL, storage, tag_id);
 }
 
 pipeline_stage_t *stage_filter_range_create(stream_engine_t *engine, double min, double max) {
-    edge_stage_def_t def = {0}; def.params.f1 = min; def.params.f2 = max;
-    pipeline_loader_ctx_t ctx = {.engine = engine};
-    return stage_filter_range_create_v2(&def, &ctx);
+    return _filter_range_build(engine, NULL, min, max);
+}
+
+pipeline_stage_t *stage_filter_range_create_in(pipeline_stage_storage_t *storage, double min, double max) {
+    if (!storage) return NULL;
+    return _filter_range_build(NULL, storage, min, max);
 }
 
 pipeline_stage_t *stage_transform_create(stream_engine_t *engine, double alpha, double beta) {
-    edge_stage_def_t def = {0}; def.params.f1 = alpha; def.params.f2 = beta;
-    pipeline_loader_ctx_t ctx = {.engine = engine};
-    return stage_transform_create_v2(&def, &ctx);
+    return _transform_build(engine, NULL, alpha, beta);
+}
+
+pipeline_stage_t *stage_transform_create_in(pipeline_stage_storage_t *storage, double alpha, double beta) {
+    if (!storage) return NULL;
+    return _transform_build(NULL, storage, alpha, beta);
 }
 
 pipeline_stage_t *stage_ema_create(stream_engine_t *engine, double alpha) {
-    edge_stage_def_t def = {0}; def.params.f1 = alpha;
-    pipeline_loader_ctx_t ctx = {.engine = engine};
-    return stage_ema_create_v2(&def, &ctx);
+    return _ema_build(engine, NULL, alpha);
+}
+
+pipeline_stage_t *stage_ema_create_in(pipeline_stage_storage_t *storage, double alpha) {
+    if (!storage) return NULL;
+    return _ema_build(NULL, storage, alpha);
 }
 
 pipeline_stage_t *stage_clamp_create(stream_engine_t *engine, double min, double max) {
-    edge_stage_def_t def = {0}; def.params.f1 = min; def.params.f2 = max;
-    pipeline_loader_ctx_t ctx = {.engine = engine};
-    return stage_clamp_create_v2(&def, &ctx);
+    return _clamp_build(engine, NULL, min, max);
+}
+
+pipeline_stage_t *stage_clamp_create_in(pipeline_stage_storage_t *storage, double min, double max) {
+    if (!storage) return NULL;
+    return _clamp_build(NULL, storage, min, max);
 }
 
 pipeline_stage_t *stage_peak_shaving_create(stream_engine_t *engine, double threshold_w,
                                             uint32_t ctrl_tag) {
-    edge_stage_def_t def = {0}; def.params.f1 = threshold_w; def.params.u1 = ctrl_tag;
-    pipeline_loader_ctx_t ctx = {.engine = engine};
-    return stage_peak_shave_create_v2(&def, &ctx);
+    return _peak_shave_build(engine, NULL, threshold_w, ctrl_tag);
+}
+
+pipeline_stage_t *stage_peak_shaving_create_in(pipeline_stage_storage_t *storage, double threshold_w,
+                                               uint32_t ctrl_tag) {
+    if (!storage) return NULL;
+    return _peak_shave_build(NULL, storage, threshold_w, ctrl_tag);
 }
 
 pipeline_stage_t *stage_accumulate_create(stream_engine_t *engine) {
-    edge_stage_def_t def = {0};
-    pipeline_loader_ctx_t ctx = {.engine = engine};
-    return stage_accumulate_create_v2(&def, &ctx);
+    return _accumulate_build(engine, NULL);
+}
+
+pipeline_stage_t *stage_accumulate_create_in(pipeline_stage_storage_t *storage) {
+    if (!storage) return NULL;
+    return _accumulate_build(NULL, storage);
 }
 
 pipeline_stage_t *stage_periodic_freeze_create(stream_engine_t *engine, int kind) {
-    edge_stage_def_t def = {0}; def.params.u1 = (uint32_t)kind;
-    pipeline_loader_ctx_t ctx = {.engine = engine};
-    return stage_freeze_create_v2(&def, &ctx);
+    return _freeze_build(engine, NULL, kind);
+}
+
+pipeline_stage_t *stage_periodic_freeze_create_in(pipeline_stage_storage_t *storage, int kind) {
+    if (!storage) return NULL;
+    return _freeze_build(NULL, storage, kind);
 }
 
 pipeline_stage_t *stage_time_guard_create(stream_engine_t *engine) {
-    edge_stage_def_t def = {0};
-    pipeline_loader_ctx_t ctx = {.engine = engine};
-    return stage_time_guard_create_v2(&def, &ctx);
+    return _time_guard_build(engine, NULL);
+}
+
+pipeline_stage_t *stage_time_guard_create_in(pipeline_stage_storage_t *storage) {
+    if (!storage) return NULL;
+    return _time_guard_build(NULL, storage);
 }
 
 pipeline_stage_t *stage_sqlite_sink_create(stream_engine_t *stream_engine,
@@ -669,14 +782,19 @@ pipeline_stage_t *stage_reflex_logic_create(stream_engine_t *engine,
                                             stream_control_ops_t control_ops, uint32_t bus_id,
                                             const char *proto, uint32_t target_tag,
                                             double threshold, bool greater_than, double action_val) {
-    pipeline_loader_ctx_t ctx = {0};
-    ctx.engine = engine;
-    ctx.control_ops = control_ops;
-    edge_stage_def_t def = {0}; def.params.s1 = proto; def.params.u1 = target_tag;
-    def.params.f1 = threshold; def.params.f2 = greater_than ? 1.0 : 0.0;
-    def.params.f3 = action_val;
     (void)bus_id;
-    return stage_reflex_create_v2(&def, &ctx);
+    return _reflex_build(engine, NULL, control_ops, proto, target_tag, threshold,
+                         greater_than, action_val);
+}
+
+pipeline_stage_t *stage_reflex_logic_create_in(pipeline_stage_storage_t *storage,
+                                               stream_control_ops_t control_ops, uint32_t bus_id,
+                                               const char *proto, uint32_t target_tag,
+                                               double threshold, bool greater_than, double action_val) {
+    if (!storage) return NULL;
+    (void)bus_id;
+    return _reflex_build(NULL, storage, control_ops, proto, target_tag, threshold,
+                         greater_than, action_val);
 }
 
 pipeline_stage_t *stage_moving_average_create(stream_engine_t *engine, uint32_t window_size) {
@@ -686,9 +804,12 @@ pipeline_stage_t *stage_moving_average_create(stream_engine_t *engine, uint32_t 
 }
 
 pipeline_stage_t *stage_rbe_create(stream_engine_t *engine, double threshold_pct) {
-    edge_stage_def_t def = {0}; def.params.f1 = threshold_pct;
-    pipeline_loader_ctx_t ctx = {.engine = engine};
-    return stage_rbe_create_v2(&def, &ctx);
+    return _rbe_build(engine, NULL, threshold_pct);
+}
+
+pipeline_stage_t *stage_rbe_create_in(pipeline_stage_storage_t *storage, double threshold_pct) {
+    if (!storage) return NULL;
+    return _rbe_build(NULL, storage, threshold_pct);
 }
 
 // --- Weak Stubs & Other ---

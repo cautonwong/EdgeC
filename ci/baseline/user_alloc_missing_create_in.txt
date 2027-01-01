@@ -1,0 +1,64 @@
+# Shrink-only ledger for issue #412: header-declared `X_create(` names
+# that do not yet have a caller-allocated `X_create_in(...)` counterpart.
+# One name per line, sorted. The list may only shrink:
+#   - a new X_create without X_create_in is a violation, not a new entry;
+#   - an entry that gains create_in (or disappears) must be removed.
+# Regenerate after a batch with --update-baseline; never hand-edit.
+# External API exemption (not a project-owned factory; no create_in planned):
+#   pthread_create
+app_host_runtime_create
+app_host_server_create
+app_point_shm_create
+dcu_app_platform_create
+driver_instance_create
+edge_app_sdk_create
+edge_backup_create
+edge_log_create
+edge_mcp_dispatcher_create
+edge_thread_create
+iems_app_manager_create
+iems_app_runtime_create
+iems_control_loop_bess_create
+iems_execution_port_create
+iems_opcua_service_create
+iems_strategy_exec_io_create
+iems_vendor_control_create
+io_executor_create
+mcp_bus_hub_create
+mcp_transport_stdio_create
+mcp_transport_uds_create
+mqtt_producer_create
+passthrough_mgr_create
+pthread_create
+req_legacy_control_create
+req_legacy_driver_create
+req_raw_io_create
+script_loader_create
+session_manager_create
+shmring_create
+stage_advanced_pid_create
+stage_ahrs_quaternion_create
+stage_battery_guard_create
+stage_compactor_create
+stage_dsp_rms_create
+stage_ekf_soc_create
+stage_energy_integrator_create
+stage_event_logger_create
+stage_event_monitor_create
+stage_foc_core_create
+stage_iir_filter_create
+stage_js_rule_create
+stage_kinematics_create
+stage_moving_average_create
+stage_mpc_dispatcher_create
+stage_notch_filter_create
+stage_radar_tracker_create
+stage_sensor_fusion_create
+stage_sqlite_sink_create
+stage_transfer_fn_create
+stage_vibration_features_create
+stage_vpp_logger_create
+stage_wavelet_anomaly_create
+storage_driver_sqlite_create
+ui_hal_ncurses_create
+ui_service_create
