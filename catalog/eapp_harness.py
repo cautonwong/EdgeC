@@ -18,6 +18,8 @@ explicitly not real hardware and make no claim about a real broker,
 meter, or master station.
 """
 
+import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -676,6 +678,102 @@ def run_iems_demand_control(root):
     return ("iems-demand-control built, ran, 4 ticks asserted "
             "(valley charge / demand ramp / anti-reverse cap / "
             "bad-quality standby)")
+
+
+# --------------------------------------------------------------------------
+# TypeScript script-profile seed: strip main.ts -> embedded QuickJS host
+# --------------------------------------------------------------------------
+
+def _load_ts_strip(root):
+    path = os.path.join(root, "tools", "ts_eapp_strip.py")
+    if not os.path.isfile(path):
+        raise HarnessError(f"TypeScript strip tool missing: {path}")
+    spec = importlib.util.spec_from_file_location("edgec_ts_eapp_strip", path)
+    if spec is None or spec.loader is None:
+        raise HarnessError(f"cannot load TypeScript strip tool: {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def run_ts_quickjs(root, manifest_rel):
+    """Strip main.ts, verify entry_sha256, build host+fake host, run and assert."""
+    root = os.path.abspath(root)
+    manifest_path = (manifest_rel if os.path.isabs(manifest_rel)
+                     else os.path.join(root, manifest_rel))
+    if not os.path.isfile(manifest_path):
+        raise HarnessError(f"ts-quickjs-run manifest missing: {manifest_rel}")
+    try:
+        with open(manifest_path, encoding="utf-8") as handle:
+            manifest = json.load(handle)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HarnessError(f"ts-quickjs-run manifest unreadable: {exc}")
+    if manifest.get("execution_profile") != "script":
+        raise HarnessError(
+            "ts-quickjs-run requires execution_profile 'script', got "
+            f"{manifest.get('execution_profile')!r}"
+        )
+    entry = str(manifest.get("entry", ""))
+    if not entry.endswith(".js"):
+        raise HarnessError(
+            f"script profile entry must be the stripped .js product, got {entry!r}"
+        )
+    source_name = entry[:-3] + ".ts"
+    source_path = os.path.join(os.path.dirname(manifest_path), source_name)
+    if not os.path.isfile(source_path):
+        raise HarnessError(f"TypeScript source missing: {source_path}")
+    with open(source_path, encoding="utf-8") as handle:
+        ts_source = handle.read()
+    tool = _load_ts_strip(root)
+    try:
+        js_source = tool.strip_types(ts_source)
+    except Exception as exc:
+        raise HarnessError(f"ts_eapp_strip failed on {source_name}: {exc}")
+    digest = hashlib.sha256(js_source.encode("utf-8")).hexdigest()
+    declared = str(manifest.get("entry_sha256", ""))
+    if declared != digest:
+        raise HarnessError(
+            "entry_sha256 must be the SHA-256 of the stripped JS product: "
+            f"manifest={declared!r} stripped={digest!r}"
+        )
+    quickjs_header = os.path.join(root, ".local/linux-x86_64/include/quickjs/quickjs.h")
+    quickjs_lib = os.path.join(root, ".local/linux-x86_64/lib/libquickjs.a")
+    for prereq in (quickjs_header, quickjs_lib):
+        if not os.path.isfile(prereq):
+            raise HarnessError(f"QuickJS prerequisite missing: {prereq}")
+    host_src = os.path.join(root, "components/data_plane/script_eapp_host/src/script_eapp_host.c")
+    fake_src = os.path.join(root, "examples/extension_apps/lang/ts/fake_host.c")
+    for src in (host_src, fake_src):
+        if not os.path.isfile(src):
+            raise HarnessError(f"ts-quickjs-run source missing: {src}")
+    gcc = _tool("gcc")
+    with tempfile.TemporaryDirectory() as tmp:
+        js_path = os.path.join(tmp, "main.js")
+        with open(js_path, "w", encoding="utf-8", newline="") as handle:
+            handle.write(js_source)
+        exe = os.path.join(tmp, "ts_fake_host")
+        _run_build([
+            gcc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-D_DEFAULT_SOURCE",
+            f"-I{root}/components/data_plane/script_eapp_host/include",
+            "-isystem", f"{root}/.local/linux-x86_64/include",
+            host_src, fake_src, quickjs_lib, "-lm", "-ldl", "-o", exe,
+        ])
+        proc = subprocess.run([exe, js_path], capture_output=True,
+                              text=True, timeout=30)
+        if proc.returncode != 0:
+            raise HarnessError(
+                f"ts fake host failed rc={proc.returncode}: "
+                f"{proc.stdout.strip()} {proc.stderr.strip()}"
+            )
+        line = proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else ""
+        # Independent expectation from the seed spec: (220.0+221.0+220.5+222.5)/4 = 221.0.
+        if "ts-quickjs-run: published=221.0 reads=4 logs=1 health=1" not in proc.stdout:
+            raise HarnessError(
+                f"ts-quickjs-run assertion missing (got {line!r})"
+            )
+    return (f"lang-ts stripped {source_name} (sha256 {digest[:12]}...), "
+            f"built QuickJS host + fake host, ran: {line}")
 
 
 SCENARIOS = {

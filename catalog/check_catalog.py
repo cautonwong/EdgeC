@@ -7,14 +7,17 @@ Checks:
 - every seed is "runnable"; runnable is a hard rule, not a label: it
   requires declaration evidence (manifest-schema for .eapp/sidecar
   seeds, profile-run semantic validation for profile/library seeds)
-  AND real build/run evidence (gcc-run, clang-wasm, python-run, or
-  eapp-host-run against the fake host in catalog/eapp_harness.py).
+  AND real build/run evidence (gcc-run, clang-wasm, python-run,
+  eapp-host-run against the fake host in catalog/eapp_harness.py, or
+  ts-quickjs-run which strips main.ts and runs it on the embedded QuickJS
+  script host).
   Profile seeds additionally execute profile-run cross-checks against
   the repo tree; yaml-parse/gcc-syntax alone never counts as runnable.
 - every declared verify step passes: manifest-schema (ABI v1/v2 subset
   mirroring tests/test_app_manifest_schema.c -- the canonical
   validator remains the C one), gcc-syntax, gcc-run, clang-wasm,
-  python-compile, python-run, yaml-parse, profile-run, eapp-host-run
+  python-compile, python-run, yaml-parse, profile-run, eapp-host-run,
+  ts-quickjs-run
 
 A missing prerequisite (compiler, header dir, PyYAML) is a failure
 with a named reason, never a silent skip: a seed that cannot be
@@ -33,7 +36,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-TYPES = {"eapp-native", "eapp-wasm", "sidecar", "algo-lib",
+TYPES = {"eapp-native", "eapp-wasm", "eapp-script", "sidecar", "algo-lib",
          "driver-lib", "product-profile", "device-profile",
          "product-example"}
 STATUSES = {"runnable", "validated", "manifest-only", "planned"}
@@ -66,6 +69,17 @@ def manifest_schema_errors(path):
             errors.append("native profile requires abi 2")
         if not SHA256_RE.match(str(m.get("entry_sha256", ""))):
             errors.append("native profile requires 64-hex entry_sha256")
+    if m.get("execution_profile") == "script":
+        if abi != 2:
+            errors.append("script profile requires abi 2")
+        if not SHA256_RE.match(str(m.get("entry_sha256", ""))):
+            errors.append("script profile requires 64-hex entry_sha256")
+        if m.get("language") not in ("ts", "js"):
+            errors.append("script profile requires language ts or js")
+        if not str(m.get("entry", "")).endswith(".js"):
+            errors.append("script profile entry must be the stripped .js product")
+    if m.get("language") == "ts" and m.get("execution_profile") != "script":
+        errors.append("language ts requires execution_profile script")
     egress = (m.get("capabilities") or {}).get("egress")
     if isinstance(egress, dict):
         for host in egress.get("hosts", []):
@@ -264,6 +278,19 @@ def run_verify(root, step):
         except Exception as exc:
             return f"eapp-host-run {step.get('scenario')}: {exc}"
         return None
+    if kind == "ts-quickjs-run":
+        try:
+            import eapp_harness
+        except ImportError as exc:
+            return f"eapp_harness unavailable: {exc}"
+        manifest = step.get("manifest")
+        if not manifest:
+            return "ts-quickjs-run requires a manifest path"
+        try:
+            eapp_harness.run_ts_quickjs(os.path.abspath(root), manifest)
+        except Exception as exc:
+            return f"ts-quickjs-run {manifest}: {exc}"
+        return None
     if kind in ("gcc-syntax", "gcc-run"):
         gcc = shutil.which("gcc")
         if not gcc:
@@ -350,7 +377,8 @@ def check(root, index):
         if status == "runnable":
             runnable += 1
             kinds = {step.get("kind") for step in verify}
-            if seed.get("type") in ("eapp-native", "eapp-wasm", "sidecar"):
+            if seed.get("type") in ("eapp-native", "eapp-wasm",
+                                    "eapp-script", "sidecar"):
                 if "manifest-schema" not in kinds:
                     errors.append(f"{name}: runnable .eapp/sidecar seed "
                                   "requires a manifest-schema verify")
@@ -358,10 +386,10 @@ def check(root, index):
                 errors.append(f"{name}: runnable requires declaration "
                               "evidence (manifest-schema or profile-run)")
             if not kinds & {"gcc-run", "clang-wasm", "python-run",
-                            "eapp-host-run", "profile-run"}:
+                            "eapp-host-run", "ts-quickjs-run", "profile-run"}:
                 errors.append(f"{name}: runnable requires a build/run "
                               "verify (gcc-run, clang-wasm, python-run, "
-                              "eapp-host-run or profile-run), "
+                              "eapp-host-run, ts-quickjs-run or profile-run), "
                               f"got {sorted(k for k in kinds if k)}")
             if seed.get("type") in ("product-profile", "device-profile") \
                     and "profile-run" not in kinds:
@@ -396,8 +424,44 @@ def selftest(root):
     assert "runnable requires a build/run" in joined, joined
     assert "all seeds must be runnable" in joined, joined
     assert "duplicate" not in joined  # names s0..s9 are unique
-    print(f"selftest ok: doctored index rejected with "
-          f"{len(errors)} errors")
+    # Fake ts-quickjs-run evidence (manifest hash not the stripped product)
+    # must be rejected, not silently accepted.
+    with tempfile.TemporaryDirectory() as tmp:
+        copy_source = os.path.join(
+            root, "examples", "extension_apps", "lang", "ts", "main.ts")
+        with open(copy_source, encoding="utf-8") as handle:
+            main_ts = handle.read()
+        with open(os.path.join(tmp, "main.ts"), "w", encoding="utf-8") as handle:
+            handle.write(main_ts)
+        fake_manifest = {
+            "abi": 2, "id": "fake-ts", "version": "1.0.0", "language": "ts",
+            "execution_profile": "script", "entry": "main.js",
+            "entry_sha256": "f" * 64, "limits": {"storage_kb": 16},
+        }
+        fake_path = os.path.join(tmp, "manifest.json")
+        with open(fake_path, "w", encoding="utf-8") as handle:
+            json.dump(fake_manifest, handle)
+        assert manifest_schema_errors(fake_path) == [], \
+            manifest_schema_errors(fake_path)
+        bad_script = dict(fake_manifest, entry="main.ts")
+        bad_script["entry_sha256"] = "f" * 64
+        bad_path = os.path.join(tmp, "bad-manifest.json")
+        with open(bad_path, "w", encoding="utf-8") as handle:
+            json.dump(bad_script, handle)
+        bad_errors = manifest_schema_errors(bad_path)
+        assert any("stripped .js" in err for err in bad_errors), bad_errors
+        no_hash = dict(fake_manifest)
+        no_hash.pop("entry_sha256")
+        no_hash_path = os.path.join(tmp, "no-hash-manifest.json")
+        with open(no_hash_path, "w", encoding="utf-8") as handle:
+            json.dump(no_hash, handle)
+        hash_errors = manifest_schema_errors(no_hash_path)
+        assert any("entry_sha256" in err for err in hash_errors), hash_errors
+        fake_err = run_verify(root, {
+            "kind": "ts-quickjs-run", "manifest": fake_path})
+        assert fake_err and "entry_sha256" in fake_err, fake_err
+    print(f"selftest ok: doctored index + script profile schema + forged "
+          f"ts-quickjs-run evidence rejected with {len(errors)} index errors")
 
 
 def main():

@@ -19,8 +19,8 @@
 清单把语言、执行档位与运行时引擎分开声明，语言名不得兼作运行时或隔离档位：
 
 ```yaml
-language: c                 # c | cpp | rust | go | python | js
-execution_profile: wasm     # wasm | sidecar | shared（由宿主策略准入，不是自由选择）
+language: c                 # c | cpp | rust | go | python | js | ts
+execution_profile: wasm     # wasm | sidecar | shared | native | script（由宿主策略准入）
 runtime_engine: auto        # auto 或宿主支持的引擎名与版本
 sdk: "1.2"
 minHost: "1.6"
@@ -41,8 +41,8 @@ minHost: "1.6"
 | `id` | `[a-z][a-z0-9-]{0,62}`，首次安装绑定 `publisher_id` |
 | `version` | semver |
 | `publisher_id` | 发布者身份 |
-| `language` | `c` / `cpp` / `rust` / `go` / `python` / `js` |
-| `execution_profile` | `wasm` / `sidecar` / `shared` |
+| `language` | `c` / `cpp` / `rust` / `go` / `python` / `js` / `ts`（`ts` 仅配 `script`） |
+| `execution_profile` | `wasm` / `sidecar` / `shared` / `native` / `script`（`ts` 的 `script` 为可选打包期剥离路径，仅 `catalog/check_catalog.py` schema 接受，产品 manifest 解析器/安装/闭包尚未接入，见 `sdk/README.md`） |
 | `entry` | 包内路径；wasm 固定 `app.wasm`，sidecar 为 `bin/<name>` |
 | `limits` | `heapKb` / `storageKb` / `cpuMsPerSec` / `callsPerSec` / `publishPerSec` |
 | `capabilities` | 可为空对象；v1 `tags.write` 必须为空 |
@@ -314,6 +314,8 @@ TinyGo 是另一个编译器与运行时，产物通常几十 KB，可以走 A �
 **Python 打包（2026-11-09 已定）。** 每个 Python app 一个 venv：构建期 `python -m venv --copies --without-pip venv/`，依赖装进 `venv/lib/python3.11/site-packages/`；`venv/` 随 `.eapp` 签名，安装解到 `/var/edgeos/apps/<id>/venv-<version>/`；运行 `venv/bin/python -E -s -B -m app_main`，`PYTHONNOUSERSITE=1`。共享系统 stdlib，不共享 site-packages；清单 `python.version` 不匹配拒绝安装。构建容器的 CPython 版本/ABI 必须与目标镜像一致，`pyvenv.cfg` 的 `home` 重写为目标 `/usr/bin`；打包时解引用 venv 内符号链接，最终 tar 不含 symlink，否则安装拒绝。设备不跑 pip、不联网；`python.requirements` 记录名称/版本/哈希，安装校验 `dist-info`。Python 包上限 64MB（解压 128MB），每应用磁盘配额 256MB（含 venv），超限拒绝安装；升级建新 venv，旧 venv 保留到回滚期。
 
 **JS 打包（2026-11-09 已定）。** 构建期用 esbuild/rollup 把应用与纯 JS 依赖打成单文件 `app.js`，`node_modules` 不进包；只允许纯 JS 依赖，原生插件（`.node`）与 `fs`/`net`/`child_process` 等 Node 内置模块一律拒绝。运行时没有 `require` 动态解析、没有 `node_modules` 查找，只提供 `edgeos` 模块与标准 ES 子集；应用不能 `eval` 加载远程代码。JS 包上限 16MB，超出拒绝。
+
+**TS 打包期剥离（脚本档位，`execution_profile: script`）。** TS 源码只在打包期存在；`tools/ts_eapp_strip.py` 以零第三方依赖剥离受支持子集并拒绝 `enum`/带值 `namespace`/参数属性/装饰器/`declare`/裸 `import`/`export` 等需转译语法，产出确定性单文件 JS；`entry_sha256` 对剥离产物计算。设备端只接收剥离后 JS 的签名 `.eapp` 包；接入时安装/更新/回滚必须复用现有签名包 + registry + OTA 状态机，不得新开未签名入口（当前打包器与产品清单解析器尚未接受 `script`，仅 `catalog/check_catalog.py` schema 支持，见 `sdk/README.md`）。宿主为可选组件 `components/data_plane/script_eapp_host`（QuickJS），不进任何 `product.yaml` 闭包，尚未接入产品安装/启动，未真机验证。
 
 ## 5. 贡献 schema 迁移
 

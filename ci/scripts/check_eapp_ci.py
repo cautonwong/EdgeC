@@ -12,7 +12,11 @@ One command proves, on every CI run:
      against loopback fake peers (explicitly not real hardware/broker);
   4. the iems-demand-control domain .eapp (需量/防逆流/峰谷) built and
      run against the fake host with per-tick target assertions;
-  5. taiqu-algo （台区算法包， TAIQU-001) manifest is schema-valid, the
+  5. the TypeScript script-profile seed (examples/extension_apps/lang/ts):
+     tools/ts_eapp_strip.py strips main.ts deterministically, the manifest
+     entry_sha256 matches the stripped product, and the embedded QuickJS
+     host + fake host build and assert the published sliding average;
+  6. taiqu-algo （台区算法包， TAIQU-001) manifest is schema-valid, the
      package builds warning-free, and its seeded synthetic regression
      (clean / unbalanced / loss+theft injections) stays in baseline.
 
@@ -24,6 +28,7 @@ Usage: python3 ci/scripts/check_eapp_ci.py [--root .] [--selftest]
 """
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -63,33 +68,53 @@ def conformance(root):
     ok = True
     with tempfile.TemporaryDirectory() as tmp:
         c_exe = os.path.join(tmp, "test_sdk_conformance")
-        ok &= _run("conformance c build", [
-            _tool("gcc"), "-Wall", "-Wextra",
-            f"-I{root}/sdk/c", f"-I{root}/.local/linux-x86_64/include",
-            f"{root}/tests/test_sdk_conformance.c",
-            f"{root}/sdk/c/edge_app_sdk.c",
-            f"{root}/.local/linux-x86_64/lib/libcjson.a",
-            "-lpthread", "-lm", "-o", c_exe], root)
-        if ok:
+        built = True
+        try:
+            built = _run("conformance c build", [
+                _tool("gcc"), "-Wall", "-Wextra",
+                f"-I{root}/sdk/c", f"-I{root}/.local/linux-x86_64/include",
+                f"{root}/tests/test_sdk_conformance.c",
+                f"{root}/sdk/c/edge_app_sdk.c",
+                f"{root}/.local/linux-x86_64/lib/libcjson.a",
+                "-lpthread", "-lm", "-o", c_exe], root)
+        except RuntimeError as exc:
+            print(f"❌ [EAPP_CI] conformance c: {exc}")
+            built = False
+        ok &= built
+        if built:
             ok &= _run("conformance c (v1+v2)", [c_exe], root)
         cpp_exe = os.path.join(tmp, "test_sdk_conformance_cpp")
-        built = _run("conformance cpp build", [
-            _tool("g++"), "-std=c++17", "-pthread",
-            f"-I{root}/sdk/cpp", f"-I{root}/.local/linux-x86_64/include",
-            f"{root}/sdk/cpp/test_conformance_v2.cpp",
-            f"{root}/.local/linux-x86_64/lib/libcjson.a",
-            "-o", cpp_exe], root)
+        built = True
+        try:
+            built = _run("conformance cpp build", [
+                _tool("g++"), "-std=c++17", "-pthread",
+                f"-I{root}/sdk/cpp", f"-I{root}/.local/linux-x86_64/include",
+                f"{root}/sdk/cpp/test_conformance_v2.cpp",
+                f"{root}/.local/linux-x86_64/lib/libcjson.a",
+                "-o", cpp_exe], root)
+        except RuntimeError as exc:
+            print(f"❌ [EAPP_CI] conformance cpp: {exc}")
+            built = False
         ok &= built
         if built:
             ok &= _run("conformance cpp (v2)", [cpp_exe], root)
-    ok &= _run("conformance go (v1+v2+events)", [
-        _tool("go"), "test", "-count=1", "./..."], root,
-        cwd=os.path.join(root, "sdk/go"),
-        env_extra={"GOFLAGS": "-mod=mod", "GOPROXY": "off"})
-    for script in ("test_conformance.mjs", "test_conformance_v2.mjs",
-                   "test_events.mjs"):
-        ok &= _run(f"conformance js {script}", [
-            _tool("node"), os.path.join(root, "sdk/js", script)], root)
+    try:
+        ok &= _run("conformance go (v1+v2+events)", [
+            _tool("go"), "test", "-count=1", "./..."], root,
+            cwd=os.path.join(root, "sdk/go"),
+            env_extra={"GOFLAGS": "-mod=mod", "GOPROXY": "off"})
+    except RuntimeError as exc:
+        print(f"❌ [EAPP_CI] conformance go: {exc}")
+        ok = False
+    try:
+        node = _tool("node")
+        for script in ("test_conformance.mjs", "test_conformance_v2.mjs",
+                       "test_events.mjs"):
+            ok &= _run(f"conformance js {script}", [
+                node, os.path.join(root, "sdk/js", script)], root)
+    except RuntimeError as exc:
+        print(f"❌ [EAPP_CI] conformance js: {exc}")
+        ok = False
     for script in ("test_conformance.py", "test_conformance_v2.py",
                    "test_events.py"):
         ok &= _run(f"conformance python {script}", [
@@ -97,10 +122,14 @@ def conformance(root):
     cargo_cache = os.path.join(tempfile.gettempdir(),
                                "edgec-eapp-cache", "cargo-sdk")
     os.makedirs(cargo_cache, exist_ok=True)
-    ok &= _run("conformance rust (v2)", [
-        _tool("cargo"), "test", "--offline",
-        "--manifest-path", os.path.join(root, "sdk/rust/Cargo.toml")],
-        root, env_extra={"CARGO_TARGET_DIR": cargo_cache})
+    try:
+        ok &= _run("conformance rust (v2)", [
+            _tool("cargo"), "test", "--offline",
+            "--manifest-path", os.path.join(root, "sdk/rust/Cargo.toml")],
+            root, env_extra={"CARGO_TARGET_DIR": cargo_cache})
+    except RuntimeError as exc:
+        print(f"❌ [EAPP_CI] conformance rust: {exc}")
+        ok = False
     return ok
 
 
@@ -136,6 +165,31 @@ def samples(root):
         except Exception as exc:
             print(f"❌ [EAPP_CI] {name}: {exc}")
             ok = False
+    return ok
+
+
+def ts_quickjs(root):
+    """TypeScript script-profile seed: strip -> QuickJS host -> assertions."""
+    import check_catalog
+    import eapp_harness
+
+    ok = True
+    manifest = "examples/extension_apps/lang/ts/manifest.json"
+    errors = check_catalog.manifest_schema_errors(os.path.join(root, manifest))
+    if errors:
+        print(f"❌ [EAPP_CI] manifest {manifest}: {'; '.join(errors)}")
+        ok = False
+    else:
+        print(f"  ok manifest {manifest}")
+    ok = _run("ts strip unit tests", [
+        sys.executable, os.path.join(root, "tools", "test_ts_eapp_strip.py")],
+        root) and ok
+    try:
+        detail = eapp_harness.run_ts_quickjs(root, manifest)
+        print(f"  ok ts-quickjs-run: {detail}")
+    except Exception as exc:
+        print(f"❌ [EAPP_CI] ts-quickjs-run: {exc}")
+        ok = False
     return ok
 
 
@@ -201,6 +255,28 @@ def selftest(root):
         raise AssertionError("unknown scenario must be rejected")
     except eapp_harness.HarnessError:
         pass
+    # TypeScript script profile: a manifest whose entry_sha256 does not match
+    # the stripped JS product must be rejected before any build.
+    with tempfile.TemporaryDirectory() as tmp:
+        source = os.path.join(
+            root, "examples", "extension_apps", "lang", "ts", "main.ts")
+        with open(source, encoding="utf-8") as handle:
+            main_ts = handle.read()
+        with open(os.path.join(tmp, "main.ts"), "w", encoding="utf-8") as handle:
+            handle.write(main_ts)
+        forged = os.path.join(tmp, "manifest.json")
+        with open(forged, "w", encoding="utf-8") as handle:
+            json.dump({
+                "abi": 2, "id": "forged-ts", "version": "1.0.0",
+                "language": "ts", "execution_profile": "script",
+                "entry": "main.js", "entry_sha256": "0" * 64,
+                "limits": {"storage_kb": 16},
+            }, handle)
+        try:
+            eapp_harness.run_ts_quickjs(root, forged)
+            raise AssertionError("forged entry_sha256 must be rejected")
+        except eapp_harness.HarnessError as exc:
+            assert "entry_sha256" in str(exc), exc
     with tempfile.TemporaryDirectory() as tmp:
         exe = _build_taiqu(root, tmp)
         assert exe, "taiqu-algo must build for its regression selftest"
@@ -210,7 +286,8 @@ def selftest(root):
                     [sys.executable, regression, "--bin", exe, "--selftest"],
                     root), "tampered taiqu baseline must be rejected"
     print("selftest ok: bad manifest, corrupted 698 frame, unknown "
-          "scenario and tampered taiqu baseline are rejected")
+          "scenario, forged TS entry_sha256 and tampered taiqu baseline "
+          "are rejected")
     return True
 
 
@@ -222,16 +299,21 @@ def main():
     root = os.path.abspath(args.root)
     if args.selftest:
         return 0 if selftest(root) else 1
-    ok = conformance(root)
-    ok = samples(root) and ok
-    ok = taiqu_algo(root) and ok
+    ok = True
+    for label, check in (("conformance", conformance), ("samples", samples),
+                         ("ts-quickjs", ts_quickjs), ("taiqu-algo", taiqu_algo)):
+        try:
+            ok = check(root) and ok
+        except Exception as exc:
+            print(f"❌ [EAPP_CI] {label}: {exc}")
+            ok = False
     if not ok:
         print("❌ [EAPP_CI] six-language conformance / .eapp samples failed")
         return 1
     print("✅ [EAPP_CI] 6/6 language conformance green; 6 language .eapp "
           "samples + MQTT/698 northbound + iems-demand-control samples "
-          "built, ran, asserted; taiqu-algo synthetic regression in "
-          "baseline")
+          "built, ran, asserted; TS main.ts stripped and run on the QuickJS "
+          "script host; taiqu-algo synthetic regression in baseline")
     return 0
 
 

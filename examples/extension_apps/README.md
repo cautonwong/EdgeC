@@ -30,6 +30,15 @@ resolves/reads its point, publishes read+1.0, logs and exits.
 host in `catalog/eapp_harness.py` and asserts every call, alongside the
 six-language SDK conformance vectors.
 
+`lang/ts/` is the TypeScript script-profile seed (`execution_profile:
+script`, `language: ts`). Only `main.ts` is checked in; `tools/ts_eapp_strip.py`
+strips it to the deterministic single-file JS product whose SHA-256 is the
+manifest `entry_sha256`, and `lang/ts/fake_host.c` runs the stripped product on
+`components/data_plane/script_eapp_host` (embedded QuickJS) asserting the four-sample
+sliding average publishes 221.0. It is not in any product closure and is not
+verified on real hardware; packaging/install/launch wiring is documented in
+`sdk/README.md`.
+
 ## Northbound samples
 
 - `northbound-mqtt/mqtt_app.py`: reads its point via the host SDK, then
