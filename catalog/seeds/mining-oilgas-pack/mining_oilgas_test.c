@@ -108,10 +108,9 @@ static void check_fail_closed(const char *label, mining_oilgas_output_t out,
     check_num(buf, out.peak_kw, frozen_peak);
 }
 
-int main(void) {
+/* Defaults are the documented placeholder values. */
+static void test_defaults(void) {
     const mining_oilgas_config_t *cfg = &mining_oilgas_default_config;
-
-    /* Defaults are the documented placeholder values. */
     check_num("default demand cap", cfg->demand_cap_kw, 120.0);
     check_num("default ch4 warn", cfg->ch4_warn_pct_lel, 20.0);
     check_num("default ch4 alarm", cfg->ch4_alarm_pct_lel, 40.0);
@@ -119,17 +118,25 @@ int main(void) {
     check_num("default h2s alarm", cfg->h2s_alarm_ppm, 20.0);
     check_num("default stale limit", cfg->stale_limit_ms, 5000.0);
     check_true("default config valid", mining_oilgas_config_valid(cfg));
+}
 
-    /* Vector 1: 30+50+20=100 kW, dt=360 -> +10 kWh, peak 100, headroom 20. */
+/* Vector 1: 30+50+20=100 kW, dt=360 -> +10 kWh, peak 100, headroom 20.
+ * Vector 2: 40+60+30=130 kW, dt=180 -> +6.5 kWh (16.5 total), peak 130,
+ * headroom -10, advisory 10, ch4=25 -> 1, h2s=5 -> 0, overall 1. */
+static void test_load_accumulation(void) {
+    const mining_oilgas_config_t *cfg = &mining_oilgas_default_config;
     mining_oilgas_state_t st = {0.0, 0.0};
-    mining_oilgas_input_t in = base_input();
+    mining_oilgas_input_t in;
+    mining_oilgas_output_t out;
+
+    in = base_input();
     in.pumpjack_kw = 30.0;
     in.compressor_kw = 50.0;
     in.vent_fan_kw = 20.0;
     in.ch4_pct_lel = 10.0;
     in.h2s_ppm = 5.0;
     in.dt_s = 360.0;
-    mining_oilgas_output_t out = mining_oilgas_evaluate(cfg, &in, &st);
+    out = mining_oilgas_evaluate(cfg, &in, &st);
     check_true("v1 valid", out.valid);
     check_num("v1 total", out.total_kw, 100.0);
     check_num("v1 energy +10", out.energy_kwh, 10.0);
@@ -145,8 +152,6 @@ int main(void) {
     check_num("v1 state energy", st.energy_kwh, 10.0);
     check_num("v1 state peak", st.peak_kw, 100.0);
 
-    /* Vector 2: 40+60+30=130 kW, dt=180 -> +6.5 kWh (16.5 total), peak 130,
-     * headroom -10, advisory 10, ch4=25 -> 1, h2s=5 -> 0, overall 1. */
     in = base_input();
     in.pumpjack_kw = 40.0;
     in.compressor_kw = 60.0;
@@ -168,278 +173,302 @@ int main(void) {
     check_true("v2 not degraded", !out.degraded);
     check_num("v2 state energy", st.energy_kwh, 16.5);
     check_num("v2 state peak", st.peak_kw, 130.0);
+}
 
-    /* Vector 3: threshold classification and inclusive boundaries. */
-    {
-        static const struct {
-            const char *label;
-            double ch4;
-            double h2s;
-            int ch4_level;
-            int h2s_level;
-            int gas_level;
-        } cases[] = {
-            {"v3 ch4=45 h2s=15", 45.0, 15.0, 2, 1, 2},
-            {"v3 ch4=20 boundary", 20.0, 0.0, 1, 0, 1},
-            {"v3 ch4=40 boundary", 40.0, 0.0, 2, 0, 2},
-            {"v3 h2s=10 boundary", 0.0, 10.0, 0, 1, 1},
-            {"v3 h2s=20 boundary", 0.0, 20.0, 0, 2, 2},
-            {"v3 below warn", 19.999, 9.999, 0, 0, 0},
-        };
-        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-            mining_oilgas_state_t gst = {0.0, 0.0};
-            mining_oilgas_input_t gin = base_input();
-            gin.pumpjack_kw = 10.0;
-            gin.compressor_kw = 10.0;
-            gin.vent_fan_kw = 10.0;
-            gin.ch4_pct_lel = cases[i].ch4;
-            gin.h2s_ppm = cases[i].h2s;
-            gin.dt_s = 60.0;
-            mining_oilgas_output_t gout =
-                mining_oilgas_evaluate(cfg, &gin, &gst);
-            check_true(cases[i].label, gout.valid);
-            check_int("v3 ch4 level", gout.ch4_level, cases[i].ch4_level);
-            check_int("v3 h2s level", gout.h2s_level, cases[i].h2s_level);
-            check_int("v3 gas level", gout.gas_alarm_level,
-                      cases[i].gas_level);
-            check_true("v3 not overrange", !gout.overrange);
-        }
+/* Vector 3: threshold classification and inclusive boundaries. */
+static void test_gas_threshold_table(void) {
+    const mining_oilgas_config_t *cfg = &mining_oilgas_default_config;
+    static const struct {
+        const char *label;
+        double ch4;
+        double h2s;
+        int ch4_level;
+        int h2s_level;
+        int gas_level;
+    } cases[] = {
+        {"v3 ch4=45 h2s=15", 45.0, 15.0, 2, 1, 2},
+        {"v3 ch4=20 boundary", 20.0, 0.0, 1, 0, 1},
+        {"v3 ch4=40 boundary", 40.0, 0.0, 2, 0, 2},
+        {"v3 h2s=10 boundary", 0.0, 10.0, 0, 1, 1},
+        {"v3 h2s=20 boundary", 0.0, 20.0, 0, 2, 2},
+        {"v3 below warn", 19.999, 9.999, 0, 0, 0},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        mining_oilgas_state_t gst = {0.0, 0.0};
+        mining_oilgas_input_t gin = base_input();
+        gin.pumpjack_kw = 10.0;
+        gin.compressor_kw = 10.0;
+        gin.vent_fan_kw = 10.0;
+        gin.ch4_pct_lel = cases[i].ch4;
+        gin.h2s_ppm = cases[i].h2s;
+        gin.dt_s = 60.0;
+        mining_oilgas_output_t gout =
+            mining_oilgas_evaluate(cfg, &gin, &gst);
+        check_true(cases[i].label, gout.valid);
+        check_int("v3 ch4 level", gout.ch4_level, cases[i].ch4_level);
+        check_int("v3 h2s level", gout.h2s_level, cases[i].h2s_level);
+        check_int("v3 gas level", gout.gas_alarm_level,
+                  cases[i].gas_level);
+        check_true("v3 not overrange", !gout.overrange);
     }
+}
 
-    /* Vector 4: fan offline excludes 999 kW, degraded_offline, 80 kW only. */
-    {
-        mining_oilgas_state_t dst = {0.0, 0.0};
-        mining_oilgas_input_t din = base_input();
-        din.pumpjack_kw = 30.0;
-        din.compressor_kw = 50.0;
-        din.vent_fan_kw = 999.0;
-        din.vent_fan_online = false;
-        din.ch4_pct_lel = 5.0;
-        din.h2s_ppm = 5.0;
-        din.dt_s = 360.0;
-        mining_oilgas_output_t dout =
-            mining_oilgas_evaluate(cfg, &din, &dst);
-        check_true("v4 valid", dout.valid);
-        check_num("v4 total 80", dout.total_kw, 80.0);
-        check_true("v4 degraded", dout.degraded);
-        check_str("v4 reason", mining_oilgas_reason_name(dout.reason),
-                  "degraded_offline");
-        check_num("v4 energy 8", dout.energy_kwh, 8.0);
-        check_num("v4 peak 80", dout.peak_kw, 80.0);
-        check_num("v4 headroom 40", dout.headroom_kw, 40.0);
-        check_num("v4 advisory 0", dout.shed_advisory_kw, 0.0);
-        check_int("v4 gas 0", dout.gas_alarm_level, 0);
-        check_num("v4 state energy", dst.energy_kwh, 8.0);
-    }
+/* Vector 4: fan offline excludes 999 kW, degraded_offline, 80 kW only. */
+static void test_offline_degraded(void) {
+    const mining_oilgas_config_t *cfg = &mining_oilgas_default_config;
+    mining_oilgas_state_t dst = {0.0, 0.0};
+    mining_oilgas_input_t din = base_input();
+    din.pumpjack_kw = 30.0;
+    din.compressor_kw = 50.0;
+    din.vent_fan_kw = 999.0;
+    din.vent_fan_online = false;
+    din.ch4_pct_lel = 5.0;
+    din.h2s_ppm = 5.0;
+    din.dt_s = 360.0;
+    mining_oilgas_output_t dout =
+        mining_oilgas_evaluate(cfg, &din, &dst);
+    check_true("v4 valid", dout.valid);
+    check_num("v4 total 80", dout.total_kw, 80.0);
+    check_true("v4 degraded", dout.degraded);
+    check_str("v4 reason", mining_oilgas_reason_name(dout.reason),
+              "degraded_offline");
+    check_num("v4 energy 8", dout.energy_kwh, 8.0);
+    check_num("v4 peak 80", dout.peak_kw, 80.0);
+    check_num("v4 headroom 40", dout.headroom_kw, 40.0);
+    check_num("v4 advisory 0", dout.shed_advisory_kw, 0.0);
+    check_int("v4 gas 0", dout.gas_alarm_level, 0);
+    check_num("v4 state energy", dst.energy_kwh, 8.0);
+}
 
-    /* Negative class 1: bad data -> invalid, fail-closed, energy/peak frozen. */
-    {
-        mining_oilgas_state_t bst = {16.5, 130.0};
+/* Negative class 1: bad data -> invalid, fail-closed, energy/peak frozen. */
+static void test_bad_data_fail_closed(void) {
+    const mining_oilgas_config_t *cfg = &mining_oilgas_default_config;
+    mining_oilgas_state_t bst = {16.5, 130.0};
+    mining_oilgas_input_t in;
+    mining_oilgas_output_t out;
 
-        in = base_input();
-        in.compressor_kw = 50.0;
-        in.pumpjack_kw = NAN;
-        out = mining_oilgas_evaluate(cfg, &in, &bst);
-        check_fail_closed("bad NaN load", out, "invalid", 16.5, 130.0);
+    in = base_input();
+    in.compressor_kw = 50.0;
+    in.pumpjack_kw = NAN;
+    out = mining_oilgas_evaluate(cfg, &in, &bst);
+    check_fail_closed("bad NaN load", out, "invalid", 16.5, 130.0);
 
-        in = base_input();
-        in.pumpjack_kw = 10.0;
-        in.ch4_pct_lel = -1.0;
-        out = mining_oilgas_evaluate(cfg, &in, &bst);
-        check_fail_closed("bad negative ch4", out, "invalid", 16.5, 130.0);
+    in = base_input();
+    in.pumpjack_kw = 10.0;
+    in.ch4_pct_lel = -1.0;
+    out = mining_oilgas_evaluate(cfg, &in, &bst);
+    check_fail_closed("bad negative ch4", out, "invalid", 16.5, 130.0);
 
-        in = base_input();
-        in.pumpjack_kw = 10.0;
-        in.h2s_ppm = -0.5;
-        out = mining_oilgas_evaluate(cfg, &in, &bst);
-        check_fail_closed("bad negative h2s", out, "invalid", 16.5, 130.0);
+    in = base_input();
+    in.pumpjack_kw = 10.0;
+    in.h2s_ppm = -0.5;
+    out = mining_oilgas_evaluate(cfg, &in, &bst);
+    check_fail_closed("bad negative h2s", out, "invalid", 16.5, 130.0);
 
-        in = base_input();
-        in.pumpjack_kw = 10.0;
-        in.inputs_valid = false;
-        out = mining_oilgas_evaluate(cfg, &in, &bst);
-        check_fail_closed("bad inputs_valid false", out, "invalid", 16.5,
-                          130.0);
+    in = base_input();
+    in.pumpjack_kw = 10.0;
+    in.inputs_valid = false;
+    out = mining_oilgas_evaluate(cfg, &in, &bst);
+    check_fail_closed("bad inputs_valid false", out, "invalid", 16.5,
+                      130.0);
 
-        in = base_input();
-        in.vent_fan_kw = -0.5;
-        out = mining_oilgas_evaluate(cfg, &in, &bst);
-        check_fail_closed("bad negative load", out, "invalid", 16.5, 130.0);
+    in = base_input();
+    in.vent_fan_kw = -0.5;
+    out = mining_oilgas_evaluate(cfg, &in, &bst);
+    check_fail_closed("bad negative load", out, "invalid", 16.5, 130.0);
 
-        in = base_input();
-        in.h2s_ppm = INFINITY;
-        out = mining_oilgas_evaluate(cfg, &in, &bst);
-        check_fail_closed("bad infinite h2s", out, "invalid", 16.5, 130.0);
+    in = base_input();
+    in.h2s_ppm = INFINITY;
+    out = mining_oilgas_evaluate(cfg, &in, &bst);
+    check_fail_closed("bad infinite h2s", out, "invalid", 16.5, 130.0);
 
-        check_num("bad state energy unchanged", bst.energy_kwh, 16.5);
-        check_num("bad state peak unchanged", bst.peak_kw, 130.0);
-    }
+    check_num("bad state energy unchanged", bst.energy_kwh, 16.5);
+    check_num("bad state peak unchanged", bst.peak_kw, 130.0);
+}
 
-    /* Negative class 2: stale / gas offline -> level 3 and frozen. */
-    {
-        mining_oilgas_state_t sst = {16.5, 130.0};
+/* Negative class 2: stale / gas offline -> level 3 and frozen. */
+static void test_stale_and_offline(void) {
+    const mining_oilgas_config_t *cfg = &mining_oilgas_default_config;
+    mining_oilgas_state_t sst = {16.5, 130.0};
+    mining_oilgas_input_t in;
+    mining_oilgas_output_t out;
 
-        in = base_input();
-        in.pumpjack_kw = 10.0;
-        in.age_ms = 6000.0;
-        out = mining_oilgas_evaluate(cfg, &in, &sst);
-        check_fail_closed("stale age 6000", out, "invalid", 16.5, 130.0);
+    in = base_input();
+    in.pumpjack_kw = 10.0;
+    in.age_ms = 6000.0;
+    out = mining_oilgas_evaluate(cfg, &in, &sst);
+    check_fail_closed("stale age 6000", out, "invalid", 16.5, 130.0);
 
-        in = base_input();
-        in.pumpjack_kw = 10.0;
-        in.gas_online = false;
-        out = mining_oilgas_evaluate(cfg, &in, &sst);
-        check_fail_closed("gas offline", out, "invalid", 16.5, 130.0);
+    in = base_input();
+    in.pumpjack_kw = 10.0;
+    in.gas_online = false;
+    out = mining_oilgas_evaluate(cfg, &in, &sst);
+    check_fail_closed("gas offline", out, "invalid", 16.5, 130.0);
 
-        check_num("stale state energy unchanged", sst.energy_kwh, 16.5);
-        check_num("stale state peak unchanged", sst.peak_kw, 130.0);
+    check_num("stale state energy unchanged", sst.energy_kwh, 16.5);
+    check_num("stale state peak unchanged", sst.peak_kw, 130.0);
 
-        /* Boundary: age_ms == stale_limit_ms is still fresh. */
-        mining_oilgas_state_t edge = {0.0, 0.0};
-        in = base_input();
-        in.pumpjack_kw = 30.0;
-        in.compressor_kw = 50.0;
-        in.vent_fan_kw = 20.0;
-        in.age_ms = 5000.0;
-        out = mining_oilgas_evaluate(cfg, &in, &edge);
-        check_true("age 5000 boundary valid", out.valid);
-        check_num("age 5000 total", out.total_kw, 100.0);
-    }
+    /* Boundary: age_ms == stale_limit_ms is still fresh. */
+    mining_oilgas_state_t edge = {0.0, 0.0};
+    in = base_input();
+    in.pumpjack_kw = 30.0;
+    in.compressor_kw = 50.0;
+    in.vent_fan_kw = 20.0;
+    in.age_ms = 5000.0;
+    out = mining_oilgas_evaluate(cfg, &in, &edge);
+    check_true("age 5000 boundary valid", out.valid);
+    check_num("age 5000 total", out.total_kw, 100.0);
+}
 
-    /* Negative class 3: invalid config -> config_error, fail-closed. */
-    {
-        mining_oilgas_state_t cst = {16.5, 130.0};
-        mining_oilgas_input_t cin = base_input();
-        cin.pumpjack_kw = 30.0;
-        cin.compressor_kw = 50.0;
-        cin.vent_fan_kw = 20.0;
+/* Negative class 3: invalid config -> config_error, fail-closed. */
+static void test_invalid_config(void) {
+    const mining_oilgas_config_t *cfg = &mining_oilgas_default_config;
+    mining_oilgas_state_t cst = {16.5, 130.0};
+    mining_oilgas_input_t cin = base_input();
+    cin.pumpjack_kw = 30.0;
+    cin.compressor_kw = 50.0;
+    cin.vent_fan_kw = 20.0;
+    mining_oilgas_output_t out;
 
-        mining_oilgas_config_t bad;
+    mining_oilgas_config_t bad;
 
-        bad = *cfg;
-        bad.ch4_warn_pct_lel = 40.0;
-        bad.ch4_alarm_pct_lel = 40.0;
-        check_true("cfg ch4 warn==alarm invalid",
-                   !mining_oilgas_config_valid(&bad));
-        out = mining_oilgas_evaluate(&bad, &cin, &cst);
-        check_fail_closed("cfg ch4 warn==alarm", out, "config_error", 16.5,
-                          130.0);
+    bad = *cfg;
+    bad.ch4_warn_pct_lel = 40.0;
+    bad.ch4_alarm_pct_lel = 40.0;
+    check_true("cfg ch4 warn==alarm invalid",
+               !mining_oilgas_config_valid(&bad));
+    out = mining_oilgas_evaluate(&bad, &cin, &cst);
+    check_fail_closed("cfg ch4 warn==alarm", out, "config_error", 16.5,
+                      130.0);
 
-        bad = *cfg;
-        bad.demand_cap_kw = 0.0;
-        check_true("cfg cap 0 invalid", !mining_oilgas_config_valid(&bad));
-        out = mining_oilgas_evaluate(&bad, &cin, &cst);
-        check_fail_closed("cfg cap 0", out, "config_error", 16.5, 130.0);
+    bad = *cfg;
+    bad.demand_cap_kw = 0.0;
+    check_true("cfg cap 0 invalid", !mining_oilgas_config_valid(&bad));
+    out = mining_oilgas_evaluate(&bad, &cin, &cst);
+    check_fail_closed("cfg cap 0", out, "config_error", 16.5, 130.0);
 
-        bad = *cfg;
-        bad.ch4_warn_pct_lel = 50.0;
-        bad.ch4_alarm_pct_lel = 40.0;
-        check_true("cfg ch4 warn>alarm invalid",
-                   !mining_oilgas_config_valid(&bad));
-        out = mining_oilgas_evaluate(&bad, &cin, &cst);
-        check_fail_closed("cfg ch4 warn>alarm", out, "config_error", 16.5,
-                          130.0);
+    bad = *cfg;
+    bad.ch4_warn_pct_lel = 50.0;
+    bad.ch4_alarm_pct_lel = 40.0;
+    check_true("cfg ch4 warn>alarm invalid",
+               !mining_oilgas_config_valid(&bad));
+    out = mining_oilgas_evaluate(&bad, &cin, &cst);
+    check_fail_closed("cfg ch4 warn>alarm", out, "config_error", 16.5,
+                      130.0);
 
-        bad = *cfg;
-        bad.h2s_warn_ppm = 10.0;
-        bad.h2s_alarm_ppm = 10.0;
-        check_true("cfg h2s warn==alarm invalid",
-                   !mining_oilgas_config_valid(&bad));
-        out = mining_oilgas_evaluate(&bad, &cin, &cst);
-        check_fail_closed("cfg h2s warn==alarm", out, "config_error", 16.5,
-                          130.0);
+    bad = *cfg;
+    bad.h2s_warn_ppm = 10.0;
+    bad.h2s_alarm_ppm = 10.0;
+    check_true("cfg h2s warn==alarm invalid",
+               !mining_oilgas_config_valid(&bad));
+    out = mining_oilgas_evaluate(&bad, &cin, &cst);
+    check_fail_closed("cfg h2s warn==alarm", out, "config_error", 16.5,
+                      130.0);
 
-        bad = *cfg;
-        bad.ch4_alarm_pct_lel = 101.0;
-        check_true("cfg ch4 alarm>100 invalid",
-                   !mining_oilgas_config_valid(&bad));
-        out = mining_oilgas_evaluate(&bad, &cin, &cst);
-        check_fail_closed("cfg ch4 alarm>100", out, "config_error", 16.5,
-                          130.0);
+    bad = *cfg;
+    bad.ch4_alarm_pct_lel = 101.0;
+    check_true("cfg ch4 alarm>100 invalid",
+               !mining_oilgas_config_valid(&bad));
+    out = mining_oilgas_evaluate(&bad, &cin, &cst);
+    check_fail_closed("cfg ch4 alarm>100", out, "config_error", 16.5,
+                      130.0);
 
-        bad = *cfg;
-        bad.stale_limit_ms = 0.0;
-        check_true("cfg stale 0 invalid", !mining_oilgas_config_valid(&bad));
-        out = mining_oilgas_evaluate(&bad, &cin, &cst);
-        check_fail_closed("cfg stale 0", out, "config_error", 16.5, 130.0);
+    bad = *cfg;
+    bad.stale_limit_ms = 0.0;
+    check_true("cfg stale 0 invalid", !mining_oilgas_config_valid(&bad));
+    out = mining_oilgas_evaluate(&bad, &cin, &cst);
+    check_fail_closed("cfg stale 0", out, "config_error", 16.5, 130.0);
 
-        bad = *cfg;
-        bad.demand_cap_kw = NAN;
-        check_true("cfg non-finite invalid", !mining_oilgas_config_valid(&bad));
-        out = mining_oilgas_evaluate(&bad, &cin, &cst);
-        check_fail_closed("cfg non-finite", out, "config_error", 16.5, 130.0);
+    bad = *cfg;
+    bad.demand_cap_kw = NAN;
+    check_true("cfg non-finite invalid", !mining_oilgas_config_valid(&bad));
+    out = mining_oilgas_evaluate(&bad, &cin, &cst);
+    check_fail_closed("cfg non-finite", out, "config_error", 16.5, 130.0);
 
-        check_num("cfg state energy unchanged", cst.energy_kwh, 16.5);
-        check_num("cfg state peak unchanged", cst.peak_kw, 130.0);
-    }
+    check_num("cfg state energy unchanged", cst.energy_kwh, 16.5);
+    check_num("cfg state peak unchanged", cst.peak_kw, 130.0);
+}
 
-    /* Negative class 4: dt bounds and gas overrange. */
-    {
-        mining_oilgas_state_t tst = {16.5, 130.0};
+/* Negative class 4: dt bounds and gas overrange. */
+static void test_dt_bounds_and_overrange(void) {
+    const mining_oilgas_config_t *cfg = &mining_oilgas_default_config;
+    mining_oilgas_state_t tst = {16.5, 130.0};
+    mining_oilgas_input_t in;
+    mining_oilgas_output_t out;
 
-        in = base_input();
-        in.pumpjack_kw = 10.0;
-        in.dt_s = 0.0;
-        out = mining_oilgas_evaluate(cfg, &in, &tst);
-        check_fail_closed("dt 0 invalid", out, "invalid", 16.5, 130.0);
+    in = base_input();
+    in.pumpjack_kw = 10.0;
+    in.dt_s = 0.0;
+    out = mining_oilgas_evaluate(cfg, &in, &tst);
+    check_fail_closed("dt 0 invalid", out, "invalid", 16.5, 130.0);
 
-        in = base_input();
-        in.pumpjack_kw = 10.0;
-        in.dt_s = 7200.0;
-        out = mining_oilgas_evaluate(cfg, &in, &tst);
-        check_fail_closed("dt 7200 invalid", out, "invalid", 16.5, 130.0);
+    in = base_input();
+    in.pumpjack_kw = 10.0;
+    in.dt_s = 7200.0;
+    out = mining_oilgas_evaluate(cfg, &in, &tst);
+    check_fail_closed("dt 7200 invalid", out, "invalid", 16.5, 130.0);
 
-        check_num("dt state energy unchanged", tst.energy_kwh, 16.5);
-        check_num("dt state peak unchanged", tst.peak_kw, 130.0);
+    check_num("dt state energy unchanged", tst.energy_kwh, 16.5);
+    check_num("dt state peak unchanged", tst.peak_kw, 130.0);
 
-        /* dt_s == 3600 boundary is accepted: 10 kW * 1 h = 10 kWh. */
-        mining_oilgas_state_t one_hour = {0.0, 0.0};
-        in = base_input();
-        in.pumpjack_kw = 10.0;
-        in.dt_s = 3600.0;
-        out = mining_oilgas_evaluate(cfg, &in, &one_hour);
-        check_true("dt 3600 boundary valid", out.valid);
-        check_num("dt 3600 energy 10", out.energy_kwh, 10.0);
+    /* dt_s == 3600 boundary is accepted: 10 kW * 1 h = 10 kWh. */
+    mining_oilgas_state_t one_hour = {0.0, 0.0};
+    in = base_input();
+    in.pumpjack_kw = 10.0;
+    in.dt_s = 3600.0;
+    out = mining_oilgas_evaluate(cfg, &in, &one_hour);
+    check_true("dt 3600 boundary valid", out.valid);
+    check_num("dt 3600 energy 10", out.energy_kwh, 10.0);
 
-        /* Overrange ch4 = 120 %LEL -> level 2 + overrange, still valid. */
-        mining_oilgas_state_t ost = {0.0, 0.0};
-        in = base_input();
-        in.pumpjack_kw = 10.0;
-        in.compressor_kw = 10.0;
-        in.vent_fan_kw = 10.0;
-        in.ch4_pct_lel = 120.0;
-        in.h2s_ppm = 5.0;
-        in.dt_s = 360.0;
-        out = mining_oilgas_evaluate(cfg, &in, &ost);
-        check_true("ch4 overrange still valid", out.valid);
-        check_true("ch4 overrange flag", out.overrange);
-        check_int("ch4 overrange level 2", out.ch4_level, 2);
-        check_int("ch4 overrange h2s 0", out.h2s_level, 0);
-        check_int("ch4 overrange overall 2", out.gas_alarm_level, 2);
-        check_num("ch4 overrange total", out.total_kw, 30.0);
-        check_num("ch4 overrange energy 3", out.energy_kwh, 3.0);
-        check_str("ch4 overrange reason", mining_oilgas_reason_name(out.reason),
-                  "ok");
+    /* Overrange ch4 = 120 %LEL -> level 2 + overrange, still valid. */
+    mining_oilgas_state_t ost = {0.0, 0.0};
+    in = base_input();
+    in.pumpjack_kw = 10.0;
+    in.compressor_kw = 10.0;
+    in.vent_fan_kw = 10.0;
+    in.ch4_pct_lel = 120.0;
+    in.h2s_ppm = 5.0;
+    in.dt_s = 360.0;
+    out = mining_oilgas_evaluate(cfg, &in, &ost);
+    check_true("ch4 overrange still valid", out.valid);
+    check_true("ch4 overrange flag", out.overrange);
+    check_int("ch4 overrange level 2", out.ch4_level, 2);
+    check_int("ch4 overrange h2s 0", out.h2s_level, 0);
+    check_int("ch4 overrange overall 2", out.gas_alarm_level, 2);
+    check_num("ch4 overrange total", out.total_kw, 30.0);
+    check_num("ch4 overrange energy 3", out.energy_kwh, 3.0);
+    check_str("ch4 overrange reason", mining_oilgas_reason_name(out.reason),
+              "ok");
 
-        /* Overrange h2s = 150 ppm -> level 2 + overrange, still valid. */
-        ost.energy_kwh = 0.0;
-        ost.peak_kw = 0.0;
-        in = base_input();
-        in.pumpjack_kw = 10.0;
-        in.compressor_kw = 10.0;
-        in.vent_fan_kw = 10.0;
-        in.ch4_pct_lel = 5.0;
-        in.h2s_ppm = 150.0;
-        in.dt_s = 360.0;
-        out = mining_oilgas_evaluate(cfg, &in, &ost);
-        check_true("h2s overrange still valid", out.valid);
-        check_true("h2s overrange flag", out.overrange);
-        check_int("h2s overrange ch4 0", out.ch4_level, 0);
-        check_int("h2s overrange level 2", out.h2s_level, 2);
-        check_int("h2s overrange overall 2", out.gas_alarm_level, 2);
-        check_num("h2s overrange total", out.total_kw, 30.0);
-        check_num("h2s overrange energy 3", out.energy_kwh, 3.0);
-    }
+    /* Overrange h2s = 150 ppm -> level 2 + overrange, still valid. */
+    ost.energy_kwh = 0.0;
+    ost.peak_kw = 0.0;
+    in = base_input();
+    in.pumpjack_kw = 10.0;
+    in.compressor_kw = 10.0;
+    in.vent_fan_kw = 10.0;
+    in.ch4_pct_lel = 5.0;
+    in.h2s_ppm = 150.0;
+    in.dt_s = 360.0;
+    out = mining_oilgas_evaluate(cfg, &in, &ost);
+    check_true("h2s overrange still valid", out.valid);
+    check_true("h2s overrange flag", out.overrange);
+    check_int("h2s overrange ch4 0", out.ch4_level, 0);
+    check_int("h2s overrange level 2", out.h2s_level, 2);
+    check_int("h2s overrange overall 2", out.gas_alarm_level, 2);
+    check_num("h2s overrange total", out.total_kw, 30.0);
+    check_num("h2s overrange energy 3", out.energy_kwh, 3.0);
+}
+
+int main(void) {
+    test_defaults();
+    test_load_accumulation();
+    test_gas_threshold_table();
+    test_offline_degraded();
+    test_bad_data_fail_closed();
+    test_stale_and_offline();
+    test_invalid_config();
+    test_dt_bounds_and_overrange();
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
     if (g_failures != 0) {

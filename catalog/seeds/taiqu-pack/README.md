@@ -68,7 +68,8 @@ SDK（resolve/read/publish/log，坏质量 fail-closed）；测试
   `cfg->v_watt_start_dv/v_watt_stop_dv/v_pf1_dv/pf1_permille/v_pf2_dv/
   pf2_permille` 调整；功率因数负号语义 = 吸收无功。
 - 改充电分配策略：新增 `taiqu_pack_policy_t` 枚举值并在
-  `taiqu_pack_evaluate` 分配段实现；不变量固定为
+  `taiqu_pack.c` 的 `eval_charge_alloc` 分配段（含
+  `charge_alloc_priority` / `charge_alloc_fair`）实现；不变量固定为
   `sum(alloc) <= avail`、`alloc_i <= demand_i`、并计入
   `charge_alloc_total_w`。
 - 改演示接线为真实数组：在 `taiqu_pack_app.c` 的 `on_event` 中把单个

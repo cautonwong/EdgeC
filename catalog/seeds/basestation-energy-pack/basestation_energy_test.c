@@ -142,15 +142,7 @@ static void expect_config_invalid(const char *name,
     expect_invalid(name, basestation_energy_evaluate(&cfg, &st, &in));
 }
 
-int main(void) {
-    const basestation_energy_config_t cfg_default =
-        basestation_energy_default_config;
-    if (!basestation_energy_config_valid(&cfg_default)) {
-        fprintf(stderr, "FAIL default config must be valid\n");
-        failures++;
-    }
-    const basestation_energy_config_t cfg = base_cfg();
-
+static void test_config_validation(const basestation_energy_config_t cfg) {
     /* ------------------------------------------------------------------ */
     /* A. Config validation: every invalid config must be rejected and     */
     /*    evaluate() must return the fail-closed invalid decision.         */
@@ -213,6 +205,12 @@ int main(void) {
         c.fuel_warn_pct = 101.0;
         expect_config_invalid("A-fuel-warn-101", c);
     }
+}
+
+/* NULL arguments to evaluate() and init() semantics (reset / default /
+ * bad-config rejection) stay fail-closed. */
+static void test_null_and_init_semantics(
+    const basestation_energy_config_t cfg) {
     {
         basestation_energy_state_t st = state_stopped(AT_HOUR(12), 60.0);
         basestation_energy_input_t in =
@@ -250,6 +248,9 @@ int main(void) {
         }
     }
 
+}
+
+static void test_backup_hours(const basestation_energy_config_t cfg) {
     /* ------------------------------------------------------------------ */
     /* B. Rule 1: backup-hours hand arithmetic.                            */
     /* ------------------------------------------------------------------ */
@@ -295,6 +296,9 @@ int main(void) {
                         BASESTATION_ALARM_OK);
     }
 
+}
+
+static void test_genset_start_stop(const basestation_energy_config_t cfg) {
     /* ------------------------------------------------------------------ */
     /* C. Rule 2: genset start/stop with min run/off anti-cycling.         */
     /* ------------------------------------------------------------------ */
@@ -443,6 +447,9 @@ int main(void) {
         }
     }
 
+}
+
+static void test_peak_valley_pv(const basestation_energy_config_t cfg) {
     /* ------------------------------------------------------------------ */
     /* D. Rule 3: peak shaving / valley charging / PV surplus charging.   */
     /* ------------------------------------------------------------------ */
@@ -583,6 +590,9 @@ int main(void) {
                         BASESTATION_ALARM_OK);
     }
 
+}
+
+static void test_outage_alarms(const basestation_energy_config_t cfg) {
     /* ------------------------------------------------------------------ */
     /* E. Rule 4: outage risk alarms.                                      */
     /* ------------------------------------------------------------------ */
@@ -675,6 +685,9 @@ int main(void) {
                         BASESTATION_GENSET_HOLD, BASESTATION_ALARM_OK);
     }
 
+}
+
+static void test_negative_paths(const basestation_energy_config_t cfg) {
     /* ------------------------------------------------------------------ */
     /* F. Negative paths: bad data / out-of-range / stale / fail-closed.   */
     /* ------------------------------------------------------------------ */
@@ -776,6 +789,25 @@ int main(void) {
         expect_invalid("F3b-stale",
                        basestation_energy_evaluate(&cfg, &st, &healthy));
     }
+
+}
+
+int main(void) {
+    const basestation_energy_config_t cfg_default =
+        basestation_energy_default_config;
+    if (!basestation_energy_config_valid(&cfg_default)) {
+        fprintf(stderr, "FAIL default config must be valid\n");
+        failures++;
+    }
+    const basestation_energy_config_t cfg = base_cfg();
+
+    test_config_validation(cfg);
+    test_null_and_init_semantics(cfg);
+    test_backup_hours(cfg);
+    test_genset_start_stop(cfg);
+    test_peak_valley_pv(cfg);
+    test_outage_alarms(cfg);
+    test_negative_paths(cfg);
 
     if (failures) {
         fprintf(stderr, "basestation-energy-pack host test: %d failures\n",

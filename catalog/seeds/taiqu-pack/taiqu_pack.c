@@ -90,11 +90,16 @@ void taiqu_pack_config_default(taiqu_pack_config_t *cfg) {
     cfg->policy = TAIQU_PACK_POLICY_PRIORITY;
 }
 
-taiqu_pack_status_t taiqu_pack_evaluate(const taiqu_pack_config_t *cfg,
-                                        const taiqu_pack_input_t *in,
-                                        taiqu_pack_pv_cmd_t *pv_cmds_out,
-                                        int32_t *charge_alloc_out,
-                                        taiqu_pack_output_t *out) {
+/* Fail-closed input validation in the exact contract order: NULL args,
+ * config consistency, count ranges, required array pointers, base load.
+ * On failure clears the outputs exactly as the evaluate contract requires
+ * (the count-range branch zeroes only the summary struct) and returns the
+ * error status. */
+static taiqu_pack_status_t validate_inputs(const taiqu_pack_config_t *cfg,
+                                           const taiqu_pack_input_t *in,
+                                           taiqu_pack_pv_cmd_t *pv_cmds_out,
+                                           int32_t *charge_alloc_out,
+                                           taiqu_pack_output_t *out) {
     if (!out) {
         return TAIQU_PACK_ERR_NULL;
     }
@@ -127,11 +132,13 @@ taiqu_pack_status_t taiqu_pack_evaluate(const taiqu_pack_config_t *cfg,
                       in->inverter_count, in->charger_count);
         return TAIQU_PACK_ERR_RANGE;
     }
+    return TAIQU_PACK_OK;
+}
 
-    memset(out, 0, sizeof(*out));
-    out->heavy_phase = -1;
-
-    /* ---- 1) 线损 ------------------------------------------------------ */
+/* ---- 1) 线损：覆盖率与损耗率 ------------------------------------------- */
+static void eval_line_loss(const taiqu_pack_config_t *cfg,
+                           const taiqu_pack_input_t *in,
+                           taiqu_pack_output_t *out) {
     uint32_t meters_valid = 0;
     uint32_t meters_bad = 0;
     int64_t meter_sum = 0;
@@ -169,8 +176,11 @@ taiqu_pack_status_t taiqu_pack_evaluate(const taiqu_pack_config_t *cfg,
             out->flags |= TAIQU_PACK_FLAG_NEGATIVE_LOSS;
         }
     }
+}
 
-    /* ---- 2) 三相不平衡 ------------------------------------------------ */
+/* ---- 2) 三相不平衡：epsilon 与重相 -------------------------------------- */
+static void eval_unbalance(const taiqu_pack_input_t *in,
+                           taiqu_pack_output_t *out) {
     int32_t ia = in->ia_ma;
     int32_t ib = in->ib_ma;
     int32_t ic = in->ic_ma;
@@ -213,8 +223,13 @@ taiqu_pack_status_t taiqu_pack_evaluate(const taiqu_pack_config_t *cfg,
             out->unbalance_valid = 1;
         }
     }
+}
 
-    /* ---- 3) 光伏群调 -------------------------------------------------- */
+/* ---- 3) 光伏群调：Volt-Watt 限发 + 功率因数指令 ------------------------- */
+static void eval_pv_cmds(const taiqu_pack_config_t *cfg,
+                         const taiqu_pack_input_t *in,
+                         taiqu_pack_pv_cmd_t *pv_cmds_out,
+                         taiqu_pack_output_t *out) {
     int64_t pv_total = 0;
     uint32_t pv_valid_count = 0;
     uint32_t pv_invalid_count = 0;
@@ -261,8 +276,85 @@ taiqu_pack_status_t taiqu_pack_evaluate(const taiqu_pack_config_t *cfg,
     out->pv_limit_total_w = pv_total;
     out->pv_cmds_valid = pv_valid_count;
     out->pv_cmds_invalid = pv_invalid_count;
+}
 
-    /* ---- 4) 有序充电 -------------------------------------------------- */
+/* ---- 4a) 有序充电 PRIORITY：按 priority 降序依次分配 -------------------- */
+static void charge_alloc_priority(const taiqu_pack_input_t *in, int64_t avail,
+                                  int32_t *charge_alloc_out) {
+    uint8_t done[TAIQU_PACK_MAX_CHARGERS];
+    memset(done, 0, sizeof(done));
+    int64_t remaining = avail;
+    for (uint32_t round = 0; round < in->charger_count; round++) {
+        int32_t best_prio = 0;
+        int have = 0;
+        uint32_t best_idx = 0;
+        for (uint32_t i = 0; i < in->charger_count; i++) {
+            if (done[i] || !charger_good(&in->chargers[i])) continue;
+            if (!have || in->chargers[i].priority > best_prio) {
+                best_prio = in->chargers[i].priority;
+                best_idx = i;
+                have = 1;
+            }
+        }
+        if (!have) break;
+        done[best_idx] = 1;
+        int64_t demand = in->chargers[best_idx].demand_w;
+        int64_t alloc = demand < remaining ? demand : remaining;
+        if (alloc < 0) alloc = 0;
+        charge_alloc_out[best_idx] = (int32_t)alloc;
+        remaining -= alloc;
+    }
+}
+
+/* ---- 4b) 有序充电 FAIR：按需求比例分配 + 余数逐瓦补给 -------------------- */
+static void charge_alloc_fair(const taiqu_pack_input_t *in, int64_t avail,
+                              int32_t *charge_alloc_out) {
+    int64_t total_demand = 0;
+    for (uint32_t i = 0; i < in->charger_count; i++) {
+        if (charger_good(&in->chargers[i])) {
+            total_demand += in->chargers[i].demand_w;
+        }
+    }
+    if (total_demand > 0) {
+        if (avail >= total_demand) {
+            for (uint32_t i = 0; i < in->charger_count; i++) {
+                if (charger_good(&in->chargers[i])) {
+                    charge_alloc_out[i] = in->chargers[i].demand_w;
+                }
+            }
+        } else {
+            int64_t assigned = 0;
+            for (uint32_t i = 0; i < in->charger_count; i++) {
+                if (!charger_good(&in->chargers[i])) continue;
+                int64_t alloc = (int64_t)in->chargers[i].demand_w *
+                                avail / total_demand;
+                charge_alloc_out[i] = (int32_t)alloc;
+                assigned += alloc;
+            }
+            int64_t rem = avail - assigned;
+            while (rem > 0) {
+                int progressed = 0;
+                for (uint32_t i = 0;
+                     i < in->charger_count && rem > 0; i++) {
+                    if (!charger_good(&in->chargers[i])) continue;
+                    if ((int64_t)charge_alloc_out[i] <
+                        (int64_t)in->chargers[i].demand_w) {
+                        charge_alloc_out[i]++;
+                        rem--;
+                        progressed = 1;
+                    }
+                }
+                if (!progressed) break;
+            }
+        }
+    }
+}
+
+/* ---- 4) 有序充电：容量、坏桩计数与分配 ---------------------------------- */
+static void eval_charge_alloc(const taiqu_pack_config_t *cfg,
+                              const taiqu_pack_input_t *in,
+                              int32_t *charge_alloc_out,
+                              taiqu_pack_output_t *out) {
     int64_t cap = (int64_t)cfg->transformer_rated_w *
                   (1000 - cfg->reserve_permille) / 1000;
     int64_t avail = cap - (int64_t)in->base_load_w;
@@ -287,69 +379,9 @@ taiqu_pack_status_t taiqu_pack_evaluate(const taiqu_pack_config_t *cfg,
     out->chargers_bad = chargers_bad;
 
     if (cfg->policy == TAIQU_PACK_POLICY_PRIORITY) {
-        uint8_t done[TAIQU_PACK_MAX_CHARGERS];
-        memset(done, 0, sizeof(done));
-        int64_t remaining = avail;
-        for (uint32_t round = 0; round < in->charger_count; round++) {
-            int32_t best_prio = 0;
-            int have = 0;
-            uint32_t best_idx = 0;
-            for (uint32_t i = 0; i < in->charger_count; i++) {
-                if (done[i] || !charger_good(&in->chargers[i])) continue;
-                if (!have || in->chargers[i].priority > best_prio) {
-                    best_prio = in->chargers[i].priority;
-                    best_idx = i;
-                    have = 1;
-                }
-            }
-            if (!have) break;
-            done[best_idx] = 1;
-            int64_t demand = in->chargers[best_idx].demand_w;
-            int64_t alloc = demand < remaining ? demand : remaining;
-            if (alloc < 0) alloc = 0;
-            charge_alloc_out[best_idx] = (int32_t)alloc;
-            remaining -= alloc;
-        }
+        charge_alloc_priority(in, avail, charge_alloc_out);
     } else {
-        int64_t total_demand = 0;
-        for (uint32_t i = 0; i < in->charger_count; i++) {
-            if (charger_good(&in->chargers[i])) {
-                total_demand += in->chargers[i].demand_w;
-            }
-        }
-        if (total_demand > 0) {
-            if (avail >= total_demand) {
-                for (uint32_t i = 0; i < in->charger_count; i++) {
-                    if (charger_good(&in->chargers[i])) {
-                        charge_alloc_out[i] = in->chargers[i].demand_w;
-                    }
-                }
-            } else {
-                int64_t assigned = 0;
-                for (uint32_t i = 0; i < in->charger_count; i++) {
-                    if (!charger_good(&in->chargers[i])) continue;
-                    int64_t alloc = (int64_t)in->chargers[i].demand_w *
-                                    avail / total_demand;
-                    charge_alloc_out[i] = (int32_t)alloc;
-                    assigned += alloc;
-                }
-                int64_t rem = avail - assigned;
-                while (rem > 0) {
-                    int progressed = 0;
-                    for (uint32_t i = 0;
-                         i < in->charger_count && rem > 0; i++) {
-                        if (!charger_good(&in->chargers[i])) continue;
-                        if ((int64_t)charge_alloc_out[i] <
-                            (int64_t)in->chargers[i].demand_w) {
-                            charge_alloc_out[i]++;
-                            rem--;
-                            progressed = 1;
-                        }
-                    }
-                    if (!progressed) break;
-                }
-            }
-        }
+        charge_alloc_fair(in, avail, charge_alloc_out);
     }
 
     int64_t alloc_total = 0;
@@ -357,6 +389,26 @@ taiqu_pack_status_t taiqu_pack_evaluate(const taiqu_pack_config_t *cfg,
         alloc_total += charge_alloc_out[i];
     }
     out->charge_alloc_total_w = alloc_total;
+}
+
+taiqu_pack_status_t taiqu_pack_evaluate(const taiqu_pack_config_t *cfg,
+                                        const taiqu_pack_input_t *in,
+                                        taiqu_pack_pv_cmd_t *pv_cmds_out,
+                                        int32_t *charge_alloc_out,
+                                        taiqu_pack_output_t *out) {
+    taiqu_pack_status_t st = validate_inputs(cfg, in, pv_cmds_out,
+                                             charge_alloc_out, out);
+    if (st != TAIQU_PACK_OK) {
+        return st;
+    }
+
+    memset(out, 0, sizeof(*out));
+    out->heavy_phase = -1;
+
+    eval_line_loss(cfg, in, out);
+    eval_unbalance(in, out);
+    eval_pv_cmds(cfg, in, pv_cmds_out, out);
+    eval_charge_alloc(cfg, in, charge_alloc_out, out);
 
     return TAIQU_PACK_OK;
 }

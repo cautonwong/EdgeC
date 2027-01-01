@@ -12,30 +12,37 @@
 _Static_assert(sizeof(float) == 4, "IEEE 754 32-bit float required");
 
 const char *br_err_name(br_err_t err) {
-    switch (err) {
-    case BR_OK: return "OK";
-    case BR_ERR_INVALID_ARG: return "INVALID_ARG";
-    case BR_ERR_BUFFER_SMALL: return "BUFFER_SMALL";
-    case BR_ERR_TRUNCATED: return "TRUNCATED";
-    case BR_ERR_BVLC: return "BVLC";
-    case BR_ERR_NPDU: return "NPDU";
-    case BR_ERR_APDU: return "APDU";
-    case BR_ERR_DECODE: return "DECODE";
-    case BR_ERR_UNSUPPORTED: return "UNSUPPORTED";
-    case BR_ERR_TIMEOUT: return "TIMEOUT";
-    case BR_ERR_BACNET_ERROR: return "BACNET_ERROR";
-    case BR_ERR_REJECT: return "REJECT";
-    case BR_ERR_ABORT: return "ABORT";
-    case BR_ERR_READBACK_MISMATCH: return "READBACK_MISMATCH";
-    case BR_ERR_ROLLBACK_FAILED: return "ROLLBACK_FAILED";
-    case BR_ERR_MODBUS_SCALE: return "MODBUS_SCALE";
-    case BR_ERR_MODBUS_RANGE: return "MODBUS_RANGE";
-    case BR_ERR_CONFIG: return "CONFIG";
-    case BR_ERR_INSTANCE_MISMATCH: return "INSTANCE_MISMATCH";
-    case BR_ERR_NOT_FOUND: return "NOT_FOUND";
-    case BR_ERR_FULL: return "FULL";
-    default: return "UNKNOWN";
-    }
+    /* Table-driven lookup (OCP): br_err_t is contiguous 0..BR_ERR_FULL, so the
+     * enum value indexes the table directly.  A new error code is one table
+     * row, not another switch arm.  A NULL row (enumerator added without its
+     * row) or an out-of-range value falls back to "UNKNOWN", which is exactly
+     * what the old switch's default arm guaranteed: never NULL. */
+    static const char *const k_names[BR_ERR_FULL + 1] = {
+        [BR_OK] = "OK",
+        [BR_ERR_INVALID_ARG] = "INVALID_ARG",
+        [BR_ERR_BUFFER_SMALL] = "BUFFER_SMALL",
+        [BR_ERR_TRUNCATED] = "TRUNCATED",
+        [BR_ERR_BVLC] = "BVLC",
+        [BR_ERR_NPDU] = "NPDU",
+        [BR_ERR_APDU] = "APDU",
+        [BR_ERR_DECODE] = "DECODE",
+        [BR_ERR_UNSUPPORTED] = "UNSUPPORTED",
+        [BR_ERR_TIMEOUT] = "TIMEOUT",
+        [BR_ERR_BACNET_ERROR] = "BACNET_ERROR",
+        [BR_ERR_REJECT] = "REJECT",
+        [BR_ERR_ABORT] = "ABORT",
+        [BR_ERR_READBACK_MISMATCH] = "READBACK_MISMATCH",
+        [BR_ERR_ROLLBACK_FAILED] = "ROLLBACK_FAILED",
+        [BR_ERR_MODBUS_SCALE] = "MODBUS_SCALE",
+        [BR_ERR_MODBUS_RANGE] = "MODBUS_RANGE",
+        [BR_ERR_CONFIG] = "CONFIG",
+        [BR_ERR_INSTANCE_MISMATCH] = "INSTANCE_MISMATCH",
+        [BR_ERR_NOT_FOUND] = "NOT_FOUND",
+        [BR_ERR_FULL] = "FULL",
+    };
+    unsigned idx = (unsigned)err;
+    if (idx <= BR_ERR_FULL && k_names[idx] != NULL) return k_names[idx];
+    return "UNKNOWN";
 }
 
 /* ------------------------------------------------------------------ */
