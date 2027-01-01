@@ -1,0 +1,42 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true,
+  "points": {
+   "publish": [
+    "app.mining-oilgas-pack.total_kw",
+    "app.mining-oilgas-pack.energy_kwh",
+    "app.mining-oilgas-pack.peak_kw",
+    "app.mining-oilgas-pack.headroom_kw",
+    "app.mining-oilgas-pack.shed_advisory_kw",
+    "app.mining-oilgas-pack.gas_alarm_level"
+   ],
+   "reason": "publishes online load total (kW), cumulative energy (kWh), peak hold (kW), signed demand-cap headroom (kW), advisory-only shed suggestion (kW), and CH4/H2S alarm level (0 normal/1 warn/2 alarm/3 unknown-fault); alarm/advisory surface only, no control writes"
+  },
+  "tags": {
+   "read": [
+    "PUMPJACK_KW",
+    "COMPRESSOR_KW",
+    "VENT_FAN_KW",
+    "CH4_PCT_LEL",
+    "H2S_PPM"
+   ],
+   "reason": "reads pumpjack/compressor/vent-fan power (kW) and CH4 (%LEL)/H2S (ppm) gas measurements to aggregate load, track energy/peak/headroom, and classify gas alarm levels",
+   "write": []
+  }
+ },
+ "entry": "bin/mining-oilgas-pack",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "mining-oilgas-pack",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 4,
+  "publishPerSec": 10,
+  "storage_kb": 16
+ },
+ "version": "1.0.0"
+}
