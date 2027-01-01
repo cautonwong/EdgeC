@@ -1,0 +1,133 @@
+# Pump VFD / motor-protection profile 'pump_vfd': 4 pumps status, runtime
+# hours and start/stop commands, declarative point mapping, zero C code.
+# UNCHECKED: no real-hardware evidence. addr/scale/reg_type/fc/unit below
+# are UNCHECKED placeholders for generic Modbus VFDs / pump controllers; fill
+# them from the vendor manual on site before shipping, then:
+#   hx schema validate catalog/seeds/water-utility-pack/profiles/pump-vfd.yaml
+#   hx schema gen catalog/seeds/water-utility-pack/profiles/pump-vfd.yaml -o <gen-dir>
+kind: edge_point_mapping
+name: pump_vfd_map
+prefix: pump_vfd
+protocol: modbus
+schema_version: 1
+points:
+  - handle: 8101
+    name: PUMP1_RUNNING
+    value_type: U64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (1 = running)
+    unit: ""
+    min: 0.0
+    max: 1.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 0, reg_type: U16, count: 1 }
+  - handle: 8102
+    name: PUMP2_RUNNING
+    value_type: U64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (1 = running)
+    unit: ""
+    min: 0.0
+    max: 1.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 1, reg_type: U16, count: 1 }
+  - handle: 8103
+    name: PUMP3_RUNNING
+    value_type: U64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (1 = running)
+    unit: ""
+    min: 0.0
+    max: 1.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 2, reg_type: U16, count: 1 }
+  - handle: 8104
+    name: PUMP4_RUNNING
+    value_type: U64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (1 = running)
+    unit: ""
+    min: 0.0
+    max: 1.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 3, reg_type: U16, count: 1 }
+  - handle: 8105
+    name: PUMP1_RUNTIME_H
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder
+    unit: "h"
+    min: 0.0
+    max: 100000.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 4, reg_type: U32, count: 2 }
+  - handle: 8106
+    name: PUMP2_RUNTIME_H
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder
+    unit: "h"
+    min: 0.0
+    max: 100000.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 6, reg_type: U32, count: 2 }
+  - handle: 8107
+    name: PUMP3_RUNTIME_H
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder
+    unit: "h"
+    min: 0.0
+    max: 100000.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 8, reg_type: U32, count: 2 }
+  - handle: 8108
+    name: PUMP4_RUNTIME_H
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder
+    unit: "h"
+    min: 0.0
+    max: 100000.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 10, reg_type: U32, count: 2 }
+  - handle: 8109
+    name: PUMP1_CMD
+    value_type: U64
+    access: RW
+    scale: 1.0            # UNCHECKED placeholder (0 = stop, 1 = start)
+    unit: ""
+    min: 0.0
+    max: 1.0
+    # UNCHECKED placeholder address (write function code is vendor-specific)
+    address: { unit_id: 2, fc: 6, addr: 20, reg_type: U16, count: 1 }
+  - handle: 8110
+    name: PUMP2_CMD
+    value_type: U64
+    access: RW
+    scale: 1.0            # UNCHECKED placeholder (0 = stop, 1 = start)
+    unit: ""
+    min: 0.0
+    max: 1.0
+    # UNCHECKED placeholder address (write function code is vendor-specific)
+    address: { unit_id: 2, fc: 6, addr: 21, reg_type: U16, count: 1 }
+  - handle: 8111
+    name: PUMP3_CMD
+    value_type: U64
+    access: RW
+    scale: 1.0            # UNCHECKED placeholder (0 = stop, 1 = start)
+    unit: ""
+    min: 0.0
+    max: 1.0
+    # UNCHECKED placeholder address (write function code is vendor-specific)
+    address: { unit_id: 2, fc: 6, addr: 22, reg_type: U16, count: 1 }
+  - handle: 8112
+    name: PUMP4_CMD
+    value_type: U64
+    access: RW
+    scale: 1.0            # UNCHECKED placeholder (0 = stop, 1 = start)
+    unit: ""
+    min: 0.0
+    max: 1.0
+    # UNCHECKED placeholder address (write function code is vendor-specific)
+    address: { unit_id: 2, fc: 6, addr: 23, reg_type: U16, count: 1 }

@@ -41,7 +41,11 @@ One command proves, on every CI run:
  12. the carbon-metering-pack energy/carbon .eapp (synthetic meters, TOU
      buckets, placeholder emission factors, offline report queue + loopback
      MQTT QoS0 broker) is built and run against the fake host with
-     per-tick publish/report/queue assertions.
+     per-tick publish/report/queue assertions;
+ 13. water-utility-pack （水务南向接入范例：恒压供水/泵组轮换/漏损率估算/
+     水质越限报警） manifest is schema-valid and its fake-host three-tick
+     scenario passes (bad quality fails closed); core hand-checks and
+     UNCHECKED Modbus profiles run via the catalog verify steps.
 
 A missing toolchain is a named failure, never a silent skip: this gate
 exists because JS/Rust v2 conformance sat red on main (ABI 2.1.0 bump
@@ -173,6 +177,7 @@ def samples(root):
         "catalog/seeds/waveform-pq/manifest.json",
         "catalog/seeds/taiqu-pack/manifest.json",
         "catalog/seeds/carbon-metering-pack/manifest.json",
+        "catalog/seeds/water-utility-pack/manifest.json",
     ]
     for manifest in manifests:
         errors = check_catalog.manifest_schema_errors(
@@ -186,7 +191,8 @@ def samples(root):
                  "lang-python", "lang-rust",
                  "northbound-mqtt", "northbound-698",
                  "iems-demand-control", "ess-pv-pack", "waveform-pq",
-                 "taiqu-pack", "carbon-metering-pack"):
+                 "taiqu-pack", "carbon-metering-pack",
+                 "water-utility-pack"):
         try:
             detail = eapp_harness.run_scenario(root, name)
             print(f"  ok {name}: {detail}")
@@ -417,7 +423,8 @@ def main():
         return 1
     print("✅ [EAPP_CI] 6/6 language conformance green; 6 language .eapp "
           "samples + MQTT/698 northbound + iems-demand-control + "
-          "waveform-pq + ess-pv-pack + taiqu-pack + carbon-metering-pack "
+          "waveform-pq + ess-pv-pack + taiqu-pack + water-utility-pack + "
+          "carbon-metering-pack "
           "samples built, ran, asserted; TS main.ts stripped and run on "
           "the QuickJS script host; taiqu-algo synthetic regression in "
           "baseline; southbound-xbus loopback suite + mapping check "
