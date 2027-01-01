@@ -26,10 +26,14 @@ One command proves, on every CI run:
      schema-valid, its loopback scenario suite builds warning-free and
      passes plain + ASAN/UBSAN, and the semantic mapping three-way check
      (xbus.h / edge_point_mapping.yaml / manifest.json) passes with its
-     tamper selftest.
+     tamper selftest;
   9. the ess-pv-pack domain .eapp (工商业储能+分布式光伏: anti-reverse
      absorb/PV curtail, demand shave, VPP capacity) built and run
-     against the fake host with per-tick publish assertions.
+     against the fake host with per-tick publish assertions;
+ 10. taiqu-pack （配电台区 .eapp：线损/不平衡/光伏群调/有序充电）
+     manifest is schema-valid and its fake-host three-tick scenario
+     passes (bad quality fails closed); core hand-checks run via the
+     catalog gcc-run verify step.
 
 A missing toolchain is a named failure, never a silent skip: this gate
 exists because JS/Rust v2 conformance sat red on main (ABI 2.1.0 bump
@@ -159,6 +163,7 @@ def samples(root):
         "catalog/seeds/iems-demand-control/manifest.json",
         "catalog/seeds/ess-pv-pack/manifest.json",
         "catalog/seeds/waveform-pq/manifest.json",
+        "catalog/seeds/taiqu-pack/manifest.json",
     ]
     for manifest in manifests:
         errors = check_catalog.manifest_schema_errors(
@@ -171,7 +176,8 @@ def samples(root):
     for name in ("lang-c", "lang-cpp", "lang-go", "lang-js",
                  "lang-python", "lang-rust",
                  "northbound-mqtt", "northbound-698",
-                 "iems-demand-control", "ess-pv-pack", "waveform-pq"):
+                 "iems-demand-control", "ess-pv-pack", "waveform-pq",
+                 "taiqu-pack"):
         try:
             detail = eapp_harness.run_scenario(root, name)
             print(f"  ok {name}: {detail}")
@@ -368,10 +374,10 @@ def main():
         return 1
     print("✅ [EAPP_CI] 6/6 language conformance green; 6 language .eapp "
           "samples + MQTT/698 northbound + iems-demand-control + "
-          "waveform-pq samples built, ran, asserted; TS main.ts stripped "
-          "and run on the QuickJS script host; taiqu-algo synthetic "
-          "regression in baseline; southbound-xbus loopback suite + "
-          "mapping check green")
+          "waveform-pq + ess-pv-pack + taiqu-pack samples built, ran, "
+          "asserted; TS main.ts stripped and run on the QuickJS script "
+          "host; taiqu-algo synthetic regression in baseline; "
+          "southbound-xbus loopback suite + mapping check green")
     return 0
 
 

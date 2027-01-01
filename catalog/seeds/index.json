@@ -400,6 +400,31 @@
      "scenario": "ess-pv-pack"
     }
    ]
+  },
+  {
+   "name": "taiqu-pack",
+   "notes": "gcc-run 纯核手算对账(线损率/三相不平衡/光伏 Volt-Watt+PF 指令/有序充电 PRIORITY+FAIR/坏数据与配置越界 fail-closed)+eapp-host-run 真构建对 fake host 三 tick 断言(两正向 tick 精确值+坏质量 fail-closed);单窗口实时整合面,时序统计/技术线损残差/异常用电分析由 taiqu-algo 承担;app 为 1 聚合分户表+1 逆变器+1 充电桩演示口径,生产接入换真实数组;指令仅 publish 点位,未接真实逆变器/充电桩;entry_sha256 占位打包填充;不进 product 闭包",
+   "path": "catalog/seeds/taiqu-pack",
+   "purpose": "配电台区 .eapp:线损率/三相不平衡度/光伏群调(过电压限发+功率因数调节指令)/有序充电(变压器容量约束分配)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/taiqu-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "sources": [
+      "catalog/seeds/taiqu-pack/taiqu_pack.c",
+      "catalog/seeds/taiqu-pack/taiqu_pack_test.c"
+     ]
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "taiqu-pack"
+    }
+   ]
   }
  ],
  "status_legend": {
