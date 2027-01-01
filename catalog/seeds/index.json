@@ -582,6 +582,44 @@
      "scenario": "basestation-energy-pack"
     }
    ]
+  },
+  {
+   "name": "water-utility-pack",
+   "notes": "gcc-run 纯 C11 决策核手算对账(恒压启停按累计运行时长轮换/死区保持/低低液位防干转优先/漏损率估算与无效哨兵/水质越限报警/坏数据-陈旧掉线-配置错误 fail-closed)+eapp-host-run 真构建对 fake host 三 tick 断言(启泵选最短运行时长+停泵选最长运行时长+漏损 15%/10%+水质报警+坏质量 fail-closed stale);两份 Modbus Profile(flow-pressure-transmitter/pump-vfd) 为 UNCHECKED 占位(addr/scale/reg_type/fc 无真机证据,上站按厂商手册填写);指令仅 publish 点位,未接真实泵/VFD;未接真实水厂设备;漏损率为估算口径非执法/法定认定;entry_sha256 占位打包填充;不进 product 闭包",
+   "path": "catalog/seeds/water-utility-pack",
+   "purpose": "水务南向接入范例 .eapp:管网恒压供水(4 泵启停轮换)、低液位防干转保护、供水/售水漏损率估算与水质越限报警,附 UNCHECKED Modbus 点位 Profile",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/water-utility-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/water-utility-pack/water_utility.c",
+      "catalog/seeds/water-utility-pack/water_utility_test.c"
+     ]
+    },
+    {
+     "file": "catalog/seeds/water-utility-pack/profiles/flow-pressure-transmitter.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/water-utility-pack/profiles/pump-vfd.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "water-utility-pack"
+    }
+   ]
   }
  ],
  "status_legend": {

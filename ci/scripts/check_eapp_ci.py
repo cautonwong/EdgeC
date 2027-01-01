@@ -63,7 +63,11 @@ One command proves, on every CI run:
  16. the basestation-energy-pack domain .eapp (synthetic grid/genset/
      battery/PV hybrid power: backup estimate, genset anti-cycling,
      peak/valley/PV-surplus dispatch, outage alarms) is built and run
-     against the fake host with per-tick publish/log assertions.
+     against the fake host with per-tick publish/log assertions;
+ 17. the water-utility-pack （水务南向接入范例：恒压供水/泵组轮换/漏损率估算/
+     水质越限报警） manifest is schema-valid and its fake-host three-tick
+     scenario passes (bad quality fails closed); core hand-checks and
+     UNCHECKED Modbus profiles run via the catalog verify steps.
 
 A missing toolchain is a named failure, never a silent skip: this gate
 exists because JS/Rust v2 conformance sat red on main (ABI 2.1.0 bump
@@ -197,6 +201,7 @@ def samples(root):
         "catalog/seeds/carbon-metering-pack/manifest.json",
         "catalog/seeds/microgrid-pack/manifest.json",
         "catalog/seeds/basestation-energy-pack/manifest.json",
+        "catalog/seeds/water-utility-pack/manifest.json",
     ]
     for manifest in manifests:
         errors = check_catalog.manifest_schema_errors(
@@ -211,7 +216,7 @@ def samples(root):
                  "northbound-mqtt", "northbound-698",
                  "iems-demand-control", "ess-pv-pack", "waveform-pq",
                  "taiqu-pack", "carbon-metering-pack", "microgrid-pack",
-                 "basestation-energy-pack"):
+                 "basestation-energy-pack", "water-utility-pack"):
         try:
             detail = eapp_harness.run_scenario(root, name)
             print(f"  ok {name}: {detail}")
@@ -520,10 +525,10 @@ def main():
     print("✅ [EAPP_CI] 6/6 language conformance green; 6 language .eapp "
           "samples + MQTT/698 northbound + iems-demand-control + "
           "waveform-pq + ess-pv-pack + taiqu-pack + carbon-metering-pack + "
-          "microgrid-pack + basestation-energy-pack samples built, ran, "
-          "asserted; TS main.ts stripped and run on the QuickJS script "
-          "host; taiqu-algo synthetic regression in baseline; "
-          "southbound-xbus loopback suite + mapping check green; "
+          "microgrid-pack + basestation-energy-pack + water-utility-pack "
+          "samples built, ran, asserted; TS main.ts stripped and run on "
+          "the QuickJS script host; taiqu-algo synthetic regression in "
+          "baseline; southbound-xbus loopback suite + mapping check green; "
           "ev-station-pack OCPP subset + allocation/billing/VPP suite "
           "green; coldchain-pack cold-chain group control suite green; "
           "building-retrofit-pack BACnet subset + Modbus core suite + "

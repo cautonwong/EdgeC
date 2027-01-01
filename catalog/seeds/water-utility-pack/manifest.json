@@ -1,0 +1,58 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true,
+  "points": {
+   "publish": [
+    "app.water-utility-pack.pump_1_cmd",
+    "app.water-utility-pack.pump_2_cmd",
+    "app.water-utility-pack.pump_3_cmd",
+    "app.water-utility-pack.pump_4_cmd",
+    "app.water-utility-pack.target_pumps",
+    "app.water-utility-pack.dry_run",
+    "app.water-utility-pack.leak_rate_pct",
+    "app.water-utility-pack.leak_valid",
+    "app.water-utility-pack.alarm_mask",
+    "app.water-utility-pack.flags"
+   ],
+   "reason": "publishes 4 pump start/stop/hold commands, target running count, dry-run protection flag, estimated leakage rate with validity bit, water-quality alarm bits and fail-closed status flags"
+  },
+  "tags": {
+   "read": [
+    "FLOW_M3H",
+    "PRESSURE_KPA",
+    "LEVEL_M",
+    "TURBIDITY_NTU",
+    "RESIDUAL_CL_MG_L",
+    "PH",
+    "PUMP1_RUNNING",
+    "PUMP2_RUNNING",
+    "PUMP3_RUNNING",
+    "PUMP4_RUNNING",
+    "PUMP1_RUNTIME_H",
+    "PUMP2_RUNTIME_H",
+    "PUMP3_RUNTIME_H",
+    "PUMP4_RUNTIME_H",
+    "SUPPLY_M3",
+    "BILLED_M3",
+    "DATA_AGE_S"
+   ],
+   "reason": "synthetic water plant points: flow, pressure, clear-well level, turbidity/residual chlorine/pH, 4 pump running states and runtime hours, cumulative supply/billed volumes and data age",
+   "write": []
+  }
+ },
+ "entry": "bin/water-utility-pack",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "water-utility-pack",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 4,
+  "publishPerSec": 10,
+  "storage_kb": 16
+ },
+ "version": "1.0.0"
+}
