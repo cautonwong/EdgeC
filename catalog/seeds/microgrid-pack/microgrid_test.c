@@ -171,12 +171,8 @@ static microgrid_input_t input_i4(void) {
     return in;
 }
 
-int main(void) {
+static void test_defaults_and_names(void) {
     const microgrid_config_t *cfg = &microgrid_default_config;
-    const expected_t zero_exp = {
-        .mode = MICROGRID_MODE_GRID_CONNECTED,
-        .reason = MICROGRID_REASON_INVALID,
-    };
 
     /* --- defaults + reason/mode names --- */
     check_num(__LINE__, "defaults", "pcc_import_limit_kw",
@@ -252,6 +248,11 @@ int main(void) {
               strcmp(microgrid_mode_name(
                          MICROGRID_MODE_BLACK_START_PLACEHOLDER),
                      "black_start_placeholder") == 0, true);
+
+}
+
+static void test_grid_connected(void) {
+    const microgrid_config_t *cfg = &microgrid_default_config;
 
     /* --- G: grid-connected coordination --- */
     {
@@ -362,6 +363,11 @@ int main(void) {
         expect_state(__LINE__, "G6", d.next_state, 0, 0, 0);
     }
 
+}
+
+static void test_islanded(void) {
+    const microgrid_config_t *cfg = &microgrid_default_config;
+
     /* --- I: islanded coordination --- */
     {
         microgrid_state_t s = st_islanded();
@@ -456,6 +462,11 @@ int main(void) {
         expect_state(__LINE__, "I4", d.next_state, 1, 0, 1);
     }
 
+}
+
+static void test_island_transition(void) {
+    const microgrid_config_t *cfg = &microgrid_default_config;
+
     /* --- T1: island transition debounce + good-data reset --- */
     {
         microgrid_state_t s = st_connected();
@@ -510,6 +521,11 @@ int main(void) {
                   (int)MICROGRID_REASON_GRID_DISTURBANCE_HOLD);
     }
 
+}
+
+static void test_resync(void) {
+    const microgrid_config_t *cfg = &microgrid_default_config;
+
     /* --- T2: resync debounce + good reset on bad step --- */
     {
         microgrid_state_t s = st_islanded();
@@ -559,6 +575,11 @@ int main(void) {
         d = microgrid_evaluate(cfg, &s, &good);
         expect_state(__LINE__, "T2-reset-good3", d.next_state, 1, 0, 1);
     }
+
+}
+
+static void test_black_start(void) {
+    const microgrid_config_t *cfg = &microgrid_default_config;
 
     /* --- B1: black-start placeholder (no success claim) --- */
     {
@@ -620,6 +641,11 @@ int main(void) {
         }
     }
 
+}
+
+static void test_invalid_inputs(void) {
+    const microgrid_config_t *cfg = &microgrid_default_config;
+
     /* --- N1: bad input values -> invalid all zero, mode/state unchanged --- */
     {
         microgrid_state_t s = st_islanded();
@@ -671,6 +697,11 @@ int main(void) {
         expect_state(__LINE__, "N1-soc-neg", d.next_state, 1, 0, 2);
     }
 
+}
+
+static void test_stale_and_quality(void) {
+    const microgrid_config_t *cfg = &microgrid_default_config;
+
     /* --- N2: stale / quality false -> invalid, counters preserved --- */
     {
         microgrid_state_t s = st_islanded();
@@ -718,6 +749,9 @@ int main(void) {
         expect_state(__LINE__, "N2-seq-bad3-island", d.next_state, 1, 0, 0);
     }
 
+}
+
+static void test_invalid_config(void) {
     /* --- N3: invalid config -> config_error all zero, state preserved --- */
     {
         microgrid_state_t s = st_islanded();
@@ -793,6 +827,11 @@ int main(void) {
                    microgrid_config_valid(&c4), false);
     }
 
+}
+
+static void test_ess_offline(void) {
+    const microgrid_config_t *cfg = &microgrid_default_config;
+
     /* --- N4: ESS offline --- */
     {
         microgrid_state_t s = st_connected();
@@ -831,6 +870,11 @@ int main(void) {
         expect_state(__LINE__, "N4-island-offline", d.next_state, 1, 0, 1);
     }
 
+}
+
+static void test_export_pv_limit(void) {
+    const microgrid_config_t *cfg = &microgrid_default_config;
+
     /* --- export_unresolved independent field --- */
     {
         microgrid_state_t s = st_connected();
@@ -852,6 +896,15 @@ int main(void) {
         expect_decision(__LINE__, "export-pv-limit", d, e);
         expect_state(__LINE__, "export-pv-limit", d.next_state, 0, 0, 0);
     }
+
+}
+
+static void test_null_safety(void) {
+    const microgrid_config_t *cfg = &microgrid_default_config;
+    const expected_t zero_exp = {
+        .mode = MICROGRID_MODE_GRID_CONNECTED,
+        .reason = MICROGRID_REASON_INVALID,
+    };
 
     /* --- NULL safety --- */
     {
@@ -892,6 +945,22 @@ int main(void) {
         expect_decision(__LINE__, "NULL-state-invalid", d, zero_exp);
         expect_state(__LINE__, "NULL-state-invalid", d.next_state, 0, 0, 0);
     }
+
+}
+
+int main(void) {
+    test_defaults_and_names();
+    test_grid_connected();
+    test_islanded();
+    test_island_transition();
+    test_resync();
+    test_black_start();
+    test_invalid_inputs();
+    test_stale_and_quality();
+    test_invalid_config();
+    test_ess_offline();
+    test_export_pv_limit();
+    test_null_safety();
 
     if (failures) {
         fprintf(stderr, "microgrid-pack test FAIL: %d failures (%d checks)\n",
