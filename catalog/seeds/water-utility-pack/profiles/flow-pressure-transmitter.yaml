@@ -1,0 +1,73 @@
+# Water plant flow / pressure / level / water-quality transmitter profile
+# 'flow_pressure_transmitter': declarative point mapping, zero C code.
+# UNCHECKED: no real-hardware evidence. addr/scale/reg_type/fc/unit below
+# are UNCHECKED placeholders for a generic Modbus RTU/TCP multi-channel
+# transmitter; fill them from the vendor manual on site before shipping, then:
+#   hx schema validate catalog/seeds/water-utility-pack/profiles/flow-pressure-transmitter.yaml
+#   hx schema gen catalog/seeds/water-utility-pack/profiles/flow-pressure-transmitter.yaml -o <gen-dir>
+kind: edge_point_mapping
+name: flow_pressure_transmitter_map
+prefix: flow_pressure_transmitter
+protocol: modbus
+schema_version: 1
+points:
+  - handle: 8001
+    name: FLOW_M3H
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder
+    unit: "m3/h"
+    min: 0.0
+    max: 100000.0
+    # UNCHECKED placeholder address (unit_id/fc/addr/reg_type/count)
+    address: { unit_id: 1, fc: 3, addr: 0, reg_type: U32, count: 2 }
+  - handle: 8002
+    name: PRESSURE_KPA
+    value_type: F64
+    access: RO
+    scale: 0.01           # UNCHECKED placeholder
+    unit: "kPa"
+    min: 0.0
+    max: 2000.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 1, fc: 3, addr: 2, reg_type: U32, count: 2 }
+  - handle: 8003
+    name: LEVEL_M
+    value_type: F64
+    access: RO
+    scale: 0.001          # UNCHECKED placeholder
+    unit: "m"
+    min: 0.0
+    max: 20.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 1, fc: 3, addr: 4, reg_type: U16, count: 1 }
+  - handle: 8004
+    name: TURBIDITY_NTU
+    value_type: F64
+    access: RO
+    scale: 0.01           # UNCHECKED placeholder
+    unit: "NTU"
+    min: 0.0
+    max: 100.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 1, fc: 3, addr: 5, reg_type: U16, count: 1 }
+  - handle: 8005
+    name: RESIDUAL_CL_MG_L
+    value_type: F64
+    access: RO
+    scale: 0.001          # UNCHECKED placeholder
+    unit: "mg/L"
+    min: 0.0
+    max: 20.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 1, fc: 3, addr: 6, reg_type: U16, count: 1 }
+  - handle: 8006
+    name: PH
+    value_type: F64
+    access: RO
+    scale: 0.01           # UNCHECKED placeholder
+    unit: "pH"
+    min: 0.0
+    max: 14.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 1, fc: 3, addr: 7, reg_type: U16, count: 1 }

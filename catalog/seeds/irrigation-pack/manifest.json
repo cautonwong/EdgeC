@@ -1,0 +1,46 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true,
+  "points": {
+   "publish": [
+    "app.irrigation-pack.valve_mask",
+    "app.irrigation-pack.pump_on",
+    "app.irrigation-pack.running_count",
+    "app.irrigation-pack.degraded_mask",
+    "app.irrigation-pack.alarm_mask",
+    "app.irrigation-pack.volume_total_l",
+    "app.irrigation-pack.pv_energy_wh"
+   ],
+   "reason": "publishes per-zone valve bitmap, pump state, running count, degraded/alarm bitmaps, estimated total water volume (L) and cumulative PV energy (Wh)"
+  },
+  "tags": {
+   "read": [
+    "IRRIGATION_MOISTURE_DP",
+    "IRRIGATION_VALID_MASK",
+    "IRRIGATION_VALVE_FAULT_MASK",
+    "IRRIGATION_PUMP_FAULT",
+    "IRRIGATION_RAIN_DMM",
+    "IRRIGATION_AIR_TEMP_DC",
+    "IRRIGATION_PV_POWER_W",
+    "IRRIGATION_FORECAST_RAIN"
+   ],
+   "reason": "soil moisture and validity, valve/pump fault flags, rainfall, air temperature, PV power and rain forecast for irrigation scheduling and protection",
+   "write": []
+  }
+ },
+ "entry": "bin/irrigation-pack",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "irrigation-pack",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 200,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 4,
+  "publishPerSec": 20,
+  "storage_kb": 16
+ },
+ "version": "1.0.0"
+}

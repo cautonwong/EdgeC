@@ -1,0 +1,52 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true,
+  "points": {
+   "publish": [
+    "app.marine-pack.mode",
+    "app.marine-pack.genset_load_pct",
+    "app.marine-pack.battery_power_kw",
+    "app.marine-pack.shore_import_kw",
+    "app.marine-pack.load_shed_tier",
+    "app.marine-pack.voyage_fuel_l",
+    "app.marine-pack.voyage_energy_kwh",
+    "app.marine-pack.voyage_distance_nm",
+    "app.marine-pack.fuel_per_nm",
+    "app.marine-pack.sfc_g_per_kwh",
+    "app.marine-pack.alarm",
+    "app.marine-pack.valid"
+   ],
+   "reason": "publishes vessel operating mode, genset load, advisory battery power and load-shed tier, shore import, voyage fuel/energy/distance accumulators, estimated fuel-per-nm and SFC, alarm and validity flag"
+  },
+  "tags": {
+   "read": [
+    "GENSET_KW",
+    "SHORE_CONNECTED",
+    "SHORE_KW",
+    "LOAD_KW",
+    "BATTERY_SOC_PCT",
+    "FUEL_FLOW_LPH",
+    "SPEED_KN",
+    "DT_S",
+    "VOYAGE_RESET",
+    "DATA_AGE_S"
+   ],
+   "reason": "synthetic genset/shore/battery/load/fuel-flow/speed operating inputs, tick period, voyage reset and sample age; no write access and no egress"
+  }
+ },
+ "entry": "bin/marine-pack",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "marine-pack",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 4,
+  "publishPerSec": 10,
+  "storage_kb": 16
+ },
+ "version": "1.0.0"
+}

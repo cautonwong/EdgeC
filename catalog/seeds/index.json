@@ -448,6 +448,47 @@
    ]
   },
   {
+   "name": "mining-oilgas-pack",
+   "notes": "gcc-run 纯 C11 核手算对账(负荷聚合/需量余量/建议削减/累计电量与峰值/CH4+H2S 分级/超量程/坏数据/陈旧掉线/配置错)+4 份设备 Profile 为 UNCHECKED 占位(地址/scale/reg_type 无真机证据,上站按厂商手册填写,全 RO);仅报警面,无联锁/跳闸/控制写;非防爆设备,非安全仪表系统(SIS)替代;全部为合成数据,无真实设备/站点证据;entry_sha256 占位打包填充;不进 products 闭包",
+   "path": "catalog/seeds/mining-oilgas-pack",
+   "purpose": "油气/矿山站场用能与气体报警种子:抽油机/压缩机/通风机负荷聚合+需量余量/建议削减+累计电量与峰值+CH4/H2S 分级报警(仅报警面,无控制写)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/mining-oilgas-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "sources": [
+      "catalog/seeds/mining-oilgas-pack/mining_oilgas.c",
+      "catalog/seeds/mining-oilgas-pack/mining_oilgas_test.c"
+     ]
+    },
+    {
+     "file": "catalog/seeds/mining-oilgas-pack/profiles/pumpjack-brand-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/mining-oilgas-pack/profiles/compressor-brand-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/mining-oilgas-pack/profiles/vent-fan-brand-c.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/mining-oilgas-pack/profiles/gas-detector-brand-d.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    }
+   ]
+  },
+  {
    "name": "carbon-metering-pack",
    "notes": "gcc-run 纯核手算对账(谷/平/峰累计+碳排+跳变/回拨/坏数据/配置错/队列满/重传/TOU 边界)+eapp-host-run 真构建对 fake host 五 tick 与 loopback fake broker 断言(断网入队/重连一次 flush seq1..3/跳变/时钟回拨);5 路表计与 EPOCH_S 为合成点位;默认碳因子为 PLACEHOLDER 占位值,非现行官方因子,上线前须按最新官方发布因子替换;loopback fake broker 非真实平台/未真机/未接真实表计;entry_sha256 占位打包填充;不进 product 闭包",
    "path": "catalog/seeds/carbon-metering-pack",
@@ -580,6 +621,103 @@
     {
      "kind": "eapp-host-run",
      "scenario": "basestation-energy-pack"
+    }
+   ]
+  },
+  {
+   "name": "water-utility-pack",
+   "notes": "gcc-run 纯 C11 决策核手算对账(恒压启停按累计运行时长轮换/死区保持/低低液位防干转优先/漏损率估算与无效哨兵/水质越限报警/坏数据-陈旧掉线-配置错误 fail-closed)+eapp-host-run 真构建对 fake host 三 tick 断言(启泵选最短运行时长+停泵选最长运行时长+漏损 15%/10%+水质报警+坏质量 fail-closed stale);两份 Modbus Profile(flow-pressure-transmitter/pump-vfd) 为 UNCHECKED 占位(addr/scale/reg_type/fc 无真机证据,上站按厂商手册填写);指令仅 publish 点位,未接真实泵/VFD;未接真实水厂设备;漏损率为估算口径非执法/法定认定;entry_sha256 占位打包填充;不进 product 闭包",
+   "path": "catalog/seeds/water-utility-pack",
+   "purpose": "水务南向接入范例 .eapp:管网恒压供水(4 泵启停轮换)、低液位防干转保护、供水/售水漏损率估算与水质越限报警,附 UNCHECKED Modbus 点位 Profile",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/water-utility-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/water-utility-pack/water_utility.c",
+      "catalog/seeds/water-utility-pack/water_utility_test.c"
+     ]
+    },
+    {
+     "file": "catalog/seeds/water-utility-pack/profiles/flow-pressure-transmitter.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/water-utility-pack/profiles/pump-vfd.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "water-utility-pack"
+    }
+   ]
+  },
+  {
+   "name": "irrigation-pack",
+   "notes": "gcc-run 纯 C11 核手算对账(阈值迟滞+confirm/A 单区逐 tick/轮灌最低墒情+cursor 并列/雨量预报跳过+防冻/光伏门暂停恢复+能量水量整数对账/max_run 重确认+日水量封顶+new_day/坏值三类+全坏 fail-closed+恢复/防干旱误判 confirm+雨跳+no-rise 闭锁/泵故障降级+单区阀故障/配置错+非法输入状态输出全等);零堆无 IO 无可写全局静态有界全整数;未真机未接真实土壤传感器/气象站/水泵阀门;三份 Profile 全 UNCHECKED 占位无品牌适配代码;水量/能量为配置流量与额定功率估算面非计量表计;entry_sha256 占位打包填充;不进 product 闭包",
+   "path": "catalog/seeds/irrigation-pack",
+   "purpose": "农业灌溉南向接入 .eapp:多区轮灌调度+墒情迟滞确认+雨量跳过+防冻+光伏提水暂停+防淹/防破管保护+估算水量/能量记账",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/irrigation-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "sources": [
+      "catalog/seeds/irrigation-pack/irrigation.c",
+      "catalog/seeds/irrigation-pack/irrigation_test.c"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "marine-pack",
+   "notes": "gcc-run 决策核手算对账(岸电/发电机/hybrid assist/battery_only/shore_genset + 越界/坏数据/配置错/联锁不一致/状态污染 fail-closed)+eapp-host-run 真构建对 fake host 六 tick 断言；非船级认证/非型式认可,不进推进/操舵/动力定位/安全系统控制；两份品牌 Profile 为 UNCHECKED 占位(地址/scale/reg_type 无真机证据,上站按厂商手册填写)；输入为合成点位,未接真实品牌设备；燃油/SFC 为估算口径(依赖流量计与密度配置)；entry_sha256 占位打包填充；不进 products 闭包",
+   "path": "catalog/seeds/marine-pack",
+   "purpose": "船舶混动/岸电能量管理领域 .eapp:发电机/岸电/蓄电池 mode 判定、电池建议功率、建议切负载等级、航次燃油/电能/航程累计与估算 FPI/SFC(不进任何产品二进制)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/marine-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/marine-pack/marine.c",
+      "catalog/seeds/marine-pack/marine_test.c"
+     ]
+    },
+    {
+     "file": "catalog/seeds/marine-pack/profiles/marine-genset-brand-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/marine-pack/profiles/marine-battery-bms-brand-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "marine-pack"
     }
    ]
   }

@@ -1,0 +1,55 @@
+# Compressor vendor B profile 'compressor_brand_b': declarative point
+# mapping, zero C code.
+# UNCHECKED: no real-hardware evidence, no real site/device evidence.  Every
+# addr/scale/reg_type/fc/unit below is an UNCHECKED placeholder simulating a
+# different vendor register map; fill them from the vendor manual on site
+# before shipping, then:
+#   hx schema validate catalog/seeds/mining-oilgas-pack/profiles/compressor-brand-b.yaml
+#   hx schema gen catalog/seeds/mining-oilgas-pack/profiles/compressor-brand-b.yaml -o <gen-dir>
+# Alarm/advisory seed only: all points are RO (no control/interlock write).
+kind: edge_point_mapping
+name: compressor_brand_b_map
+prefix: compressor_brand_b
+protocol: modbus
+schema_version: 1
+points:
+  - handle: 6201
+    name: COMPRESSOR_KW
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder
+    unit: "kW"
+    min: 0.0
+    max: 2000.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 100, reg_type: U32, count: 2 }
+  - handle: 6202
+    name: COMPRESSOR_DISCHARGE_PRESSURE_MPA
+    value_type: F64
+    access: RO
+    scale: 0.01           # UNCHECKED placeholder
+    unit: "MPa"
+    min: 0.0
+    max: 50.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 102, reg_type: U16, count: 1 }
+  - handle: 6203
+    name: COMPRESSOR_DISCHARGE_TEMP_C
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder (signed)
+    unit: "C"
+    min: -50.0
+    max: 300.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 103, reg_type: I16, count: 1 }
+  - handle: 6204
+    name: COMPRESSOR_RUNNING
+    value_type: U64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (1 = running)
+    unit: ""
+    min: 0.0
+    max: 1.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 104, reg_type: U16, count: 1 }

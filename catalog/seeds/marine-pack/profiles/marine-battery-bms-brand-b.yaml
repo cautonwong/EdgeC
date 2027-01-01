@@ -1,0 +1,115 @@
+# Marine battery BMS brand B profile 'marine_battery_bms_brand_b':
+# declarative point mapping, zero C code.
+# UNCHECKED: no real-hardware evidence. addr/scale/reg_type/fc/unit below
+# are UNCHECKED placeholders simulating a different vendor register map
+# (I32 scaled powers, 1%-step SOC, U32 flow/tick); fill them from the
+# vendor manual on site before shipping, then:
+#   hx schema validate catalog/seeds/marine-pack/profiles/marine-battery-bms-brand-b.yaml
+#   hx schema gen catalog/seeds/marine-pack/profiles/marine-battery-bms-brand-b.yaml -o <gen-dir>
+# Every point is access RO (read-only): this seed never writes to devices.
+kind: edge_point_mapping
+name: marine_battery_bms_brand_b_map
+prefix: marine_battery_bms_brand_b
+protocol: modbus
+schema_version: 1
+points:
+  - handle: 8001
+    name: GENSET_KW
+    value_type: F64
+    access: RO
+    scale: 0.01           # UNCHECKED placeholder
+    unit: "kW"
+    min: 0.0
+    max: 1500.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 100, reg_type: I32, count: 2 }
+  - handle: 8002
+    name: SHORE_CONNECTED
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (1 = shore connected)
+    unit: ""
+    min: 0.0
+    max: 1.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 102, reg_type: U16, count: 1 }
+  - handle: 8003
+    name: SHORE_KW
+    value_type: F64
+    access: RO
+    scale: 0.01           # UNCHECKED placeholder
+    unit: "kW"
+    min: 0.0
+    max: 2000.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 103, reg_type: I32, count: 2 }
+  - handle: 8004
+    name: LOAD_KW
+    value_type: F64
+    access: RO
+    scale: 0.01           # UNCHECKED placeholder
+    unit: "kW"
+    min: 0.0
+    max: 5000.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 105, reg_type: I32, count: 2 }
+  - handle: 8005
+    name: BATTERY_SOC_PCT
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (integer percent)
+    unit: "%"
+    min: 0.0
+    max: 100.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 107, reg_type: F32, count: 2 }
+  - handle: 8006
+    name: FUEL_FLOW_LPH
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "L/h"
+    min: 0.0
+    max: 10000.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 109, reg_type: U32, count: 2 }
+  - handle: 8007
+    name: SPEED_KN
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "kn"
+    min: 0.0
+    max: 50.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 111, reg_type: U16, count: 1 }
+  - handle: 8008
+    name: DT_S
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (host tick period)
+    unit: "s"
+    min: 0.0
+    max: 3600.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 112, reg_type: U32, count: 2 }
+  - handle: 8009
+    name: VOYAGE_RESET
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (1 = clear voyage totals)
+    unit: ""
+    min: 0.0
+    max: 1.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 114, reg_type: U16, count: 1 }
+  - handle: 8010
+    name: DATA_AGE_S
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "s"
+    min: 0.0
+    max: 3600.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 115, reg_type: U16, count: 1 }

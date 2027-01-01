@@ -1826,8 +1826,347 @@ def run_basestation_energy_pack(root):
             "HOLD / STOP after min_run)")
 
 
+# --------------------------------------------------------------------------
+# water-utility-pack seed: constant-pressure pumps / leak rate / quality
+# --------------------------------------------------------------------------
+
+def run_water_utility_pack(root):
+    input_names = (
+        "FLOW_M3H", "PRESSURE_KPA", "LEVEL_M", "TURBIDITY_NTU",
+        "RESIDUAL_CL_MG_L", "PH",
+        "PUMP1_RUNNING", "PUMP2_RUNNING", "PUMP3_RUNNING", "PUMP4_RUNNING",
+        "PUMP1_RUNTIME_H", "PUMP2_RUNTIME_H", "PUMP3_RUNTIME_H",
+        "PUMP4_RUNTIME_H",
+        "SUPPLY_M3", "BILLED_M3", "DATA_AGE_S",
+    )
+    input_handles = {name: 11 + i for i, name in enumerate(input_names)}
+    publish_names = (
+        "app.water-utility-pack.pump_1_cmd",
+        "app.water-utility-pack.pump_2_cmd",
+        "app.water-utility-pack.pump_3_cmd",
+        "app.water-utility-pack.pump_4_cmd",
+        "app.water-utility-pack.target_pumps",
+        "app.water-utility-pack.dry_run",
+        "app.water-utility-pack.leak_rate_pct",
+        "app.water-utility-pack.leak_valid",
+        "app.water-utility-pack.alarm_mask",
+        "app.water-utility-pack.flags",
+    )
+    publish_handles = {name: 31 + i for i, name in enumerate(publish_names)}
+    base_values = {
+        "FLOW_M3H": 120.0,
+        "PRESSURE_KPA": 350.0,
+        "LEVEL_M": 2.5,
+        "TURBIDITY_NTU": 0.5,
+        "RESIDUAL_CL_MG_L": 1.0,
+        "PH": 7.2,
+        "PUMP1_RUNNING": 1.0,
+        "PUMP2_RUNNING": 0.0,
+        "PUMP3_RUNNING": 0.0,
+        "PUMP4_RUNNING": 1.0,
+        "PUMP1_RUNTIME_H": 500.0,
+        "PUMP2_RUNTIME_H": 80.0,
+        "PUMP3_RUNTIME_H": 12.0,
+        "PUMP4_RUNTIME_H": 200.0,
+        "SUPPLY_M3": 10000.0,
+        "BILLED_M3": 8500.0,
+        "DATA_AGE_S": 5.0,
+    }
+    # Independent hand-computed expectations from the water-utility-pack spec
+    # (default config: setpoint 350 kPa, deadband 20 => band [330, 370]):
+    # tick1: pressure 300 < 330; running pumps 1(500h) & 4(200h); stopped
+    #        pumps 2(80h) & 3(12h) -> shortest = pump3 (index 2) START;
+    #        target 2+1=3; leak=(10000-8500)/10000*100=15.0%; no alarms.
+    # tick2: pressure 400 > 370; running pumps 1(100h),2(900h),4(400h) ->
+    #        longest = pump2 (index 1) STOP; target 3-1=2;
+    #        turbidity 1.5 > 1.0 -> alarm bit 0x01;
+    #        leak=(5000-4500)/5000*100=10.0%.
+    # tick3: PRESSURE_KPA host quality bad -> stale fail-closed: all STOP,
+    #        target 0, leak -1 sentinel invalid, alarms 0, flags stale|leak_invalid
+    #        = 0x02|0x10 = 0x12 (18).
+    ticks = [
+        {"overrides": {"PRESSURE_KPA": 300.0},
+         "bad_tag": None,
+         "publish": [0.0, 0.0, 1.0, 0.0, 3.0, 0.0, 15.0, 1.0, 0.0, 0.0],
+         "reason": "start_pump"},
+        {"overrides": {"PRESSURE_KPA": 400.0, "TURBIDITY_NTU": 1.5,
+                       "PUMP1_RUNNING": 1.0, "PUMP2_RUNNING": 1.0,
+                       "PUMP3_RUNNING": 0.0, "PUMP4_RUNNING": 1.0,
+                       "PUMP1_RUNTIME_H": 100.0, "PUMP2_RUNTIME_H": 900.0,
+                       "PUMP3_RUNTIME_H": 20.0, "PUMP4_RUNTIME_H": 400.0,
+                       "SUPPLY_M3": 5000.0, "BILLED_M3": 4500.0},
+         "bad_tag": None,
+         "publish": [0.0, 2.0, 0.0, 0.0, 2.0, 0.0, 10.0, 1.0, 1.0, 0.0],
+         "reason": "stop_pump"},
+        {"overrides": {},
+         "bad_tag": "PRESSURE_KPA",
+         "publish": [2.0, 2.0, 2.0, 2.0, 0.0, 0.0, -1.0, 0.0, 0.0, 18.0],
+         "reason": "stale"},
+    ]
+
+    def scenario(host):
+        host.hello()
+        for index, tick in enumerate(ticks):
+            values = dict(base_values)
+            values.update(tick["overrides"])
+            host.send({"id": 9200 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for name in input_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": input_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"water-utility-pack input resolve mismatch: "
+                            f"{args!r}")
+                for name in publish_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": publish_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"water-utility-pack publish resolve mismatch: "
+                            f"{args!r}")
+            for name in input_names:
+                quality = "bad" if name == tick["bad_tag"] else "good"
+                args = host.expect_call("point_read", {
+                    "value": {"float": values[name]},
+                    "quality": quality,
+                    "source_ts": 1720000000000})
+                if args.get("handle") != input_handles[name]:
+                    raise HarnessError(
+                        f"water-utility-pack read handle mismatch: {args!r}")
+            for name, want in zip(publish_names, tick["publish"]):
+                args = host.expect_call("point_publish", {})
+                sample = args.get("sample") or {}
+                got = (sample.get("value") or {}).get("float")
+                if args.get("handle") != publish_handles[name] or \
+                        sample.get("quality") != "good" or \
+                        not isinstance(got, (int, float)) or \
+                        abs(got - want) > 1e-6:
+                    raise HarnessError(
+                        f"water-utility-pack tick {index + 1} publish "
+                        f"{name} mismatch: {args!r}, want {want}")
+            args = host.expect_call("log", {})
+            msg = str(args.get("message", ""))
+            if not msg.startswith("water-utility-pack "):
+                raise HarnessError(
+                    f"water-utility-pack tick {index + 1} log mismatch: "
+                    f"{args!r}")
+            fields = {}
+            for token in msg.split():
+                if "=" in token:
+                    key, value = token.split("=", 1)
+                    fields[key] = value
+            for key in ("reason", "target", "dry_run", "leak_rate_pct",
+                        "leak_valid", "alarm_mask", "flags"):
+                if key not in fields:
+                    raise HarnessError(
+                        f"water-utility-pack tick {index + 1} log missing "
+                        f"{key}: {msg!r}")
+            want = tick["publish"]
+            if fields["reason"] != tick["reason"] or \
+                    fields["target"] != str(int(want[4])) or \
+                    fields["dry_run"] != str(int(want[5])) or \
+                    fields["leak_valid"] != str(int(want[7])) or \
+                    fields["alarm_mask"] != str(int(want[8])) or \
+                    fields["flags"] != str(int(want[9])) or \
+                    abs(float(fields["leak_rate_pct"]) - want[6]) > 1e-4:
+                raise HarnessError(
+                    f"water-utility-pack tick {index + 1} log fields "
+                    f"mismatch: {msg!r}")
+            ack = host.recv()
+            if ack.get("id") != 9200 + index or ack.get("ok") is not True:
+                raise HarnessError(
+                    f"water-utility-pack tick {index + 1} ack mismatch: "
+                    f"{ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "water-utility-pack",
+            ["catalog/seeds/water-utility-pack/water_utility_app.c",
+             "catalog/seeds/water-utility-pack/water_utility.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/water-utility-pack", LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("water-utility-pack built, ran, 3 ticks asserted "
+            "(start shortest-runtime pump3, stop longest-runtime pump2 with "
+            "turbidity alarm and 10% leak, bad-quality fail-closed stale; "
+            "fake host, not real pumps/VFD)")
+
+
+# --------------------------------------------------------------------------
+# marine-pack seed: vessel hybrid power six-tick assertion with carried state
+# --------------------------------------------------------------------------
+
+def run_marine_pack(root):
+    input_names = (
+        "GENSET_KW", "SHORE_CONNECTED", "SHORE_KW", "LOAD_KW",
+        "BATTERY_SOC_PCT", "FUEL_FLOW_LPH", "SPEED_KN", "DT_S",
+        "VOYAGE_RESET", "DATA_AGE_S",
+    )
+    input_handles = {name: 91 + i for i, name in enumerate(input_names)}
+    output_names = (
+        "app.marine-pack.mode",
+        "app.marine-pack.genset_load_pct",
+        "app.marine-pack.battery_power_kw",
+        "app.marine-pack.shore_import_kw",
+        "app.marine-pack.load_shed_tier",
+        "app.marine-pack.voyage_fuel_l",
+        "app.marine-pack.voyage_energy_kwh",
+        "app.marine-pack.voyage_distance_nm",
+        "app.marine-pack.fuel_per_nm",
+        "app.marine-pack.sfc_g_per_kwh",
+        "app.marine-pack.alarm",
+        "app.marine-pack.valid",
+    )
+    output_handles = {name: 111 + i for i, name in enumerate(output_names)}
+
+    # Independent hand-computed expectations from the marine-pack spec
+    # (default config: rated 1000 kW, shore 500 kW, reserve 30%,
+    # charge target 80%, max charge 100 kW, max discharge 150 kW,
+    # assist 85%, shed 95%, density 0.85 kg/L, max_age 60 s, max_dt 3600 s).
+    # publish tuple follows output_names order:
+    # (mode, load_pct, battery_kw, shore_import_kw, tier, fuel_l, energy_kwh,
+    #  distance_nm, fuel_per_nm, sfc_g_per_kwh, alarm, valid).
+    # Values in input_names order:
+    # (genset, connected, shore, load, soc, flow, speed, dt, reset, age).
+    ticks = [
+        # tick1 shore charging: load 300 <= 500, soc 50 < 80 ->
+        # battery = -min(100, 500-300) = -100; fuel 0, load energy 300,
+        # genset energy 0, distance 0 -> fpn -1, sfc -1; tier 0, alarm ok.
+        dict(inputs=(0.0, 1.0, 300.0, 300.0, 50.0, 0.0, 0.0, 3600.0,
+                     1.0, 0.0), bad=None,
+             publish=(1.0, 0.0, -100.0, 300.0, 0.0, 0.0, 300.0, 0.0,
+                      -1.0, -1.0, 0.0, 1.0),
+             mode="shore", alarm="ok", valid=1),
+        # tick2 genset normal (carried state): load_pct 60 <= 85 ->
+        # genset; charge min(100, 850-600) = 100 -> -100; fuel 150,
+        # load energy 300+800=1100, genset energy 600, distance 10 ->
+        # fpn 15, sfc 150*0.85*1000/600 = 212.5; tier 0, alarm ok.
+        dict(inputs=(600.0, 0.0, 0.0, 800.0, 50.0, 150.0, 10.0, 3600.0,
+                     0.0, 0.0), bad=None,
+             publish=(2.0, 60.0, -100.0, 0.0, 0.0, 150.0, 1100.0, 10.0,
+                      15.0, 212.5, 0.0, 1.0),
+             mode="genset", alarm="ok", valid=1),
+        # tick3 hybrid assist: load_pct 92 > 85 -> hybrid_assist; soc 60 >
+        # 30 -> discharge min(150, 920-850) = 70; dt 0.5 h adds fuel 115,
+        # load energy 460, genset energy 460, distance 6. Cumulative:
+        # fuel 265, load 1560, genset 1060, distance 16 -> fpn 265/16 =
+        # 16.5625, sfc 265*0.85*1000/1060 = 212.5; tier 1 (85<92<95),
+        # alarm warn.
+        dict(inputs=(920.0, 0.0, 0.0, 920.0, 60.0, 230.0, 12.0, 1800.0,
+                     0.0, 0.0), bad=None,
+             publish=(3.0, 92.0, 70.0, 0.0, 1.0, 265.0, 1560.0, 16.0,
+                      16.5625, 212.5, 1.0, 1.0),
+             mode="hybrid_assist", alarm="warn", valid=1),
+        # tick4 overload: load_pct 98 > 85 -> hybrid_assist; soc 25 <= 30
+        # -> battery 0; tier 98 >= 95 -> 2, alarm critical. Adds fuel 245,
+        # load 980, genset 980, distance 0. Cumulative fuel 510, load 2540,
+        # genset 2040, distance 16 -> fpn 51/1.6 = 31.875, sfc 212.5.
+        dict(inputs=(980.0, 0.0, 0.0, 980.0, 25.0, 245.0, 0.0, 3600.0,
+                     0.0, 0.0), bad=None,
+             publish=(3.0, 98.0, 0.0, 0.0, 2.0, 510.0, 2540.0, 16.0,
+                      31.875, 212.5, 2.0, 1.0),
+             mode="hybrid_assist", alarm="critical", valid=1),
+        # tick5 bad quality on LOAD_KW -> fail-closed: mode invalid,
+        # alarm data_invalid, tier 0, numeric advisory outputs 0, voyage
+        # accumulators output existing state (510/2540/16) and do not
+        # advance; fpn/sfc -1 sentinel.
+        dict(inputs=(600.0, 0.0, 0.0, 800.0, 50.0, 150.0, 10.0, 3600.0,
+                     0.0, 0.0), bad="LOAD_KW",
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 510.0, 2540.0, 16.0,
+                      -1.0, -1.0, 3.0, 0.0),
+             mode="invalid", alarm="data_invalid", valid=0),
+        # tick6 reset then single tick battery_only: reset clears all four
+        # accumulators, then load 100*1 h = 100 kWh, distance 5*1 = 5 nm,
+        # fuel 0 -> fpn 0/5 = 0, genset energy 0 -> sfc -1. soc 90 > 30 ->
+        # battery min(150, 100) = +100; tier 0; battery_only -> alarm warn.
+        dict(inputs=(0.0, 0.0, 0.0, 100.0, 90.0, 0.0, 5.0, 3600.0,
+                     1.0, 0.0), bad=None,
+             publish=(4.0, 0.0, 100.0, 0.0, 0.0, 0.0, 100.0, 5.0,
+                      0.0, -1.0, 1.0, 1.0),
+             mode="battery_only", alarm="warn", valid=1),
+    ]
+
+    def scenario(host):
+        host.hello()
+        for index, tick in enumerate(ticks):
+            host.send({"id": 9300 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for name in input_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": input_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"marine-pack resolve input mismatch: {args!r}")
+                for name in output_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": output_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"marine-pack resolve output mismatch: {args!r}")
+            for name, value in zip(input_names, tick["inputs"]):
+                point_quality = "bad" if name == tick["bad"] else "good"
+                args = host.expect_call("point_read", {
+                    "value": {"float": value},
+                    "quality": point_quality,
+                    "source_ts": 1720000000000})
+                if args.get("handle") != input_handles[name]:
+                    raise HarnessError(
+                        f"marine-pack tick {index + 1} read handle "
+                        f"mismatch: {args!r}")
+            for name, want in zip(output_names, tick["publish"]):
+                args = host.expect_call("point_publish", {})
+                sample = args.get("sample") or {}
+                value = (sample.get("value") or {}).get("float")
+                if args.get("handle") != output_handles[name] or \
+                        sample.get("quality") != "good" or \
+                        not isinstance(value, (int, float)) or \
+                        abs(value - want) > 1e-6:
+                    raise HarnessError(
+                        f"marine-pack tick {index + 1} publish {name} "
+                        f"mismatch: {args!r}, want {want}")
+            args = host.expect_call("log", {})
+            msg = str(args.get("message", ""))
+            if not msg.startswith("marine-pack ") or \
+                    f"mode={tick['mode']}" not in msg or \
+                    f"alarm={tick['alarm']}" not in msg or \
+                    f"valid={tick['valid']}" not in msg:
+                raise HarnessError(
+                    f"marine-pack tick {index + 1} log mismatch: {args!r}")
+            ack = host.recv()
+            if ack.get("id") != 9300 + index or ack.get("ok") is not True:
+                raise HarnessError(
+                    f"marine-pack tick {index + 1} ack mismatch: {ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "marine-pack",
+            ["catalog/seeds/marine-pack/marine_app.c",
+             "catalog/seeds/marine-pack/marine.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/marine-pack", LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("marine-pack built, ran, 6 ticks asserted "
+            "(shore charge / genset normal / hybrid assist / overload "
+            "critical / bad-quality fail-closed with preserved voyage "
+            "totals / reset then battery-only single tick; synthetic "
+            "inputs, not real marine hardware)")
+
+
 SCENARIOS = {
     "basestation-energy-pack": run_basestation_energy_pack,
+    "marine-pack": run_marine_pack,
+    "water-utility-pack": run_water_utility_pack,
     "carbon-metering-pack": run_carbon_metering_pack,
     "iems-demand-control": run_iems_demand_control,
     "ess-pv-pack": run_ess_pv_pack,
