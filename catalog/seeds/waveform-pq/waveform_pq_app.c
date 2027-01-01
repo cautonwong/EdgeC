@@ -412,7 +412,10 @@ int main(int argc, char **argv) {
     static app_ctx_t ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.sdk = sdk;
-    wpq_init(&ctx.pq, NULL);
+    if (wpq_init(&ctx.pq, NULL) != 0) {
+        edge_app_sdk_destroy(sdk);
+        return 1;
+    }
     edge_app_sdk_set_exports(sdk, NULL, on_event, NULL, &ctx);
 
     static char frame[2048];

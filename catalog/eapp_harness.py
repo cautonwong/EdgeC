@@ -1312,6 +1312,474 @@ def run_ess_pv_pack(root):
 
 
 # --------------------------------------------------------------------------
+# ev-station-pack seed: 充电场站 three-tick assertion (fixed 02:00 demo)
+# --------------------------------------------------------------------------
+
+def run_ev_station_pack(root):
+    read_names = ("EV_TRANSFORMER_CAPACITY_W", "EV_OTHER_LOAD_W")
+    publish_names = (
+        "app.ev-station-pack.total_alloc_w",
+        "app.ev-station-pack.total_energy_wh",
+        "app.ev-station-pack.vpp_up_w",
+        "app.ev-station-pack.vpp_down_w",
+    )
+    read_handles = {name: 4101 + i for i, name in enumerate(read_names)}
+    publish_handles = {name: 4111 + i for i, name in enumerate(publish_names)}
+    # Hand-derived expectations (3 piles brand-b-dc60kw, req 50000/30000/
+    # 10000 W, guarantee 5000 W each, margin 5000 W, fixed 02:00 valley 100%):
+    # tick1 cap 85000 other 20000: raw=60000, available=60000; guarantee
+    #   15000, residual 75000, 45000 distributed -> alloc 32000/20000/8000 =
+    #   60000; up=27000+15000+3000=45000, down=min(75000,60000-60000)=0.
+    # tick2 other 60000: raw=85000-60000-5000=20000 -> available 20000;
+    #   guarantees 15000 + 5000 residual (3000/1666/333 +1 leftover) =
+    #   20000; up=20000-15000=5000, down=min(residual,20000-20000)=0.
+    # tick3 bad quality on EV_OTHER_LOAD_W: fail-safe all four 0.
+    # No StopTransaction is synthesized, so total_energy_wh stays 0.
+    ticks = [
+        (85000.0, 20000.0, "good",
+         (60000.0, 0.0, 45000.0, 0.0), "ok"),
+        (85000.0, 60000.0, "good",
+         (20000.0, 0.0, 5000.0, 0.0), "ok"),
+        (85000.0, 20000.0, "bad",
+         (0.0, 0.0, 0.0, 0.0), "invalid"),
+    ]
+
+    def scenario(host):
+        host.hello()
+        for index, (capacity, other, other_quality, want_values,
+                    reason) in enumerate(ticks):
+            host.send({"id": 4100 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for name in read_names + publish_names:
+                    handle = read_handles.get(name, publish_handles.get(name))
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": handle, "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"ev-station-pack resolve mismatch: "
+                            f"{args.get('name')!r} != {name!r}")
+            values = {
+                read_handles["EV_TRANSFORMER_CAPACITY_W"]: (capacity, "good"),
+                read_handles["EV_OTHER_LOAD_W"]: (other, other_quality),
+            }
+            for name in read_names:
+                handle = read_handles[name]
+                value, quality = values[handle]
+                args = host.expect_call("point_read", {
+                    "value": {"float": float(value)}, "quality": quality,
+                    "source_ts": 1720000000000})
+                if args.get("handle") != handle:
+                    raise HarnessError(
+                        f"tick {index} read handle {args.get('handle')!r} "
+                        f"!= {handle}")
+            for name, want in zip(publish_names, want_values):
+                handle = publish_handles[name]
+                args = host.expect_call("point_publish", {})
+                sample = args.get("sample") or {}
+                published = (sample.get("value") or {}).get("float")
+                if args.get("handle") != handle or \
+                        not isinstance(published, (int, float)) or \
+                        abs(published - want) > 1e-9:
+                    raise HarnessError(
+                        f"tick {index} publish {args!r}, want handle "
+                        f"{handle} value {want}")
+            args = host.expect_call("log", {})
+            message = str(args.get("message", ""))
+            if "ev-station-pack" not in message or \
+                    f"reason={reason}" not in message:
+                raise HarnessError(
+                    f"tick {index} log mismatch: {args!r} (want reason="
+                    f"{reason})")
+            ack = host.recv()
+            if ack.get("id") != 4100 + index or ack.get("ok") is not True:
+                raise HarnessError(f"tick {index} ack mismatch: {ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "ev-station-pack",
+            ["catalog/seeds/ev-station-pack/ev_station_app.c",
+             "catalog/seeds/ev-station-pack/ev_station.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/ev-station-pack", LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("ev-station-pack built, ran, 3 ticks asserted "
+            "(normal 60000/45000 VPP, low-headroom boundary 20000/5000, "
+            "bad-quality fail-safe zero)")
+
+
+# --------------------------------------------------------------------------
+# coldchain-pack seed: 冷库群控 three-tick assertion (2-room packed demo)
+# --------------------------------------------------------------------------
+
+def run_coldchain_pack(root):
+    read_names = (
+        "COLDCHAIN_TARIFF", "COLDCHAIN_ROOM_TEMP_DC",
+        "COLDCHAIN_DOOR_MASK", "COLDCHAIN_FAULT_MASK",
+        "COLDCHAIN_VALID_MASK",
+    )
+    publish_names = (
+        "app.coldchain-pack.run_mask",
+        "app.coldchain-pack.defrost_mask",
+        "app.coldchain-pack.alarm_high_mask",
+        "app.coldchain-pack.degraded_mask",
+        "app.coldchain-pack.running_count",
+        "app.coldchain-pack.excursion_total_s",
+    )
+    read_handles = {name: 4201 + i for i, name in enumerate(read_names)}
+    publish_handles = {name: 4211 + i for i, name in enumerate(publish_names)}
+
+    def pack_temps(t0, t1):
+        return float((t0 & 0xFFFF) | ((t1 & 0xFFFF) << 16))
+
+    # Fixed config: 2 rooms, setpoint 20, band 10 (start > 30), alarm_high 80,
+    # max_running 1, max_starts 1, alarm_delay 300, door_grace 600, dt 60 s.
+    # tick1 FLAT temps [50,40]: both > 30 demand; excess 20 vs 10 -> room0
+    #   starts -> run_mask 1, running_count 1, excursion 0.
+    # tick2 FLAT temps [90,20]: room0 running, 90 > 80 -> excursion +60,
+    #   continuous 60 <= 300 -> alarm still 0; room1 in band 10..30 no demand.
+    # tick3 bad quality on COLDCHAIN_VALID_MASK: all rooms sensor bad ->
+    #   compressors/defrost off, degraded bits 0b11=3, excursion_total kept 60.
+    ticks = [
+        (
+            {"COLDCHAIN_TARIFF": (1.0, "good"),
+             "COLDCHAIN_ROOM_TEMP_DC": (pack_temps(50, 40), "good"),
+             "COLDCHAIN_DOOR_MASK": (0.0, "good"),
+             "COLDCHAIN_FAULT_MASK": (0.0, "good"),
+             "COLDCHAIN_VALID_MASK": (3.0, "good")},
+            (1.0, 0.0, 0.0, 0.0, 1.0, 0.0), "ok",
+        ),
+        (
+            {"COLDCHAIN_TARIFF": (1.0, "good"),
+             "COLDCHAIN_ROOM_TEMP_DC": (pack_temps(90, 20), "good"),
+             "COLDCHAIN_DOOR_MASK": (0.0, "good"),
+             "COLDCHAIN_FAULT_MASK": (0.0, "good"),
+             "COLDCHAIN_VALID_MASK": (3.0, "good")},
+            (1.0, 0.0, 0.0, 0.0, 1.0, 60.0), "ok",
+        ),
+        (
+            {"COLDCHAIN_TARIFF": (1.0, "good"),
+             "COLDCHAIN_ROOM_TEMP_DC": (pack_temps(90, 20), "good"),
+             "COLDCHAIN_DOOR_MASK": (0.0, "good"),
+             "COLDCHAIN_FAULT_MASK": (0.0, "good"),
+             "COLDCHAIN_VALID_MASK": (3.0, "bad")},
+            (0.0, 0.0, 0.0, 3.0, 0.0, 60.0), "invalid",
+        ),
+    ]
+
+    def scenario(host):
+        host.hello()
+        for index, (values, want_values, status) in enumerate(ticks):
+            host.send({"id": 4200 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for name in read_names + publish_names:
+                    handle = read_handles.get(name, publish_handles.get(name))
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": handle, "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"coldchain-pack resolve mismatch: "
+                            f"{args.get('name')!r} != {name!r}")
+            for name in read_names:
+                handle = read_handles[name]
+                value, quality = values[name]
+                args = host.expect_call("point_read", {
+                    "value": {"float": float(value)}, "quality": quality,
+                    "source_ts": 1720000000000})
+                if args.get("handle") != handle:
+                    raise HarnessError(
+                        f"tick {index} read handle {args.get('handle')!r} "
+                        f"!= {handle}")
+            for name, want in zip(publish_names, want_values):
+                handle = publish_handles[name]
+                args = host.expect_call("point_publish", {})
+                sample = args.get("sample") or {}
+                published = (sample.get("value") or {}).get("float")
+                if args.get("handle") != handle or \
+                        not isinstance(published, (int, float)) or \
+                        abs(published - want) > 1e-9:
+                    raise HarnessError(
+                        f"tick {index} publish {args!r}, want handle "
+                        f"{handle} value {want}")
+            args = host.expect_call("log", {})
+            message = str(args.get("message", ""))
+            if "coldchain-pack" not in message or \
+                    f"status={status}" not in message:
+                raise HarnessError(
+                    f"tick {index} log mismatch: {args!r} (want status="
+                    f"{status})")
+            ack = host.recv()
+            if ack.get("id") != 4200 + index or ack.get("ok") is not True:
+                raise HarnessError(f"tick {index} ack mismatch: {ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "coldchain-pack",
+            ["catalog/seeds/coldchain-pack/coldchain_app.c",
+             "catalog/seeds/coldchain-pack/coldchain.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/coldchain-pack", LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("coldchain-pack built, ran, 3 ticks asserted "
+            "(rotation start, excursion 60 without alarm, bad-quality "
+            "sensor-bad degraded)")
+
+
+# --------------------------------------------------------------------------
+# irrigation-pack seed: 农业灌溉 five-tick assertion (4-zone packed demo)
+# --------------------------------------------------------------------------
+
+def run_irrigation_pack(root):
+    read_names = (
+        "IRRIGATION_MOISTURE_DP", "IRRIGATION_VALID_MASK",
+        "IRRIGATION_VALVE_FAULT_MASK", "IRRIGATION_PUMP_FAULT",
+        "IRRIGATION_RAIN_DMM", "IRRIGATION_AIR_TEMP_DC",
+        "IRRIGATION_PV_POWER_W", "IRRIGATION_FORECAST_RAIN",
+    )
+    publish_names = (
+        "app.irrigation-pack.valve_mask",
+        "app.irrigation-pack.pump_on",
+        "app.irrigation-pack.running_count",
+        "app.irrigation-pack.degraded_mask",
+        "app.irrigation-pack.alarm_mask",
+        "app.irrigation-pack.volume_total_l",
+        "app.irrigation-pack.pv_energy_wh",
+    )
+    read_handles = {name: 4301 + i for i, name in enumerate(read_names)}
+    publish_handles = {name: 4311 + i for i, name in enumerate(publish_names)}
+
+    def pack_moisture(vals):
+        packed = 0
+        for i, m in enumerate(vals):
+            packed |= (m & 0x3FF) << (10 * i)
+        return float(packed)
+
+    # Default config (4 zones, start 300, stop 600, confirm 3, max_concurrent
+    # 2, max_starts 1, min_on 60, min_off 300, flow 20 L/min, pv_min 800,
+    # pump_rated 1500, no_rise_timeout 600), dt = 60 s, PV = 900 W, air 25 C.
+    # tick1/2/3 all zones moisture 100 (<300): confirm 1, 2, 3 -> on tick3
+    #   demand latches; tie-break from cursor 0 picks zone0 -> valve 0b0001,
+    #   pump on, running 1; water 20 L/min * 60 s = 20 L; PV 900*60/3600 = 15 Wh.
+    # tick4 valve fault zone1 (degraded 0b0010); zone0 keeps running, cursor 1
+    #   tie picks zone2 -> valve 0b0101, running 2, water 40+20=60 L,
+    #   PV 15+15=30 Wh.
+    # tick5 bad quality on MOISTURE: fail-safe valid_mask=0 -> all four zones
+    #   sensor bad, valves closed, pump off, degraded 0b1111; volume/energy kept.
+    moist = pack_moisture([100, 100, 100, 100])
+
+    def tick_values(moisture_quality, valve_fault):
+        return {
+            "IRRIGATION_MOISTURE_DP": (moist, moisture_quality),
+            "IRRIGATION_VALID_MASK": (15.0, "good"),
+            "IRRIGATION_VALVE_FAULT_MASK": (float(valve_fault), "good"),
+            "IRRIGATION_PUMP_FAULT": (0.0, "good"),
+            "IRRIGATION_RAIN_DMM": (0.0, "good"),
+            "IRRIGATION_AIR_TEMP_DC": (250.0, "good"),
+            "IRRIGATION_PV_POWER_W": (900.0, "good"),
+            "IRRIGATION_FORECAST_RAIN": (0.0, "good"),
+        }
+
+    ticks = [
+        (tick_values("good", 0), (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+         "ok"),
+        (tick_values("good", 0), (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+         "ok"),
+        (tick_values("good", 0), (1.0, 1.0, 1.0, 0.0, 0.0, 20.0, 15.0),
+         "ok"),
+        (tick_values("good", 2), (5.0, 1.0, 2.0, 2.0, 0.0, 60.0, 30.0),
+         "ok"),
+        (tick_values("bad", 0), (0.0, 0.0, 0.0, 15.0, 0.0, 60.0, 30.0),
+         "invalid"),
+    ]
+
+    def scenario(host):
+        host.hello()
+        for index, (values, want_values, status) in enumerate(ticks):
+            host.send({"id": 4300 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for name in read_names + publish_names:
+                    handle = read_handles.get(name, publish_handles.get(name))
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": handle, "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"irrigation-pack resolve mismatch: "
+                            f"{args.get('name')!r} != {name!r}")
+            for name in read_names:
+                handle = read_handles[name]
+                value, quality = values[name]
+                args = host.expect_call("point_read", {
+                    "value": {"float": float(value)}, "quality": quality,
+                    "source_ts": 1720000000000})
+                if args.get("handle") != handle:
+                    raise HarnessError(
+                        f"tick {index} read handle {args.get('handle')!r} "
+                        f"!= {handle}")
+            for name, want in zip(publish_names, want_values):
+                handle = publish_handles[name]
+                args = host.expect_call("point_publish", {})
+                sample = args.get("sample") or {}
+                published = (sample.get("value") or {}).get("float")
+                if args.get("handle") != handle or \
+                        not isinstance(published, (int, float)) or \
+                        abs(published - want) > 1e-9:
+                    raise HarnessError(
+                        f"tick {index} publish {args!r}, want handle "
+                        f"{handle} value {want}")
+            args = host.expect_call("log", {})
+            message = str(args.get("message", ""))
+            if "irrigation-pack" not in message or \
+                    f"status={status}" not in message:
+                raise HarnessError(
+                    f"tick {index} log mismatch: {args!r} (want status="
+                    f"{status})")
+            ack = host.recv()
+            if ack.get("id") != 4300 + index or ack.get("ok") is not True:
+                raise HarnessError(f"tick {index} ack mismatch: {ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "irrigation-pack",
+            ["catalog/seeds/irrigation-pack/irrigation_app.c",
+             "catalog/seeds/irrigation-pack/irrigation.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/irrigation-pack", LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("irrigation-pack built, ran, 5 ticks asserted "
+            "(confirm 3 -> zone0 start 20 L/15 Wh, valve-fault degraded "
+            "and zone2 start 60 L/30 Wh, bad-quality fail-safe)")
+
+
+# --------------------------------------------------------------------------
+# mining-oilgas-pack seed: 油气/矿山 three-tick assertion
+# --------------------------------------------------------------------------
+
+def run_mining_oilgas_pack(root):
+    read_names = (
+        "PUMPJACK_KW", "COMPRESSOR_KW", "VENT_FAN_KW",
+        "CH4_PCT_LEL", "H2S_PPM",
+    )
+    publish_names = (
+        "app.mining-oilgas-pack.total_kw",
+        "app.mining-oilgas-pack.energy_kwh",
+        "app.mining-oilgas-pack.peak_kw",
+        "app.mining-oilgas-pack.headroom_kw",
+        "app.mining-oilgas-pack.shed_advisory_kw",
+        "app.mining-oilgas-pack.gas_alarm_level",
+    )
+    read_handles = {name: 4401 + i for i, name in enumerate(read_names)}
+    publish_handles = {name: 4411 + i for i, name in enumerate(publish_names)}
+
+    # Default config (cap 120 kW, CH4 warn/alarm 20/40 %LEL, H2S warn/alarm
+    # 10/20 ppm), dt = 60 s, all loads/gas online when reads are good.
+    # tick1 20+30+10 = 60 kW -> energy 60*60/3600 = 1 kWh, peak 60,
+    #   headroom 120-60=60, shed 0; CH4 15<20, H2S 5<10 -> gas level 0.
+    # tick2 60+80+40 = 180 kW -> energy 1 + 180/60 = 4 kWh, peak 180,
+    #   headroom 120-180=-60, shed advisory 60;
+    #   CH4 40 >= alarm 40 -> level 2, H2S 10 >= warn 10 -> level 1 -> overall 2.
+    # tick3 bad quality on H2S_PPM -> inputs_valid false -> fail-closed:
+    #   total/headroom/shed 0, gas level 3 unknown, energy 4 and peak 180 frozen.
+    ticks = [
+        (
+            {"PUMPJACK_KW": (20.0, "good"),
+             "COMPRESSOR_KW": (30.0, "good"),
+             "VENT_FAN_KW": (10.0, "good"),
+             "CH4_PCT_LEL": (15.0, "good"),
+             "H2S_PPM": (5.0, "good")},
+            (60.0, 1.0, 60.0, 60.0, 0.0, 0.0), "ok",
+        ),
+        (
+            {"PUMPJACK_KW": (60.0, "good"),
+             "COMPRESSOR_KW": (80.0, "good"),
+             "VENT_FAN_KW": (40.0, "good"),
+             "CH4_PCT_LEL": (40.0, "good"),
+             "H2S_PPM": (10.0, "good")},
+            (180.0, 4.0, 180.0, -60.0, 60.0, 2.0), "ok",
+        ),
+        (
+            {"PUMPJACK_KW": (60.0, "good"),
+             "COMPRESSOR_KW": (80.0, "good"),
+             "VENT_FAN_KW": (40.0, "good"),
+             "CH4_PCT_LEL": (40.0, "good"),
+             "H2S_PPM": (10.0, "bad")},
+            (0.0, 4.0, 180.0, 0.0, 0.0, 3.0), "invalid",
+        ),
+    ]
+
+    def scenario(host):
+        host.hello()
+        for index, (values, want_values, reason) in enumerate(ticks):
+            host.send({"id": 4400 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for name in read_names + publish_names:
+                    handle = read_handles.get(name, publish_handles.get(name))
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": handle, "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"mining-oilgas-pack resolve mismatch: "
+                            f"{args.get('name')!r} != {name!r}")
+            for name in read_names:
+                handle = read_handles[name]
+                value, quality = values[name]
+                args = host.expect_call("point_read", {
+                    "value": {"float": float(value)}, "quality": quality,
+                    "source_ts": 1720000000000})
+                if args.get("handle") != handle:
+                    raise HarnessError(
+                        f"tick {index} read handle {args.get('handle')!r} "
+                        f"!= {handle}")
+            for name, want in zip(publish_names, want_values):
+                handle = publish_handles[name]
+                args = host.expect_call("point_publish", {})
+                sample = args.get("sample") or {}
+                published = (sample.get("value") or {}).get("float")
+                if args.get("handle") != handle or \
+                        not isinstance(published, (int, float)) or \
+                        abs(published - want) > 1e-9:
+                    raise HarnessError(
+                        f"tick {index} publish {args!r}, want handle "
+                        f"{handle} value {want}")
+            args = host.expect_call("log", {})
+            message = str(args.get("message", ""))
+            if "mining-oilgas-pack" not in message or \
+                    f"reason={reason}" not in message:
+                raise HarnessError(
+                    f"tick {index} log mismatch: {args!r} (want reason="
+                    f"{reason})")
+            ack = host.recv()
+            if ack.get("id") != 4400 + index or ack.get("ok") is not True:
+                raise HarnessError(f"tick {index} ack mismatch: {ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "mining-oilgas-pack",
+            ["catalog/seeds/mining-oilgas-pack/mining_oilgas_app.c",
+             "catalog/seeds/mining-oilgas-pack/mining_oilgas.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/mining-oilgas-pack", LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("mining-oilgas-pack built, ran, 3 ticks asserted "
+            "(60 kW normal, 180 kW shed + alarm boundary, bad-quality "
+            "fail-closed with frozen energy/peak)")
+
+
+# --------------------------------------------------------------------------
 # microgrid-pack seed: 园区微电网/源网荷储 six-tick assertion
 # --------------------------------------------------------------------------
 
@@ -2344,6 +2812,10 @@ SCENARIOS = {
     "datacenter-pack": run_datacenter_pack,
     "iems-demand-control": run_iems_demand_control,
     "ess-pv-pack": run_ess_pv_pack,
+    "ev-station-pack": run_ev_station_pack,
+    "coldchain-pack": run_coldchain_pack,
+    "irrigation-pack": run_irrigation_pack,
+    "mining-oilgas-pack": run_mining_oilgas_pack,
     "microgrid-pack": run_microgrid_pack,
     "taiqu-pack": run_taiqu_pack,
     "waveform-pq": run_waveform_pq,

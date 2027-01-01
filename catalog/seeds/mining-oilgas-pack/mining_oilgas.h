@@ -65,7 +65,7 @@ typedef struct {
     double ch4_warn_pct_lel;   /* >= 0, < ch4_alarm */
     double ch4_alarm_pct_lel;  /* > ch4_warn, <= 100 */
     double h2s_warn_ppm;       /* >= 0, < h2s_alarm */
-    double h2s_alarm_ppm;      /* > h2s_warn */
+    double h2s_alarm_ppm;      /* > h2s_warn, <= 100 */
     double stale_limit_ms;     /* > 0; age_ms > stale_limit_ms is stale */
 } mining_oilgas_config_t;
 

@@ -444,6 +444,10 @@
       "catalog/seeds/ev-station-pack/ev_station.c",
       "catalog/seeds/ev-station-pack/ev_station_test.c"
      ]
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "ev-station-pack"
     }
    ]
   },
@@ -485,6 +489,10 @@
      "file": "catalog/seeds/mining-oilgas-pack/profiles/gas-detector-brand-d.yaml",
      "kind": "profile-run",
      "profile_kind": "device-mapping"
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "mining-oilgas-pack"
     }
    ]
   },
@@ -590,6 +598,10 @@
       "catalog/seeds/coldchain-pack/coldchain.c",
       "catalog/seeds/coldchain-pack/coldchain_test.c"
      ]
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "coldchain-pack"
     }
    ]
   },
@@ -708,6 +720,10 @@
       "catalog/seeds/irrigation-pack/irrigation.c",
       "catalog/seeds/irrigation-pack/irrigation_test.c"
      ]
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "irrigation-pack"
     }
    ]
   },

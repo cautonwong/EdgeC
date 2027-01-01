@@ -30,6 +30,7 @@
 | `ev_station.h` | 公共类型、错误码、状态机/分配/VPP/OCPP 接口 |
 | `ev_station.c` | 纯 C11 核心：帧编解码、状态机、分配、时段、计费、VPP |
 | `ev_station_test.c` | host 测试 main（gcc-run），loopback 场景 + 负向 |
+| `ev_station_app.c` | .eapp 宿主壳层（SDK resolve/read/publish/log，固定 02:00 演示配置） |
 
 ## 构建与运行
 
@@ -46,6 +47,11 @@ gcc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 
 CI 接线：`ci/scripts/check_eapp_ci.py::ev_station_pack()`（manifest schema +
 普通构建运行 + ASAN/UBSAN 构建运行）。
+
+fake-host 端到端：`eapp-host-run` 场景 `ev-station-pack`（`ev_station_app.c`
++ `ev_station.c` + `sdk/c/edge_app_sdk.c`），3 tick 断言正常分配/VPP、
+低余量边界与坏质量 fail-safe 全零：
+`python3 -c "import sys; sys.path.insert(0,'catalog'); import eapp_harness; print(eapp_harness.run_scenario('.', 'ev-station-pack'))"`。
 
 ## 输入点位 / 输出点位
 

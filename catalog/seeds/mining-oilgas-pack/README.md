@@ -29,6 +29,7 @@
 | `mining_oilgas.h` | 公共类型/原因枚举/默认配置/接口 |
 | `mining_oilgas.c` | 纯 C11 决策核 |
 | `mining_oilgas_test.c` | 手算对账 + 负向测试（gcc-run） |
+| `mining_oilgas_app.c` | .eapp 宿主壳层（SDK resolve/read/publish/log，1 tick = 60 s） |
 | `profiles/*.yaml` | 四份设备映射占位（UNCHECKED，全 RO） |
 
 ```sh
@@ -42,6 +43,11 @@ gcc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 
 CI 接线：`ci/scripts/check_eapp_ci.py::mining_oilgas_pack()`（manifest
 schema + 普通构建运行 + ASAN/UBSAN 构建运行）。
+
+fake-host 端到端：`eapp-host-run` 场景 `mining-oilgas-pack`
+（`mining_oilgas_app.c` + `mining_oilgas.c` + `sdk/c/edge_app_sdk.c`），3 tick
+断言正常聚合、需量超限建议削减+气体报警边界与坏质量 fail-closed：
+`python3 -c "import sys; sys.path.insert(0,'catalog'); import eapp_harness; print(eapp_harness.run_scenario('.', 'mining-oilgas-pack'))"`。
 
 ## 输入点位（`tags.read`）
 

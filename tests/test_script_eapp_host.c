@@ -347,6 +347,40 @@ static void test_import_and_os_not_exposed(void **state) {
     free(storage);
 }
 
+static void test_nonfinite_publish_rejected(void **state) {
+    (void)state;
+    backend_t backend;
+    script_eapp_host_ports_t ports;
+    init_backend(&backend, &ports);
+    script_eapp_host_config_t cfg;
+    init_config(&cfg, &ports);
+    void *storage = NULL;
+    size_t storage_size = 0;
+    script_eapp_host_t *host = make_host(&storage, &storage_size, &cfg);
+    const char *script =
+        "(function(){\n"
+        "  var bad = 0;\n"
+        "  try { edgeos.point_publish(8, NaN, 'good', 0); }\n"
+        "  catch (e) { bad++; }\n"
+        "  try { edgeos.point_publish(8, Infinity, 'good', 0); }\n"
+        "  catch (e) { bad++; }\n"
+        "  try { edgeos.point_publish(8, -Infinity, 'good', 0); }\n"
+        "  catch (e) { bad++; }\n"
+        "  if (bad !== 3) throw new Error('expected 3 rejections: ' + bad);\n"
+        "})();\n";
+    char err[128];
+    script_eapp_status_t status = script_eapp_host_run(
+        host, script, strlen(script), "nonfinite.js", err, sizeof(err));
+    assert_int_equal(status, SCRIPT_EAPP_OK);
+    script_eapp_host_stats_t stats;
+    script_eapp_host_get_stats(host, &stats);
+    assert_int_equal(backend.publishes, 0);
+    assert_int_equal(stats.point_publishes, 0);
+    assert_int_equal(stats.denied_calls, 0);
+    script_eapp_host_destroy(host);
+    free(storage);
+}
+
 static void test_create_in_validation(void **state) {
     (void)state;
     backend_t backend;
@@ -372,6 +406,7 @@ int main(void) {
         cmocka_unit_test(test_memory_limit_exceeded),
         cmocka_unit_test(test_syntax_error_keeps_host_alive),
         cmocka_unit_test(test_import_and_os_not_exposed),
+        cmocka_unit_test(test_nonfinite_publish_rejected),
         cmocka_unit_test(test_create_in_validation),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

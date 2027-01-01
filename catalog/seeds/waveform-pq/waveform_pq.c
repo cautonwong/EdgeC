@@ -44,16 +44,23 @@ const wpq_config_t wpq_default_config = {
     .interruption_pu = 0.1,
 };
 
-void wpq_init(wpq_state_t *st, const wpq_config_t *cfg) {
-    if (!st) return;
+int wpq_init(wpq_state_t *st, const wpq_config_t *cfg) {
+    if (!st) return -1;
     memset(st, 0, sizeof(*st));
-    st->cfg = cfg ? *cfg : wpq_default_config;
+    if (!cfg) cfg = &wpq_default_config;
+    if (!isfinite(cfg->fs) || cfg->fs <= 0.0 ||
+        !isfinite(cfg->v_nominal_rms) || cfg->v_nominal_rms <= 0.0 ||
+        !isfinite(cfg->f_nominal) || cfg->f_nominal <= 0.0) {
+        return -1;
+    }
+    st->cfg = *cfg;
     for (int n = 0; n < WPQ_N; n++) {
         double w = 0.5 * (1.0 - cos(2.0 * WPQ_PI * (double)n / (double)WPQ_N));
         st->hann[n] = (float)w;
         st->hann_sum += (double)st->hann[n];
     }
     wpq_reset(st);
+    return 0;
 }
 
 void wpq_reset(wpq_state_t *st) {
