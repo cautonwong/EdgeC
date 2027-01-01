@@ -357,6 +357,27 @@
      "scenario": "waveform-pq"
     }
    ]
+  },
+  {
+   "name": "ev-station-pack",
+   "notes": "gcc-run 纯 C11 核手算对账(分配/峰谷封顶/计费/VPP/负向)+OCPP 1.6J 消息转换子集(BootNotification/StartTransaction/StopTransaction/MeterValues/RemoteStartTransaction/RemoteStopTransaction);仅转换子集,无 WebSocket/TLS/鉴权/完整 profile,非认证实现;品牌 Profile 为 UNCHECKED 占位,未接真实桩/CSMS,证据为 loopback 模拟口径;entry_sha256 占位打包填充;不进 product 闭包",
+   "path": "catalog/seeds/ev-station-pack",
+   "purpose": "充电场站能量管理种子:OCPP 转换子集 + 多品牌桩 Profile 占位 + 变压器约束多桩分配/峰谷时段封顶/计费电量/VPP 可调容量",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/ev-station-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "sources": [
+      "catalog/seeds/ev-station-pack/ev_station.c",
+      "catalog/seeds/ev-station-pack/ev_station_test.c"
+     ]
+    }
+   ]
   }
  ],
  "status_legend": {
