@@ -374,6 +374,29 @@ static void test_invalid_config(void) {
                       130.0);
 
     bad = *cfg;
+    bad.h2s_alarm_ppm = 100.0;
+    check_true("cfg h2s alarm 100 valid (warn<100)",
+               mining_oilgas_config_valid(&bad));
+    out = mining_oilgas_evaluate(&bad, &cin, NULL);
+    check_true("cfg h2s alarm 100 evaluate valid", out.valid);
+
+    bad = *cfg;
+    bad.h2s_alarm_ppm = 100.0001;
+    check_true("cfg h2s alarm 100.0001 invalid",
+               !mining_oilgas_config_valid(&bad));
+    out = mining_oilgas_evaluate(&bad, &cin, &cst);
+    check_fail_closed("cfg h2s alarm 100.0001", out, "config_error", 16.5,
+                      130.0);
+
+    bad = *cfg;
+    bad.h2s_alarm_ppm = 200.0;
+    check_true("cfg h2s alarm 200 invalid",
+               !mining_oilgas_config_valid(&bad));
+    out = mining_oilgas_evaluate(&bad, &cin, &cst);
+    check_fail_closed("cfg h2s alarm 200", out, "config_error", 16.5,
+                      130.0);
+
+    bad = *cfg;
     bad.stale_limit_ms = 0.0;
     check_true("cfg stale 0 invalid", !mining_oilgas_config_valid(&bad));
     out = mining_oilgas_evaluate(&bad, &cin, &cst);

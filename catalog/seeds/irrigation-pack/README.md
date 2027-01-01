@@ -16,8 +16,9 @@
 - **水量/能量为估算面**：`volume_total_l` 由配置流量 `flow_l_per_min × 运行秒数`
   推得，`pv_energy_wh` / `grid_energy_wh` 由 `pv_power_w` 与 `pump_rated_w`
   按每 tick 时长估算；**不是计量表计**，不能作为水费/电费结算依据。
-- 无 `.eapp` 宿主壳层代码（本种子只交付纯核 + 测试 + manifest + Profile），
-  未声称已打包集成；manifest 的 `tags.read` 命名是宿主接线契约。
+- `.eapp` 宿主壳层 `irrigation_app.c` 为演示口径（`MOISTURE_DP` 单 tag 打包
+  4 区 10-bit 墒情，1 tick = 60 s），未声称已打包集成；manifest 的
+  `tags.read` 命名是宿主接线契约。
 
 ## 文件表
 
@@ -26,6 +27,7 @@
 | `irrigation.h` | 配置/输入/状态/输出结构、状态码与每条语义注释 |
 | `irrigation.c` | 纯 C11 决策核（阈值迟滞+确认、轮灌调度、光伏门、保护、记账） |
 | `irrigation_test.c` | 手算对账 host 测试（9 场景，断言失败打印并 exit 非零） |
+| `irrigation_app.c` | .eapp 宿主壳层（SDK resolve/read/publish/log，4 区打包演示） |
 | `manifest.json` | ABI v2 native manifest（最小权限 tags/points，limits 有界） |
 | `profiles/soil-sensor-brand-a.yaml` | 土壤传感器品牌 A 点位映射占位（handle 6101 起） |
 | `profiles/weather-station-brand-b.yaml` | 气象站品牌 B 点位映射占位（handle 6201 起） |
@@ -51,6 +53,11 @@ gcc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 python3 catalog/check_catalog.py
 python3 ci/scripts/check_eapp_ci.py
 ```
+
+fake-host 端到端：`eapp-host-run` 场景 `irrigation-pack`（`irrigation_app.c`
++ `irrigation.c` + `sdk/c/edge_app_sdk.c`），5 tick 断言确认启动、阀故障降级
+与坏质量 fail-safe：
+`python3 -c "import sys; sys.path.insert(0,'catalog'); import eapp_harness; print(eapp_harness.run_scenario('.', 'irrigation-pack'))"`。
 
 ## CI 接线说明
 

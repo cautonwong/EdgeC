@@ -41,6 +41,7 @@ bool mining_oilgas_config_valid(const mining_oilgas_config_t *cfg) {
     if (cfg->ch4_warn_pct_lel >= cfg->ch4_alarm_pct_lel) return false;
     if (cfg->h2s_warn_ppm >= cfg->h2s_alarm_ppm) return false;
     if (cfg->ch4_alarm_pct_lel > 100.0) return false;
+    if (cfg->h2s_alarm_ppm > 100.0) return false;
     return true;
 }
 

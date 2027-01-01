@@ -1,6 +1,7 @@
 {
  "abi": 2,
  "capabilities": {
+  "log": true,
   "points": {
    "publish": [
     "app.coldchain-pack.run_mask",

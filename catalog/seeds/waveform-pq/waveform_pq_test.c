@@ -813,6 +813,46 @@ static void test_zero(void) {
            (double)f.ch[WPQ_CH_VA].thd_pct, summary);
 }
 
+static void test_init_validation(void) {
+    printf("-- init validation --\n");
+    static wpq_state_t st;
+    wpq_config_t cfg;
+    expect_true("init NULL state rejected",
+                wpq_init(NULL, &wpq_default_config) == -1);
+    cfg = wpq_default_config;
+    expect_true("init default cfg ok", wpq_init(&st, &cfg) == 0);
+    expect_near("init default cfg fs", st.cfg.fs, 12800.0, 1e-9);
+    expect_true("init NULL cfg ok", wpq_init(&st, NULL) == 0);
+    expect_near("init NULL cfg v_nominal", st.cfg.v_nominal_rms, 220.0, 1e-9);
+
+    memset(&cfg, 0, sizeof(cfg));
+    expect_true("init all-zero cfg rejected", wpq_init(&st, &cfg) == -1);
+    expect_near("init reject zeroes fs", st.cfg.fs, 0.0, 0.0);
+    expect_near("init reject zeroes hann_sum", st.hann_sum, 0.0, 0.0);
+
+    cfg = wpq_default_config;
+    cfg.fs = 0.0;
+    expect_true("init fs=0 rejected", wpq_init(&st, &cfg) == -1);
+    expect_near("init fs=0 state zeroed", st.cfg.fs, 0.0, 0.0);
+    cfg = wpq_default_config;
+    cfg.fs = -1.0;
+    expect_true("init fs<0 rejected", wpq_init(&st, &cfg) == -1);
+    cfg = wpq_default_config;
+    cfg.fs = NAN;
+    expect_true("init fs=NaN rejected", wpq_init(&st, &cfg) == -1);
+    cfg = wpq_default_config;
+    cfg.fs = INFINITY;
+    expect_true("init fs=Inf rejected", wpq_init(&st, &cfg) == -1);
+    cfg = wpq_default_config;
+    cfg.v_nominal_rms = 0.0;
+    expect_true("init v_nominal_rms=0 rejected", wpq_init(&st, &cfg) == -1);
+    cfg = wpq_default_config;
+    cfg.f_nominal = 0.0;
+    expect_true("init f_nominal=0 rejected", wpq_init(&st, &cfg) == -1);
+    expect_near("init rejected cfg leaves state zero",
+                st.cfg.v_nominal_rms, 0.0, 0.0);
+}
+
 static void test_bench(void) {
     printf("-- bench (100 windows) --\n");
     begin_test();
@@ -875,6 +915,7 @@ int main(void) {
     test_nonfinite();
     test_square();
     test_zero();
+    test_init_validation();
     test_bench();
     if (g_failures) {
         fprintf(stderr, "waveform-pq test FAIL (%d failures)\n", g_failures);

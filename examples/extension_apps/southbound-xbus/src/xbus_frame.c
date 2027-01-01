@@ -56,7 +56,8 @@ size_t xbus_encode_frame(uint8_t addr, uint8_t ctrl, const uint8_t *payload,
 
 int xbus_tlv_put(uint8_t *buf, size_t cap, size_t *off, uint8_t type,
                  const uint8_t *value, size_t len) {
-    if (buf == NULL || off == NULL || len > 255u) {
+    if (buf == NULL || off == NULL || len > 255u ||
+        (len > 0 && value == NULL)) {
         return -1;
     }
     if (*off + 2u + len > cap) {
@@ -65,9 +66,6 @@ int xbus_tlv_put(uint8_t *buf, size_t cap, size_t *off, uint8_t type,
     buf[(*off)++] = type;
     buf[(*off)++] = (uint8_t)len;
     if (len > 0) {
-        if (value == NULL) {
-            return -1;
-        }
         memcpy(&buf[*off], value, len);
         *off += len;
     }

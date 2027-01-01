@@ -9,6 +9,7 @@
 #include "script_eapp_host.h"
 
 #include <quickjs/quickjs.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -105,6 +106,10 @@ static int js_value_to_sample_value(JSContext *ctx, JSValueConst val,
     if (JS_IsNumber(val)) {
         double d = 0.0;
         if (JS_ToFloat64(ctx, &d, val) != 0) return -1;
+        if (!isfinite(d)) {
+            JS_ThrowTypeError(ctx, "invalid");
+            return -1;
+        }
         if (d >= -9007199254740992.0 && d <= 9007199254740992.0 &&
             d == (double)(int64_t)d) {
             out->kind = SCRIPT_EAPP_VALUE_INTEGER;

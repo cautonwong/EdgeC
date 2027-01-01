@@ -28,6 +28,7 @@ PEAK 推迟与强制化霜）与温度越限记录面。纯 C11 核心，零堆�
 | `coldchain.h` | 公共类型、错误码、配置/输入/输出与记录面接口 |
 | `coldchain.c` | 纯 C11 核心：迟滞需求、启停优先级、化霜调度、越限记录 |
 | `coldchain_test.c` | host 测试 main（gcc-run），手算对账 A/B/C/D/E + 负向 |
+| `coldchain_app.c` | .eapp 宿主壳层（SDK resolve/read/publish/log，2 房间打包演示） |
 | `README.md` | 本说明 |
 
 ## 构建与运行
@@ -45,6 +46,11 @@ gcc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 
 CI 接线：`ci/scripts/check_eapp_ci.py::coldchain_pack()`（manifest schema +
 普通构建运行 + ASAN/UBSAN 构建运行）。
+
+fake-host 端到端：`eapp-host-run` 场景 `coldchain-pack`（`coldchain_app.c`
++ `coldchain.c` + `sdk/c/edge_app_sdk.c`），3 tick 断言轮换启动、越限累计
+不报警与坏质量传感器 bad 降级：
+`python3 -c "import sys; sys.path.insert(0,'catalog'); import eapp_harness; print(eapp_harness.run_scenario('.', 'coldchain-pack'))"`。
 
 ## 输入点位 / 输出点位
 

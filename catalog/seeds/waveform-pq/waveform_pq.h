@@ -206,8 +206,11 @@ _Static_assert(sizeof(wpq_state_t) <= 128u * 1024u,
 
 extern const wpq_config_t wpq_default_config;
 
-/* Initialise state with cfg (NULL selects wpq_default_config). */
-void wpq_init(wpq_state_t *st, const wpq_config_t *cfg);
+/* Initialise state with cfg (NULL selects wpq_default_config).
+ * Returns 0 on success, -1 when st is NULL or cfg has a non-finite or
+ * non-positive fs / v_nominal_rms / f_nominal; on rejection st is zeroed
+ * and no config is loaded. */
+int wpq_init(wpq_state_t *st, const wpq_config_t *cfg);
 /* Reset all streaming/event/capture state; keeps cfg and Hann table. */
 void wpq_reset(wpq_state_t *st);
 
