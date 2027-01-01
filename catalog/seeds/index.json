@@ -474,6 +474,44 @@
      "scenario": "carbon-metering-pack"
     }
    ]
+  },
+  {
+   "name": "marine-pack",
+   "notes": "gcc-run 决策核手算对账(岸电/发电机/hybrid assist/battery_only/shore_genset + 越界/坏数据/配置错/联锁不一致/状态污染 fail-closed)+eapp-host-run 真构建对 fake host 六 tick 断言；非船级认证/非型式认可,不进推进/操舵/动力定位/安全系统控制；两份品牌 Profile 为 UNCHECKED 占位(地址/scale/reg_type 无真机证据,上站按厂商手册填写)；输入为合成点位,未接真实品牌设备；燃油/SFC 为估算口径(依赖流量计与密度配置)；entry_sha256 占位打包填充；不进 products 闭包",
+   "path": "catalog/seeds/marine-pack",
+   "purpose": "船舶混动/岸电能量管理领域 .eapp:发电机/岸电/蓄电池 mode 判定、电池建议功率、建议切负载等级、航次燃油/电能/航程累计与估算 FPI/SFC(不进任何产品二进制)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/marine-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/marine-pack/marine.c",
+      "catalog/seeds/marine-pack/marine_test.c"
+     ]
+    },
+    {
+     "file": "catalog/seeds/marine-pack/profiles/marine-genset-brand-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/marine-pack/profiles/marine-battery-bms-brand-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "marine-pack"
+    }
+   ]
   }
  ],
  "status_legend": {
