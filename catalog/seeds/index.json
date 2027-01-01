@@ -446,6 +446,34 @@
      ]
     }
    ]
+  },
+  {
+   "name": "carbon-metering-pack",
+   "notes": "gcc-run 纯核手算对账(谷/平/峰累计+碳排+跳变/回拨/坏数据/配置错/队列满/重传/TOU 边界)+eapp-host-run 真构建对 fake host 五 tick 与 loopback fake broker 断言(断网入队/重连一次 flush seq1..3/跳变/时钟回拨);5 路表计与 EPOCH_S 为合成点位;默认碳因子为 PLACEHOLDER 占位值,非现行官方因子,上线前须按最新官方发布因子替换;loopback fake broker 非真实平台/未真机/未接真实表计;entry_sha256 占位打包填充;不进 product 闭包",
+   "path": "catalog/seeds/carbon-metering-pack",
+   "purpose": "能耗监测+碳计量上报 .eapp:按配置化 TOU 时段累计电/水/气/热用量与碳排放,断网缓存队列并经手写 MQTT QoS0 上报(核心零改动)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/carbon-metering-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/carbon-metering-pack/carbon_metering.c",
+      "catalog/seeds/carbon-metering-pack/carbon_metering_test.c"
+     ]
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "carbon-metering-pack"
+    }
+   ]
   }
  ],
  "status_legend": {
