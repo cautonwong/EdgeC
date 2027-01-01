@@ -474,6 +474,27 @@
      "scenario": "carbon-metering-pack"
     }
    ]
+  },
+  {
+   "name": "coldchain-pack",
+   "notes": "gcc-run 纯 C11 核手算对账(轮换错峰/谷电预冷与峰时抬设定/化霜避峰推迟与强制/传感器坏值/门开温升告警宽限/压缩故障降级/配置错误与坏 tick 状态不变/防短周期);零堆无 IO 无可写全局;未真机,未接真实冷库控制器/传感器,品牌 Profile UNCHECKED 且无品牌适配代码;温度越限记录面仅为内存累计面,不替代食品安全合规/HACCP 记录系统(无持久化/无时间戳完整性/无审计签名);entry_sha256 占位打包填充;不进 product 闭包",
+   "path": "catalog/seeds/coldchain-pack",
+   "purpose": "冷库/冷链群控种子:最多 8 间冷库压缩机群控(需求迟滞/轮换错峰/谷电预冷/峰时抬设定/防短周期)+化霜避峰调度+温度越限记录面",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/coldchain-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "sources": [
+      "catalog/seeds/coldchain-pack/coldchain.c",
+      "catalog/seeds/coldchain-pack/coldchain_test.c"
+     ]
+    }
+   ]
   }
  ],
  "status_legend": {

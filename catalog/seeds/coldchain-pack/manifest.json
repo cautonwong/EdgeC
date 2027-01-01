@@ -1,0 +1,41 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "points": {
+   "publish": [
+    "app.coldchain-pack.run_mask",
+    "app.coldchain-pack.defrost_mask",
+    "app.coldchain-pack.alarm_high_mask",
+    "app.coldchain-pack.degraded_mask",
+    "app.coldchain-pack.running_count",
+    "app.coldchain-pack.excursion_total_s"
+   ],
+   "reason": "publishes cold-room compressor/defrost/alarm/degraded bitmasks, running compressor count and cumulative high-temperature excursion seconds"
+  },
+  "tags": {
+   "read": [
+    "COLDCHAIN_TARIFF",
+    "COLDCHAIN_ROOM_TEMP_DC",
+    "COLDCHAIN_DOOR_MASK",
+    "COLDCHAIN_FAULT_MASK",
+    "COLDCHAIN_VALID_MASK"
+   ],
+   "reason": "reads tariff period, per-room deci-degree temperatures and door/fault/validity masks to run compressor rotation, defrost scheduling and excursion recording",
+   "write": []
+  }
+ },
+ "entry": "bin/coldchain-pack",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "coldchain-pack",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 200,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 4,
+  "publishPerSec": 20,
+  "storage_kb": 16
+ },
+ "version": "1.0.0"
+}
