@@ -16,11 +16,11 @@
     "vue-router": "^5.7.7"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^6.1.1",
-    "postcss": "^8.5.34",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "postcss": "^8.5.35",
     "tailwindcss": "^4.3.5",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
     "@tailwindcss/postcss": "^4.3.5"
   },
   "optionalDependencies": {
