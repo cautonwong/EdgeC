@@ -479,7 +479,7 @@
  "status_legend": {
   "manifest-only": "legacy status, no longer accepted by check_catalog.py",
   "planned": "legacy status, no longer accepted by check_catalog.py",
-  "runnable": "declaration evidence (manifest-schema for .eapp/sidecar, profile-run for profile/library) AND real build/run evidence (gcc-run, clang-wasm, python-run, eapp-host-run or profile-run) pass; enforced by check_catalog.py; all 16 seeds must be runnable",
+  "runnable": "declaration evidence (manifest-schema for .eapp/sidecar, profile-run for profile/library) AND real build/run evidence (gcc-run, clang-wasm, python-run, eapp-host-run or profile-run) pass; enforced by check_catalog.py; all seeds must be runnable",
   "validated": "legacy status, no longer accepted by check_catalog.py"
  }
 }

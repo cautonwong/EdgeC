@@ -146,6 +146,6 @@ gcc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
 python3 -c "import sys; sys.path.insert(0,'catalog'); import check_catalog; print(check_catalog.manifest_schema_errors('catalog/seeds/carbon-metering-pack/manifest.json'))"
 # 单独 harness 场景（fake host + loopback fake broker）
 python3 -c "import sys; sys.path.insert(0,'catalog'); import eapp_harness; print(eapp_harness.run_scenario('.', 'carbon-metering-pack'))"
-# catalog 全量（登记第 17 个种子；种子上限检查会报 seed count 17，其余应全过）
+# catalog 全量（sprint 上限 32，种子登记后应全过）
 python3 catalog/check_catalog.py
 ```
