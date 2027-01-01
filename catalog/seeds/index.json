@@ -474,6 +474,37 @@
      "scenario": "carbon-metering-pack"
     }
    ]
+  },
+  {
+   "name": "building-retrofit-pack",
+   "notes": "gcc-run 纯 C11 手算帧对账+loopback 真跑编解码(Who-Is/I-Am、ReadProperty/ComplexACK、WriteProperty/SimpleACK、Error/Reject/Abort、四值类型、边界重试超时/畸形帧/写失败回滚/Modbus 越界 scale=0 fail-closed);BACnet/IP 仅编解码子集,非完整 BACnet 栈(无分段/COV/趋势/报警/路由/BBMD/foreign-device、无 BACnet/SC、无认证、未过 BTL);未真机未接真实楼宇设备,证据为同进程 loopback 模拟口径;两份 Modbus Profile 为 UNCHECKED 占位(地址/scale 无真机证据,上站按厂商手册填写);semantic_id 为 provisional building.* 未注册 catalog/semantic-dict;entry_sha256 占位打包填充;不进 products 闭包",
+   "path": "catalog/seeds/building-retrofit-pack",
+   "purpose": "楼宇存量改造接入种子:BACnet/IP 对象读写子集+loopback 模拟设备+有界重试/回滚客户端+Modbus 存量寄存器解码+provisional building.* 语义映射(方案 B,不进产品闭包)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/building-retrofit-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "sources": [
+      "catalog/seeds/building-retrofit-pack/building_retrofit.c",
+      "catalog/seeds/building-retrofit-pack/building_retrofit_test.c"
+     ]
+    },
+    {
+     "file": "catalog/seeds/building-retrofit-pack/profiles/modbus-ahu-brand-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/building-retrofit-pack/profiles/modbus-meter-brand-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    }
+   ]
   }
  ],
  "status_legend": {
