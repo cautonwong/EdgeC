@@ -825,8 +825,19 @@ static int prepare_script_spawn(launch_spec_t *spec, const eapp_manifest_info_t 
     args[9] = out->timeout_text;
     args[10] = NULL;
     spec->argv_count = 10;
+#if defined(__SANITIZE_ADDRESS__)
+    /* LSan cannot run under the launcher's seccomp/ptrace sandbox, so an
+     * ASan-built child aborts unless leak detection is disabled. Client env
+     * is discarded above (env_count must stay launcher-derived); when the
+     * launcher itself is an ASan build, inject the fixed sanitizer option
+     * used by the test probe_env() so script children behave the same. */
+    spec->env_count = 1;
+    env[0] = (char *)"ASAN_OPTIONS=detect_leaks=0:halt_on_error=1";
+    env[1] = NULL;
+#else
     spec->env_count = 0;
     env[0] = NULL;
+#endif
     received[(*total_fds)++] = *script_fd;
     *script_fd = -1;
     spec->fd_count = (uint32_t)*total_fds;

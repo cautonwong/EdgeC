@@ -241,7 +241,7 @@ static int json_put_lit(char *dst, size_t cap, size_t *pos, const char *lit) {
 static int json_put_escaped(char *dst, size_t cap, size_t *pos, const char *src) {
     if (json_put_raw(dst, cap, pos, "\"", 1) != 0) return -1;
     for (const unsigned char *p = (const unsigned char *)src; *p != '\0'; p++) {
-        char esc[6];
+        char esc[7];
         const char *piece;
         size_t piece_len;
         switch (*p) {
@@ -275,9 +275,10 @@ static int json_put_escaped(char *dst, size_t cap, size_t *pos, const char *src)
                 break;
             default:
                 if (*p < 0x20) {
-                    snprintf(esc, sizeof(esc), "\\u%04x", (unsigned)*p);
+                    int n = snprintf(esc, sizeof(esc), "\\u%04x", (unsigned)*p);
+                    if (n < 0 || (size_t)n >= sizeof(esc)) return -1;
                     piece = esc;
-                    piece_len = 6;
+                    piece_len = (size_t)n;
                 } else {
                     piece = (const char *)p;
                     piece_len = 1;
