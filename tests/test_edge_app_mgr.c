@@ -1297,6 +1297,93 @@ static void test_recover_orphan_install(void **state);
 static void test_upgrade_crash_recover_grants(void **state);
 static void test_upgrade_crash_recover_grants_metadata_only(void **state);
 
+static void test_script_install_upgrade_rollback(void **state) {
+    uv_loop_t *loop = (uv_loop_t *)*state;
+    const char *db_path = "test_app_mgr_script.db";
+    const char *apps_dir = "edgeos_test_apps_script";
+    unlink(db_path);
+    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = db_path};
+    sqlite_svc_t *db = sqlite_svc_create(loop, &cfg);
+    assert_non_null(db);
+
+    size_t mgr_size = edge_app_mgr_storage_size();
+    void *mgr_mem = malloc(mgr_size);
+    edge_app_repo_t repo = app_repo_sqlite(db);
+    edge_app_mgr_t *mgr = edge_app_mgr_create_with_repo_in(mgr_mem, mgr_size, loop, &repo, NULL);
+    assert_non_null(mgr);
+    edge_app_mgr_set_apps_dir(mgr, apps_dir);
+
+    static const unsigned char js_v1[] = "var version = 1;\n";
+    static const unsigned char js_v2[] = "var version = 2;\n";
+    app_manifest_t installed;
+    memset(&installed, 0, sizeof(installed));
+    snprintf(installed.id, sizeof(installed.id), "scriptapp");
+    snprintf(installed.name, sizeof(installed.name), "Script app");
+    snprintf(installed.version, sizeof(installed.version), "1.0.0");
+    snprintf(installed.execution_profile, sizeof(installed.execution_profile), "script");
+    assert_int_equal(edge_app_mgr_install(mgr, &installed, js_v1, sizeof(js_v1) - 1), 0);
+
+    app_manifest_t stored;
+    assert_int_equal(edge_app_mgr_get_app(mgr, "scriptapp", &stored), 0);
+    assert_string_equal(stored.execution_profile, "script");
+    unsigned char got[64];
+    assert_int_equal(_read_file(stored.wasm_path, got, sizeof(got)), (int)(sizeof(js_v1) - 1));
+    assert_memory_equal(got, js_v1, sizeof(js_v1) - 1);
+    struct stat st;
+    assert_int_equal(stat(stored.wasm_path, &st), 0);
+    assert_int_equal(st.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH), 0);
+
+    /* Empty script payload is rejected (same rule as sidecar). */
+    assert_int_equal(edge_app_mgr_install(mgr, &installed, NULL, 0), -1);
+    assert_int_equal(_read_file(stored.wasm_path, got, sizeof(got)), (int)(sizeof(js_v1) - 1));
+    assert_memory_equal(got, js_v1, sizeof(js_v1) - 1);
+
+    app_manifest_t next = installed;
+    snprintf(next.version, sizeof(next.version), "2.0.0");
+    job_wait_t w = {0};
+    w.loop_thread = uv_thread_self();
+    assert_int_equal(edge_app_mgr_upgrade_async(mgr, &next, NULL, 0, NULL, js_v2,
+                                                sizeof(js_v2) - 1, _wait_job_cb, &w),
+                     0);
+    _wait_job(loop, &w);
+    assert_int_equal(w.rc, 0);
+    assert_int_equal(_read_file(stored.wasm_path, got, sizeof(got)), (int)(sizeof(js_v2) - 1));
+    assert_memory_equal(got, js_v2, sizeof(js_v2) - 1);
+    assert_int_equal(stat(stored.wasm_path, &st), 0);
+    assert_int_equal(st.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH), 0);
+    app_manifest_t check;
+    assert_int_equal(edge_app_mgr_get_app(mgr, "scriptapp", &check), 0);
+    assert_string_equal(check.version, "2.0.0");
+    assert_string_equal(check.prev_version, "1.0.0");
+
+    /* Empty script payload is rejected on upgrade too (same rule as sidecar). */
+    app_manifest_t next_empty = next;
+    snprintf(next_empty.version, sizeof(next_empty.version), "3.0.0");
+    char reason[160] = "";
+    assert_int_equal(edge_app_mgr_upgrade(mgr, &next_empty, NULL, 0, NULL, 0, NULL, reason,
+                                          sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "payload is empty");
+    assert_int_equal(edge_app_mgr_get_app(mgr, "scriptapp", &check), 0);
+    assert_string_equal(check.version, "2.0.0");
+
+    memset(&w, 0, sizeof(w));
+    w.loop_thread = uv_thread_self();
+    assert_int_equal(edge_app_mgr_rollback_async(mgr, "scriptapp", _wait_job_cb, &w), 0);
+    _wait_job(loop, &w);
+    assert_int_equal(w.rc, 0);
+    assert_int_equal(_read_file(stored.wasm_path, got, sizeof(got)), (int)(sizeof(js_v1) - 1));
+    assert_memory_equal(got, js_v1, sizeof(js_v1) - 1);
+    assert_int_equal(edge_app_mgr_get_app(mgr, "scriptapp", &check), 0);
+    assert_string_equal(check.version, "1.0.0");
+    assert_string_equal(check.prev_version, "");
+
+    edge_app_mgr_destroy(mgr);
+    free(mgr_mem);
+    sqlite_svc_destroy(db);
+    unlink(db_path);
+}
+
 int main(void) {
     (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
@@ -1325,6 +1412,7 @@ int main(void) {
                                         teardown),
         cmocka_unit_test_setup_teardown(test_upgrade_package_swap_and_rollback, setup, teardown),
         cmocka_unit_test_setup_teardown(test_rollback_old_row_reads_tick_zero, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_script_install_upgrade_rollback, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

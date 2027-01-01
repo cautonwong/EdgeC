@@ -39,6 +39,7 @@ BUDGET_KEYS = ("main_c_max_lines", "rss_max_mib", "binary_max_kib")
 COMPONENT_DIRS = {
     "point_store": "components/data_plane/point_store",
     "stream_ring": "components/data_plane/stream_ring",
+    "script_eapp_host": "components/data_plane/script_eapp_host",
     "edge_infra": "infra/core",
     "edge_infra_security": "infra/crypto",
     "edge_bootstrap": "targets/common",

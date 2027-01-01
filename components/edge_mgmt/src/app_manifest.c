@@ -46,7 +46,7 @@ static int valid_version(const char *version) {
 }
 
 static int known_language(const char *value) {
-    static const char *known[] = {"c", "cpp", "rust", "go", "python", "js", NULL};
+    static const char *known[] = {"c", "cpp", "rust", "go", "python", "js", "ts", NULL};
     for (int i = 0; known[i]; i++) {
         if (strcmp(value, known[i]) == 0) return 1;
     }
@@ -54,7 +54,10 @@ static int known_language(const char *value) {
 }
 
 static int known_profile(const char *value, int abi) {
-    if (abi == 2) return strcmp(value, "wasm") == 0 || strcmp(value, "native") == 0;
+    if (abi == 2) {
+        return strcmp(value, "wasm") == 0 || strcmp(value, "native") == 0 ||
+               strcmp(value, "script") == 0;
+    }
     return strcmp(value, "wasm") == 0 || strcmp(value, "sidecar") == 0 ||
            strcmp(value, "shared") == 0;
 }
@@ -1012,6 +1015,34 @@ static void spec_defaults(app_spec_t *spec) {
     spec->priority = APP_SPEC_DEFAULT_PRIORITY;
 }
 
+static int validate_execution_profile_binding(cJSON *profile, cJSON *language, cJSON *entry,
+                                              cJSON *entry_sha256, char *reason, size_t size) {
+    if (!profile || !cJSON_IsString(profile)) return 0;
+    int script_profile = strcmp(profile->valuestring, "script") == 0;
+    if (script_profile) {
+        if (!language || !cJSON_IsString(language) ||
+            (strcmp(language->valuestring, "ts") != 0 &&
+             strcmp(language->valuestring, "js") != 0)) {
+            return fail(reason, size, "execution_profile script requires language ts or js");
+        }
+        if (!entry || !cJSON_IsString(entry) || strlen(entry->valuestring) <= 3 ||
+            strcmp(entry->valuestring + strlen(entry->valuestring) - 3, ".js") != 0) {
+            return fail(reason, size, "execution_profile script requires an entry ending in .js");
+        }
+        if (!entry_sha256) {
+            return fail(reason, size, "entry_sha256 is required for script execution_profile");
+        }
+        return 0;
+    }
+    if (language && cJSON_IsString(language) && strcmp(language->valuestring, "ts") == 0) {
+        return fail(reason, size, "language ts requires execution_profile script");
+    }
+    if (strcmp(profile->valuestring, "native") == 0 && !entry_sha256) {
+        return fail(reason, size, "entry_sha256 is required for native execution_profile");
+    }
+    return 0;
+}
+
 int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_policy_t *policy,
                                         app_spec_t *out, char *reason, size_t reason_size) {
     char dummy[1];
@@ -1106,9 +1137,9 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
                               entry_sha256->valuestring, "entry_sha256", reason, reason_size);
         }
     }
-    if (rc == 0 && profile && cJSON_IsString(profile) &&
-        strcmp(profile->valuestring, "native") == 0 && !entry_sha256) {
-        rc = fail(reason, reason_size, "entry_sha256 is required for native execution_profile");
+    if (rc == 0) {
+        rc = validate_execution_profile_binding(profile, language, entry, entry_sha256, reason,
+                                                reason_size);
     }
     cJSON *tick_ms = cJSON_GetObjectItemCaseSensitive(root, "tick_ms");
     if (rc == 0 && tick_ms) {

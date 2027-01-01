@@ -4,7 +4,8 @@
  * Compiles components/data_plane/script_eapp_host with the real QuickJS library, runs the
  * stripped main.js, and asserts the manifest-granted read/publish/log/health
  * calls and the independently derived result (average of 220.0, 221.0, 220.5,
- * 222.5 is 221.0).  Not a product binary and not wired into app-host.
+ * 222.5 is 221.0).  Not a product binary; the product path is
+ * edgeos-launcher -> app-host script mode over a sealed memfd.
  */
 #include <stdio.h>
 #include <stdlib.h>

@@ -786,7 +786,8 @@ static int manifest_path_for(const app_host_runtime_t *rt, const char *app_id, c
 static int start_via_launcher(app_host_runtime_t *rt, app_runtime_t *app, int abi_fd,
                               uint32_t heap_kb, uint32_t stack_kb, uint32_t pids_max,
                               uint32_t cpu_ms_per_sec, app_execution_profile_t profile) {
-    if (profile == APP_EXECUTION_PROFILE_WASM && ensure_launcher_target(rt, app) != 0) {
+    if ((profile == APP_EXECUTION_PROFILE_WASM || profile == APP_EXECUTION_PROFILE_SCRIPT) &&
+        ensure_launcher_target(rt, app) != 0) {
         app_host_log("warn", "AppHost: launcher target unavailable for %s", app->app_id);
         return -1;
     }
@@ -824,8 +825,11 @@ static int start_via_launcher(app_host_runtime_t *rt, app_runtime_t *app, int ab
     /* Keep the formatted numbers alive until the launcher spawn returns. */
     char heap_text[16];
     char stack_text[16];
-    if (profile == APP_EXECUTION_PROFILE_SIDECAR) {
-        /* The launcher execs the signed package payload; only the fd travels. */
+    if (profile == APP_EXECUTION_PROFILE_SIDECAR ||
+        profile == APP_EXECUTION_PROFILE_SCRIPT) {
+        /* The launcher execs the signed package payload; only the fd travels.
+         * For script the launcher replaces these placeholder args with the
+         * manifest-derived grants/limits and the sealed payload memfd. */
         args[0] = "--fd";
         args[1] = "3";
         spec.argv_count = 2;
@@ -1093,7 +1097,8 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
                               uint32_t publish_per_sec, uint32_t tick_ms,
                               app_execution_profile_t profile) {
     if (!rt || !app_id || !app_id[0] || !wasm_path || !wasm_path[0]) return -1;
-    if (profile != APP_EXECUTION_PROFILE_WASM && profile != APP_EXECUTION_PROFILE_SIDECAR) {
+    if (profile != APP_EXECUTION_PROFILE_WASM && profile != APP_EXECUTION_PROFILE_SIDECAR &&
+        profile != APP_EXECUTION_PROFILE_SCRIPT) {
         return -1;
     }
     app_runtime_t *existing = find_app(rt, app_id);
@@ -1196,6 +1201,17 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
         rt->apps[slot] = app;
         apply_contributes(rt, app);
         return 0;
+    }
+    if (profile == APP_EXECUTION_PROFILE_SCRIPT) {
+        app_host_log("warn",
+                     "AppHost: script profile requires edgeos-launcher (signed package); "
+                     "refusing direct spawn for %s",
+                     app_id);
+        close(fds[1]);
+        app->process_closed = 1;
+        destroy_server(app);
+        maybe_free_app(app);
+        return -1;
     }
     if (direct_device_io_denied(rt, app_id)) {
         app_host_log("warn", "AppHost: device_io requires launcher fd inheritance for %s", app_id);

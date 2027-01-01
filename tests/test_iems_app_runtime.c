@@ -831,6 +831,8 @@ static void test_profile_native_maps_to_native_launcher(void **state) {
     assert_int_equal(iems_app_profile_of(&m), APP_EXECUTION_PROFILE_SIDECAR);
     snprintf(m.execution_profile, sizeof(m.execution_profile), "wasm");
     assert_int_equal(iems_app_profile_of(&m), APP_EXECUTION_PROFILE_WASM);
+    snprintf(m.execution_profile, sizeof(m.execution_profile), "script");
+    assert_int_equal(iems_app_profile_of(&m), APP_EXECUTION_PROFILE_SCRIPT);
     assert_int_equal(iems_app_profile_of(NULL), APP_EXECUTION_PROFILE_WASM);
 }
 

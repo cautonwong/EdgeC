@@ -29,7 +29,9 @@ static int usage(void) {
     fprintf(stderr,
             "usage:\n"
             "  edgeos-pack keygen --out-dir DIR\n"
-            "  edgeos-pack build --manifest FILE --wasm FILE --seed FILE --out FILE\n"
+            "  edgeos-pack build --manifest FILE --payload FILE --seed FILE --out FILE\n"
+            "      (--payload is the wasm module, native ELF, or stripped JS;\n"
+            "       --wasm is accepted as a legacy alias)\n"
             "  edgeos-pack verify --package FILE --pubkey FILE\n");
     return 1;
 }
@@ -240,21 +242,43 @@ static int cmd_keygen(int argc, char **argv) {
 }
 
 static int cmd_build(int argc, char **argv) {
-    const char *names[] = {"--manifest", "--wasm", "--seed", "--out"};
-    const char *values[4] = {0};
-    if (parse_args(argc, argv, names, values, 4) != 0) return usage();
+    const char *manifest_path = NULL;
+    const char *payload_path = NULL;
+    const char *seed_path = NULL;
+    const char *out_path = NULL;
+    if (argc < 2 || ((argc - 2) % 2) != 0) return usage();
+    for (int i = 2; i < argc; i += 2) {
+        const char *arg = argv[i];
+        const char *value = argv[i + 1];
+        if (strcmp(arg, "--manifest") == 0) {
+            if (manifest_path) return usage();
+            manifest_path = value;
+        } else if (strcmp(arg, "--payload") == 0 || strcmp(arg, "--wasm") == 0) {
+            if (payload_path) return usage();
+            payload_path = value;
+        } else if (strcmp(arg, "--seed") == 0) {
+            if (seed_path) return usage();
+            seed_path = value;
+        } else if (strcmp(arg, "--out") == 0) {
+            if (out_path) return usage();
+            out_path = value;
+        } else {
+            return usage();
+        }
+    }
+    if (!manifest_path || !payload_path || !seed_path || !out_path) return usage();
 
     uint8_t *manifest = NULL;
     size_t manifest_len = 0;
     uint8_t *wasm = NULL;
     size_t wasm_len = 0;
     uint8_t seed[32];
-    if (read_file(values[0], &manifest, &manifest_len) != 0) return 1;
-    if (read_file(values[1], &wasm, &wasm_len) != 0) {
+    if (read_file(manifest_path, &manifest, &manifest_len) != 0) return 1;
+    if (read_file(payload_path, &wasm, &wasm_len) != 0) {
         free(manifest);
         return 1;
     }
-    if (load_key(values[2], seed) != 0) {
+    if (load_key(seed_path, seed) != 0) {
         free(manifest);
         free(wasm);
         return 1;
@@ -273,11 +297,11 @@ static int cmd_build(int argc, char **argv) {
         return 2;
     }
 
-    if (write_atomic(values[3], package, package_len, 0644) != 0) {
+    if (write_atomic(out_path, package, package_len, 0644) != 0) {
         free(package);
         return 1;
     }
-    printf("wrote %s (%zu bytes)\n", values[3], package_len);
+    printf("wrote %s (%zu bytes)\n", out_path, package_len);
     free(package);
     return 0;
 }

@@ -311,7 +311,7 @@ static int _validate_upgrade_payload(const char *profile, const void *wasm_data,
             _set_reason(reason, reason_cap, payload_reason);
             return -1;
         }
-    } else if (strcmp(profile, "sidecar") == 0) {
+    } else if (strcmp(profile, "sidecar") == 0 || strcmp(profile, "script") == 0) {
         _set_reason(reason, reason_cap, "payload is empty");
         return -1;
     }

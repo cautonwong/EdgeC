@@ -609,9 +609,9 @@ int launcher_map_inherited_fds(const int received[], uint32_t fd_count) {
     return rc;
 }
 
-int launcher_build_fd_env(uint32_t fd_count, int egress_proxy_fd,
-                          const int point_shm_fds[EDGEC_LAUNCH_POINT_SHM_FD_COUNT],
-                          launcher_fd_env_t *out) {
+int launcher_build_fd_env_ex(uint32_t fd_count, int egress_proxy_fd,
+                             const int point_shm_fds[EDGEC_LAUNCH_POINT_SHM_FD_COUNT],
+                             int exclude_fd, launcher_fd_env_t *out) {
     static const char *const shm_names[EDGEC_LAUNCH_POINT_SHM_FD_COUNT] = {
         "EDGEC_POINT_SHM_READ_FD", "EDGEC_POINT_SHM_PUBLISH_FD", "EDGEC_POINT_SHM_WAKE_FD"};
     if (!out || fd_count > EDGEC_LAUNCH_FD_MAX) return EDGEC_LAUNCH_ERR_ARG;
@@ -621,10 +621,16 @@ int launcher_build_fd_env(uint32_t fd_count, int egress_proxy_fd,
         (egress_proxy_fd <= EDGEC_LAUNCH_FD_BASE || egress_proxy_fd >= range_end)) {
         return EDGEC_LAUNCH_ERR_ARG;
     }
+    if (exclude_fd >= 0 &&
+        (exclude_fd <= EDGEC_LAUNCH_FD_BASE || exclude_fd >= range_end ||
+         exclude_fd == egress_proxy_fd)) {
+        return EDGEC_LAUNCH_ERR_ARG;
+    }
     if (point_shm_fds) {
         for (uint32_t i = 0; i < EDGEC_LAUNCH_POINT_SHM_FD_COUNT; i++) {
             int fd = point_shm_fds[i];
-            if (fd <= EDGEC_LAUNCH_FD_BASE || fd >= range_end || fd == egress_proxy_fd) {
+            if (fd <= EDGEC_LAUNCH_FD_BASE || fd >= range_end || fd == egress_proxy_fd ||
+                fd == exclude_fd) {
                 return EDGEC_LAUNCH_ERR_ARG;
             }
             for (uint32_t j = 0; j < i; j++) {
@@ -641,7 +647,7 @@ int launcher_build_fd_env(uint32_t fd_count, int egress_proxy_fd,
     size_t used = 0;
     for (uint32_t i = 1; i < fd_count; i++) {
         int child_fd = EDGEC_LAUNCH_FD_BASE + (int)i;
-        if (child_fd == egress_proxy_fd) continue;
+        if (child_fd == egress_proxy_fd || child_fd == exclude_fd) continue;
         int is_shm = 0;
         if (point_shm_fds) {
             for (uint32_t j = 0; j < EDGEC_LAUNCH_POINT_SHM_FD_COUNT; j++) {
@@ -662,11 +668,17 @@ int launcher_build_fd_env(uint32_t fd_count, int egress_proxy_fd,
     return EDGEC_LAUNCH_OK;
 }
 
+int launcher_build_fd_env(uint32_t fd_count, int egress_proxy_fd,
+                          const int point_shm_fds[EDGEC_LAUNCH_POINT_SHM_FD_COUNT],
+                          launcher_fd_env_t *out) {
+    return launcher_build_fd_env_ex(fd_count, egress_proxy_fd, point_shm_fds, -1, out);
+}
+
 int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, int target_fd,
                            const char *argv0, const char *args[], const char *env[],
                            const int received[], int keep_fd, int result_fd, int egress_proxy_fd,
                            const int point_shm_fds[EDGEC_LAUNCH_POINT_SHM_FD_COUNT],
-                           int native_no_exec, uint32_t *degraded) {
+                           int exclude_fd, int native_no_exec, uint32_t *degraded) {
     int require = (spec->flags & EDGEC_LAUNCH_FLAG_REQUIRE_ISOLATION) != 0;
     g_degraded = 0;
     if (launcher_map_inherited_fds(received, spec->fd_count) != EDGEC_LAUNCH_OK) {
@@ -731,8 +743,8 @@ int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, i
      * EDGEC_DEVICE_FDS and exported under their own names; a layout the
      * helper refuses fails the spawn rather than mislabelling fds. */
     launcher_fd_env_t fd_env;
-    if (launcher_build_fd_env(spec->fd_count, egress_proxy_fd, point_shm_fds, &fd_env) !=
-        EDGEC_LAUNCH_OK) {
+    if (launcher_build_fd_env_ex(spec->fd_count, egress_proxy_fd, point_shm_fds, exclude_fd,
+                                 &fd_env) != EDGEC_LAUNCH_OK) {
         *degraded = g_degraded;
         return EDGEC_LAUNCH_ERR_ARG;
     }

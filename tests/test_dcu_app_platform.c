@@ -893,6 +893,8 @@ static void test_platform_execution_profile_native_maps_to_launcher(void **state
     assert_int_equal(dcu_app_platform_execution_profile(&m), APP_EXECUTION_PROFILE_SIDECAR);
     snprintf(m.execution_profile, sizeof(m.execution_profile), "wasm");
     assert_int_equal(dcu_app_platform_execution_profile(&m), APP_EXECUTION_PROFILE_WASM);
+    snprintf(m.execution_profile, sizeof(m.execution_profile), "script");
+    assert_int_equal(dcu_app_platform_execution_profile(&m), APP_EXECUTION_PROFILE_SCRIPT);
     assert_int_equal(dcu_app_platform_execution_profile(NULL), APP_EXECUTION_PROFILE_WASM);
 }
 

@@ -42,4 +42,24 @@ if "$pack" build --manifest "$work/app.json" --wasm "$work/app.wasm" \
     exit 1
 fi
 
+# Script profile: --payload accepts stripped JS and enforces entry_sha256.
+printf "const value = 1;\n" > "$work/main.js"
+script_sha="$(sha256sum "$work/main.js" | awk '{print $1}')"
+cat > "$work/script.json" <<JSON
+{"abi":2,"id":"script-app","version":"1.0.0","language":"ts","execution_profile":"script","entry":"main.js","entry_sha256":"$script_sha","limits":{"heapKb":64,"storage_kb":16,"cpuMsPerSec":500},"capabilities":{"tags":{"read":["U_A"]},"points":{"publish":["app.script-app.value"]},"log":true}}
+JSON
+"$pack" build --manifest "$work/script.json" --payload "$work/main.js" \
+    --seed "$work/keys/edgec-eapp.seed" --out "$work/script.eapp"
+"$pack" verify --package "$work/script.eapp" --pubkey "$work/keys/edgec-eapp.pub" |
+    grep -q 'id=script-app version=1.0.0'
+
+cat > "$work/script_bad.json" <<JSON
+{"abi":2,"id":"script-app","version":"1.0.0","language":"ts","execution_profile":"script","entry":"main.js","entry_sha256":"0000000000000000000000000000000000000000000000000000000000000000","limits":{"heapKb":64,"storage_kb":16},"capabilities":{"tags":{"read":["U_A"]},"log":true}}
+JSON
+if "$pack" build --manifest "$work/script_bad.json" --payload "$work/main.js" \
+    --seed "$work/keys/edgec-eapp.seed" --out "$work/script_bad.eapp" 2>/dev/null; then
+    echo "script entry_sha256 mismatch accepted" >&2
+    exit 1
+fi
+
 echo "cli ok"

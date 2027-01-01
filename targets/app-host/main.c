@@ -8,6 +8,7 @@
  */
 
 #include <errno.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -18,6 +19,7 @@
 #include "edge_app_sdk_v2.h"
 #include "edge_app_wasm_abi.h"
 #include "no_exec_filter.h"
+#include "script_runner.h"
 #include "wasm_export.h"
 
 static edge_app_sdk_t *g_sdk;
@@ -28,6 +30,26 @@ static volatile sig_atomic_t g_stop;
 static void on_signal(int sig) {
     (void)sig;
     g_stop = 1;
+}
+
+static int parse_u32_option(const char *text, uint32_t *out) {
+    if (!text || !text[0] || !out) return -1;
+    char *end = NULL;
+    errno = 0;
+    unsigned long value = strtoul(text, &end, 10);
+    if (errno != 0 || !end || *end != '\0' || value == 0 || value > 0xffffffffUL) return -1;
+    *out = (uint32_t)value;
+    return 0;
+}
+
+static int parse_int_option(const char *text, int *out) {
+    if (!text || !text[0] || !out) return -1;
+    char *end = NULL;
+    errno = 0;
+    long value = strtol(text, &end, 10);
+    if (errno != 0 || !end || *end != '\0' || value < -1 || value > INT_MAX) return -1;
+    *out = (int)value;
+    return 0;
 }
 
 static int error_index(const char *code) {
@@ -604,10 +626,15 @@ int main(int argc, char **argv) {
     }
 
     const char *wasm_path = NULL;
+    const char *script_grants = NULL;
     int fd = -1;
+    int script_fd = -1;
     int close_fd = -1;
-    uint32_t heap_kb = 64;
-    uint32_t stack_kb = 64;
+    uint32_t heap_kb = 0;
+    uint32_t stack_kb = 0;
+    uint32_t timeout_ms = 0;
+    int heap_set = 0;
+    int stack_set = 0;
 
     for (int i = 1; i < argc; i += 2) {
         if (i + 1 >= argc) {
@@ -615,26 +642,48 @@ int main(int argc, char **argv) {
             return 1;
         }
         if (strcmp(argv[i], "--fd") == 0) {
-            fd = atoi(argv[i + 1]);
+            if (parse_int_option(argv[i + 1], &fd) != 0) return 1;
+        } else if (strcmp(argv[i], "--script-fd") == 0) {
+            if (parse_int_option(argv[i + 1], &script_fd) != 0) return 1;
         } else if (strcmp(argv[i], "--wasm") == 0) {
             wasm_path = argv[i + 1];
+        } else if (strcmp(argv[i], "--script-grants") == 0) {
+            script_grants = argv[i + 1];
         } else if (strcmp(argv[i], "--close-fd") == 0) {
-            close_fd = atoi(argv[i + 1]);
+            if (parse_int_option(argv[i + 1], &close_fd) != 0) return 1;
         } else if (strcmp(argv[i], "--heap-kb") == 0) {
-            heap_kb = (uint32_t)strtoul(argv[i + 1], NULL, 10);
+            if (parse_u32_option(argv[i + 1], &heap_kb) != 0) return 1;
+            heap_set = 1;
         } else if (strcmp(argv[i], "--stack-kb") == 0) {
-            stack_kb = (uint32_t)strtoul(argv[i + 1], NULL, 10);
+            if (parse_u32_option(argv[i + 1], &stack_kb) != 0) return 1;
+            stack_set = 1;
+        } else if (strcmp(argv[i], "--timeout-ms") == 0) {
+            if (parse_u32_option(argv[i + 1], &timeout_ms) != 0) return 1;
         } else {
             fprintf(stderr, "app-host: unknown option %s\n", argv[i]);
             return 1;
         }
     }
-    if (fd < 0 || !wasm_path || heap_kb == 0 || stack_kb == 0) {
+    int want_script = script_fd >= 0 || script_grants != NULL;
+    int want_wasm = wasm_path != NULL;
+    if (fd < 0 || (want_script && want_wasm) || (!want_script && !want_wasm) ||
+        (want_script && (script_fd < 0 || !script_grants))) {
         fprintf(stderr,
-                "usage: app-host --fd N --wasm FILE [--heap-kb N] [--stack-kb N] [--close-fd N]\n");
+                "usage: app-host --fd N --wasm FILE [--heap-kb N] [--stack-kb N] [--close-fd N]\n"
+                "       app-host --fd N --script-fd M --script-grants JSON "
+                "[--heap-kb N] [--timeout-ms N] [--close-fd N]\n");
         return 1;
     }
-    if (close_fd >= 0 && close_fd != fd) close(close_fd);
+    if (want_wasm) {
+        if (!heap_set) heap_kb = 64;
+        if (!stack_set) stack_kb = 64;
+        if (heap_kb == 0 || stack_kb == 0) {
+            fprintf(stderr,
+                    "usage: app-host --fd N --wasm FILE [--heap-kb N] [--stack-kb N] [--close-fd N]\n");
+            return 1;
+        }
+    }
+    if (close_fd >= 0 && close_fd != fd && close_fd != script_fd) close(close_fd);
 
     struct sigaction action;
     memset(&action, 0, sizeof(action));
@@ -643,5 +692,8 @@ int main(int argc, char **argv) {
     sigaction(SIGTERM, &action, NULL);
     sigaction(SIGINT, &action, NULL);
 
+    if (want_script) {
+        return app_host_script_run(fd, script_fd, script_grants, heap_kb, timeout_ms, &g_stop);
+    }
     return run_app(wasm_path, fd, heap_kb, stack_kb);
 }

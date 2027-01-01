@@ -265,7 +265,8 @@ static int _install_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
             if (reason) snprintf(reason, reason_cap, "%s", payload_reason);
             return -1;
         }
-    } else if (strcmp(m.execution_profile, "sidecar") == 0) {
+    } else if (strcmp(m.execution_profile, "sidecar") == 0 ||
+               strcmp(m.execution_profile, "script") == 0) {
         if (reason) snprintf(reason, reason_cap, "payload is empty");
         return -1;
     }

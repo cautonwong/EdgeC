@@ -483,7 +483,7 @@ static int allow_initial_native_exec(int listener_fd, pid_t pid) {
 
 static int spawn_child(const launch_spec_t *spec, int target_fd, const char *argv0,
                        const char *args[], const char *env[], int egress_proxy_fd,
-                       const int point_shm_fds[EDGEC_LAUNCH_POINT_SHM_FD_COUNT],
+                       const int point_shm_fds[EDGEC_LAUNCH_POINT_SHM_FD_COUNT], int exclude_fd,
                        int native_no_exec, const int received[], int *out_pid,
                        pid_t *out_listener_pid, uint32_t *out_degraded) {
     if (out_listener_pid) *out_listener_pid = 0;
@@ -530,8 +530,8 @@ static int spawn_child(const launch_spec_t *spec, int target_fd, const char *arg
         launcher_child_result_t result;
         result.error = launcher_child_sandbox(spec, g_cgroup_root, target_fd, argv0, args, env,
                                               received, result_sv[1], result_sv[1],
-                                              egress_proxy_fd, point_shm_fds, native_no_exec,
-                                              &degraded);
+                                              egress_proxy_fd, point_shm_fds, exclude_fd,
+                                              native_no_exec, &degraded);
         result.degraded = degraded;
         ssize_t wrote = write(result_sv[1], &result, sizeof(result));
         (void)wrote;
@@ -734,6 +734,125 @@ static int validate_launch_policy(const launch_spec_t *spec, const eapp_manifest
     return EDGEC_LAUNCH_OK;
 }
 
+static int prepare_launch_target(launch_spec_t *spec, const eapp_manifest_info_t *minfo,
+                                 const uint8_t *payload, size_t payload_len, char *target,
+                                 size_t target_size, int *out_target_fd, int *out_script_fd,
+                                 int *out_native, int *out_script, char *reason,
+                                 size_t reason_size) {
+    int native = strcmp(minfo->execution_profile, "native") == 0;
+    int script = strcmp(minfo->execution_profile, "script") == 0;
+    int target_fd = -1;
+    int script_fd = -1;
+    int rc;
+    if (native) {
+        rc = launcher_materialize_native(g_apps_root, spec->app_id, payload, payload_len,
+                                         minfo->entry_sha256, target, target_size, &target_fd,
+                                         reason, reason_size);
+    } else if (strcmp(minfo->execution_profile, "sidecar") == 0) {
+        rc = launcher_materialize_sidecar(g_apps_root, spec->app_id, payload, payload_len, target,
+                                          target_size, &target_fd, reason, reason_size);
+    } else if (script) {
+        rc = launcher_resolve_target(g_apps_root, spec, target, target_size, &target_fd);
+        if (rc == EDGEC_LAUNCH_OK) {
+            char memfd_name[32];
+            rc = launcher_materialize_script(g_apps_root, spec->app_id, payload, payload_len,
+                                             minfo->entry_sha256, memfd_name, sizeof(memfd_name),
+                                             &script_fd, reason, reason_size);
+            if (rc != EDGEC_LAUNCH_OK) {
+                close(target_fd);
+                target_fd = -1;
+            }
+        }
+    } else {
+        rc = launcher_resolve_target(g_apps_root, spec, target, target_size, &target_fd);
+    }
+    *out_target_fd = target_fd;
+    *out_script_fd = script_fd;
+    *out_native = native;
+    *out_script = script;
+    return rc;
+}
+
+typedef struct {
+    /* Script launch argv points into these buffers, so the struct must stay
+     * alive for spawn_child(). */
+    char script_fd_text[16];
+    char heap_text[16];
+    char timeout_text[16];
+    char *grants;
+    int child_fd;
+} script_spawn_argv_t;
+
+static int prepare_script_spawn(launch_spec_t *spec, const eapp_manifest_info_t *minfo,
+                                char *args[], char *env[], int received[], size_t *total_fds,
+                                int *script_fd, script_spawn_argv_t *out, char *reason,
+                                size_t reason_size) {
+    if (*total_fds >= (size_t)(EDGEC_LAUNCH_DEVICE_FD_MAX + 1u)) {
+        fprintf(stderr, "edgeos-launcher: refused %s: no fd slot for script payload\n",
+                spec->app_id);
+        return EDGEC_LAUNCH_ERR_ARG;
+    }
+    if (launcher_build_script_grants(minfo, &out->grants, reason, reason_size) != 0) {
+        fprintf(stderr, "edgeos-launcher: refused %s: %s\n", spec->app_id, reason);
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    /* Measured QuickJS floor is 128 KiB for the sample script + grants
+     * (112 KiB hits the memory limit); clamp to 256 KiB for headroom and
+     * keep in sync with APP_HOST_SCRIPT_HEAP_MIN_KB in app-host. */
+    uint32_t heap_kb = minfo->has_heap_kb ? minfo->heap_kb : 1024u;
+    if (heap_kb < 256u) heap_kb = 256u;
+    if (heap_kb > 16384u) heap_kb = 16384u;
+    uint32_t timeout_ms = minfo->has_cpu_ms_per_sec ? minfo->cpu_ms_per_sec : 100u;
+    if (timeout_ms < 10u) timeout_ms = 10u;
+    if (timeout_ms > 5000u) timeout_ms = 5000u;
+    snprintf(out->script_fd_text, sizeof(out->script_fd_text), "%d",
+             EDGEC_LAUNCH_FD_BASE + (int)*total_fds);
+    snprintf(out->heap_text, sizeof(out->heap_text), "%u", heap_kb);
+    snprintf(out->timeout_text, sizeof(out->timeout_text), "%u", timeout_ms);
+    out->child_fd = EDGEC_LAUNCH_FD_BASE + (int)*total_fds;
+    /* Client args/env are discarded: grants and limits come only from the
+     * signed manifest. The sealed payload fd is appended before any egress
+     * proxy so both child fd numbers are deterministic. */
+    args[0] = (char *)"--fd";
+    args[1] = (char *)"3";
+    args[2] = (char *)"--script-fd";
+    args[3] = out->script_fd_text;
+    args[4] = (char *)"--script-grants";
+    args[5] = out->grants;
+    args[6] = (char *)"--heap-kb";
+    args[7] = out->heap_text;
+    args[8] = (char *)"--timeout-ms";
+    args[9] = out->timeout_text;
+    args[10] = NULL;
+    spec->argv_count = 10;
+    spec->env_count = 0;
+    env[0] = NULL;
+    received[(*total_fds)++] = *script_fd;
+    *script_fd = -1;
+    spec->fd_count = (uint32_t)*total_fds;
+    return EDGEC_LAUNCH_OK;
+}
+
+static void commit_slot(app_slot_t *slot, const launch_spec_t *spec,
+                        const eapp_manifest_info_t *minfo, pid_t pid, pid_t peer_pid, int fd,
+                        pid_t broker_pid, pid_t listener_pid) {
+    slot->used = 1;
+    slot->pid = pid;
+    slot->peer_pid = peer_pid;
+    snprintf(slot->app_id, sizeof(slot->app_id), "%s", spec->app_id);
+    slot->conn_fd = fd;
+    slot->broker_pid = broker_pid;
+    slot->listener_pid = listener_pid;
+    snprintf(slot->data_dir, sizeof(slot->data_dir), "%s", spec->data_dir);
+    slot->storage_kb = minfo->has_storage_kb ? minfo->storage_kb : 0;
+    slot->kill_deadline_ms = 0;
+    if (spec->cgroup_path[0]) {
+        snprintf(slot->cgroup_leaf, sizeof(slot->cgroup_leaf), "%s", spec->cgroup_path);
+    } else {
+        snprintf(slot->cgroup_leaf, sizeof(slot->cgroup_leaf), "edgeos/%s", spec->app_id);
+    }
+}
+
 static void handle_client(int fd) {
     struct timeval timeout = {.tv_sec = 5, .tv_usec = 0};
     (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
@@ -809,7 +928,8 @@ static void handle_client(int fd) {
     }
 
     int sidecar = strcmp(minfo->execution_profile, "sidecar") == 0;
-    int native = strcmp(minfo->execution_profile, "native") == 0;
+    int native = 0;
+    int script = 0;
     if (sidecar && !g_allow_sidecar_experimental) {
         /* Tier B stays unchartered: no-exec after the launcher exec is not
          * enforceable with the current seccomp filter, so fail closed unless
@@ -823,22 +943,15 @@ static void handle_client(int fd) {
         return;
     }
     if (!sidecar) {
-        /* Native/wasm always keep the seccomp minimal filter: socket() is
-         * denied and allowlisted egress only leaves through the proxy fd. */
+        /* Native/wasm/script always keep the seccomp minimal filter: socket()
+         * is denied and allowlisted egress only leaves through the proxy fd. */
         spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
     }
     char target[PATH_MAX];
     int target_fd = -1;
-    if (native) {
-        rc = launcher_materialize_native(g_apps_root, spec.app_id, payload, payload_len,
-                                         minfo->entry_sha256, target, sizeof(target), &target_fd,
-                                         reason, sizeof(reason));
-    } else if (sidecar) {
-        rc = launcher_materialize_sidecar(g_apps_root, spec.app_id, payload, payload_len, target,
-                                          sizeof(target), &target_fd, reason, sizeof(reason));
-    } else {
-        rc = launcher_resolve_target(g_apps_root, &spec, target, sizeof(target), &target_fd);
-    }
+    int script_fd = -1;
+    rc = prepare_launch_target(&spec, minfo, payload, payload_len, target, sizeof(target),
+                               &target_fd, &script_fd, &native, &script, reason, sizeof(reason));
     free(payload);
     app_slot_t *slot = rc == EDGEC_LAUNCH_OK ? free_slot() : NULL;
     if (rc != EDGEC_LAUNCH_OK || !slot) {
@@ -846,6 +959,7 @@ static void handle_client(int fd) {
             fprintf(stderr, "edgeos-launcher: refused %s: %s\n", spec.app_id, reason);
         }
         if (target_fd >= 0) close(target_fd);
+        if (script_fd >= 0) close(script_fd);
         free(minfo);
         for (size_t i = 0; i < received_count; i++) close(received[i]);
         (void)report(fd, rc != EDGEC_LAUNCH_OK ? rc : EDGEC_LAUNCH_ERR_SYSTEM, 0, 0);
@@ -866,6 +980,22 @@ static void handle_client(int fd) {
         }
         point_shm_arg = point_shm_fds;
     }
+    script_spawn_argv_t script_argv;
+    memset(&script_argv, 0, sizeof(script_argv));
+    script_argv.child_fd = -1;
+    if (script) {
+        int prep_rc = prepare_script_spawn(&spec, minfo, args, env, received, &total_fds,
+                                           &script_fd, &script_argv, reason, sizeof(reason));
+        if (prep_rc != EDGEC_LAUNCH_OK) {
+            close(target_fd);
+            close(script_fd);
+            free(minfo);
+            for (size_t i = 0; i < total_fds; i++) close(received[i]);
+            (void)report(fd, prep_rc, 0, 0);
+            close(fd);
+            return;
+        }
+    }
     pid_t broker_pid = 0;
     int proxy_child_fd = -1;
     if (minfo->egress_host_count > 0) {
@@ -873,6 +1003,7 @@ static void handle_client(int fd) {
                                             &proxy_child_fd);
         if (broker_rc != EDGEC_LAUNCH_OK) {
             close(target_fd);
+            free(script_argv.grants);
             free(minfo);
             for (size_t i = 0; i < total_fds; i++) close(received[i]);
             (void)report(fd, broker_rc, 0, 0);
@@ -880,9 +1011,9 @@ static void handle_client(int fd) {
             return;
         }
     }
-    if (sidecar || native) {
+    if (sidecar || native || script) {
         fprintf(stderr, "edgeos-launcher: %s %s target %s\n",
-                native ? "native" : "sidecar", spec.app_id, target);
+                native ? "native" : (sidecar ? "sidecar" : "script"), spec.app_id, target);
     }
 
     pid_t pid = 0;
@@ -890,8 +1021,9 @@ static void handle_client(int fd) {
     uint32_t degraded = 0;
     const char *argv0 = (sidecar || native) ? spec.app_id : "app-host";
     rc = spawn_child(&spec, target_fd, argv0, (const char **)args, (const char **)env,
-                     proxy_child_fd, point_shm_arg, native, received, &pid, &listener_pid,
-                     &degraded);
+                     proxy_child_fd, point_shm_arg, script_argv.child_fd, native, received, &pid,
+                     &listener_pid, &degraded);
+    free(script_argv.grants);
     close(target_fd);
     if (rc != EDGEC_LAUNCH_OK) {
         if (listener_pid > 0) {
@@ -907,22 +1039,8 @@ static void handle_client(int fd) {
         close(fd);
         return;
     }
-    slot->used = 1;
-    slot->pid = pid;
-    slot->peer_pid = cred.pid;
-    snprintf(slot->app_id, sizeof(slot->app_id), "%s", spec.app_id);
-    slot->conn_fd = fd;
-    slot->broker_pid = broker_pid;
-    slot->listener_pid = listener_pid;
-    snprintf(slot->data_dir, sizeof(slot->data_dir), "%s", spec.data_dir);
-    slot->storage_kb = minfo->has_storage_kb ? minfo->storage_kb : 0;
+    commit_slot(slot, &spec, minfo, pid, cred.pid, fd, broker_pid, listener_pid);
     free(minfo);
-    slot->kill_deadline_ms = 0;
-    if (spec.cgroup_path[0]) {
-        snprintf(slot->cgroup_leaf, sizeof(slot->cgroup_leaf), "%s", spec.cgroup_path);
-    } else {
-        snprintf(slot->cgroup_leaf, sizeof(slot->cgroup_leaf), "edgeos/%s", spec.app_id);
-    }
     (void)report(fd, EDGEC_LAUNCH_OK, degraded, pid);
 }
 static int open_listen_socket(const char *path) {

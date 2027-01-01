@@ -42,8 +42,8 @@ minHost: "1.6"
 | `version` | semver |
 | `publisher_id` | 发布者身份 |
 | `language` | `c` / `cpp` / `rust` / `go` / `python` / `js` / `ts`（`ts` 仅配 `script`） |
-| `execution_profile` | `wasm` / `sidecar` / `shared` / `native` / `script`（`ts` 的 `script` 为可选打包期剥离路径，仅 `catalog/check_catalog.py` schema 接受，产品 manifest 解析器/安装/闭包尚未接入，见 `sdk/README.md`） |
-| `entry` | 包内路径；wasm 固定 `app.wasm`，sidecar 为 `bin/<name>` |
+| `execution_profile` | `wasm` / `sidecar` / `shared` / `native` / `script`（`script` 为 ABI 2 的 TS 打包期剥离路径，产品 manifest 解析器、安装/回滚、`edgeos-launcher` 与 `app-host` 已接入，走签名 `.eapp` + sealed memfd，见 `sdk/README.md`） |
+| `entry` | 包内路径；wasm 固定 `app.wasm`，sidecar 为 `bin/<name>`，script 必须为 `.js` |
 | `limits` | `heapKb` / `storageKb` / `cpuMsPerSec` / `callsPerSec` / `publishPerSec` |
 | `capabilities` | 可为空对象；v1 `tags.write` 必须为空 |
 
@@ -315,7 +315,7 @@ TinyGo 是另一个编译器与运行时，产物通常几十 KB，可以走 A �
 
 **JS 打包（2026-11-09 已定）。** 构建期用 esbuild/rollup 把应用与纯 JS 依赖打成单文件 `app.js`，`node_modules` 不进包；只允许纯 JS 依赖，原生插件（`.node`）与 `fs`/`net`/`child_process` 等 Node 内置模块一律拒绝。运行时没有 `require` 动态解析、没有 `node_modules` 查找，只提供 `edgeos` 模块与标准 ES 子集；应用不能 `eval` 加载远程代码。JS 包上限 16MB，超出拒绝。
 
-**TS 打包期剥离（脚本档位，`execution_profile: script`）。** TS 源码只在打包期存在；`tools/ts_eapp_strip.py` 以零第三方依赖剥离受支持子集并拒绝 `enum`/带值 `namespace`/参数属性/装饰器/`declare`/裸 `import`/`export` 等需转译语法，产出确定性单文件 JS；`entry_sha256` 对剥离产物计算。设备端只接收剥离后 JS 的签名 `.eapp` 包；接入时安装/更新/回滚必须复用现有签名包 + registry + OTA 状态机，不得新开未签名入口（当前打包器与产品清单解析器尚未接受 `script`，仅 `catalog/check_catalog.py` schema 支持，见 `sdk/README.md`）。宿主为可选组件 `components/data_plane/script_eapp_host`（QuickJS），不进任何 `product.yaml` 闭包，尚未接入产品安装/启动，未真机验证。
+**TS 打包期剥离（脚本档位，`execution_profile: script`）。** TS 源码只在打包期存在；`tools/ts_eapp_strip.py` 以零第三方依赖剥离受支持子集并拒绝 `enum`/带值 `namespace`/参数属性/装饰器/`declare`/裸 `import`/`export` 等需转译语法，产出确定性单文件 JS；`entry_sha256` 对剥离产物计算，且 `edge_eapp_build`/`edge_eapp_validate` 强制其等于 SHA-256(payload)。设备端只接收剥离后 JS 的签名 `.eapp` 包；安装/更新/回滚复用现有签名包 + registry + OTA 状态机，不新开未签名入口。`edgeos-launcher` 验签后把 JS 物化为 sealed memfd 并在沙箱内 `app-host`（链接 `components/data_plane/script_eapp_host` QuickJS）运行，grants/limits 只取自签名清单，无 launcher 直接启动被拒绝；脚本为 one-shot 语义，未真机验证（见 `sdk/README.md`）。
 
 ## 5. 贡献 schema 迁移
 
