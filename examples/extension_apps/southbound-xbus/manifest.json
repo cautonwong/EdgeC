@@ -1,0 +1,88 @@
+{
+  "abi": 2,
+  "id": "southbound-xbus",
+  "version": "1.0.0",
+  "language": "c",
+  "execution_profile": "native",
+  "entry": "bin/southbound-xbus",
+  "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "limits": {
+    "callsPerSec": 100,
+    "cpuMsPerSec": 500,
+    "heapKb": 256,
+    "pidsMax": 16,
+    "publishPerSec": 10,
+    "storage_kb": 64
+  },
+  "capabilities": {
+    "log": true,
+    "points": {
+      "publish": [
+        "app.southbound-xbus.temperature",
+        "app.southbound-xbus.humidity",
+        "app.southbound-xbus.gas_ppm",
+        "app.southbound-xbus.supply_voltage"
+      ],
+      "reason": "publishes XBus environmental/gas sensor telemetry"
+    },
+    "device_io": {
+      "reason": "half-duplex RS485/proprietary serial bus master on a launcher-granted device fd"
+    },
+    "command": {
+      "handle": {
+        "reason": "handles parameter set, firmware transfer and rollback commands"
+      }
+    },
+    "tags": {
+      "read": [],
+      "reason": "telemetry comes from the grant-authorised serial device, not from host tags",
+      "write": []
+    }
+  },
+  "contributes": {
+    "telemetry": {
+      "points": [
+        {
+          "name": "temperature",
+          "type": "number",
+          "unit": "degC",
+          "contractVersion": 1,
+          "retention": "latest",
+          "staleAfterMs": 5000,
+          "stability": "stable",
+          "source": "measured"
+        },
+        {
+          "name": "humidity",
+          "type": "number",
+          "unit": "%RH",
+          "contractVersion": 1,
+          "retention": "latest",
+          "staleAfterMs": 5000,
+          "stability": "stable",
+          "source": "measured"
+        },
+        {
+          "name": "gas_ppm",
+          "type": "number",
+          "unit": "ppm",
+          "contractVersion": 1,
+          "retention": "latest",
+          "staleAfterMs": 5000,
+          "stability": "stable",
+          "source": "measured"
+        },
+        {
+          "name": "supply_voltage",
+          "type": "number",
+          "unit": "V",
+          "contractVersion": 1,
+          "retention": "latest",
+          "staleAfterMs": 5000,
+          "stability": "stable",
+          "source": "measured"
+        }
+      ]
+    }
+  }
+}

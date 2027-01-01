@@ -453,6 +453,7 @@ else()
         components/paramset
         components/wal_ring_store
         components/ota_state_machine
+        components/data_plane/script_eapp_host
         infra/rt_coprocessor
         infra/iec104_transport
     )

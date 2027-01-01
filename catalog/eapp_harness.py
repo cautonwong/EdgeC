@@ -18,7 +18,10 @@ explicitly not real hardware and make no claim about a real broker,
 meter, or master station.
 """
 
+import hashlib
+import importlib.util
 import json
+import math
 import os
 import shutil
 import socket
@@ -678,8 +681,349 @@ def run_iems_demand_control(root):
             "bad-quality standby)")
 
 
+# --------------------------------------------------------------------------
+# TypeScript script-profile seed: strip main.ts -> embedded QuickJS host
+# --------------------------------------------------------------------------
+
+def _load_ts_strip(root):
+    path = os.path.join(root, "tools", "ts_eapp_strip.py")
+    if not os.path.isfile(path):
+        raise HarnessError(f"TypeScript strip tool missing: {path}")
+    spec = importlib.util.spec_from_file_location("edgec_ts_eapp_strip", path)
+    if spec is None or spec.loader is None:
+        raise HarnessError(f"cannot load TypeScript strip tool: {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def run_ts_quickjs(root, manifest_rel):
+    """Strip main.ts, verify entry_sha256, build host+fake host, run and assert."""
+    root = os.path.abspath(root)
+    manifest_path = (manifest_rel if os.path.isabs(manifest_rel)
+                     else os.path.join(root, manifest_rel))
+    if not os.path.isfile(manifest_path):
+        raise HarnessError(f"ts-quickjs-run manifest missing: {manifest_rel}")
+    try:
+        with open(manifest_path, encoding="utf-8") as handle:
+            manifest = json.load(handle)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HarnessError(f"ts-quickjs-run manifest unreadable: {exc}")
+    if manifest.get("execution_profile") != "script":
+        raise HarnessError(
+            "ts-quickjs-run requires execution_profile 'script', got "
+            f"{manifest.get('execution_profile')!r}"
+        )
+    entry = str(manifest.get("entry", ""))
+    if not entry.endswith(".js"):
+        raise HarnessError(
+            f"script profile entry must be the stripped .js product, got {entry!r}"
+        )
+    source_name = entry[:-3] + ".ts"
+    source_path = os.path.join(os.path.dirname(manifest_path), source_name)
+    if not os.path.isfile(source_path):
+        raise HarnessError(f"TypeScript source missing: {source_path}")
+    with open(source_path, encoding="utf-8") as handle:
+        ts_source = handle.read()
+    tool = _load_ts_strip(root)
+    try:
+        js_source = tool.strip_types(ts_source)
+    except Exception as exc:
+        raise HarnessError(f"ts_eapp_strip failed on {source_name}: {exc}")
+    digest = hashlib.sha256(js_source.encode("utf-8")).hexdigest()
+    declared = str(manifest.get("entry_sha256", ""))
+    if declared != digest:
+        raise HarnessError(
+            "entry_sha256 must be the SHA-256 of the stripped JS product: "
+            f"manifest={declared!r} stripped={digest!r}"
+        )
+    quickjs_header = os.path.join(root, ".local/linux-x86_64/include/quickjs/quickjs.h")
+    quickjs_lib = os.path.join(root, ".local/linux-x86_64/lib/libquickjs.a")
+    for prereq in (quickjs_header, quickjs_lib):
+        if not os.path.isfile(prereq):
+            raise HarnessError(f"QuickJS prerequisite missing: {prereq}")
+    host_src = os.path.join(root, "components/data_plane/script_eapp_host/src/script_eapp_host.c")
+    fake_src = os.path.join(root, "examples/extension_apps/lang/ts/fake_host.c")
+    for src in (host_src, fake_src):
+        if not os.path.isfile(src):
+            raise HarnessError(f"ts-quickjs-run source missing: {src}")
+    gcc = _tool("gcc")
+    with tempfile.TemporaryDirectory() as tmp:
+        js_path = os.path.join(tmp, "main.js")
+        with open(js_path, "w", encoding="utf-8", newline="") as handle:
+            handle.write(js_source)
+        exe = os.path.join(tmp, "ts_fake_host")
+        _run_build([
+            gcc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-D_DEFAULT_SOURCE",
+            f"-I{root}/components/data_plane/script_eapp_host/include",
+            "-isystem", f"{root}/.local/linux-x86_64/include",
+            host_src, fake_src, quickjs_lib, "-lm", "-ldl", "-o", exe,
+        ])
+        proc = subprocess.run([exe, js_path], capture_output=True,
+                              text=True, timeout=30)
+        if proc.returncode != 0:
+            raise HarnessError(
+                f"ts fake host failed rc={proc.returncode}: "
+                f"{proc.stdout.strip()} {proc.stderr.strip()}"
+            )
+        line = proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else ""
+        # Independent expectation from the seed spec: (220.0+221.0+220.5+222.5)/4 = 221.0.
+        if "ts-quickjs-run: published=221.0 reads=4 logs=1 health=1" not in proc.stdout:
+            raise HarnessError(
+                f"ts-quickjs-run assertion missing (got {line!r})"
+            )
+    return (f"lang-ts stripped {source_name} (sha256 {digest[:12]}...), "
+            f"built QuickJS host + fake host, ran: {line}")
+# waveform-pq seed: 6ch stream_pull -> FFT harmonics/THD + IEEE 1159 events
+# --------------------------------------------------------------------------
+
+def run_waveform_pq(root):
+    input_names = ("WAVE_VA", "WAVE_VB", "WAVE_VC",
+                   "WAVE_IA", "WAVE_IB", "WAVE_IC")
+    input_handles = {name: 21 + i for i, name in enumerate(input_names)}
+    publish_handles = {"thd": 31, "freq": 32, "unbal": 33, "event": 34}
+    publish_names = (
+        ("app.waveform-pq.thd_v_pct", 31),
+        ("app.waveform-pq.freq_hz", 32),
+        ("app.waveform-pq.unbalance_v_pct", 33),
+        ("app.waveform-pq.event_code", 34),
+    )
+    fs = 12800.0
+    sqrt2 = math.sqrt(2.0)
+    # Cursors are unique per record and strictly monotonic (1..N).  The six
+    # channel records of one frame share ts_ms; here ts_ms is the frame
+    # sequence number (demo convention; real devices report sample time),
+    # and the app passes seq = ts_ms to the core so a missing frame leaves a
+    # ts_ms gap.  Records are emitted in cursor order, six per frame.
+    records = []
+
+    def add_frame(frame_seq, values, quality="good"):
+        for ch, name in enumerate(input_names):
+            records.append({
+                "cursor": len(records) + 1,
+                "handle": input_handles[name],
+                "ts_ms": frame_seq,
+                "sample": {
+                    "value": {"float": float(values[ch])},
+                    "quality": quality,
+                },
+            })
+
+    def make_values(n_global, va_scale):
+        t = n_global / fs
+        w = 2.0 * math.pi * 50.0 * t
+        va = va_scale * 220.0 * sqrt2 * (
+            math.cos(w) + 0.10 * math.cos(5.0 * w + 0.7))
+        vb = 220.0 * sqrt2 * math.cos(w - 2.0 * math.pi / 3.0)
+        vc = 220.0 * sqrt2 * math.cos(w + 2.0 * math.pi / 3.0)
+        ia = 5.0 * sqrt2 * math.cos(w)
+        ib = 5.0 * sqrt2 * math.cos(w - 2.0 * math.pi / 3.0)
+        ic = 5.0 * sqrt2 * math.cos(w + 2.0 * math.pi / 3.0)
+        return [va, vb, vc, ia, ib, ic]
+
+    def expect_resolve(host, name, handle):
+        args = host.expect_call("point_resolve",
+                                {"handle": handle, "access": "rw"})
+        if args.get("name") != name:
+            raise HarnessError(
+                f"waveform-pq resolve mismatch: {args!r} (want {name})")
+
+    def expect_publish(host, handle, label, lo, hi=None):
+        args = host.expect_call("point_publish", {})
+        sample = args.get("sample") or {}
+        value = (sample.get("value") or {}).get("float")
+        if args.get("handle") != handle or sample.get("quality") != "good" \
+                or not isinstance(value, (int, float)):
+            raise HarnessError(
+                f"waveform-pq publish {label} mismatch: {args!r}")
+        if hi is None:
+            if abs(value - lo) > 1e-9:
+                raise HarnessError(
+                    f"waveform-pq publish {label}: {value!r}, want {lo}")
+        elif not (lo <= value <= hi):
+            raise HarnessError(
+                f"waveform-pq publish {label}: {value!r} not in [{lo},{hi}]")
+        return value
+
+    def kv_parse(text):
+        out = {}
+        for token in text.split():
+            if "=" in token:
+                key, value = token.split("=", 1)
+                out[key] = value
+        return out
+
+    def expect_log(host, want_event_code, freq_lo, freq_hi, thd_lo, thd_hi):
+        args = host.expect_call("log", {})
+        msg = str(args.get("message", ""))
+        if "waveform-pq" not in msg or "f1=" not in msg or "thd_v=" not in msg:
+            raise HarnessError(f"waveform-pq log mismatch: {args!r}")
+        if f"event_code={want_event_code}" not in msg:
+            raise HarnessError(
+                f"waveform-pq log event_code mismatch: {args!r}")
+        fields = {}
+        for token in msg.split():
+            if token.startswith("f1=") and token.endswith("Hz"):
+                fields["f1"] = float(token[3:-2])
+            elif token.startswith("thd_v=") and token.endswith("%"):
+                fields["thd_v"] = float(token[6:-1])
+        if "f1" not in fields or not (freq_lo <= fields["f1"] <= freq_hi):
+            raise HarnessError(f"waveform-pq log f1 out of range: {msg!r}")
+        if "thd_v" not in fields or not (thd_lo <= fields["thd_v"] <= thd_hi):
+            raise HarnessError(f"waveform-pq log thd out of range: {msg!r}")
+        return msg
+
+    def expect_alarm_sag(host):
+        args = host.expect_call("alarm_raise", {})
+        detail = str(args.get("detail", ""))
+        if args.get("code") != "waveform_pq_event":
+            raise HarnessError(f"alarm code mismatch: {args!r}")
+        if args.get("severity") != "warn":
+            raise HarnessError(f"alarm severity mismatch: {args!r}")
+        if len(detail) >= 128:
+            raise HarnessError(
+                f"alarm detail too long ({len(detail)}): {detail!r}")
+        fields = kv_parse(detail)
+        if fields.get("type") != "sag" or fields.get("phase") != "A":
+            raise HarnessError(f"alarm detail type/phase mismatch: {detail!r}")
+        if fields.get("category") != "instantaneous":
+            raise HarnessError(f"alarm detail category mismatch: {detail!r}")
+        if fields.get("capture") != "1":
+            raise HarnessError(f"alarm detail capture mismatch: {detail!r}")
+        try:
+            extreme = float(fields["extreme_pu"])
+            cycles = float(fields["duration_cycles"])
+        except (KeyError, ValueError) as exc:
+            raise HarnessError(
+                f"alarm detail fields missing: {detail!r}") from exc
+        if abs(extreme - 0.5) > 0.03:
+            raise HarnessError(
+                f"alarm extreme_pu {extreme} not ~0.5: {detail!r}")
+        if abs(cycles - 6.0) > 1.0:
+            raise HarnessError(
+                f"alarm duration_cycles {cycles} not ~6: {detail!r}")
+        return detail
+
+    def serve_stream(host):
+        """Answer stream_pull until empty; returns number of pull calls."""
+        pulls = 0
+        while True:
+            request = host.recv()
+            if request.get("fn") != "stream_pull":
+                raise HarnessError(
+                    f"waveform-pq expected stream_pull, got {request!r}")
+            args = request.get("args") or {}
+            after = args.get("after_cursor")
+            limit = args.get("limit")
+            if not isinstance(after, int) or after < 0 or limit != 64:
+                raise HarnessError(
+                    f"waveform-pq bad stream_pull args: {request!r}")
+            # Record index == cursor - 1, so records after_cursor.. are the
+            # batch with cursor > after_cursor.
+            batch = records[after:after + limit]
+            if batch and batch[0]["cursor"] != after + 1:
+                raise HarnessError(
+                    f"waveform-pq cursor gap: {batch[0]['cursor']} != {after + 1}")
+            host.calls.append(request)
+            host.send({"id": request.get("id"), "ok": True,
+                       "result": {"records": batch}})
+            pulls += 1
+            if not batch:
+                break
+        return pulls
+
+    def expect_ack(host, cursor):
+        args = host.expect_call("stream_ack", {})
+        if args.get("cursor") != cursor:
+            raise HarnessError(
+                f"waveform-pq stream_ack cursor {args.get('cursor')!r} "
+                f"!= {cursor}")
+
+    def scenario(host):
+        host.hello()
+
+        # tick1: 1024 frames = one 80 ms window, Va = 50 Hz + 5th 10%,
+        # balanced three-phase voltages and currents.
+        for n in range(1024):
+            add_frame(n + 1, make_values(n, 1.0))
+        host.send({"id": 9100, "fn": "app_on_event", "args": {"kind": "tick"}})
+        for name in input_names:
+            expect_resolve(host, name, input_handles[name])
+        for name, handle in publish_names:
+            expect_resolve(host, name, handle)
+        pulls1 = serve_stream(host)
+        expect_publish(host, publish_handles["thd"], "tick1 thd", 9.5, 10.5)
+        expect_publish(host, publish_handles["freq"], "tick1 freq", 49.9, 50.1)
+        expect_publish(host, publish_handles["unbal"], "tick1 unbal", 0.0, 0.1)
+        expect_publish(host, publish_handles["event"], "tick1 event_code", 0.0)
+        expect_log(host, 0, 49.9, 50.1, 9.5, 10.5)
+        expect_ack(host, 6144)
+        ack = host.recv()
+        if ack.get("id") != 9100 or ack.get("ok") is not True:
+            raise HarnessError(f"waveform-pq tick1 ack mismatch: {ack!r}")
+
+        # tick2: 1 cycle normal + 6 cycles Va 0.5 pu sag + 4 cycles recovery
+        # = 11 cycles = 2816 frames (ts_ms 1025..3840), records 6145..23040.
+        sag_start = 256
+        sag_end = 256 + 6 * 256
+        for i in range(2816):
+            va_scale = 0.5 if sag_start <= i < sag_end else 1.0
+            add_frame(1025 + i, make_values(1024 + i, va_scale))
+        host.send({"id": 9101, "fn": "app_on_event", "args": {"kind": "tick"}})
+        pulls2 = serve_stream(host)
+        # Window ending at frame 2048: 1 normal + 3 sag cycles.
+        thd2a = expect_publish(host, publish_handles["thd"], "tick2a thd",
+                               0.0, 100.0)
+        freq2a = expect_publish(host, publish_handles["freq"], "tick2a freq",
+                                49.5, 50.5)
+        unbal2a = expect_publish(host, publish_handles["unbal"],
+                                 "tick2a unbal", 3.0, 40.0)
+        expect_publish(host, publish_handles["event"], "tick2a event_code", 0.0)
+        expect_log(host, 0, 49.5, 50.5, 0.0, 100.0)
+        # Event completes at frame 3072 (also a window boundary): alarm first.
+        detail = expect_alarm_sag(host)
+        # Window ending at frame 3072: 3 sag + 1 normal recovery cycle.
+        thd2b = expect_publish(host, publish_handles["thd"], "tick2b thd",
+                               0.0, 100.0)
+        freq2b = expect_publish(host, publish_handles["freq"], "tick2b freq",
+                                49.5, 50.5)
+        unbal2b = expect_publish(host, publish_handles["unbal"],
+                                 "tick2b unbal", 3.0, 40.0)
+        expect_publish(host, publish_handles["event"], "tick2b event_code", 1.0)
+        expect_log(host, 1, 49.5, 50.5, 0.0, 100.0)
+        expect_ack(host, 23040)
+        ack = host.recv()
+        if ack.get("id") != 9101 or ack.get("ok") is not True:
+            raise HarnessError(f"waveform-pq tick2 ack mismatch: {ack!r}")
+        host.app_stop()
+        if pulls1 != 97 or pulls2 != 265:
+            raise HarnessError(
+                f"waveform-pq pull count mismatch: {pulls1}/{pulls2} "
+                f"(want 97/265)")
+        print(f"waveform-pq evidence: pulls={pulls1}/{pulls2} "
+              f"t2_freq={freq2a:.2f}/{freq2b:.2f} "
+              f"t2_thd={thd2a:.1f}/{thd2b:.1f} "
+              f"t2_unbal={unbal2a:.1f}/{unbal2b:.1f} detail='{detail}'")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "waveform-pq",
+            ["catalog/seeds/waveform-pq/waveform_pq_app.c",
+             "catalog/seeds/waveform-pq/waveform_pq.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/waveform-pq", LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("waveform-pq built, ran, stream_pull grouped 6ch frames by "
+            "ts_ms with monotonic per-record cursors; tick1 THD/freq/"
+            "unbalance published; tick2 sag event alarmed with capture=1; "
+            "stream_ack reached last cursor")
+
+
 SCENARIOS = {
     "iems-demand-control": run_iems_demand_control,
+    "waveform-pq": run_waveform_pq,
     "ref-driver": run_ref_driver,
     "ref-connector": run_ref_connector,
     "sidecar-python": run_sidecar_python,

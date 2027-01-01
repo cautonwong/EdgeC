@@ -13,6 +13,8 @@ EdgeC 有两个执行面，职责不重叠。
 
 不新增第三个执行面。应用运行时内部只按清单 `execution_profile` 选择 `"wasm"`（`app-host` + WAMR）或 `"native"`（`edgeos-launcher` 隔离进程），两者共用同一 `fd 3` 线协议与 Host ABI（ADR-0020），不构成第三个执行面。具体来说，不实现独立的 EdgeX 风格 App Functions SDK，也不引入 `pipe_fn(ctx, in, out)` 这套并行插件 ABI，也不引入进程内 `.so` 插件。（未实现）
 
+`execution_profile: "script"`（TS 打包期剥离后的单文件 JS）由可选组件 `components/data_plane/script_eapp_host` 承载，当前只用于 CI fake host 验证，不进任何 `product.yaml` 闭包，也尚未接入产品 `app-host`/`edgeos-launcher`/安装链路；它不构成新的产品执行面，接入前须复用签名包准入与 grant 校验（见 `sdk/README.md`）。
+
 ## 2. 数据流管道
 
 现有能力已经覆盖管道式数据处理：

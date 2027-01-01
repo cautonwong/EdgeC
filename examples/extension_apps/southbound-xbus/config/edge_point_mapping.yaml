@@ -1,0 +1,55 @@
+# XBus point mapping: hx edge_point_mapping style declarative sample.
+# Must stay three-way consistent with include/xbus.h XBUS_POINTS and
+# manifest.json contributes.telemetry.points (checked by tools/check_mapping.py).
+# semantic_id uses the provisional xbus.* namespace; registering it in
+# catalog/semantic-dict is a separate review step (not done by this example).
+kind: edge_point_mapping
+name: xbus_env_map
+prefix: xbus
+protocol: xbus
+schema_version: 1
+points:
+  - handle: 1
+    name: temperature
+    semantic_id: xbus.env.temperature
+    value_type: U16
+    access: RO
+    scale: 0.1
+    unit: degC
+    min: -40.0
+    max: 125.0
+    tlv_type: 0x01
+    doc: "Ambient temperature, raw u16 x 0.1 degC"
+  - handle: 2
+    name: humidity
+    semantic_id: xbus.env.humidity
+    value_type: U16
+    access: RO
+    scale: 0.1
+    unit: "%RH"
+    min: 0.0
+    max: 100.0
+    tlv_type: 0x02
+    doc: "Relative humidity, raw u16 x 0.1 %RH"
+  - handle: 3
+    name: gas_ppm
+    semantic_id: xbus.env.gas_ppm
+    value_type: U16
+    access: RO
+    scale: 1.0
+    unit: ppm
+    min: 0.0
+    max: 50000.0
+    tlv_type: 0x03
+    doc: "Combustible/toxic gas concentration, raw u16 ppm"
+  - handle: 4
+    name: supply_voltage
+    semantic_id: xbus.env.supply_voltage
+    value_type: U16
+    access: RO
+    scale: 0.01
+    unit: V
+    min: 0.0
+    max: 65.0
+    tlv_type: 0x04
+    doc: "Sensor node supply voltage, raw u16 x 0.01 V"

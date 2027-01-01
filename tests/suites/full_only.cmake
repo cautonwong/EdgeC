@@ -1,5 +1,10 @@
 # tests/suites/full_only.cmake (generated split of tests/CMakeLists.txt)
 
+# Optional embedded QuickJS script host: not part of any product closure, so
+# its suite lives in the all-product suite only.
+set(TEST_DEPS edge_script_eapp_host)
+add_edge_test(test_script_eapp_host test_script_eapp_host.c)
+
 add_edge_test(test_acl_resolver test_acl_resolver.c)
 
 add_edge_test(test_edge_eapp_build test_edge_eapp_build.c)

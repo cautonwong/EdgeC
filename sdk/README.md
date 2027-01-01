@@ -114,12 +114,19 @@ v1 tables (`--check` fails on drift). SDKs expose a generic `call(fn, args)` /
 header-only `sdk/cpp/edge_app_sdk.hpp` and Rust is the zero-dependency std crate
 in `sdk/rust/`.
 
-Canonical manifest v2 schema (enforced by both `edge_mgmt` and `edgeos-launcher`):
+Canonical manifest v2 schema (enforced by both `edge_mgmt` and `edgeos-launcher`; the catalog schema additionally accepts the packaging-only `script` profile noted below):
 
-- `abi` is `1` or `2`. `execution_profile` accepts `wasm` or `native` for ABI 2
-  and `wasm`/`sidecar`/`shared` for ABI 1; `native` is rejected on ABI 1.
+- `abi` is `1` or `2`. The product manifest validators
+  (`components/edge_mgmt/src/app_manifest.c`, `edgeos-launcher`) accept `wasm`
+  or `native` for ABI 2 and `wasm`/`sidecar`/`shared` for ABI 1; `native` is
+  rejected on ABI 1. The catalog schema (`catalog/check_catalog.py`) also
+  accepts `execution_profile: script` (with `language: ts` or `js`) for the
+  packaging-only TypeScript path described below; the product manifest parser,
+  installer and launcher do not accept `script` yet.
 - `execution_profile: "native"` requires `entry_sha256`, a 64-character hex
-  SHA-256 of the package payload.
+  SHA-256 of the package payload. `execution_profile: "script"` likewise
+  requires `entry_sha256`; it is the SHA-256 of the stripped single-file JS
+  product (not the TypeScript source), and `entry` must end in `.js`.
 - `limits.storage_kb` (positive integer) is canonical and required for ABI 2.
   `limits.storageKb` is accepted only as the documented ABI 1 alias.
 - `capabilities.egress` is either `true` (capability declared, no allowed host)
@@ -130,6 +137,86 @@ Canonical manifest v2 schema (enforced by both `edge_mgmt` and `edgeos-launcher`
 - `sdk/abi/functions.v2.json` records `not_supported` until the host-v2 handler
   lands; the generator allows a v2 function to be marked `implemented` without a
   `wasm_symbol` once the native JSON handler exists.
+
+## TypeScript `.eapp` (script profile)
+
+TypeScript is a packaging-time language only: the device never receives
+`.ts` sources. `tools/ts_eapp_strip.py` (Python standard library only, no
+Node/TypeScript dependency) removes the supported type syntax and emits one
+deterministic single-file JavaScript payload:
+
+```sh
+python3 tools/ts_eapp_strip.py --output main.js examples/extension_apps/lang/ts/main.ts
+```
+
+Supported subset: variable/parameter/return type annotations, `interface`,
+`type` aliases, `import type`, `as` assertions (including `as const`), generic
+parameter lists on functions/classes/methods and generic call/new type
+arguments written without whitespace (`f<T>(x)`), `readonly`/`public`/
+`private`/`protected` class modifiers, optional `?` parameters/members and
+non-null `!` assertions. Everything else is either preserved JavaScript or
+rejected loudly with `file:line` and a non-zero exit: `enum` (including
+`const enum`), `namespace`/`module` declarations, constructor parameter
+properties, decorators, `declare ...` ambient declarations (including
+`declare module`), bare/dynamic `import` or `export` (the output must be a
+single script without module resolution; only `import type` is stripped),
+`implements`, `abstract`, `satisfies`, index signatures, ambient/overload
+functions without a body and `this` parameters. Template-literal
+interpolations are copied verbatim, so keep type-only syntax out of `${...}`.
+
+The manifest for a TypeScript app declares `abi: 2`,
+`language: ts`, `execution_profile: script`, `entry` pointing at the stripped
+`.js` artifact and `entry_sha256` equal to the SHA-256 of that exact stripped
+artifact (`catalog/check_catalog.py`'s `manifest-schema` enforces the profile
+fields and `ts-quickjs-run` checks the hash). No unsigned install or execution
+path is opened: the required packaging/install/update/rollback path is the
+existing Ed25519-signed `.eapp` envelope + registry + OTA state machine.
+That path is not wired for `script` yet: the current packager, the product
+`app_manifest.c` and the launcher accept only `wasm`/`native` for ABI 2, and
+`edge_app_payload_validate` still routes unknown profiles to the WASM
+validator, so a `script` package is rejected by product tools today (see
+honest boundary below).
+
+The optional embedding host is `components/data_plane/script_eapp_host` (links the
+already vendored QuickJS, which `components/data_plane/stream_ring` already
+uses). It is **not** in any `products/*/product.yaml` closure: dcu/iems builds
+do not compile or link it and gain zero bytes. The host exposes a Host ABI v2
+subset on a global `edgeos` object:
+
+| JS call | WIT / wire meaning |
+| --- | --- |
+| `edgeos.point_resolve(name)` | `point-resolve` -> `{handle, access}` |
+| `edgeos.point_read(handle)` | `point-read` -> `{value, quality, source_ts}` |
+| `edgeos.point_publish(handle, value, quality?, source_ts?)` | `point-publish` |
+| `edgeos.log(level, message)` | `log` |
+| `edgeos.health_report(status, error_count, detail?)` | `health-report` |
+
+The composition root (or CI fake host) injects the point/log/health backend
+through `script_eapp_host_ports_t` and passes the manifest capability
+whitelists (`read_grants` from `capabilities.tags.read`, `publish_grants` from
+`capabilities.points.publish`, `log_allowed`). Unauthorized resolve/read/
+publish/log calls are rejected with `denied_scope` and counted in
+`stats.denied_calls`. The host sets a QuickJS memory limit and an interrupt
+deadline (runaway scripts are stopped while the host process survives), sets
+no `std`/`os`/`process`/`require` surface, exposes no file/process access, and
+installs a deny-all module loader so imports are rejected and counted in
+`stats.denied_imports`.
+
+CI builds the host and the fake host and runs the sample
+(`examples/extension_apps/lang/ts/main.ts`, a four-sample sliding-window
+voltage average) in `ci/scripts/check_eapp_ci.py`; a missing compiler, Node
+(used by the strip unit tests to execute stripped output) or QuickJS artifact
+is a named failure, never a skip. The sample is not registered in
+`catalog/seeds/index.json` (the 16-seed catalog cap is reserved for another
+seed line); the CI gate invokes the `ts-quickjs-run` harness directly.
+
+Honest boundary: `components/data_plane/script_eapp_host` is not linked into any product
+binary, not wired into `app-host`/`edgeos-launcher`/app-manager install or
+launch, and has not been verified on real device hardware. It proves the
+stripping + grant + limit + QuickJS execution path against a fake host only;
+enabling `language: ts` / `execution_profile: script` in the product manifest
+parser, installer and launcher remains follow-up work that must reuse the
+existing signed-package admission and grant checks.
 
 ## Non-blocking reactor APIs
 
@@ -181,8 +268,9 @@ Each runner starts a fake host, replays every vector's steps through the SDK,
 and checks the request framing, the `fn` and `args` the host received, the value
 or error the SDK returned, and the log lines.
 
-All six languages plus the language/northbound .eapp samples run in CI
-(x86_64 arch gates) via one gate; a missing toolchain fails by name:
+All six languages plus the language/northbound .eapp samples and the
+stripped TypeScript QuickJS seed run in CI (x86_64 arch gates) via one gate;
+a missing toolchain fails by name:
 
 ```sh
 python3 ci/scripts/check_eapp_ci.py --root . --selftest

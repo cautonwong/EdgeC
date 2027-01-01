@@ -1,0 +1,33 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true,
+  "points": {
+   "publish": [
+    "app.lang-ts.value"
+   ],
+   "reason": "publishes four-sample sliding-window voltage average"
+  },
+  "tags": {
+   "read": [
+    "U_A"
+   ],
+   "reason": "reads phase voltage samples",
+   "write": []
+  }
+ },
+ "entry": "main.js",
+ "entry_sha256": "fbf0c9d116eca6404e4135b7d4942b05d5c5592d60b83e1ba5560094643fd3e1",
+ "execution_profile": "script",
+ "id": "lang-ts",
+ "language": "ts",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 16,
+  "publishPerSec": 10,
+  "storage_kb": 64
+ },
+ "version": "1.0.0"
+}
