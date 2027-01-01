@@ -1,0 +1,54 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true,
+  "points": {
+   "publish": [
+    "app.datacenter-pack.pue",
+    "app.datacenter-pack.ups_runtime_min",
+    "app.datacenter-pack.max_branch_load_permille",
+    "app.datacenter-pack.max_unbalance_permille",
+    "app.datacenter-pack.alarm_flags",
+    "app.datacenter-pack.status_code"
+   ],
+   "reason": "publishes PUE, approximated UPS backup runtime, worst branch load/unbalance and alarm bitmask/status"
+  },
+  "tags": {
+   "read": [
+    "DC_FEED_A_W",
+    "DC_FEED_B_W",
+    "DC_UPS_INPUT_W",
+    "DC_UPS_OUTPUT_W",
+    "DC_IT_LOAD_W",
+    "DC_BRANCH1_IA_A",
+    "DC_BRANCH1_IB_A",
+    "DC_BRANCH1_IC_A",
+    "DC_BRANCH2_IA_A",
+    "DC_BRANCH2_IB_A",
+    "DC_BRANCH2_IC_A",
+    "DC_BRANCH3_IA_A",
+    "DC_BRANCH3_IB_A",
+    "DC_BRANCH3_IC_A",
+    "DC_BRANCH4_IA_A",
+    "DC_BRANCH4_IB_A",
+    "DC_BRANCH4_IC_A"
+   ],
+   "reason": "dual utility feeds, UPS input/output, PDU IT load and four three-phase branch current inputs",
+   "write": []
+  }
+ },
+ "entry": "bin/datacenter-pack",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "datacenter-pack",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 4,
+  "publishPerSec": 10,
+  "storage_kb": 16
+ },
+ "version": "1.0.0"
+}
