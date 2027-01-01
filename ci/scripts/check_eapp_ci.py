@@ -48,7 +48,12 @@ One command proves, on every CI run:
      only) manifest is schema-valid and its fake-host six-tick scenario
      passes (grid disturbance hold -> island -> bad-quality invalid with
      mode preserved); core hand-checks run via the catalog gcc-run verify
-     step.
+     step;
+ 14. the coldchain-pack cold-chain group-control .eapp (up to 8 cold rooms:
+     demand hysteresis, rotation/anti-short-cycle, valley precool, peak
+     setpoint raise, peak-deferred defrost scheduling, high-temperature
+     excursion recording) manifest is schema-valid and its pure-C suite
+     builds warning-free and passes plain + ASAN/UBSAN.
 
 A missing toolchain is a named failure, never a silent skip: this gate
 exists because JS/Rust v2 conformance sat red on main (ABI 2.1.0 bump
@@ -339,6 +344,39 @@ def ev_station_pack(root):
     return ok
 
 
+def coldchain_pack(root):
+    """Cold-chain group control seed: manifest + pure-C suite (+san)."""
+    import check_catalog
+
+    ok = True
+    pkg = os.path.join(root, "catalog/seeds/coldchain-pack")
+    manifest = "catalog/seeds/coldchain-pack/manifest.json"
+    errors = check_catalog.manifest_schema_errors(os.path.join(root, manifest))
+    if errors:
+        print(f"❌ [EAPP_CI] manifest {manifest}: {'; '.join(errors)}")
+        ok = False
+    else:
+        print(f"  ok manifest {manifest}")
+    sources = [
+        os.path.join(pkg, "coldchain.c"),
+        os.path.join(pkg, "coldchain_test.c"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        for label, extra in (("coldchain build", []),
+                             ("coldchain asan/ubsan build",
+                              ["-fsanitize=address,undefined"])):
+            exe = os.path.join(
+                tmp, "test_coldchain_san" if extra else "test_coldchain")
+            built = _run(label, [
+                _tool("gcc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{pkg}"] + extra + sources + ["-o", exe], root)
+            if not built:
+                ok = False
+                continue
+            ok = _run(label.replace("build", "run"), [exe], root) and ok
+    return ok
+
+
 def selftest(root):
     """Negative controls: broken manifest / frame / scenario must fail."""
     import check_catalog
@@ -414,7 +452,8 @@ def main():
     for label, check in (("conformance", conformance), ("samples", samples),
                          ("ts-quickjs", ts_quickjs), ("taiqu-algo", taiqu_algo),
                          ("southbound-xbus", southbound_xbus),
-                         ("ev-station-pack", ev_station_pack)):
+                         ("ev-station-pack", ev_station_pack),
+                         ("coldchain-pack", coldchain_pack)):
         try:
             ok = check(root) and ok
         except Exception as exc:
@@ -430,7 +469,8 @@ def main():
           "stripped and run on the QuickJS script host; taiqu-algo "
           "synthetic regression in baseline; southbound-xbus loopback "
           "suite + mapping check green; ev-station-pack OCPP subset + "
-          "allocation/billing/VPP suite green")
+          "allocation/billing/VPP suite green; coldchain-pack cold-chain "
+          "group control suite green")
     return 0
 
 
