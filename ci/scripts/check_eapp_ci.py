@@ -82,6 +82,11 @@ One command proves, on every CI run:
      advisory shed, cumulative energy/peak, CH4/H2S alarm levels; alarm
      surface only, no control write) manifest is schema-valid and its
      pure-C suite builds warning-free and passes plain + ASAN/UBSAN.
+ 21. the datacenter-pack power-distribution .eapp (dual feeds/UPS/PDU
+     monitoring, PUE, branch overload/unbalance alarms, configurable UPS
+     runtime approximation) is built and run against the fake host with
+     per-tick publish/log assertions (bad quality and read failure fail
+     closed to status_code=1).
 
 A missing toolchain is a named failure, never a silent skip: this gate
 exists because JS/Rust v2 conformance sat red on main (ABI 2.1.0 bump
@@ -213,6 +218,7 @@ def samples(root):
         "catalog/seeds/waveform-pq/manifest.json",
         "catalog/seeds/taiqu-pack/manifest.json",
         "catalog/seeds/carbon-metering-pack/manifest.json",
+        "catalog/seeds/datacenter-pack/manifest.json",
         "catalog/seeds/microgrid-pack/manifest.json",
         "catalog/seeds/basestation-energy-pack/manifest.json",
         "catalog/seeds/water-utility-pack/manifest.json",
@@ -230,7 +236,8 @@ def samples(root):
                  "lang-python", "lang-rust",
                  "northbound-mqtt", "northbound-698",
                  "iems-demand-control", "ess-pv-pack", "waveform-pq",
-                 "taiqu-pack", "carbon-metering-pack", "microgrid-pack",
+                 "taiqu-pack", "carbon-metering-pack",
+                 "datacenter-pack", "microgrid-pack",
                  "basestation-energy-pack", "water-utility-pack",
                  "marine-pack"):
         try:
@@ -611,9 +618,9 @@ def main():
     print("✅ [EAPP_CI] 6/6 language conformance green; 6 language .eapp "
           "samples + MQTT/698 northbound + iems-demand-control + "
           "waveform-pq + ess-pv-pack + taiqu-pack + carbon-metering-pack + "
-          "microgrid-pack + basestation-energy-pack + water-utility-pack + "
-          "marine-pack samples built, ran, asserted; TS main.ts stripped "
-          "and run on "
+          "datacenter-pack + microgrid-pack + basestation-energy-pack + "
+          "water-utility-pack + marine-pack samples built, ran, asserted; "
+          "TS main.ts stripped and run on "
           "the QuickJS script host; taiqu-algo synthetic regression in "
           "baseline; southbound-xbus loopback suite + mapping check green; "
           "ev-station-pack OCPP subset + allocation/billing/VPP suite "
