@@ -1,0 +1,209 @@
+# waveform-pq（种子 .eapp）
+
+电力波形 / 电能质量（PQ）原生 .eapp 种子（ABI v2 native，核心零改动）：
+三相电压 + 三相电流波形经宿主 `stream_pull` 进入 .eapp，在应用内完成
+FFT 谐波 / THD、基波频率跟踪、三相不平衡、IEEE 1159 暂降 / 暂升 / 中断
+检测与故障录波触发；北向只发布特征量与事件（特征压缩，不传原始波形）。
+
+- 纯核：`waveform_pq.h` / `waveform_pq.c`（无 SDK、无堆、无文件、无锁、无全局写状态）
+- 宿主胶水：`waveform_pq_app.c`（ABI v2，cJSON 解析，stream_pull / publish / alarm / log）
+- 测试：`waveform_pq_test.c`（gcc-run 直接跑，手算对账 + bench）
+- manifest：`manifest.json`（`entry_sha256` 为 64 个 0 占位，打包时填充）
+
+## 采样与数值设计
+
+- `fs = 12800 SPS`，分析窗 `N = 1024`（80 ms = 4 周波 @ 50 Hz，FFT bin = 12.5 Hz），
+  6 通道 `Va, Vb, Vc, Ia, Ib, Ic`。
+- 受控浮点：环里样本以 `float` 存储；均值 / 平方累加 / FFT / DFT / 相位全部用
+  `double` 计算。理由：220 Vrms 基波下 0.1% 级谐波需要 >80 dB 动态范围，
+  且 1024 点复数旋转 / 相位需要 `double` 精度（float 累积会把 THD 底噪抬高到
+  0.1% 量级，并把相位误差放大到度级）。
+- 全部静态缓冲（位于调用方持有的 `wpq_state_t`，无 `malloc`）：
+
+| 项 | 尺寸 |
+| --- | --- |
+| 录波 / 分析环 `ring[6][4096]` float | 96 KiB（98,304 B） |
+| FFT/DFT 工作区 `re[1024]` + `im[1024]` double | 16 KiB（16,384 B，按通道复用） |
+| Hann 表 `hann[1024]` float（init 时预计算，周期 Hann） | 4 KiB（4,096 B） |
+| 配置 / 计数器 / 事件 / 捕获元数据 | 392 B |
+| **`sizeof(wpq_state_t)` 实测** | **119,176 B = 116.4 KiB** |
+
+  头文件用 `_Static_assert(sizeof(wpq_state_t) <= 128*1024)` 钉死 128 KiB 上界，
+  测试打印实际 `sizeof`。Hann 选择「init 时预计算 1024 float 表」而非热路径现算：
+  表很小且周期 Hann `w[n]=0.5*(1-cos(2πn/N))` 的 `sum(w)=512` 精确，相干增益校正
+  无额外误差。`manifest.json` 的 `limits.heapKb = 256` 是运行期堆预算上限；
+  纯核零堆，上述 ~116 KiB 是静态 BSS，不是堆占用。宿主胶水
+  `waveform_pq_app.c` 用 cJSON 解析 `stream_pull` JSON，每批有界分配
+  （批 ≤64 record / 16 KiB 帧缓冲），`heapKb = 256` 覆盖之。
+- 热路径不阻塞：`wpq_push` 每帧 O(1)（环写 + 序号 / 丢样计数）；每 128 帧做一次
+  有界 256 点一周波 RMS 刷新（3 相电压，常数代价）；每满 1024 帧才触发一次有界
+  全谱分析（6 通道 × 1..50 次谐波）。无 `malloc`、无文件 IO、无锁。
+
+## 纯核算法
+
+每完成一个 1024 帧窗（或显式 `wpq_analyze`）：
+
+1. **去均值**：每通道求窗内均值作为 `dc`（直流分量），再对 `x[n]-dc` 加 Hann 窗。
+   总 RMS `rms` 含直流（`sqrt(mean(x^2))`），THD / 谐波只基于去均值后的交流分量，
+   因此 20 V 直流偏置不会污染 THD。
+2. **基波频率跟踪 `f1`**：在最强能量的电压相上做 1024 点 radix-2 FFT，在
+   `[f_min, f_max]`（45–55 Hz）对应 bin 内取峰值，做对数幅度三点抛物线插值得到
+   粗估（12.5 Hz bin 太粗，三点插值单独误差 0.06–0.08 Hz，不满足 0.05 Hz 指标），
+   再在粗估 ±1.5 Hz（钳制到 45–55 Hz）内用精确频率 DFT 幅度做 14 轮三分搜索细化
+   （初区间 3 Hz / 1.5^14 ≈ 0.01 Hz，远小于 0.05 Hz 指标，等价亚 bin 插值）。
+   超限钳制并置 `WPQ_QUALITY_FREQ_OUT_OF_RANGE`。
+3. **精确频率 DFT 求谐波**：在估计 `f1` 的整数倍 `h*f1`（h = 1..50）上做精确频率
+   DFT（Goertzel 递推，每样本 1 乘 2 加；输出乘 `exp(-j*w*(N-1))` 去相位因子）。
+   Hann 相干增益校正：`|X| = A_rms * sum(w) / sqrt(2)`，故
+   `A_rms = |X| * sqrt(2) / sum(w)`。得到每通道：
+   - `dc`、`rms`、`fund_mag_rms`（RMS 口径）、`fund_phase_deg`（相对窗起点，度，
+     余弦约定 `x[n] = A_rms*sqrt(2)*cos(2π*f*n/fs + phi)`，范围 `(-180, 180]`）；
+   - 1..50 次谐波绝对幅值 `harm_mag_rms[h]`（RMS）、相对基波百分比
+     `harm_pct[h] = 100*mag_h/mag_1`、相位 `harm_phase_deg[h]`；
+   - `thd_pct = 100 * sqrt(sum_{h=2..50} mag_h^2) / mag_1`（只到 50 次）。
+4. **三相不平衡**：用基波 RMS 相量（`Z = X * sqrt(2)/sum(w)`，模即 RMS 幅值）
+   按对称分量法（`a = e^{j120°}`）：
+   - `V0 = (Va + Vb + Vc)/3`
+   - `V1 = (Va + a*Vb + a^2*Vc)/3`
+   - `V2 = (Va + a^2*Vb + a*Vc)/3`
+   - `unbalance_v_pct = |V2|/|V1|*100`，`zero_seq_v_pct = |V0|/|V1|*100`；
+   电流 `I0/I1/I2` 同理。`|V1|` 或 `|I1|` 低于额定 1e-6 时对应 `*_valid=false`、
+   不平衡度为 0。
+5. **零输入 / 无基波口径**：若三相电压去均值交流 RMS 低于额定 1e-6，则
+   `f1_valid=false`、置 `WPQ_QUALITY_NO_FUNDAMENTAL`、`f1_hz=0`，所有通道
+   `fundamental_valid=false`、`thd_valid=false`、`thd_pct=0`（明确定义为 0 且
+   标记 invalid，不产出伪造特征）。
+6. **丢样 / 非有限样本**：
+   - 序号跳变（`seq > last_seq+1`）或倒退 / 重复（`seq <= last_seq`）计丢样
+     `drop_frames`，并把跨过缺口的窗口标记为 invalid：
+     `valid=false`、`quality_flags |= WPQ_QUALITY_WINDOW_GAP`，所有特征字段清零
+     （不产出冒充特征 / 事件）；缺口滑出窗口后下一窗自动恢复有效。
+   - NaN/Inf 帧在入环前拒绝：`rejected_frames++`，不写环、不推进分析；消费该
+     序号（避免单帧坏值在下一窗制造伪缺口），不污染状态。
+7. **格式化**：`wpq_format_summary` 生成紧凑键值摘要；
+   `wpq_format_event_detail` 生成 `<128` 字符事件 detail（`snprintf` 有界、截断安全，
+   永远 NUL 终止）。
+
+## IEEE 1159 事件检测与故障录波
+
+- **刷新**：每 128 帧（半周波 @ 50 Hz / 12800 SPS）在满 256 帧后刷新一次；
+  每相电压取最近 256 帧（标称一周波）滑动 RMS，`pu = v_rms / v_nominal_rms`。
+  检测窗口内存在序号缺口时跳过状态迁移，并把进行中事件标记
+  `quality_invalid=true`（不基于坏数据起事件）。
+- **阈值与恢复迟滞**（config 可调，默认）：
+  - 暂降 sag：`0.1 <= pu < 0.9` 进入；已暂降时 `pu >= 0.92` 才恢复。
+  - 暂升 swell：`pu > 1.1` 进入；已暂升时 `pu <= 1.08` 才恢复。
+  - 中断 interruption：`pu < 0.1` 进入；`pu >= 0.1` 后按当前值继续判定：
+    `pu > 1.1 -> swell`，`pu < 0.9 -> sag`，否则 normal。
+  - `0.9 <= pu <= 1.1`（含 0.95 pu）不触发。
+- **合并与最严重相**：任一相异常即事件；多相同时异常合并一条。类型按严重度
+  升级（interruption > sag > swell，例如 0.05 pu 中断在窗口滑入时先判
+  sag、下一刷新升级为 interruption）。暂降 / 中断取事件期内三相最小 pu 的相为
+  `worst_phase` 与 `extreme_pu`；暂升取最大 pu。事件进行中可经
+  `wpq_active_event` 查询；恢复完成时产出一条完整 `wpq_event_t` 并返回
+  `WPQ_PUSH_EVENT`（`wpq_last_event` / `wpq_event_count` 可查）。
+- **持续时间与分级**：`start_frame_seq` / `end_frame_seq` 为事件开始 / 结束刷新
+  时刻的帧序号，`duration_frames = end - start`，
+  `duration_ms = frames*1000/fs`，`duration_cycles = frames*f_nominal/fs`。
+  由于半周波刷新与一周波 RMS 滑窗，实测持续时间比物理故障时长多约 0.5 周波
+  （在规格 ≤1 周波容差内）。分级：`0.5–30 周波 = instantaneous`、
+  `30 周波–3 s = momentary`、`3 s–1 min = temporary`、`>1 min = sustained`；
+  `<0.5 周波` 置 `transient=true`、计 `transient_count` 但不输出事件 / alarm。
+- **故障录波**：事件起始（检测帧）触发环形捕获，`capture_armed=true`、
+  `capture_trigger_seq` 记触发帧序号；连续流通后保留触发前 1024 帧 .. 触发后
+  2048 帧（共 3073 帧，全部落在 4096 帧环内），收满触发后 2048 帧时
+  `capture_ready=true`。`wpq_capture_get(state, channel, offset)` 按通道与相对
+  触发帧的偏移（`-1024 .. +2048`）读取原始样本；越界 / 尚未收到 / 已被新环
+  样本覆盖返回 `-1`。策略：**新事件覆盖旧捕获**（重新 arm、`capture_ready` 清零、
+  触发元数据指向新事件）；持续流动下更旧样本随 4096 环自然老化，需要长期留存
+  时由宿主落盘，本种子不声称持久录波。北向只在 alarm detail 报 `capture=1`
+  （表示该事件触发 / armed 了捕获，不是原始波形上传）。
+
+## 宿主胶水（ABI v2 native）
+
+- `main` 解析 `--fd`，`edge_app_sdk_create/set_exports/next_frame/dispatch/send_frame`
+  与 `iems-demand-control` 同形态。
+- 首次 tick resolve 顺序（harness 按同一顺序断言）：
+  输入 `WAVE_VA, WAVE_VB, WAVE_VC, WAVE_IA, WAVE_IB, WAVE_IC`，随后发布点
+  `app.waveform-pq.thd_v_pct, app.waveform-pq.freq_hz,
+  app.waveform-pq.unbalance_v_pct, app.waveform-pq.event_code`。
+- `stream_pull` 循环（args `{"after_cursor":N,"limit":64}`，真 host limit ≤ 64），
+  直到 `records` 为空。每条 record
+  `{cursor, handle, ts_ms, sample{value{float}, quality}}`：
+  - **cursor** 逐条唯一单调递增（1..N），不复用；
+  - 同一帧的六条通道 record 靠相同 `ts_ms` 组帧（harness 用 `ts_ms = 帧序号`
+    作演示口径；真机 `ts_ms` 为采样时刻）。app 按 `ts_ms` 组帧后把
+    `seq = ts_ms` 交给核，缺一帧时 `ts_ms` 跳 2、核据此在窗口标记 gap；缺通道 /
+    非 good quality / 非有限值帧计数丢弃、不阻塞；
+  - `after_cursor` = 已见最大 cursor（含未知 handle / 解析坏的 record，防无进展
+    死循环；drain 每批若非空但 `after_cursor` 未前进则计数并停止）；
+    `stream_ack {"cursor":last}` = 已处理最大 cursor（仅当前进时发送）；
+  - 批量边界切开的帧留在 pending，下一批续传同 `ts_ms` 补齐，不重送；流结束时
+    残余半帧计数丢弃（`app_dropped_frames`）。
+
+  解析用 cJSON（宿主胶水有界分配），解析失败只计数（`app_parse_errors`）不崩。
+- 每完成一个有效分析窗：依次发布 4 个浮点特征（quality="good"）并 log 一行摘要：
+  - `thd_v_pct` = 三相电压 THD 最大值（最差相口径；harness tick1 Va 含 5 次 10%
+    即 10%）；`freq_hz = f1_hz`；`unbalance_v_pct = |V2|/|V1|*100`；
+    `event_code` = 最近完成事件类型（0 none / 1 sag / 2 swell / 3 interruption）。
+  - log：`waveform-pq <wpq_format_summary> event_code=<n>`。
+  - invalid 窗只 log warn，不 publish。
+- 事件完成：`alarm_raise`，`code="waveform_pq_event"`，
+  `severity = interruption ? "critical" : "warn"`，`detail` 由
+  `wpq_format_event_detail` 生成且 `<128` 字符（主机 `handle_alarm_raise` 上限），
+  形如
+  `type=sag phase=A extreme_pu=0.500 duration_ms=130.0 duration_cycles=6.50 category=instantaneous capture=1`
+  （实测 105 字符；中断最长 110 字符）。
+- 每 tick 末：drain（每批后若输出队列 >64 先 emit 刷出）→ emit（publish/log/
+  alarm；队列满丢项计 `app_dropped_outputs`，tick 末 log warn 一行）→
+  `stream_ack {"cursor":last_processed}`（仅当 cursor 前进时）。
+- `manifest.json` 能力：`tags.read` 声明 6 个 `WAVE_*`，`points.publish` 声明 4 个
+  发布点，`log: true`，并使用既有 manifest 词汇 `stream.read` 与 `alarms.emit`
+  （`alarms.emit` 带 `reason`），未自创字段。
+
+## 特征压缩比（一笔账）
+
+- 原始波形：`6 ch × 12800 SPS × 4 B = 307,200 B/s`。
+- 北向：每 80 ms 窗发布 4 个特征点（JSON 线格式化约 100–160 B/点），加一行摘要
+  log（约 110 B），保守合计约 600 B / 80 ms ≈ **7.5 KB/s**（若只计二进制约
+  20 B/窗 ≈ 0.25 KB/s）→ 相对原始波形压缩约 **40×（JSON 线格式化保守）**；
+  若按实际特征值 4 个 float + detail 计算约 **120×**。环内保留原始 4096 帧
+  （96 KiB）仅用于本机 80 ms 分析 / 3072 帧故障捕获，不上传。
+
+## 诚实边界
+
+- **传输面速率**：JSON `stream_pull`（limit ≤ 64 record/批）是控制面速率演示 /
+  小流量接线，不是 12.8 kSPS × 6 ch = 76.8 k record/s 的全速率生产接入。
+  全速率生产接入应走共享内存热路径或 stream slice（见
+  `sdk/c/edge_app_wasm_abi.h` 的 `stream_pull_slice`）；本种子不声称 JSON 面
+  能扛全速率。算法核与宿主接线解耦，更换传输面不改核。
+- `entry_sha256` 为占位（64 个 0），打包 / 签名时填充；种子不进 product 闭包。
+- 测试是 x86_64 合成信号手算对账（THD / 谐波 / 频偏 / 相位 / 不平衡 / 事件 /
+  录波 / DC / 噪声 / 丢样 / 方波 / 全零 / NaN / bench），不是真机台架，也不声称
+  IEC 61000-4-30 合规认证；事件持续时间按半周波刷新口径有 ~0.5 周波量化误差；
+  频率估计假设单一主导基波（45–55 Hz）；一周波 RMS 使用标称 256 样本而非自适应
+  周期；故障录波为环内保留（新事件覆盖旧事件，长期留存需宿主落盘）。
+- bench（100 窗）两档实测（本机 x86_64，见测试输出 `µs/窗`）：
+  - `-O0`（catalog `gcc-run` 同款无优化构建）：约 5.0 ms/窗（空载；
+    并发构建负载下约 7.1 ms/窗）；
+  - `-O2`：约 1.5 ms/窗（负载下约 1.7 ms/窗）。
+
+  测试内上界为 `<40 ms/窗`（半个 80 ms 窗周期），是防退化上界而非性能宣称；
+  更换主机或编译器后以测试输出的实测值为准。
+
+## 验证
+
+```sh
+# 纯核 + 测试（-Werror，打印手算对账证据与 bench）
+gcc -std=c11 -Wall -Wextra -Werror \
+  catalog/seeds/waveform-pq/waveform_pq.c \
+  catalog/seeds/waveform-pq/waveform_pq_test.c -lm -o /tmp/wpqt && /tmp/wpqt
+# ASAN + UBSAN
+gcc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
+  catalog/seeds/waveform-pq/waveform_pq.c \
+  catalog/seeds/waveform-pq/waveform_pq_test.c -lm -o /tmp/wpqt_asan && /tmp/wpqt_asan
+# catalog 全量（16 种子，含 eapp-host-run）
+python3 catalog/check_catalog.py
+# 单独 harness 场景
+python3 -c "import sys; sys.path.insert(0,'catalog'); import eapp_harness; print(eapp_harness.run_scenario('.', 'waveform-pq'))"
+```

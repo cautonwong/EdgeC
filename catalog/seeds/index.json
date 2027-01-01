@@ -329,6 +329,34 @@
      "scenario": "iems-demand-control"
     }
    ]
+  },
+  {
+   "name": "waveform-pq",
+   "notes": "gcc-run 纯核算手算对账(谐波/THD/频率偏移/相位/不平衡/IEEE 1159 事件+录波捕获/DC/噪声/丢样/方波/全零/NaN/bench)+eapp-host-run 真构建对 fake host 两 tick stream_pull 断言(tick1 THD/freq/unbalance, tick2 sag 事件 alarm+detail<c128);cursor 逐条唯一单调、同帧六通道靠 ts_ms 组帧(演示口径)为控制面小流量协议,12.8kSPS×6ch 全速率生产接入走共享内存热路径/stream slice,不声称 JSON 面扛全速率;entry_sha256 占位打包填充;不进 product 闭包",
+   "path": "catalog/seeds/waveform-pq",
+   "purpose": "电力波形/电能质量 .eapp:FFT 谐波/THD、基波跟踪、三相不平衡、IEEE 1159 暂降/暂升/中断检测与故障录波(特征压缩北向,核心零改动)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/waveform-pq/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/waveform-pq/waveform_pq.c",
+      "catalog/seeds/waveform-pq/waveform_pq_test.c"
+     ]
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "waveform-pq"
+    }
+   ]
   }
  ],
  "status_legend": {
