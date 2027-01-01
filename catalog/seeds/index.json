@@ -620,6 +620,27 @@
      "scenario": "water-utility-pack"
     }
    ]
+  },
+  {
+   "name": "irrigation-pack",
+   "notes": "gcc-run 纯 C11 核手算对账(阈值迟滞+confirm/A 单区逐 tick/轮灌最低墒情+cursor 并列/雨量预报跳过+防冻/光伏门暂停恢复+能量水量整数对账/max_run 重确认+日水量封顶+new_day/坏值三类+全坏 fail-closed+恢复/防干旱误判 confirm+雨跳+no-rise 闭锁/泵故障降级+单区阀故障/配置错+非法输入状态输出全等);零堆无 IO 无可写全局静态有界全整数;未真机未接真实土壤传感器/气象站/水泵阀门;三份 Profile 全 UNCHECKED 占位无品牌适配代码;水量/能量为配置流量与额定功率估算面非计量表计;entry_sha256 占位打包填充;不进 product 闭包",
+   "path": "catalog/seeds/irrigation-pack",
+   "purpose": "农业灌溉南向接入 .eapp:多区轮灌调度+墒情迟滞确认+雨量跳过+防冻+光伏提水暂停+防淹/防破管保护+估算水量/能量记账",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/irrigation-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "sources": [
+      "catalog/seeds/irrigation-pack/irrigation.c",
+      "catalog/seeds/irrigation-pack/irrigation_test.c"
+     ]
+    }
+   ]
   }
  ],
  "status_legend": {

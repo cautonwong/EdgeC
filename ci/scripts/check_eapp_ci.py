@@ -67,7 +67,11 @@ One command proves, on every CI run:
  17. the water-utility-pack （水务南向接入范例：恒压供水/泵组轮换/漏损率估算/
      水质越限报警） manifest is schema-valid and its fake-host three-tick
      scenario passes (bad quality fails closed); core hand-checks and
-     UNCHECKED Modbus profiles run via the catalog verify steps.
+     UNCHECKED Modbus profiles run via the catalog verify steps;
+ 18. the irrigation-pack agricultural irrigation seed manifest is
+     schema-valid and its pure-C suite (zones, moisture hysteresis,
+     rotation, rain/frost/PV protections, sensor/pump faults) builds
+     warning-free and passes plain + ASAN/UBSAN.
 
 A missing toolchain is a named failure, never a silent skip: this gate
 exists because JS/Rust v2 conformance sat red on main (ABI 2.1.0 bump
@@ -435,6 +439,40 @@ def building_retrofit_pack(root):
     return ok
 
 
+def irrigation_pack(root):
+    """Irrigation seed: manifest + pure-C suite (+san)."""
+    import check_catalog
+
+    ok = True
+    pkg = os.path.join(root, "catalog/seeds/irrigation-pack")
+    manifest = "catalog/seeds/irrigation-pack/manifest.json"
+    errors = check_catalog.manifest_schema_errors(os.path.join(root, manifest))
+    if errors:
+        print(f"❌ [EAPP_CI] manifest {manifest}: {'; '.join(errors)}")
+        ok = False
+    else:
+        print(f"  ok manifest {manifest}")
+    sources = [
+        os.path.join(pkg, "irrigation.c"),
+        os.path.join(pkg, "irrigation_test.c"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        for label, extra in (("irrigation build", []),
+                             ("irrigation asan/ubsan build",
+                              ["-fsanitize=address,undefined"])):
+            exe = os.path.join(
+                tmp, "test_irrigation_san" if extra else "test_irrigation")
+            built = _run(label, [
+                _tool("gcc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{pkg}"] + extra + sources + ["-o", exe], root)
+            if not built:
+                ok = False
+                continue
+            ok = _run(label.replace("build", "run"), [exe], root) and ok
+    return ok
+
+
+
 def selftest(root):
     """Negative controls: broken manifest / frame / scenario must fail."""
     import check_catalog
@@ -513,7 +551,8 @@ def main():
                          ("ev-station-pack", ev_station_pack),
                          ("coldchain-pack", coldchain_pack),
                          ("building-retrofit-pack",
-                          building_retrofit_pack)):
+                          building_retrofit_pack),
+                         ("irrigation-pack", irrigation_pack)):
         try:
             ok = check(root) and ok
         except Exception as exc:
@@ -532,7 +571,8 @@ def main():
           "ev-station-pack OCPP subset + allocation/billing/VPP suite "
           "green; coldchain-pack cold-chain group control suite green; "
           "building-retrofit-pack BACnet subset + Modbus core suite + "
-          "mapping check green")
+          "mapping check green; irrigation-pack zones/hysteresis/rotation/"
+          "protections suite green")
     return 0
 
 
