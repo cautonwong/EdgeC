@@ -10,6 +10,7 @@ components:
   - modbus_codec
   - point_store
   - stream_ring
+  - script_eapp_host
   - edge_io
   - edge_north
   - edge_app_host

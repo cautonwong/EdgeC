@@ -36,6 +36,9 @@ const char *edge_app_platform_registry_dir(const edge_app_platform_config_t *con
 }
 
 app_execution_profile_t edge_app_platform_execution_profile(const app_manifest_t *manifest) {
+    if (manifest && strcmp(manifest->execution_profile, "script") == 0) {
+        return APP_EXECUTION_PROFILE_SCRIPT;
+    }
     if (manifest && (strcmp(manifest->execution_profile, "sidecar") == 0 ||
                      strcmp(manifest->execution_profile, "native") == 0)) {
         return APP_EXECUTION_PROFILE_SIDECAR;

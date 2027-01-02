@@ -11,9 +11,9 @@ EdgeC 有两个执行面，职责不重叠。
 | 数据流管道 | `components/data_plane/stream_ring` | 产品点位上的过滤、变换、聚合、落库、导出 | 应用安装、授权、生命周期 |
 | 应用运行时 | `targets/app-host` + `components/edge_app_host`（IEMS/DCU 共享 runtime 与 Host ABI 端口） | 每应用一个 app-host 进程的加载、Host ABI 转发、隔离与配额 | 产品数据流编排、直接访问 DataHub/SQLite |
 
-不新增第三个执行面。应用运行时内部只按清单 `execution_profile` 选择 `"wasm"`（`app-host` + WAMR）或 `"native"`（`edgeos-launcher` 隔离进程），两者共用同一 `fd 3` 线协议与 Host ABI（ADR-0020），不构成第三个执行面。具体来说，不实现独立的 EdgeX 风格 App Functions SDK，也不引入 `pipe_fn(ctx, in, out)` 这套并行插件 ABI，也不引入进程内 `.so` 插件。（未实现）
+不新增第三个执行面。应用运行时内部只按清单 `execution_profile` 选择 `"wasm"`（`app-host` + WAMR）、`"native"`（`edgeos-launcher` 隔离进程）或 `"script"`（`app-host` + QuickJS，见下段），共用同一 `fd 3` 线协议与 Host ABI（ADR-0020），不构成第三个执行面。具体来说，不实现独立的 EdgeX 风格 App Functions SDK，也不引入 `pipe_fn(ctx, in, out)` 这套并行插件 ABI，也不引入进程内 `.so` 插件。（未实现）
 
-`execution_profile: "script"`（TS 打包期剥离后的单文件 JS）由可选组件 `components/data_plane/script_eapp_host` 承载，当前只用于 CI fake host 验证，不进任何 `product.yaml` 闭包，也尚未接入产品 `app-host`/`edgeos-launcher`/安装链路；它不构成新的产品执行面，接入前须复用签名包准入与 grant 校验（见 `sdk/README.md`）。
+`execution_profile: "script"`（TS 打包期剥离后的单文件 JS）是上述应用运行时内的第三种清单档位，由 `components/data_plane/script_eapp_host`（QuickJS）承载并链接进 `targets/app-host`（iems 产品闭包与全量构建），不构成新的执行面，也不进入产品主进程二进制。它复用同一签名包准入链：`edgeos-pack --payload` 与 `edge_eapp_build`/`edge_eapp_validate` 强制 `entry_sha256 == SHA-256(payload)` 且载荷为有界合法 UTF-8 JS 文本；`edgeos-launcher` 验签并解析 `script` 清单，从签名清单派生 grants/limits，丢弃客户端 args/env，把校验后的 JS 物化为 sealed memfd 传给沙箱内 `app-host`；安装/升级/回滚沿用既有 `.eapp` 准入与注册表/OTA 状态机（JS 载荷不置可执行位，空载荷拒绝）。脚本顶层语句在启动时求值一次（one-shot；`tick_ms` 事件由 ABI 帧循环应答而不重算）；无 launcher 的直接启动路径对 `script` 失败闭环，未在真机验证（详见 `sdk/README.md`）。
 
 ## 2. 数据流管道
 

@@ -58,10 +58,19 @@ int launcher_build_fd_env(uint32_t fd_count, int egress_proxy_fd,
                           launcher_fd_env_t *out);
 
 /**
+ * Same as launcher_build_fd_env, with an additional internal fd (the sealed
+ * script payload memfd) excluded from EDGEC_DEVICE_FDS. Pass -1 when none.
+ */
+int launcher_build_fd_env_ex(uint32_t fd_count, int egress_proxy_fd,
+                             const int point_shm_fds[EDGEC_LAUNCH_POINT_SHM_FD_COUNT],
+                             int exclude_fd, launcher_fd_env_t *out);
+
+/**
  * Child side after fork: map inherited fds, apply cgroup/mount/uid/seccomp,
  * then fexecve(). egress_proxy_fd is the mapped proxy fd (or -1);
  * point_shm_fds is NULL or the mapped point-shm trio (see
- * launcher_build_fd_env). native_no_exec installs the native no-exec filter
+ * launcher_build_fd_env); exclude_fd is an internal fd excluded from
+ * EDGEC_DEVICE_FDS (or -1). native_no_exec installs the native no-exec filter
  * and passes its SECCOMP_RET_USER_NOTIF listener fd to the parent on
  * result_fd. Returns only on failure; *degraded carries applied-bit gaps.
  */
@@ -69,7 +78,7 @@ int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, i
                            const char *argv0, const char *args[], const char *env[],
                            const int received[], int keep_fd, int result_fd, int egress_proxy_fd,
                            const int point_shm_fds[EDGEC_LAUNCH_POINT_SHM_FD_COUNT],
-                           int native_no_exec, uint32_t *degraded);
+                           int exclude_fd, int native_no_exec, uint32_t *degraded);
 
 /**
  * Fork a per-app unprivileged SECCOMP_RET_USER_NOTIF listener child for

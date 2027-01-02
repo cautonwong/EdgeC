@@ -10,7 +10,9 @@
 
 #include <quickjs/quickjs.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -24,12 +26,108 @@ struct script_eapp_host_s {
     size_t publish_grant_count;
     int log_allowed;
     size_t memory_limit;
+    int oom_hit;
     uint64_t timeout_ms;
     uint64_t (*now_ms)(void *ctx);
     void *now_ms_ctx;
     uint64_t deadline_ms;
     int timed_out;
     script_eapp_host_stats_t stats;
+};
+
+_Static_assert(sizeof(struct script_eapp_host_s) <= SCRIPT_EAPP_HOST_STORAGE_MAX,
+               "script_eapp_host_t exceeds SCRIPT_EAPP_HOST_STORAGE_MAX");
+
+/*
+ * QuickJS's own allocator is replaced so a refused allocation records the
+ * limit hit.  When the memory limit is reached, QuickJS may fail to allocate
+ * even the "out of memory" Error object, leaving a null exception; without
+ * this flag that case looks like an ordinary eval error instead of OOM.
+ */
+typedef union {
+    max_align_t align;
+    size_t size;
+} script_alloc_hdr_t;
+
+#define SCRIPT_ALLOC_HDR_SIZE ((size_t)sizeof(script_alloc_hdr_t))
+
+static int script_alloc_over_limit(const JSMallocState *s, size_t total) {
+    if (s->malloc_limit == (size_t)-1) return 0;
+    if (s->malloc_size > s->malloc_limit) return 1;
+    return total > s->malloc_limit - s->malloc_size;
+}
+
+static void *script_js_malloc(JSMallocState *s, size_t size) {
+    script_eapp_host_t *host = (script_eapp_host_t *)s->opaque;
+    if (size > SIZE_MAX - SCRIPT_ALLOC_HDR_SIZE ||
+        script_alloc_over_limit(s, size + SCRIPT_ALLOC_HDR_SIZE)) {
+        if (host) host->oom_hit = 1;
+        return NULL;
+    }
+    size_t total = size + SCRIPT_ALLOC_HDR_SIZE;
+    script_alloc_hdr_t *hdr = malloc(total);
+    if (!hdr) {
+        if (host) host->oom_hit = 1;
+        return NULL;
+    }
+    hdr->size = size;
+    s->malloc_count++;
+    s->malloc_size += total;
+    return (void *)(hdr + 1);
+}
+
+static void script_js_free(JSMallocState *s, void *ptr) {
+    if (!ptr) return;
+    script_alloc_hdr_t *hdr = ((script_alloc_hdr_t *)ptr) - 1;
+    size_t total = hdr->size + SCRIPT_ALLOC_HDR_SIZE;
+    if (s->malloc_size >= total) {
+        s->malloc_size -= total;
+    } else {
+        s->malloc_size = 0;
+    }
+    if (s->malloc_count > 0) s->malloc_count--;
+    free(hdr);
+}
+
+static void *script_js_realloc(JSMallocState *s, void *ptr, size_t size) {
+    if (!ptr) return script_js_malloc(s, size);
+    if (size == 0) {
+        script_js_free(s, ptr);
+        return NULL;
+    }
+    script_eapp_host_t *host = (script_eapp_host_t *)s->opaque;
+    script_alloc_hdr_t *hdr = ((script_alloc_hdr_t *)ptr) - 1;
+    size_t old_total = hdr->size + SCRIPT_ALLOC_HDR_SIZE;
+    size_t base = s->malloc_size >= old_total ? s->malloc_size - old_total : 0;
+    if (size > SIZE_MAX - SCRIPT_ALLOC_HDR_SIZE ||
+        (s->malloc_limit != (size_t)-1 &&
+         (base > s->malloc_limit || size + SCRIPT_ALLOC_HDR_SIZE >
+                                        s->malloc_limit - base))) {
+        if (host) host->oom_hit = 1;
+        return NULL;
+    }
+    size_t new_total = size + SCRIPT_ALLOC_HDR_SIZE;
+    script_alloc_hdr_t *next = realloc(hdr, new_total);
+    if (!next) {
+        if (host) host->oom_hit = 1;
+        return NULL;
+    }
+    next->size = size;
+    s->malloc_size = base + new_total;
+    return (void *)(next + 1);
+}
+
+static size_t script_js_malloc_usable_size(const void *ptr) {
+    if (!ptr) return 0;
+    const script_alloc_hdr_t *hdr = ((const script_alloc_hdr_t *)ptr) - 1;
+    return hdr->size;
+}
+
+static const JSMallocFunctions k_script_malloc_funcs = {
+    script_js_malloc,
+    script_js_free,
+    script_js_realloc,
+    script_js_malloc_usable_size,
 };
 
 static void copy_cstr(char *dst, size_t cap, const char *src) {
@@ -377,7 +475,7 @@ static void set_error(char *err, size_t err_size, const char *message) {
 
 static int capture_exception(script_eapp_host_t *host, char *err, size_t err_size,
                              int *out_oom, int *out_denied, int *out_import) {
-    *out_oom = 0;
+    *out_oom = host->oom_hit ? 1 : 0;
     *out_denied = 0;
     *out_import = 0;
     JSValue ex = JS_GetException(host->ctx);
@@ -390,6 +488,10 @@ static int capture_exception(script_eapp_host_t *host, char *err, size_t err_siz
         JS_FreeCString(host->ctx, message);
     } else {
         set_error(err, err_size, "exception");
+    }
+    if (*out_oom && (err == NULL || err_size == 0 || err[0] == '\0' ||
+                     strcmp(err, "null") == 0 || strcmp(err, "exception") == 0)) {
+        set_error(err, err_size, "out of memory");
     }
     JS_FreeValue(host->ctx, ex);
     return 0;
@@ -425,7 +527,8 @@ script_eapp_host_t *script_eapp_host_create_in(void *storage, size_t storage_siz
     host->now_ms = config->now_ms;
     host->now_ms_ctx = config->now_ms_ctx;
 
-    host->rt = JS_NewRuntime();
+    host->oom_hit = 0;
+    host->rt = JS_NewRuntime2(&k_script_malloc_funcs, host);
     if (!host->rt) return NULL;
     JS_SetMemoryLimit(host->rt, host->memory_limit);
     JS_SetModuleLoaderFunc(host->rt, deny_module_normalize, deny_module_load, host);
@@ -450,6 +553,7 @@ script_eapp_status_t script_eapp_host_run(script_eapp_host_t *host, const char *
     }
     host->deadline_ms = host_now_ms(host) + host->timeout_ms;
     host->timed_out = 0;
+    host->oom_hit = 0;
     uint32_t denied_before = host->stats.denied_calls;
     uint32_t imports_before = host->stats.denied_imports;
 

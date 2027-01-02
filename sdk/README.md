@@ -114,19 +114,20 @@ v1 tables (`--check` fails on drift). SDKs expose a generic `call(fn, args)` /
 header-only `sdk/cpp/edge_app_sdk.hpp` and Rust is the zero-dependency std crate
 in `sdk/rust/`.
 
-Canonical manifest v2 schema (enforced by both `edge_mgmt` and `edgeos-launcher`; the catalog schema additionally accepts the packaging-only `script` profile noted below):
+Canonical manifest v2 schema (enforced by both `edge_mgmt` and `edgeos-launcher`):
 
 - `abi` is `1` or `2`. The product manifest validators
-  (`components/edge_mgmt/src/app_manifest.c`, `edgeos-launcher`) accept `wasm`
-  or `native` for ABI 2 and `wasm`/`sidecar`/`shared` for ABI 1; `native` is
-  rejected on ABI 1. The catalog schema (`catalog/check_catalog.py`) also
-  accepts `execution_profile: script` (with `language: ts` or `js`) for the
-  packaging-only TypeScript path described below; the product manifest parser,
-  installer and launcher do not accept `script` yet.
+  (`components/edge_mgmt/src/app_manifest.c`, `edgeos-launcher`) accept `wasm`,
+  `native` or `script` for ABI 2 and `wasm`/`sidecar`/`shared` for ABI 1;
+  `native` and `script` are rejected on ABI 1. `script` requires
+  `language: ts` or `js`, `entry` ending in `.js`, and `entry_sha256`.
+  `language: ts` is accepted only with `execution_profile: script`.
 - `execution_profile: "native"` requires `entry_sha256`, a 64-character hex
   SHA-256 of the package payload. `execution_profile: "script"` likewise
   requires `entry_sha256`; it is the SHA-256 of the stripped single-file JS
-  product (not the TypeScript source), and `entry` must end in `.js`.
+  product (not the TypeScript source), and both `edge_eapp_build` and
+  `edge_eapp_validate` reject a manifest whose `entry_sha256` does not equal
+  SHA-256(payload).
 - `limits.storage_kb` (positive integer) is canonical and required for ABI 2.
   `limits.storageKb` is accepted only as the documented ABI 1 alias.
 - `capabilities.egress` is either `true` (capability declared, no allowed host)
@@ -169,19 +170,24 @@ The manifest for a TypeScript app declares `abi: 2`,
 `.js` artifact and `entry_sha256` equal to the SHA-256 of that exact stripped
 artifact (`catalog/check_catalog.py`'s `manifest-schema` enforces the profile
 fields and `ts-quickjs-run` checks the hash). No unsigned install or execution
-path is opened: the required packaging/install/update/rollback path is the
-existing Ed25519-signed `.eapp` envelope + registry + OTA state machine.
-That path is not wired for `script` yet: the current packager, the product
-`app_manifest.c` and the launcher accept only `wasm`/`native` for ABI 2, and
-`edge_app_payload_validate` still routes unknown profiles to the WASM
-validator, so a `script` package is rejected by product tools today (see
-honest boundary below).
+path is opened: packaging, install, upgrade and rollback reuse the existing
+Ed25519-signed `.eapp` envelope + registry + OTA state machine.
 
-The optional embedding host is `components/data_plane/script_eapp_host` (links the
+`tools/edgeos-pack build --payload FILE` accepts the wasm module, native ELF
+or stripped JS (with `--wasm` kept as a legacy alias). For `script` packages
+the payload must be non-empty UTF-8 text of at most 1 MiB with no NUL byte,
+ELF magic or `#!` shebang; `edge_eapp_build` refuses to sign when
+`entry_sha256` does not match SHA-256(payload), and `edge_eapp_validate`
+re-verifies the same rule after signature verification. Install/upgrade reject
+an empty script payload and store it without the executable bit; rollback
+restores the previous script payload unchanged.
+
+The embedding host is `components/data_plane/script_eapp_host` (links the
 already vendored QuickJS, which `components/data_plane/stream_ring` already
-uses). It is **not** in any `products/*/product.yaml` closure: dcu/iems builds
-do not compile or link it and gain zero bytes. The host exposes a Host ABI v2
-subset on a global `edgeos` object:
+uses). It is linked into `targets/app-host` (the iems product closure and the
+full build include `script_eapp_host`); product main binaries do not link it
+and gain zero bytes. The host exposes a Host ABI v2 subset on a global
+`edgeos` object:
 
 | JS call | WIT / wire meaning |
 | --- | --- |
@@ -191,16 +197,30 @@ subset on a global `edgeos` object:
 | `edgeos.log(level, message)` | `log` |
 | `edgeos.health_report(status, error_count, detail?)` | `health-report` |
 
-The composition root (or CI fake host) injects the point/log/health backend
-through `script_eapp_host_ports_t` and passes the manifest capability
-whitelists (`read_grants` from `capabilities.tags.read`, `publish_grants` from
-`capabilities.points.publish`, `log_allowed`). Unauthorized resolve/read/
-publish/log calls are rejected with `denied_scope` and counted in
-`stats.denied_calls`. The host sets a QuickJS memory limit and an interrupt
-deadline (runaway scripts are stopped while the host process survives), sets
-no `std`/`os`/`process`/`require` surface, exposes no file/process access, and
-installs a deny-all module loader so imports are rejected and counted in
-`stats.denied_imports`.
+In the product path the only way a script reaches QuickJS is the signed
+package admission chain: `edgeos-launcher` verifies the Ed25519 package,
+parses `execution_profile: script`, re-checks the payload text rules and
+SHA-256 against the signed manifest, materializes the verified JS into a
+sealed memfd, discards client-supplied args/env, derives the grants JSON
+(`{"read":[...],"publish":[...],"log":bool}` from `capabilities.tags.read`,
+`capabilities.points.publish`, `capabilities.log`), heap (`limits.heapKb`
+clamped to 256..16384 KiB; 256 KiB is the empirically proven clamp floor, see
+honest boundary below) and timeout (`limits.cpuMsPerSec` or 100 ms,
+clamped 10..5000 ms), and execs the sandboxed `app-host` with the sealed fd.
+`app-host` translates granted `edgeos` calls to the C SDK Host ABI. Script
+direct-spawn without the launcher is refused (`start_via_launcher` only), so
+there is no unsigned/degraded script execution path.
+
+The host runs the top-level script once at start (one-shot semantics;
+platform tick events, if the manifest sets `tick_ms`, are acknowledged by
+the ABI frame loop without re-evaluating the script). Unauthorized resolve/
+read/publish/log calls are rejected with `denied_scope` and counted; the host
+sets a QuickJS memory limit and an interrupt deadline (runaway scripts are
+stopped and the process exits nonzero after a best-effort degraded health
+report), exposes no `std`/`os`/`process`/`require` surface, and installs a
+deny-all module loader so imports are rejected and counted. The composition
+root/fake host injects the point/log/health backend through
+`script_eapp_host_ports_t`.
 
 CI builds the host and the fake host and runs the sample
 (`examples/extension_apps/lang/ts/main.ts`, a four-sample sliding-window
@@ -210,13 +230,14 @@ is a named failure, never a skip. The sample is not registered in
 `catalog/seeds/index.json` (the 16-seed catalog cap is reserved for another
 seed line); the CI gate invokes the `ts-quickjs-run` harness directly.
 
-Honest boundary: `components/data_plane/script_eapp_host` is not linked into any product
-binary, not wired into `app-host`/`edgeos-launcher`/app-manager install or
-launch, and has not been verified on real device hardware. It proves the
-stripping + grant + limit + QuickJS execution path against a fake host only;
-enabling `language: ts` / `execution_profile: script` in the product manifest
-parser, installer and launcher remains follow-up work that must reuse the
-existing signed-package admission and grant checks.
+Honest boundary: script mode has not been verified on real device hardware.
+It is one-shot (no re-evaluation on ticks), requires `edgeos-launcher`
+(direct spawn is refused), and clamps manifest `heapKb < 256` up to 256 KiB.
+The floor was measured empirically against the bundled QuickJS with the
+sample script and grants: 96 KiB fails to create the JS context, 112 KiB hits
+the memory limit, and 128 KiB completes the sample; the launcher and app-host
+clamp to 256 KiB for headroom and the script-process test exercises the happy
+path at 256 KiB.
 
 ## Non-blocking reactor APIs
 

@@ -42,6 +42,22 @@ __attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, u
 #include "edge_launcher_port.h"
 #include "sandbox.h"
 
+#ifndef F_GET_SEALS
+#define F_GET_SEALS 1034
+#endif
+#ifndef F_SEAL_SEAL
+#define F_SEAL_SEAL 0x0001
+#endif
+#ifndef F_SEAL_SHRINK
+#define F_SEAL_SHRINK 0x0002
+#endif
+#ifndef F_SEAL_GROW
+#define F_SEAL_GROW 0x0004
+#endif
+#ifndef F_SEAL_WRITE
+#define F_SEAL_WRITE 0x0008
+#endif
+
 static char g_tmp[128];
 static char g_apps_root[256];
 static char g_cgroup_root[256];
@@ -663,6 +679,100 @@ static void write_package(const char *app_id) {
     write_package_full(app_id, "wasm", wasm, sizeof(wasm), NULL, NULL, 1024, 0);
 }
 
+static const char kScriptJs[] = "var marker = 1;\n";
+
+/* Sign an explicit manifest string and write package.eapp. */
+static void write_signed_manifest_package(const char *app_id, const char *manifest,
+                                          const uint8_t *body, size_t body_len,
+                                          size_t *body_offset) {
+    uint8_t pub[32];
+    public_key_from_seed(g_seed, pub);
+    uint8_t key_id[32];
+    unsigned int key_len = 0;
+    assert_int_equal(EVP_Digest(pub, sizeof(pub), key_id, &key_len, EVP_sha256(), NULL), 1);
+    size_t mlen = strlen(manifest);
+    size_t cap = 9 + 32 + 4 + mlen + 4 + body_len + 4 + 64;
+    uint8_t *package = calloc(1, cap);
+    assert_non_null(package);
+    size_t pos = 0;
+    memcpy(package, "EDGEAPP1\n", 9);
+    pos += 9;
+    memcpy(package + pos, key_id, 32);
+    pos += 32;
+    put_u32(package + pos, (uint32_t)mlen);
+    pos += 4;
+    memcpy(package + pos, manifest, mlen);
+    pos += mlen;
+    put_u32(package + pos, (uint32_t)body_len);
+    pos += 4;
+    if (body_offset) *body_offset = pos;
+    if (body_len) memcpy(package + pos, body, body_len);
+    pos += body_len;
+    put_u32(package + pos, 64);
+    pos += 4;
+
+    EVP_PKEY *key = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, g_seed, 32);
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    size_t sig_len = 64;
+    assert_int_equal(EVP_DigestSignInit(ctx, NULL, NULL, NULL, key), 1);
+    assert_int_equal(EVP_DigestSign(ctx, package + pos, &sig_len, package, pos), 1);
+    EVP_MD_CTX_free(ctx);
+    EVP_PKEY_free(key);
+
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s/package.eapp", g_apps_root, app_id);
+    FILE *file = fopen(path, "wb");
+    assert_non_null(file);
+    assert_int_equal((int)fwrite(package, 1, pos + 64, file), (int)(pos + 64));
+    fclose(file);
+    free(package);
+}
+
+static void write_script_package(const char *app_id, const char *js, const char *egress_csv,
+                                 uint32_t heap_kb, uint32_t cpu_ms, int wrong_sha, int tamper) {
+    char sha_hex[65];
+    if (wrong_sha) {
+        memset(sha_hex, '0', 64);
+        sha_hex[64] = '\0';
+    } else {
+        sha256_hex((const uint8_t *)js, strlen(js), sha_hex);
+    }
+    char manifest[1024];
+    size_t used = 0;
+    int n = snprintf(manifest, sizeof(manifest),
+                     "{\"abi\":2,\"id\":\"%s\",\"version\":\"1.0.0\",\"language\":\"ts\","
+                     "\"execution_profile\":\"script\",\"entry\":\"main.js\","
+                     "\"entry_sha256\":\"%s\","
+                     "\"limits\":{\"heapKb\":%u,\"storage_kb\":1024,\"cpuMsPerSec\":%u},"
+                     "\"capabilities\":{\"tags\":{\"read\":[\"U_A\"],\"write\":[]},"
+                     "\"points\":{\"publish\":[\"app.%s.value\"]},\"log\":true",
+                     app_id, sha_hex, heap_kb, cpu_ms, app_id);
+    assert_true(n > 0 && (size_t)n < sizeof(manifest));
+    used = (size_t)n;
+    if (egress_csv && egress_csv[0]) {
+        n = snprintf(manifest + used, sizeof(manifest) - used,
+                     ",\"egress\":{\"reason\":\"test\",\"hosts\":[\"%s\"]}", egress_csv);
+        assert_true(n > 0 && (size_t)n < sizeof(manifest) - used);
+        used += (size_t)n;
+    }
+    n = snprintf(manifest + used, sizeof(manifest) - used, "}}");
+    assert_true(n > 0 && (size_t)n < sizeof(manifest) - used);
+    size_t body_offset = 0;
+    write_signed_manifest_package(app_id, manifest, (const uint8_t *)js, strlen(js),
+                                  &body_offset);
+    if (tamper) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/%s/package.eapp", g_apps_root, app_id);
+        int fd = open(path, O_RDWR);
+        assert_true(fd >= 0);
+        unsigned char byte = 0;
+        assert_int_equal((int)pread(fd, &byte, 1, (off_t)body_offset), 1);
+        byte ^= 0x01;
+        assert_int_equal((int)pwrite(fd, &byte, 1, (off_t)body_offset), 1);
+        close(fd);
+    }
+}
+
 static void write_nategress_package_for(const char *egress_entry) {
     size_t self_len = 0;
     uint8_t *self_bytes = read_file_bytes("/proc/self/exe", &self_len);
@@ -976,6 +1086,23 @@ static int setup(void **state) {
     write_package_full("sidecar_script", "sidecar", (const uint8_t *)sidecar_script,
                        strlen(sidecar_script), NULL, NULL, 0, 0);
     free(self_bytes);
+
+    static const char *script_apps[] = {"scriptok", "scriptegress", "scriptclamp",
+                                        "scripttamper", "scriptbadsha"};
+    for (size_t i = 0; i < sizeof(script_apps) / sizeof(script_apps[0]); i++) {
+        char dir[512];
+        char target[1024];
+        snprintf(dir, sizeof(dir), "%s/%s", g_apps_root, script_apps[i]);
+        if (mkdir(dir, 0755) != 0 && errno != EEXIST) return -1;
+        snprintf(target, sizeof(target), "%s/app-host", dir);
+        if (copy_file(exe, target) != 0) return -1;
+        if (make_cgroup_leaf(script_apps[i]) != 0) return -1;
+    }
+    write_script_package("scriptok", kScriptJs, NULL, 64, 500, 0, 0);
+    write_script_package("scriptegress", kScriptJs, "localhost:443", 64, 500, 0, 0);
+    write_script_package("scriptclamp", kScriptJs, NULL, 99999, 1, 0, 0);
+    write_script_package("scripttamper", kScriptJs, NULL, 64, 500, 0, 1);
+    write_script_package("scriptbadsha", kScriptJs, NULL, 64, 500, 1, 0);
 
     g_root = geteuid() == 0;
     g_launcher_pid = start_launcher(g_socket, g_peers, g_cgroup_root);
@@ -2494,10 +2621,116 @@ static void test_require_isolation_rejects_writable_non_cgroup_dir(void **state)
     stop_launcher(pid, socket);
 }
 
+/* Script profile probe: the launcher execs this binary as app-host with the
+ * manifest-derived argv and sealed script memfd. */
+static int launcher_script_probe(int argc, char **argv) {
+    if (argc != 11) return 80;
+    if (strcmp(argv[1], "--fd") != 0 || strcmp(argv[2], "3") != 0 ||
+        strcmp(argv[3], "--script-fd") != 0 || strcmp(argv[5], "--script-grants") != 0 ||
+        strcmp(argv[7], "--heap-kb") != 0 || strcmp(argv[9], "--timeout-ms") != 0) {
+        return 81;
+    }
+    int script_fd = atoi(argv[4]);
+    if (script_fd <= 3) return 83;
+    int seals = fcntl(script_fd, F_GET_SEALS);
+    if (seals < 0 ||
+        (seals & (F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL)) !=
+            (F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL)) {
+        return 84;
+    }
+    struct stat st;
+    if (fstat(script_fd, &st) != 0 || !S_ISREG(st.st_mode)) return 85;
+    if (lseek(script_fd, 0, SEEK_SET) != 0) return 86;
+    char buffer[64];
+    ssize_t n = read(script_fd, buffer, sizeof(buffer) - 1);
+    if (n < 0) return 87;
+    buffer[n] = '\0';
+    if (strcmp(buffer, kScriptJs) != 0) return 88;
+    if (getenv("SCRIPT_CLIENT_ENV") != NULL) return 89;
+    if (getenv("EDGEC_DEVICE_FDS") != NULL) return 90;
+    const char *grants = argv[6];
+    if (!strstr(grants, "\"read\":[\"U_A\"]")) return 91;
+    if (!strstr(grants, "\"log\":true")) return 92;
+    int is_egress = strstr(grants, "app.scriptegress.value") != NULL;
+    int is_clamp = strstr(grants, "app.scriptclamp.value") != NULL;
+    if (!is_egress && !is_clamp && strstr(grants, "app.scriptok.value") == NULL) return 93;
+    if (is_egress) {
+        if (strcmp(argv[4], "4") != 0) return 94;
+        if (strcmp(argv[8], "256") != 0 || strcmp(argv[10], "500") != 0) return 95;
+        const char *proxy = getenv("EDGEC_EGRESS_PROXY_FD");
+        if (!proxy || strcmp(proxy, "5") != 0) return 96;
+    } else if (is_clamp) {
+        if (strcmp(argv[4], "4") != 0) return 97;
+        if (strcmp(argv[8], "16384") != 0 || strcmp(argv[10], "10") != 0) return 98;
+        if (getenv("EDGEC_EGRESS_PROXY_FD") != NULL) return 99;
+    } else {
+        if (strcmp(argv[4], "4") != 0) return 100;
+        if (strcmp(argv[8], "256") != 0 || strcmp(argv[10], "500") != 0) return 101;
+        if (getenv("EDGEC_EGRESS_PROXY_FD") != NULL) return 102;
+    }
+    return 0;
+}
+
+static void test_script_profile_launcher(void **state) {
+    (void)state;
+    if (!g_root) {
+        skip();
+        return;
+    }
+    /* Earlier egress tests restart the launcher with an ephemeral-port
+     * allowlist; restore the operator allowlist that covers scriptegress's
+     * manifest host so this test exercises the real script+egress path. */
+    restart_launcher_for("localhost:443,api.example.com:80", 1);
+    static const char *apps[] = {"scriptok", "scriptegress", "scriptclamp"};
+    for (size_t i = 0; i < sizeof(apps) / sizeof(apps[0]); i++) {
+        int pipefd[2];
+        assert_int_equal(pipe(pipefd), 0);
+        launch_spec_t spec = base_spec(apps[i]);
+        spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+        spec.fd_count = 1;
+        /* Client args/env must be discarded in favour of manifest-derived values. */
+        const char *client_args[] = {"--wasm", "/tmp/client-arg"};
+        const char *client_env[] = {"SCRIPT_CLIENT_ENV=1"};
+        spec.argv_count = 2;
+        spec.env_count = 1;
+        const int inherit_fds[] = {pipefd[0]};
+        launch_result_t result;
+        int rc = edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, client_args,
+                                     client_env, inherit_fds, &result);
+        close(pipefd[0]);
+        close(pipefd[1]);
+        assert_int_equal(rc, EDGEC_LAUNCH_OK);
+        launch_exit_t notice;
+        assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
+        edge_launcher_release(&result);
+        assert_int_equal(notice.exit_status, 0);
+    }
+
+    static const char *bad_apps[] = {"scripttamper", "scriptbadsha"};
+    for (size_t i = 0; i < sizeof(bad_apps) / sizeof(bad_apps[0]); i++) {
+        int pipefd[2];
+        assert_int_equal(pipe(pipefd), 0);
+        launch_spec_t spec = base_spec(bad_apps[i]);
+        spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+        spec.fd_count = 1;
+        const int inherit_fds[] = {pipefd[0]};
+        launch_result_t result;
+        int rc = edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL,
+                                     inherit_fds, &result);
+        close(pipefd[0]);
+        close(pipefd[1]);
+        assert_int_equal(rc, EDGEC_LAUNCH_ERR_SIGNATURE);
+        assert_int_equal(result.pid, 0);
+    }
+}
+
 int main(int argc, char **argv) {
     (void)dcu_config_load(0, NULL, NULL, 0);
     if (argc >= 3 && strcmp(argv[1], "--launcher-probe") == 0) {
         return launcher_probe(argv[2], argc >= 4 ? argv[3] : NULL);
+    }
+    if (argc >= 2 && strcmp(argv[1], "--fd") == 0) {
+        return launcher_script_probe(argc, argv);
     }
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_rejects_bad_app_id),
@@ -2530,6 +2763,7 @@ int main(int argc, char **argv) {
         cmocka_unit_test(test_sandbox_runtime_flags),
         cmocka_unit_test(test_require_isolation_fails_closed),
         cmocka_unit_test(test_require_isolation_rejects_writable_non_cgroup_dir),
+        cmocka_unit_test(test_script_profile_launcher),
         cmocka_unit_test(test_seccomp_allows_pthread),
         cmocka_unit_test(test_data_dir_mount_hardening),
         cmocka_unit_test(test_seccomp_denies_socket),

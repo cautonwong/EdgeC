@@ -35,9 +35,10 @@ script`, `language: ts`). Only `main.ts` is checked in; `tools/ts_eapp_strip.py`
 strips it to the deterministic single-file JS product whose SHA-256 is the
 manifest `entry_sha256`, and `lang/ts/fake_host.c` runs the stripped product on
 `components/data_plane/script_eapp_host` (embedded QuickJS) asserting the four-sample
-sliding average publishes 221.0. It is not in any product closure and is not
-verified on real hardware; packaging/install/launch wiring is documented in
-`sdk/README.md`.
+sliding average publishes 221.0. The host component is linked into
+`targets/app-host` (iems product closure and full build), and the signed
+`.eapp` packaging/install/launcher path is documented in `sdk/README.md`; it is
+not verified on real hardware.
 
 ## Northbound samples
 

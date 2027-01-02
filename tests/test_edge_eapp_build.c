@@ -244,6 +244,210 @@ static void test_build_bad_args(void **state) {
     assert_string_equal(reason, "bad_args");
 }
 
+static void eapp_sha256_hex(const uint8_t *data, size_t len, char out[65]) {
+    uint8_t digest[32];
+    unsigned int dlen = 0;
+    assert_int_equal(EVP_Digest(data, len, digest, &dlen, EVP_sha256(), NULL), 1);
+    assert_int_equal(dlen, 32u);
+    for (size_t i = 0; i < sizeof(digest); i++) {
+        snprintf(out + i * 2, 65 - i * 2, "%02x", digest[i]);
+    }
+    out[64] = '\0';
+}
+
+static void script_manifest(char *out, size_t cap, const char *sha) {
+    int n = snprintf(out, cap,
+                     "{\"abi\":2,\"id\":\"script-app\",\"version\":\"1.0.0\","
+                     "\"language\":\"ts\",\"execution_profile\":\"script\","
+                     "\"entry\":\"main.js\",\"entry_sha256\":\"%s\","
+                     "\"limits\":{\"heapKb\":64,\"storage_kb\":16,\"cpuMsPerSec\":500},"
+                     "\"capabilities\":{\"tags\":{\"read\":[\"U_A\"]},"
+                     "\"points\":{\"publish\":[\"app.script-app.value\"]},\"log\":true}}",
+                     sha);
+    assert_true(n > 0 && (size_t)n < cap);
+}
+
+/* Sign a raw package without running the build-side manifest/hash checks. */
+static int sign_raw_package(const char *manifest, const uint8_t *payload, size_t payload_len,
+                            void **out, size_t *out_len) {
+    uint8_t pub[32];
+    derive_public(kSeed, pub);
+    uint8_t key_id[32];
+    unsigned int key_len = 0;
+    assert_int_equal(EVP_Digest(pub, sizeof(pub), key_id, &key_len, EVP_sha256(), NULL), 1);
+    size_t mlen = strlen(manifest);
+    size_t total = 9 + 32 + 4 + mlen + 4 + payload_len + 4 + 64;
+    uint8_t *package = calloc(1, total);
+    if (!package) return -1;
+    size_t pos = 0;
+    memcpy(package, "EDGEAPP1\n", 9);
+    pos += 9;
+    memcpy(package + pos, key_id, 32);
+    pos += 32;
+    package[pos++] = (uint8_t)(mlen & 0xffu);
+    package[pos++] = (uint8_t)((mlen >> 8) & 0xffu);
+    package[pos++] = (uint8_t)((mlen >> 16) & 0xffu);
+    package[pos++] = (uint8_t)((mlen >> 24) & 0xffu);
+    memcpy(package + pos, manifest, mlen);
+    pos += mlen;
+    package[pos++] = (uint8_t)(payload_len & 0xffu);
+    package[pos++] = (uint8_t)((payload_len >> 8) & 0xffu);
+    package[pos++] = (uint8_t)((payload_len >> 16) & 0xffu);
+    package[pos++] = (uint8_t)((payload_len >> 24) & 0xffu);
+    if (payload_len) memcpy(package + pos, payload, payload_len);
+    pos += payload_len;
+    package[pos++] = 64;
+    package[pos++] = 0;
+    package[pos++] = 0;
+    package[pos++] = 0;
+
+    EVP_PKEY *key = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, kSeed, 32);
+    EVP_MD_CTX *md = EVP_MD_CTX_new();
+    size_t sig_len = 64;
+    assert_non_null(key);
+    assert_non_null(md);
+    assert_int_equal(EVP_DigestSignInit(md, NULL, NULL, NULL, key), 1);
+    assert_int_equal(EVP_DigestSign(md, package + pos, &sig_len, package, pos), 1);
+    assert_int_equal(sig_len, 64u);
+    EVP_MD_CTX_free(md);
+    EVP_PKEY_free(key);
+    *out = package;
+    *out_len = pos + 64;
+    return 0;
+}
+
+static void eapp_ring_for_seed(edge_eapp_key_t *ring) {
+    memset(ring, 0, sizeof(*ring));
+    snprintf(ring->publisher_id, sizeof(ring->publisher_id), "test");
+    derive_public(kSeed, ring->public_key);
+}
+
+static void test_script_round_trip_and_hash_checks(void **state) {
+    (void)state;
+    static const uint8_t js[] = "edgeos.log('info', 'hi');\n";
+    char sha[65];
+    eapp_sha256_hex(js, sizeof(js) - 1, sha);
+    char manifest[512];
+    script_manifest(manifest, sizeof(manifest), sha);
+    char reason[EDGE_EAPP_REASON_SIZE];
+
+    void *package = NULL;
+    size_t package_len = 0;
+    assert_int_equal(edge_eapp_build(manifest, js, sizeof(js) - 1, kSeed, &package, &package_len,
+                                     reason, sizeof(reason)),
+                     0);
+    assert_non_null(package);
+    edge_eapp_key_t ring;
+    eapp_ring_for_seed(&ring);
+    edge_eapp_package_t verified;
+    assert_int_equal(edge_eapp_validate(package, package_len, &ring, 1, &verified, reason,
+                                        sizeof(reason)),
+                     0);
+    assert_int_equal(verified.wasm_len, sizeof(js) - 1);
+    assert_memory_equal(verified.wasm, js, sizeof(js) - 1);
+    edge_eapp_package_free(&verified);
+
+    /* Tampered payload byte in a signed package fails the Ed25519 signature. */
+    size_t payload_off = 9 + 32 + 4 + strlen(manifest) + 4;
+    ((uint8_t *)package)[payload_off] ^= 0x01u;
+    memset(&verified, 0, sizeof(verified));
+    assert_int_equal(edge_eapp_validate(package, package_len, &ring, 1, &verified, reason,
+                                        sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "bad_signature");
+    free(package);
+
+    /* Valid manifest schema, wrong entry_sha256: build refuses before signing. */
+    char zeros[65];
+    memset(zeros, '0', 64);
+    zeros[64] = '\0';
+    script_manifest(manifest, sizeof(manifest), zeros);
+    package = NULL;
+    package_len = 0;
+    assert_int_equal(edge_eapp_build(manifest, js, sizeof(js) - 1, kSeed, &package, &package_len,
+                                     reason, sizeof(reason)),
+                     -1);
+    assert_null(package);
+    assert_non_null(strstr(reason, "entry_sha256 mismatch"));
+
+    /* Re-signed package with a lying manifest rejects after signature verify. */
+    assert_int_equal(sign_raw_package(manifest, js, sizeof(js) - 1, &package, &package_len), 0);
+    memset(&verified, 0, sizeof(verified));
+    assert_int_equal(edge_eapp_validate(package, package_len, &ring, 1, &verified, reason,
+                                        sizeof(reason)),
+                     -1);
+    assert_non_null(strstr(reason, "entry_sha256 mismatch"));
+    assert_null(strstr(reason, "bad_signature"));
+    free(package);
+}
+
+static void test_script_payload_rejections(void **state) {
+    (void)state;
+    char reason[EDGE_EAPP_REASON_SIZE];
+    static const uint8_t elf[] = {0x7f, 'E', 'L', 'F', 0x02};
+    static const char shebang[] = "#!/bin/sh\necho hi\n";
+    static const uint8_t nul[] = {'a', 'b', 0, 'c'};
+    static const uint8_t bad_utf8[] = {0xC0, 0xAF, 'x'};
+    const struct {
+        const uint8_t *body;
+        size_t len;
+        const char *why;
+    } cases[] = {
+        {NULL, 0, "payload is empty"},
+        {elf, sizeof(elf), "must not be an ELF binary"},
+        {(const uint8_t *)shebang, sizeof(shebang) - 1, "#! shebang"},
+        {nul, sizeof(nul), "contains NUL"},
+        {bad_utf8, sizeof(bad_utf8), "not valid UTF-8"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char sha[65];
+        eapp_sha256_hex(cases[i].body ? cases[i].body : (const uint8_t *)"", cases[i].len, sha);
+        char manifest[512];
+        script_manifest(manifest, sizeof(manifest), sha);
+        void *package = NULL;
+        size_t package_len = 0;
+        reason[0] = '\0';
+        assert_int_equal(edge_eapp_build(manifest, cases[i].body, cases[i].len, kSeed, &package,
+                                         &package_len, reason, sizeof(reason)),
+                         -1);
+        assert_null(package);
+        assert_non_null(strstr(reason, cases[i].why));
+    }
+
+    size_t big_len = EDGE_EAPP_MAX_SCRIPT + 1u;
+    uint8_t *big = malloc(big_len);
+    assert_non_null(big);
+    memset(big, 'a', big_len);
+    char sha[65];
+    eapp_sha256_hex(big, big_len, sha);
+    char manifest[512];
+    script_manifest(manifest, sizeof(manifest), sha);
+    void *package = NULL;
+    size_t package_len = 0;
+    assert_int_equal(edge_eapp_build(manifest, big, big_len, kSeed, &package, &package_len,
+                                     reason, sizeof(reason)),
+                     -1);
+    assert_null(package);
+    assert_non_null(strstr(reason, "too large"));
+    free(big);
+
+    /* Unknown profile fails closed; NULL remains the wasm path; UTF-8 passes. */
+    static const uint8_t wasm[] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+    assert_int_equal(edge_app_payload_validate(NULL, wasm, sizeof(wasm), reason,
+                                               sizeof(reason)),
+                     0);
+    assert_int_equal(edge_app_payload_validate("wasm", wasm, sizeof(wasm), reason,
+                                               sizeof(reason)),
+                     0);
+    assert_int_equal(edge_app_payload_validate("bogus", wasm, sizeof(wasm), reason,
+                                               sizeof(reason)),
+                     -1);
+    static const uint8_t utf8_js[] = "const s = '\xE4\xB8\xAD';";
+    assert_int_equal(edge_app_payload_validate("script", utf8_js, sizeof(utf8_js) - 1, reason,
+                                               sizeof(reason)),
+                     0);
+}
+
 int main(void) {
     assert_int_equal(edge_crypto_openssl_register(), 0);
     const struct CMUnitTest tests[] = {
@@ -256,6 +460,8 @@ int main(void) {
         cmocka_unit_test(test_build_native_round_trip_and_reject_non_elf),
         cmocka_unit_test(test_build_rejects_oversize_manifest),
         cmocka_unit_test(test_build_bad_args),
+        cmocka_unit_test(test_script_round_trip_and_hash_checks),
+        cmocka_unit_test(test_script_payload_rejections),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

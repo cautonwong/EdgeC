@@ -42,6 +42,7 @@ typedef int (*app_host_device_open_fn)(void *ctx, const app_host_device_open_req
 typedef enum {
     APP_EXECUTION_PROFILE_WASM = 0,
     APP_EXECUTION_PROFILE_SIDECAR = 1,
+    APP_EXECUTION_PROFILE_SCRIPT = 2,
 } app_execution_profile_t;
 
 typedef struct {
@@ -87,7 +88,9 @@ void app_host_runtime_destroy(app_host_runtime_t *rt);
 int app_host_runtime_start(app_host_runtime_t *rt, const char *app_id, const char *wasm_path,
                            uint32_t heap_kb, uint32_t stack_kb);
 /** Start with the manifest resource limits. 0 disables a limit; tick_ms 0 disables ticks.
- * Sidecar ignores heap/stack and spawns the entry at wasm_path with `--fd 3`. */
+ * Sidecar ignores heap/stack and spawns the entry at wasm_path with `--fd 3`.
+ * Script requires the launcher path (signed package admission + sealed payload
+ * memfd); direct spawn is refused. */
 int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const char *wasm_path,
                               uint32_t heap_kb, uint32_t stack_kb, uint32_t pids_max,
                               uint32_t cpu_ms_per_sec, uint32_t calls_per_sec,

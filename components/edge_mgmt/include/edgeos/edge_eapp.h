@@ -10,15 +10,18 @@
  *   manifest_len      u32
  *   manifest JSON     manifest_len bytes, UTF-8, no NUL
  *   wasm_len          u32
- *   payload           wasm_len bytes (wasm module or sidecar entry)
+ *   payload           wasm_len bytes (wasm module, ELF entry for
+ *                     sidecar/native, or stripped JS text for script)
  *   signature_len     u32, must be 64
  *   signature         64 bytes, Ed25519 over every preceding byte
  *
  * The signature covers the header, both lengths and the payload, so a
  * manifest or payload swap always requires re-signing. Verification uses pure
  * Ed25519 (OpenSSL EVP_PKEY_ED25519); callers never pre-hash. The payload is a
- * wasm module for `execution_profile: wasm` and a single-file executable entry
- * for `execution_profile: sidecar`.
+ * wasm module for `execution_profile: wasm`, a single-file executable entry for
+ * `execution_profile: sidecar`/`native`, and stripped single-file JavaScript
+ * text for `execution_profile: script`; for script profiles the signed
+ * manifest `entry_sha256` must equal SHA-256(payload).
  */
 #ifndef EDGE_EAPP_H
 #define EDGE_EAPP_H
@@ -40,6 +43,7 @@ extern "C" {
 #define EDGE_EAPP_KEYRING_MAX 8
 #define EDGE_EAPP_MAX_MANIFEST (64u * 1024u)
 #define EDGE_EAPP_MAX_WASM (16u * 1024u * 1024u)
+#define EDGE_EAPP_MAX_SCRIPT (1024u * 1024u)
 #define EDGE_EAPP_MAX_PACKAGE (32u * 1024u * 1024u)
 #define EDGE_EAPP_REASON_SIZE 200
 
@@ -55,7 +59,7 @@ typedef struct {
 typedef struct {
     char *manifest_json; /**< NUL-terminated copy of the manifest */
     size_t manifest_len;
-    uint8_t *wasm; /**< copy of the payload (wasm module or sidecar entry) */
+    uint8_t *wasm; /**< copy of the payload (wasm, ELF entry, or script JS) */
     size_t wasm_len;
     char publisher_id[EDGE_EAPP_PUBLISHER_SIZE]; /**< matched keyring entry */
     uint8_t signer_key[EDGE_EAPP_PUBLIC_KEY_LEN];
@@ -96,7 +100,8 @@ void edge_eapp_package_free(edge_eapp_package_t *pkg);
  * byte up to the signature itself, including the signature-length field.
  *
  * @param manifest_json NUL-terminated manifest JSON
- * @param wasm          wasm module bytes, may be NULL only when wasm_len is 0
+ * @param wasm          payload bytes (wasm module, ELF entry, or stripped JS);
+ *                      may be NULL only when wasm_len is 0
  * @param private_key   32-byte Ed25519 seed
  * @param out           receives a malloc'd package; caller frees with free()
  * @param out_len       receives the package length
@@ -110,9 +115,11 @@ int edge_eapp_build(const char *manifest_json, const void *wasm, size_t wasm_len
 /**
  * Validate the package payload for a manifest execution profile.
  *
- * `wasm` keeps the wasm import whitelist. `sidecar` skips it and requires a
- * non-empty single-file executable entry: an ELF image or a `#!` script.
- * Returns 0 or -1 with a reason (no profile prefix).
+ * NULL or `wasm` keeps the wasm import whitelist. `sidecar` and `native`
+ * require a non-empty ELF image. `script` requires non-empty UTF-8 JavaScript
+ * text of at most EDGE_EAPP_MAX_SCRIPT bytes with no NUL byte, ELF magic or
+ * `#!` shebang. Unknown profiles fail closed. Returns 0 or -1 with a reason
+ * (no profile prefix).
  */
 int edge_app_payload_validate(const char *execution_profile, const void *payload,
                               size_t payload_len, char *reason, size_t reason_size);

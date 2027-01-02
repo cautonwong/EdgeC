@@ -33,6 +33,68 @@ static int fail(char *reason, size_t reason_size, const char *text) {
     return -1;
 }
 
+/* Strict UTF-8 (RFC 3629): rejects overlong forms, surrogates and >U+10FFFF. */
+static int script_utf8_valid(const uint8_t *bytes, size_t len) {
+    size_t i = 0;
+    while (i < len) {
+        uint8_t c = bytes[i];
+        if (c < 0x80) {
+            i++;
+            continue;
+        }
+        size_t extra = 0;
+        uint32_t cp = 0;
+        if ((c & 0xE0) == 0xC0) {
+            extra = 1;
+            cp = (uint32_t)(c & 0x1Fu);
+        } else if ((c & 0xF0) == 0xE0) {
+            extra = 2;
+            cp = (uint32_t)(c & 0x0Fu);
+        } else if ((c & 0xF8) == 0xF0) {
+            extra = 3;
+            cp = (uint32_t)(c & 0x07u);
+        } else {
+            return 0;
+        }
+        if (i + extra >= len) return 0;
+        for (size_t j = 1; j <= extra; j++) {
+            uint8_t follow = bytes[i + j];
+            if ((follow & 0xC0) != 0x80) return 0;
+            cp = (cp << 6) | (uint32_t)(follow & 0x3Fu);
+        }
+        if ((extra == 1 && cp < 0x80u) || (extra == 2 && cp < 0x800u) ||
+            (extra == 3 && cp < 0x10000u)) {
+            return 0;
+        }
+        if (cp >= 0xD800u && cp <= 0xDFFFu) return 0;
+        if (cp > 0x10FFFFu) return 0;
+        i += extra + 1;
+    }
+    return 1;
+}
+
+static int script_payload_validate(const void *payload, size_t payload_len, char *reason,
+                                   size_t reason_size) {
+    const uint8_t *bytes = (const uint8_t *)payload;
+    if (!bytes || payload_len == 0) return fail(reason, reason_size, "payload is empty");
+    if (payload_len > EDGE_EAPP_MAX_SCRIPT) {
+        return fail(reason, reason_size, "script payload is too large");
+    }
+    if (payload_len >= 4 && memcmp(bytes, "\x7f" "ELF", 4) == 0) {
+        return fail(reason, reason_size, "script payload must not be an ELF binary");
+    }
+    if (payload_len >= 2 && bytes[0] == '#' && bytes[1] == '!') {
+        return fail(reason, reason_size, "script payload must not use a #! shebang");
+    }
+    if (memchr(bytes, '\0', payload_len) != NULL) {
+        return fail(reason, reason_size, "script payload contains NUL");
+    }
+    if (!script_utf8_valid(bytes, payload_len)) {
+        return fail(reason, reason_size, "script payload is not valid UTF-8");
+    }
+    return 0;
+}
+
 static int verify_ed25519(const uint8_t public_key[EDGE_EAPP_PUBLIC_KEY_LEN], const uint8_t *message,
                           size_t message_len, const uint8_t signature[EDGE_EAPP_SIGNATURE_LEN]) {
     const crypto_ops_t *ops = hal_crypto_get_ops();
@@ -46,9 +108,15 @@ int edge_app_payload_validate(const char *execution_profile, const void *payload
     if (execution_profile && strcmp(execution_profile, "shared") == 0) {
         return fail(reason, reason_size, "execution_profile shared is not supported");
     }
-    if (!execution_profile || (strcmp(execution_profile, "sidecar") != 0 &&
-                               strcmp(execution_profile, "native") != 0)) {
+    if (!execution_profile || strcmp(execution_profile, "wasm") == 0) {
         return edge_wasm_imports_validate(payload, payload_len, reason, reason_size);
+    }
+    if (strcmp(execution_profile, "script") == 0) {
+        return script_payload_validate(payload, payload_len, reason, reason_size);
+    }
+    if (strcmp(execution_profile, "sidecar") != 0 &&
+        strcmp(execution_profile, "native") != 0) {
+        return fail(reason, reason_size, "unknown execution_profile");
     }
     const uint8_t *bytes = (const uint8_t *)payload;
     if (!bytes || payload_len == 0) return fail(reason, reason_size, "payload is empty");
@@ -57,19 +125,71 @@ int edge_app_payload_validate(const char *execution_profile, const void *payload
     return fail(reason, reason_size, "payload is not an ELF executable");
 }
 
-/* Read only the profile field; the full manifest schema was validated before. */
-static int manifest_execution_profile(const char *json, char *out, size_t cap) {
+typedef struct {
+    char profile[APP_SPEC_PROFILE_SIZE];
+    char entry_sha256[APP_SPEC_ENTRY_HASH_SIZE];
+    int has_entry_sha256;
+} manifest_view_t;
+
+/* Read only the fields this file needs; the full manifest schema was validated before. */
+static int manifest_view(const char *json, manifest_view_t *out) {
+    memset(out, 0, sizeof(*out));
     cJSON *root = cJSON_Parse(json);
     if (!root) return -1;
     cJSON *profile = cJSON_GetObjectItemCaseSensitive(root, "execution_profile");
     int rc = -1;
     if (cJSON_IsString(profile) && profile->valuestring && profile->valuestring[0] &&
-        strlen(profile->valuestring) < cap) {
-        snprintf(out, cap, "%s", profile->valuestring);
+        strlen(profile->valuestring) < sizeof(out->profile)) {
+        snprintf(out->profile, sizeof(out->profile), "%s", profile->valuestring);
         rc = 0;
+    }
+    cJSON *hash = cJSON_GetObjectItemCaseSensitive(root, "entry_sha256");
+    if (rc == 0 && cJSON_IsString(hash) && hash->valuestring &&
+        app_manifest_sha256_hex_valid(hash->valuestring)) {
+        snprintf(out->entry_sha256, sizeof(out->entry_sha256), "%s", hash->valuestring);
+        out->has_entry_sha256 = 1;
     }
     cJSON_Delete(root);
     return rc;
+}
+
+static int hex_digit_value(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+/* Compare a SHA-256 digest against a validated 64-hex manifest value without
+ * short-circuiting on the first differing byte. */
+static int script_digest_matches_hex(const uint8_t digest[32], const char *hex) {
+    if (!hex || !app_manifest_sha256_hex_valid(hex)) return 0;
+    uint8_t diff = 0;
+    for (size_t i = 0; i < 32; i++) {
+        int hi = hex_digit_value(hex[i * 2]);
+        int lo = hex_digit_value(hex[i * 2 + 1]);
+        if (hi < 0 || lo < 0) return 0;
+        diff |= (uint8_t)(digest[i] ^ (uint8_t)((hi << 4) | lo));
+    }
+    return diff == 0;
+}
+
+static int script_payload_hash_ok(const void *payload, size_t payload_len,
+                                  const manifest_view_t *view, char *reason, size_t reason_size) {
+    if (!view->has_entry_sha256) {
+        return fail(reason, reason_size, "entry_sha256 is required for script execution_profile");
+    }
+    const crypto_ops_t *ops = hal_crypto_get_ops();
+    uint8_t digest[32];
+    if (!ops || !ops->hash_calculate ||
+        ops->hash_calculate(CRYPTO_HASH_SHA256, (const uint8_t *)payload, payload_len, digest) !=
+            0) {
+        return fail(reason, reason_size, "cannot hash script payload");
+    }
+    if (!script_digest_matches_hex(digest, view->entry_sha256)) {
+        return fail(reason, reason_size, "entry_sha256 mismatch");
+    }
+    return 0;
 }
 
 
@@ -144,14 +264,20 @@ int edge_eapp_validate(const void *data, size_t len, const edge_eapp_key_t *keys
         return -1;
     }
 
-    char profile[APP_SPEC_PROFILE_SIZE];
-    if (manifest_execution_profile(out->manifest_json, profile, sizeof(profile)) != 0) {
+    manifest_view_t view;
+    if (manifest_view(out->manifest_json, &view) != 0) {
         if (reason && reason_size) snprintf(reason, reason_size, "manifest: invalid profile");
         edge_eapp_package_free(out);
         return -1;
     }
-    if (edge_app_payload_validate(profile, wasm, wasm_len, detail, sizeof(detail)) != 0) {
-        if (reason && reason_size) snprintf(reason, reason_size, "%s: %s", profile, detail);
+    if (edge_app_payload_validate(view.profile, wasm, wasm_len, detail, sizeof(detail)) != 0) {
+        if (reason && reason_size) snprintf(reason, reason_size, "%s: %s", view.profile, detail);
+        edge_eapp_package_free(out);
+        return -1;
+    }
+    if (strcmp(view.profile, "script") == 0 &&
+        script_payload_hash_ok(wasm, wasm_len, &view, detail, sizeof(detail)) != 0) {
+        if (reason && reason_size) snprintf(reason, reason_size, "%s: %s", view.profile, detail);
         edge_eapp_package_free(out);
         return -1;
     }
@@ -216,13 +342,18 @@ int edge_eapp_build(const char *manifest_json, const void *wasm, size_t wasm_len
         if (reason && reason_size) snprintf(reason, reason_size, "manifest: %s", detail);
         return -1;
     }
-    char profile[APP_SPEC_PROFILE_SIZE];
-    if (manifest_execution_profile(manifest_json, profile, sizeof(profile)) != 0) {
+    manifest_view_t view;
+    if (manifest_view(manifest_json, &view) != 0) {
         if (reason && reason_size) snprintf(reason, reason_size, "manifest: invalid profile");
         return -1;
     }
-    if (edge_app_payload_validate(profile, wasm, wasm_len, detail, sizeof(detail)) != 0) {
-        if (reason && reason_size) snprintf(reason, reason_size, "%s: %s", profile, detail);
+    if (edge_app_payload_validate(view.profile, wasm, wasm_len, detail, sizeof(detail)) != 0) {
+        if (reason && reason_size) snprintf(reason, reason_size, "%s: %s", view.profile, detail);
+        return -1;
+    }
+    if (strcmp(view.profile, "script") == 0 &&
+        script_payload_hash_ok(wasm, wasm_len, &view, detail, sizeof(detail)) != 0) {
+        if (reason && reason_size) snprintf(reason, reason_size, "%s: %s", view.profile, detail);
         return -1;
     }
 

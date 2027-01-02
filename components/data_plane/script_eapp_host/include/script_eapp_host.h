@@ -1,13 +1,16 @@
 /**
  * @file script_eapp_host.h
- * @brief Optional embedded QuickJS host for stripped TypeScript .eapp scripts.
+ * @brief Embedded QuickJS host for stripped TypeScript/JavaScript .eapp scripts.
  *
  * This component implements a bounded subset of the EdgeC Host ABI v2 for a
  * single-file JavaScript payload produced by tools/ts_eapp_strip.py from a
- * TypeScript source.  It is NOT part of any product.yaml closure and is not
- * wired into the product app-host/launcher lifecycle: a composition root
- * (or the CI fake host) injects the point/log/health backend through
- * script_eapp_host_ports_t and owns the manifest-derived grant whitelist.
+ * TypeScript source.  In the product path the payload reaches this host only
+ * through the signed .eapp package admission chain: edgeos-launcher verifies
+ * the Ed25519 package and payload hash, materializes the verified JS into a
+ * sealed memfd, derives grants/limits from the signed manifest, and execs the
+ * sandboxed targets/app-host script mode with that fd.  app-host links this
+ * component and injects the point/log/health backend through the C SDK via
+ * script_eapp_host_ports_t; direct (launcher-less) script spawn is refused.
  *
  * JS surface exposed to the script as the global `edgeos` object:
  *   edgeos.point_resolve(name) -> {handle, access}
@@ -115,6 +118,12 @@ typedef struct {
 
 /** Size of caller-allocated storage for script_eapp_host_create_in(). */
 size_t script_eapp_host_storage_size(void);
+
+/**
+ * Compile-time upper bound for caller-allocated host storage, so targets that
+ * must not use the heap can provide static storage instead.
+ */
+#define SCRIPT_EAPP_HOST_STORAGE_MAX 256u
 
 /** Placement constructor; returns NULL on invalid config/runtime failure. */
 script_eapp_host_t *script_eapp_host_create_in(void *storage, size_t storage_size,

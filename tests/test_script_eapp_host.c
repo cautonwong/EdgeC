@@ -267,6 +267,64 @@ static void test_memory_limit_exceeded(void **state) {
     free(storage);
 }
 
+/* OOM during object/array allocation can leave QuickJS without enough memory
+ * to allocate the Error object itself; the host must still report MEMORY. */
+static void test_memory_limit_array_alloc_reports_memory(void **state) {
+    (void)state;
+    backend_t backend;
+    script_eapp_host_ports_t ports;
+    init_backend(&backend, &ports);
+    script_eapp_host_config_t cfg;
+    init_config(&cfg, &ports);
+    cfg.memory_limit_bytes = 512u * 1024u;
+    void *storage = NULL;
+    size_t storage_size = 0;
+    script_eapp_host_t *host = make_host(&storage, &storage_size, &cfg);
+    const char *script =
+        "var a=[]; for(;;) a.push(new Array(4096).fill(1));\n";
+    char err[128] = "";
+    script_eapp_status_t status = script_eapp_host_run(
+        host, script, strlen(script), "mem-array.js", err, sizeof(err));
+    assert_int_equal(status, SCRIPT_EAPP_ERR_MEMORY);
+    assert_non_null(strstr(err, "out of memory"));
+    script_eapp_host_destroy(host);
+    free(storage);
+}
+
+/* The launcher/app-host heap clamp floor (256 KiB) must run a grant-using
+ * script; the sample script's measured QuickJS floor is 128 KiB. */
+static void test_clamp_floor_heap_runs_script(void **state) {
+    (void)state;
+    backend_t backend;
+    script_eapp_host_ports_t ports;
+    init_backend(&backend, &ports);
+    script_eapp_host_config_t cfg;
+    init_config(&cfg, &ports);
+    cfg.memory_limit_bytes = 256u * 1024u;
+    void *storage = NULL;
+    size_t storage_size = 0;
+    script_eapp_host_t *host = make_host(&storage, &storage_size, &cfg);
+    const char *script =
+        "(function(){\n"
+        "  var r = edgeos.point_resolve('U_A');\n"
+        "  var s = edgeos.point_read(r.handle);\n"
+        "  var p = edgeos.point_resolve('app.test.value');\n"
+        "  edgeos.point_publish(p.handle, s.value + 1.0, 'good', 0);\n"
+        "  edgeos.log('info', 'floor ok');\n"
+        "  edgeos.health_report('online', 0, null);\n"
+        "})();\n";
+    char err[128] = "";
+    script_eapp_status_t status = script_eapp_host_run(
+        host, script, strlen(script), "floor.js", err, sizeof(err));
+    assert_int_equal(status, SCRIPT_EAPP_OK);
+    assert_int_equal(backend.reads, 1);
+    assert_int_equal(backend.publishes, 1);
+    assert_int_equal(backend.logs, 1);
+    assert_int_equal(backend.health, 1);
+    script_eapp_host_destroy(host);
+    free(storage);
+}
+
 static void test_syntax_error_keeps_host_alive(void **state) {
     (void)state;
     backend_t backend;
@@ -404,6 +462,8 @@ int main(void) {
         cmocka_unit_test(test_denied_calls_rejected_and_counted),
         cmocka_unit_test(test_infinite_loop_interrupted),
         cmocka_unit_test(test_memory_limit_exceeded),
+        cmocka_unit_test(test_memory_limit_array_alloc_reports_memory),
+        cmocka_unit_test(test_clamp_floor_heap_runs_script),
         cmocka_unit_test(test_syntax_error_keeps_host_alive),
         cmocka_unit_test(test_import_and_os_not_exposed),
         cmocka_unit_test(test_nonfinite_publish_rejected),

@@ -47,9 +47,79 @@
 #define EAPP_MAX_MANIFEST (64u * 1024u)
 #define EAPP_MAX_PAYLOAD (16u * 1024u * 1024u)
 #define EAPP_MAX_PACKAGE (32u * 1024u * 1024u)
+#define EAPP_MAX_SCRIPT (1024u * 1024u)
 
 static void set_reason(char *reason, size_t size, const char *text) {
     if (reason && size) snprintf(reason, size, "%s", text);
+}
+
+/* Strict UTF-8 (RFC 3629); duplicated from edge_mgmt so the launcher keeps no
+ * dependency on the product manifest/payload validator. */
+static int script_utf8_valid(const uint8_t *bytes, size_t len) {
+    size_t i = 0;
+    while (i < len) {
+        uint8_t c = bytes[i];
+        if (c < 0x80) {
+            i++;
+            continue;
+        }
+        size_t extra = 0;
+        uint32_t cp = 0;
+        if ((c & 0xE0) == 0xC0) {
+            extra = 1;
+            cp = (uint32_t)(c & 0x1Fu);
+        } else if ((c & 0xF0) == 0xE0) {
+            extra = 2;
+            cp = (uint32_t)(c & 0x0Fu);
+        } else if ((c & 0xF8) == 0xF0) {
+            extra = 3;
+            cp = (uint32_t)(c & 0x07u);
+        } else {
+            return 0;
+        }
+        if (i + extra >= len) return 0;
+        for (size_t j = 1; j <= extra; j++) {
+            uint8_t follow = bytes[i + j];
+            if ((follow & 0xC0) != 0x80) return 0;
+            cp = (cp << 6) | (uint32_t)(follow & 0x3Fu);
+        }
+        if ((extra == 1 && cp < 0x80u) || (extra == 2 && cp < 0x800u) ||
+            (extra == 3 && cp < 0x10000u)) {
+            return 0;
+        }
+        if (cp >= 0xD800u && cp <= 0xDFFFu) return 0;
+        if (cp > 0x10FFFFu) return 0;
+        i += extra + 1;
+    }
+    return 1;
+}
+
+static int script_payload_valid(const uint8_t *payload, size_t len, char *reason, size_t size) {
+    if (!payload || len == 0) {
+        set_reason(reason, size, "script payload is empty");
+        return -1;
+    }
+    if (len > EAPP_MAX_SCRIPT) {
+        set_reason(reason, size, "script payload is too large");
+        return -1;
+    }
+    if (len >= 4 && memcmp(payload, "\x7f" "ELF", 4) == 0) {
+        set_reason(reason, size, "script payload must not be an ELF binary");
+        return -1;
+    }
+    if (len >= 2 && payload[0] == '#' && payload[1] == '!') {
+        set_reason(reason, size, "script payload must not use a #! shebang");
+        return -1;
+    }
+    if (memchr(payload, '\0', len) != NULL) {
+        set_reason(reason, size, "script payload contains NUL");
+        return -1;
+    }
+    if (!script_utf8_valid(payload, len)) {
+        set_reason(reason, size, "script payload is not valid UTF-8");
+        return -1;
+    }
+    return 0;
 }
 
 /* app_id is a single path component under apps_root: no '/', no "..",
@@ -202,7 +272,8 @@ static int parse_manifest_identity(cJSON *root, const char *app_id, int *abi_out
     }
     int profile_ok;
     if (abi == 2) {
-        profile_ok = strcmp(profile_value, "wasm") == 0 || strcmp(profile_value, "native") == 0;
+        profile_ok = strcmp(profile_value, "wasm") == 0 || strcmp(profile_value, "native") == 0 ||
+                     strcmp(profile_value, "script") == 0;
     } else {
         profile_ok = strcmp(profile_value, "wasm") == 0 ||
                      strcmp(profile_value, "sidecar") == 0 ||
@@ -217,8 +288,8 @@ static int parse_manifest_identity(cJSON *root, const char *app_id, int *abi_out
     return 0;
 }
 
-static int parse_manifest_limits(cJSON *limits, int abi, eapp_manifest_info_t *out, char *reason,
-                                 size_t size) {
+static int parse_manifest_limits(cJSON *limits, int abi, int is_script, eapp_manifest_info_t *out,
+                                 char *reason, size_t size) {
     if (abi == 2 && !limits) {
         set_reason(reason, size, "manifest limits.storage_kb is required for abi 2");
         return -1;
@@ -246,20 +317,129 @@ static int parse_manifest_limits(cJSON *limits, int abi, eapp_manifest_info_t *o
             return -1;
         }
         out->has_storage_kb = 1;
-        return 0;
-    }
-    if (storage_kb && storage_alias) {
-        set_reason(reason, size, "manifest limits must not set both storage_kb and storageKb");
-        return -1;
-    }
-    cJSON *chosen = storage_kb ? storage_kb : storage_alias;
-    if (chosen) {
-        if (parse_positive_u32(chosen, &out->storage_kb,
-                               "manifest limits.storage_kb must be a positive integer", reason,
-                               size) != 0) {
+    } else {
+        if (storage_kb && storage_alias) {
+            set_reason(reason, size, "manifest limits must not set both storage_kb and storageKb");
             return -1;
         }
-        out->has_storage_kb = 1;
+        cJSON *chosen = storage_kb ? storage_kb : storage_alias;
+        if (chosen) {
+            if (parse_positive_u32(chosen, &out->storage_kb,
+                                   "manifest limits.storage_kb must be a positive integer", reason,
+                                   size) != 0) {
+                return -1;
+            }
+            out->has_storage_kb = 1;
+        }
+    }
+    if (is_script) {
+        cJSON *heap = cJSON_GetObjectItemCaseSensitive(limits, "heapKb");
+        if (heap) {
+            if (parse_positive_u32(heap, &out->heap_kb,
+                                   "manifest limits.heapKb must be a positive integer", reason,
+                                   size) != 0) {
+                return -1;
+            }
+            out->has_heap_kb = 1;
+        }
+        cJSON *cpu = cJSON_GetObjectItemCaseSensitive(limits, "cpuMsPerSec");
+        if (cpu) {
+            if (parse_positive_u32(cpu, &out->cpu_ms_per_sec,
+                                   "manifest limits.cpuMsPerSec must be a positive integer",
+                                   reason, size) != 0) {
+                return -1;
+            }
+            out->has_cpu_ms_per_sec = 1;
+        }
+    }
+    return 0;
+}
+
+static int parse_script_scope_array(cJSON *array, const char *field, const char *prefix,
+                                    char (*dst)[APP_SPEC_SCOPE_SIZE], size_t *count_out,
+                                    char *reason, size_t size) {
+    if (!cJSON_IsArray(array)) {
+        snprintf(reason, size, "manifest %s must be an array", field);
+        return -1;
+    }
+    size_t count = 0;
+    for (cJSON *item = array->child; item; item = item->next) {
+        if (!cJSON_IsString(item) || !item->valuestring || !item->valuestring[0]) {
+            snprintf(reason, size, "manifest %s must be non-empty strings", field);
+            return -1;
+        }
+        if (strchr(item->valuestring, '*')) {
+            snprintf(reason, size, "manifest %s wildcards are not allowed", field);
+            return -1;
+        }
+        if (prefix && strncmp(item->valuestring, prefix, strlen(prefix)) != 0) {
+            snprintf(reason, size, "manifest %s outside app namespace", field);
+            return -1;
+        }
+        size_t len = strlen(item->valuestring);
+        if (len >= APP_SPEC_SCOPE_SIZE) {
+            snprintf(reason, size, "manifest %s scope is too long", field);
+            return -1;
+        }
+        if (count >= (size_t)APP_SPEC_MAX_SCOPES) {
+            snprintf(reason, size, "manifest %s has too many scopes", field);
+            return -1;
+        }
+        memcpy(dst[count], item->valuestring, len + 1);
+        count++;
+    }
+    *count_out = count;
+    return 0;
+}
+
+static int parse_manifest_script_grants(cJSON *caps, const char *app_id, eapp_manifest_info_t *out,
+                                        char *reason, size_t size) {
+    if (!caps) return 0;
+    if (!cJSON_IsObject(caps)) {
+        set_reason(reason, size, "manifest capabilities must be an object");
+        return -1;
+    }
+    cJSON *tags = cJSON_GetObjectItemCaseSensitive(caps, "tags");
+    if (tags) {
+        if (!cJSON_IsObject(tags)) {
+            set_reason(reason, size, "manifest capabilities.tags must be an object");
+            return -1;
+        }
+        cJSON *read_list = cJSON_GetObjectItemCaseSensitive(tags, "read");
+        if (read_list && parse_script_scope_array(read_list, "capabilities.tags.read", NULL,
+                                                  out->script_read, &out->script_read_count, reason,
+                                                  size) != 0) {
+            return -1;
+        }
+    }
+    cJSON *points = cJSON_GetObjectItemCaseSensitive(caps, "points");
+    if (points) {
+        if (!cJSON_IsObject(points)) {
+            set_reason(reason, size, "manifest capabilities.points must be an object");
+            return -1;
+        }
+        cJSON *publish = cJSON_GetObjectItemCaseSensitive(points, "publish");
+        if (publish) {
+            char prefix[96];
+            int n = snprintf(prefix, sizeof(prefix), "app.%s.", app_id ? app_id : "");
+            if (n <= 0 || (size_t)n >= sizeof(prefix)) {
+                set_reason(reason, size, "manifest id is too long");
+                return -1;
+            }
+            if (parse_script_scope_array(publish, "capabilities.points.publish", prefix,
+                                         out->script_publish, &out->script_publish_count, reason,
+                                         size) != 0) {
+                return -1;
+            }
+        }
+    }
+    cJSON *log_item = cJSON_GetObjectItemCaseSensitive(caps, "log");
+    if (log_item) {
+        if (!cJSON_IsBool(log_item)) {
+            set_reason(reason, size, "manifest capabilities.log must be boolean");
+            return -1;
+        }
+        out->script_log_allowed = cJSON_IsTrue(log_item) ? 1 : 0;
     }
     return 0;
 }
@@ -349,9 +529,12 @@ int launcher_parse_eapp_manifest(const uint8_t *manifest, size_t len, const char
     }
     int rc = -1;
     int abi = 1;
+    int is_script = 0;
     const char *profile_value = "wasm";
     size_t profile_len = 0;
     cJSON *entry_sha256 = NULL;
+    cJSON *language = NULL;
+    cJSON *entry = NULL;
     if (!cJSON_IsObject(root)) {
         set_reason(reason, reason_size, "manifest is not valid JSON");
         goto done;
@@ -365,6 +548,28 @@ int launcher_parse_eapp_manifest(const uint8_t *manifest, size_t len, const char
         goto done;
     }
     memcpy(out->execution_profile, profile_value, profile_len + 1);
+    is_script = strcmp(profile_value, "script") == 0;
+    language = cJSON_GetObjectItemCaseSensitive(root, "language");
+    if (language && cJSON_IsString(language) && language->valuestring &&
+        strcmp(language->valuestring, "ts") == 0 && !is_script) {
+        set_reason(reason, reason_size, "manifest language ts requires script profile");
+        goto done;
+    }
+    if (is_script) {
+        if (!cJSON_IsString(language) ||
+            (strcmp(language->valuestring, "ts") != 0 &&
+             strcmp(language->valuestring, "js") != 0)) {
+            set_reason(reason, reason_size, "manifest language must be ts or js for script");
+            goto done;
+        }
+        entry = cJSON_GetObjectItemCaseSensitive(root, "entry");
+        if (!cJSON_IsString(entry) || !entry->valuestring ||
+            strlen(entry->valuestring) <= 3 ||
+            strcmp(entry->valuestring + strlen(entry->valuestring) - 3, ".js") != 0) {
+            set_reason(reason, reason_size, "manifest entry must end in .js for script");
+            goto done;
+        }
+    }
     entry_sha256 = cJSON_GetObjectItemCaseSensitive(root, "entry_sha256");
     if (entry_sha256) {
         if (!cJSON_IsString(entry_sha256) ||
@@ -375,16 +580,25 @@ int launcher_parse_eapp_manifest(const uint8_t *manifest, size_t len, const char
         memcpy(out->entry_sha256, entry_sha256->valuestring, APP_SPEC_ENTRY_HASH_SIZE);
         out->has_entry_sha256 = 1;
     }
+    if (is_script && !entry_sha256) {
+        set_reason(reason, reason_size, "manifest entry_sha256 is required for script");
+        goto done;
+    }
     if (strcmp(profile_value, "native") == 0 && !entry_sha256) {
         set_reason(reason, reason_size, "manifest entry_sha256 is required for native");
         goto done;
     }
-    if (parse_manifest_limits(cJSON_GetObjectItemCaseSensitive(root, "limits"), abi, out, reason,
-                              reason_size) != 0) {
+    if (parse_manifest_limits(cJSON_GetObjectItemCaseSensitive(root, "limits"), abi, is_script,
+                              out, reason, reason_size) != 0) {
         goto done;
     }
     if (parse_manifest_egress(cJSON_GetObjectItemCaseSensitive(root, "capabilities"), abi, out,
                               reason, reason_size) != 0) {
+        goto done;
+    }
+    if (is_script &&
+        parse_manifest_script_grants(cJSON_GetObjectItemCaseSensitive(root, "capabilities"),
+                                     app_id, out, reason, reason_size) != 0) {
         goto done;
     }
     rc = 0;
@@ -564,6 +778,23 @@ int launcher_read_eapp(const char *apps_root, const char *app_id, const char *pu
             set_reason(reason, reason_size, "native payload must be an ELF binary");
             goto out;
         }
+    } else if (strcmp(info->execution_profile, "script") == 0) {
+        if (!info->has_entry_sha256 || !app_manifest_sha256_hex_valid(info->entry_sha256)) {
+            set_reason(reason, reason_size, "manifest entry_sha256 is required for script");
+            goto out;
+        }
+        if (script_payload_valid(body, body_len, reason, reason_size) != 0) goto out;
+        uint8_t digest[32];
+        unsigned int digest_len = 0;
+        if (EVP_Digest(body, body_len, digest, &digest_len, EVP_sha256(), NULL) != 1 ||
+            digest_len != sizeof(digest)) {
+            set_reason(reason, reason_size, "cannot hash script payload");
+            goto out;
+        }
+        if (!digest_matches_hex(digest, info->entry_sha256)) {
+            set_reason(reason, reason_size, "script payload sha256 mismatch");
+            goto out;
+        }
     }
     *info_out = *info;
     copy = malloc(body_len ? body_len : 1u);
@@ -674,6 +905,117 @@ int launcher_materialize_native(const char *apps_root, const char *app_id,
     }
     *out_fd = high;
     return EDGEC_LAUNCH_OK;
+}
+
+int launcher_materialize_script(const char *apps_root, const char *app_id,
+                                const uint8_t *payload, size_t payload_len,
+                                const char *entry_sha256, char *out, size_t out_size,
+                                int *out_fd, char *reason, size_t reason_size) {
+    (void)apps_root;
+    (void)app_id;
+    if (!payload || payload_len == 0 || !out || !out_fd || !entry_sha256 ||
+        !app_manifest_sha256_hex_valid(entry_sha256)) {
+        set_reason(reason, reason_size, "manifest entry_sha256 is required for script");
+        return EDGEC_LAUNCH_ERR_SIGNATURE;
+    }
+    if (script_payload_valid(payload, payload_len, reason, reason_size) != 0) {
+        return EDGEC_LAUNCH_ERR_SIGNATURE;
+    }
+    uint8_t expected[32];
+    if (hex_to_digest(entry_sha256, expected) != 0) {
+        set_reason(reason, reason_size, "manifest entry_sha256 is invalid");
+        return EDGEC_LAUNCH_ERR_SIGNATURE;
+    }
+    int fd = (int)syscall(SYS_memfd_create, "edgeos-script", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0) {
+        set_reason(reason, reason_size, "cannot create sealed script memfd");
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    uint8_t memfd_hash[32];
+    if (write_all(fd, payload, payload_len) != 0 || lseek(fd, 0, SEEK_SET) != 0 ||
+        hash_file(fd, memfd_hash) != 0) {
+        close(fd);
+        set_reason(reason, reason_size, "cannot verify sealed script memfd");
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    if (CRYPTO_memcmp(expected, memfd_hash, sizeof(expected)) != 0) {
+        close(fd);
+        set_reason(reason, reason_size, "script payload sha256 mismatch");
+        return EDGEC_LAUNCH_ERR_SIGNATURE;
+    }
+    if (lseek(fd, 0, SEEK_SET) != 0 ||
+        fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) != 0) {
+        close(fd);
+        set_reason(reason, reason_size, "cannot seal script memfd");
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    int high = fcntl(fd, F_DUPFD_CLOEXEC, 256);
+    close(fd);
+    if (high < 0) {
+        set_reason(reason, reason_size, "cannot hold sealed script memfd");
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    int path_len = snprintf(out, out_size, "memfd:edgeos-script");
+    if (path_len < 0 || (size_t)path_len >= out_size) {
+        close(high);
+        set_reason(reason, reason_size, "payload path too long");
+        return EDGEC_LAUNCH_ERR_PATH;
+    }
+    *out_fd = high;
+    return EDGEC_LAUNCH_OK;
+}
+
+int launcher_build_script_grants(const eapp_manifest_info_t *info, char **out, char *reason,
+                                 size_t reason_size) {
+    if (!info || !out) {
+        set_reason(reason, reason_size, "bad grants arguments");
+        return -1;
+    }
+    *out = NULL;
+    cJSON *root = cJSON_CreateObject();
+    if (!root) {
+        set_reason(reason, reason_size, "out of memory");
+        return -1;
+    }
+    cJSON *read_arr = cJSON_AddArrayToObject(root, "read");
+    cJSON *publish = cJSON_AddArrayToObject(root, "publish");
+    if (!read_arr || !publish) {
+        cJSON_Delete(root);
+        set_reason(reason, reason_size, "out of memory");
+        return -1;
+    }
+    for (size_t i = 0; i < info->script_read_count; i++) {
+        if (!cJSON_AddItemToArray(read_arr, cJSON_CreateString(info->script_read[i]))) {
+            cJSON_Delete(root);
+            set_reason(reason, reason_size, "out of memory");
+            return -1;
+        }
+    }
+    for (size_t i = 0; i < info->script_publish_count; i++) {
+        if (!cJSON_AddItemToArray(publish, cJSON_CreateString(info->script_publish[i]))) {
+            cJSON_Delete(root);
+            set_reason(reason, reason_size, "out of memory");
+            return -1;
+        }
+    }
+    if (!cJSON_AddBoolToObject(root, "log", info->script_log_allowed != 0)) {
+        cJSON_Delete(root);
+        set_reason(reason, reason_size, "out of memory");
+        return -1;
+    }
+    char *printed = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!printed) {
+        set_reason(reason, reason_size, "out of memory");
+        return -1;
+    }
+    if (strlen(printed) > 256u * 1024u) {
+        free(printed);
+        set_reason(reason, reason_size, "script grants are too large");
+        return -1;
+    }
+    *out = printed;
+    return 0;
 }
 
 int launcher_materialize_sidecar(const char *apps_root, const char *app_id,

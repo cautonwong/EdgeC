@@ -29,6 +29,9 @@ typedef struct {
     int spawn_calls;
     uint32_t fd_count;
     uint32_t flags;
+    uint32_t argv_count;
+    uint32_t env_count;
+    char argv[16][96];
     int inherit[EDGEC_LAUNCH_FD_MAX];
     int fail;
 } fake_launch_t;
@@ -39,12 +42,16 @@ static int fake_spawn(const char *socket_path, const launch_spec_t *spec,
                       const char *const args[], const char *const env[],
                       const int inherit_fds[], launch_result_t *result) {
     (void)socket_path;
-    (void)args;
     (void)env;
     fake_launch_t *fake = g_fake;
     fake->spawn_calls++;
     fake->fd_count = spec->fd_count;
     fake->flags = spec->flags;
+    fake->argv_count = spec->argv_count;
+    fake->env_count = spec->env_count;
+    for (uint32_t i = 0; i < spec->argv_count && i < 16u; i++) {
+        snprintf(fake->argv[i], sizeof(fake->argv[i]), "%s", args && args[i] ? args[i] : "");
+    }
     for (uint32_t i = 0; i < spec->fd_count && i < EDGEC_LAUNCH_FD_MAX; i++) {
         fake->inherit[i] = inherit_fds[i];
     }
@@ -739,6 +746,91 @@ static void test_runtime_drops_point_shm_over_fd_budget(void **state) {
     assert_int_equal(rmdir(root), 0);
 }
 
+static void test_runtime_script_direct_spawn_refused(void **state) {
+    (void)state;
+    char root[] = "/tmp/device-io-script-direct-XXXXXX";
+    assert_non_null(mkdtemp(root));
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    fake_launch_t fake;
+    memset(&fake, 0, sizeof(fake));
+    g_fake = &fake;
+    product_profile_t profile = {.profile = "test@1", .points = NULL, .count = 0};
+    app_host_product_ports_t product;
+    memset(&product, 0, sizeof(product));
+    product.profile = &profile;
+    app_host_runtime_config_t cfg = {
+        .product = &product,
+        .app_host_path = "/bin/true",
+        .apps_root = root,
+        .use_launcher = 0,
+    };
+    app_host_runtime_t *rt = app_host_runtime_create(&loop, &cfg);
+    assert_non_null(rt);
+    int rc = app_host_runtime_start_ex(rt, "scriptapp", "unused", 64, 64, 8, 0, 0, 0, 0,
+                                       APP_EXECUTION_PROFILE_SCRIPT);
+    assert_int_not_equal(rc, 0);
+    assert_int_equal(fake.spawn_calls, 0);
+    app_host_runtime_destroy(rt);
+    g_fake = NULL;
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    assert_int_equal(uv_loop_close(&loop), 0);
+    assert_int_equal(rmdir(root), 0);
+}
+
+static void test_runtime_script_launcher_placeholder_args(void **state) {
+    (void)state;
+    char root[] = "/tmp/device-io-script-launch-XXXXXX";
+    assert_non_null(mkdtemp(root));
+    char app_dir[256];
+    int n = snprintf(app_dir, sizeof(app_dir), "%s/scriptapp", root);
+    assert_true(n > 0 && (size_t)n < sizeof(app_dir));
+    assert_int_equal(mkdir(app_dir, 0755), 0);
+    char target[320];
+    n = snprintf(target, sizeof(target), "%s/app-host", app_dir);
+    assert_true(n > 0 && (size_t)n < sizeof(target));
+    int tfd = open(target, O_WRONLY | O_CREAT | O_TRUNC, 0755);
+    assert_true(tfd >= 0);
+    close(tfd);
+    assert_int_equal(chmod(target, 0755), 0);
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    fake_launch_t fake;
+    memset(&fake, 0, sizeof(fake));
+    fake.fail = 1;
+    g_fake = &fake;
+    product_profile_t profile = {.profile = "test@1", .points = NULL, .count = 0};
+    app_host_product_ports_t product;
+    memset(&product, 0, sizeof(product));
+    product.profile = &profile;
+    app_host_runtime_config_t cfg = {
+        .product = &product,
+        .app_host_path = "/bin/true",
+        .apps_root = root,
+        .launcher_ops = &kFakeLauncherOps,
+        .use_launcher = 1,
+        .require_isolation = 0,
+    };
+    app_host_runtime_t *rt = app_host_runtime_create(&loop, &cfg);
+    assert_non_null(rt);
+    int rc = app_host_runtime_start_ex(rt, "scriptapp", "unused", 64, 64, 8, 0, 0, 0, 0,
+                                       APP_EXECUTION_PROFILE_SCRIPT);
+    assert_int_not_equal(rc, 0);
+    assert_int_equal(fake.spawn_calls, 1);
+    assert_int_equal(fake.argv_count, 2);
+    assert_string_equal(fake.argv[0], "--fd");
+    assert_string_equal(fake.argv[1], "3");
+    assert_int_equal(fake.env_count, 0);
+    app_host_runtime_destroy(rt);
+    g_fake = NULL;
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    assert_int_equal(uv_loop_close(&loop), 0);
+    assert_int_equal(unlink(target), 0);
+    assert_int_equal(rmdir(app_dir), 0);
+    assert_int_equal(rmdir(root), 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_iems_device_opener_policy),
@@ -747,6 +839,8 @@ int main(void) {
         cmocka_unit_test(test_runtime_drops_point_shm_over_fd_budget),
         cmocka_unit_test(test_runtime_rejects_denied_opener_before_spawn),
         cmocka_unit_test(test_runtime_rejects_low_device_fd_without_closing),
+        cmocka_unit_test(test_runtime_script_direct_spawn_refused),
+        cmocka_unit_test(test_runtime_script_launcher_placeholder_args),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
