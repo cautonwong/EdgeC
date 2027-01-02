@@ -1,0 +1,40 @@
+# Edge point mapping index/selection file for the opcua_client profiles.
+# It selects which device profile(s) a deployment uses and maps semantic point
+# handles (profile handle -> semantic_name) to that profile's point. This file
+# is an index only; the wire address lives in each profile's points[].address.
+# UNCHECKED: synthetic selection example, no real-hardware evidence.
+kind: edge_point_mapping
+name: edge_opcua_point_mapping
+protocol: opcua
+schema_version: 1
+profiles:
+  - name: plc_profile
+    file: profiles/plc_profile.yaml
+    points:
+      - handle: 1001
+        point: plc_supply_voltage_v
+        semantic_id: site.plc.supply_voltage_v
+      - handle: 1002
+        point: plc_motor_speed_rpm
+        semantic_id: site.plc.motor_speed_rpm
+      - handle: 1003
+        point: plc_run_command
+        semantic_id: site.plc.run_command
+      - handle: 1004
+        point: plc_fault_code
+        semantic_id: site.plc.fault_code
+  - name: robot_controller_profile
+    file: profiles/robot_controller_profile.yaml
+    points:
+      - handle: 2001
+        point: robot_joint_angle_deg
+        semantic_id: site.robot.joint_angle_deg
+      - handle: 2002
+        point: robot_tool_temperature_c
+        semantic_id: site.robot.tool_temperature_c
+      - handle: 2003
+        point: robot_mode
+        semantic_id: site.robot.mode
+      - handle: 2004
+        point: robot_cycle_count
+        semantic_id: site.robot.cycle_count

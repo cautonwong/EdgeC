@@ -1,0 +1,46 @@
+# Generic PLC profile for the OPC UA Binary subset client.
+# Zero C code: adding this device is a YAML-only operation.
+# UNCHECKED placeholders: node ids below are synthetic examples, NOT verified
+# against any real device or vendor manual. Fill them in on site.
+kind: edge_point_mapping
+name: plc_profile_map
+prefix: plc
+protocol: opcua
+schema_version: 1
+points:
+  - handle: 1001
+    name: plc_supply_voltage_v
+    value_type: Double
+    access: RO
+    unit: V
+    min: 0.0
+    max: 600.0
+    # UNCHECKED placeholder address
+    address: { node_id: "ns=2;s=PLC_SupplyVoltage", attribute_id: 13, data_type: Double }
+  - handle: 1002
+    name: plc_motor_speed_rpm
+    value_type: Double
+    access: RO
+    unit: rpm
+    min: 0.0
+    max: 3600.0
+    # UNCHECKED placeholder address
+    address: { node_id: "ns=2;s=PLC_MotorSpeed", attribute_id: 13, data_type: Double }
+  - handle: 1003
+    name: plc_run_command
+    value_type: Double
+    access: RW
+    unit: ""
+    min: 0.0
+    max: 1.0
+    # UNCHECKED placeholder address
+    address: { node_id: "ns=2;s=PLC_RunCommand", attribute_id: 13, data_type: Double }
+  - handle: 1004
+    name: plc_fault_code
+    value_type: Double
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 65535.0
+    # UNCHECKED placeholder address
+    address: { node_id: "ns=3;i=4001", attribute_id: 13, data_type: Double }

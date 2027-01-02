@@ -1,0 +1,46 @@
+# Generic robot controller profile for the OPC UA Binary subset client.
+# Zero C code: adding this device is a YAML-only operation.
+# UNCHECKED placeholders: node ids below are synthetic examples, NOT verified
+# against any real device or vendor manual. Fill them in on site.
+kind: edge_point_mapping
+name: robot_controller_profile_map
+prefix: robot
+protocol: opcua
+schema_version: 1
+points:
+  - handle: 2001
+    name: robot_joint_angle_deg
+    value_type: Double
+    access: RO
+    unit: deg
+    min: -180.0
+    max: 180.0
+    # UNCHECKED placeholder address
+    address: { node_id: "ns=2;s=Robot_JointAngle", attribute_id: 13, data_type: Double }
+  - handle: 2002
+    name: robot_tool_temperature_c
+    value_type: Double
+    access: RO
+    unit: degC
+    min: -20.0
+    max: 120.0
+    # UNCHECKED placeholder address
+    address: { node_id: "ns=2;s=Robot_ToolTemperature", attribute_id: 13, data_type: Double }
+  - handle: 2003
+    name: robot_mode
+    value_type: Double
+    access: RW
+    unit: ""
+    min: 0.0
+    max: 4.0
+    # UNCHECKED placeholder address
+    address: { node_id: "ns=4;i=2001", attribute_id: 13, data_type: Double }
+  - handle: 2004
+    name: robot_cycle_count
+    value_type: Double
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 4294967295.0
+    # UNCHECKED placeholder address
+    address: { node_id: "ns=2;s=Robot_CycleCount", attribute_id: 13, data_type: Double }

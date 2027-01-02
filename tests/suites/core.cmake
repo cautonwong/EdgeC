@@ -371,6 +371,19 @@ add_edge_test(test_bacnet_codec test_bacnet_codec.c)
 
 add_edge_test(test_proto_codec_golden test_proto_codec_golden.c)
 
+if(TARGET edge_opcua_client)
+add_edge_test(test_opcua_client test_opcua_client.c)
+target_compile_definitions(test_opcua_client PRIVATE
+    OPCUA_PROFILE_DIR="${CMAKE_SOURCE_DIR}/components/opcua_client/profiles")
+add_edge_test(test_fuzz_opcua_client test_fuzz_opcua_client.c
+              ../fuzz/fuzz_opcua_client.c)
+if(TARGET open62541::open62541)
+add_edge_test(test_opcua_client_interop test_opcua_client_interop.c)
+target_link_libraries(test_opcua_client_interop PRIVATE open62541::open62541)
+endif()
+endif()
+
+
 add_edge_test(test_io_http test_io_http.c)
 target_link_libraries(test_io_http PRIVATE CURL::libcurl)
 
