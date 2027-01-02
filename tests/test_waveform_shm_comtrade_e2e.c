@@ -245,7 +245,7 @@ static int feed_scenario(scenario_t scen) {
         if (count > TEST_BLOCK) count = TEST_BLOCK;
         for (int i = 0; i < count; i++) {
             int n = base + i;
-            uint64_t seq = (uint64_t)n + 1ULL;
+            uint64_t seq = (uint64_t)n + (uint64_t)1;
             float samples[WPQ_CHANNELS];
             gen_signal(n, samples);
             uint64_t ts_ns = ts_for_seq(seq);
@@ -270,7 +270,7 @@ static int feed_scenario(scenario_t scen) {
             }
             ring_write(&ev);
         }
-        int fed = wpq_shm_pump(&g_consumer, fake_ring_read, NULL, count);
+        int fed = wpq_shm_pump(&g_consumer, fake_ring_read, NULL, (uint32_t)count);
         if (fed < 0) {
             fprintf(stderr, "FAIL pump returned %d\n", fed);
             g_failures++;
