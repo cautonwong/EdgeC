@@ -11,6 +11,11 @@
 #include <string.h>
 #include <math.h>
 
+typedef union {
+    max_align_t _align;
+    uint8_t raw[EDGE_MATRIX_STORAGE_BYTES(4)];
+} ahrs_mat_buf_t;
+
 typedef struct {
     edge_matrix_t *q;      // 当前四元数状态 [w, x, y, z]
     edge_matrix_t *dq;     // 临时四元数变化量
@@ -19,7 +24,12 @@ typedef struct {
     uint32_t output_tag;   // 姿态输出 Tag
     uint64_t last_ts;
     control_ekf_t ekf;     // 可选的 EKF 融合
+    ahrs_mat_buf_t q_buf;
+    ahrs_mat_buf_t dq_buf;
+    ahrs_mat_buf_t q_new_buf;
 } ahrs_ctx_t;
+
+_Static_assert(sizeof(ahrs_ctx_t) <= 2048, "ahrs ctx exceeds stage state storage");
 
 /**
  * @brief AHRS 姿态更新处理
@@ -68,45 +78,40 @@ static stage_ret_t _ahrs_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
         gyro[2] = edge_matrix_get(ctx->q, 2, 0); // y
         gyro[3] = edge_matrix_get(ctx->q, 3, 0); // z
         ev->payload.batch.local->count = 4;
-        
+
         return STAGE_OK;
     }
 
     return STAGE_DROP;
 }
 
-static void _ahrs_cleanup(void *priv) {
-    ahrs_ctx_t *ctx = (ahrs_ctx_t *)priv;
-    if (ctx) {
-        if (ctx->q) edge_matrix_free(ctx->q);
-        if (ctx->dq) edge_matrix_free(ctx->dq);
-        if (ctx->q_new) edge_matrix_free(ctx->q_new);
-        free(ctx);
-    }
-}
-
-/**
- * @brief AHRS 算子工厂
- */
-pipeline_stage_t *stage_ahrs_quaternion_create(uint32_t gyro_tag, uint32_t output_tag) {
-    pipeline_stage_t *s = calloc(1, sizeof(pipeline_stage_t));
-    if (!s) return NULL;
-    ahrs_ctx_t *ctx = calloc(1, sizeof(ahrs_ctx_t));
-    if (!ctx) {
-        free(s);
-        return NULL;
+/* Construction uses only caller/ctx storage: node is caller storage when
+ * provided, otherwise a single calloc'd node with the ctx in storage_state. */
+static pipeline_stage_t *_ahrs_build(pipeline_stage_storage_t *storage, uint32_t gyro_tag,
+                                     uint32_t output_tag) {
+    pipeline_stage_t *s;
+    if (storage) {
+        s = (pipeline_stage_t *)(void *)storage->raw;
+        memset(s, 0, sizeof(*s));
+        s->node_pooled = true;
+    } else {
+        s = calloc(1, sizeof(pipeline_stage_t));
+        if (!s) return NULL;
     }
 
+    ahrs_ctx_t *ctx = (ahrs_ctx_t *)s->storage_state;
+    memset(ctx, 0, sizeof(*ctx));
     ctx->gyro_tag = gyro_tag;
     ctx->output_tag = output_tag;
 
-    ctx->q = edge_matrix_alloc(4, 1);
-    if (!ctx->q) { _ahrs_cleanup(ctx); free(s); return NULL; }
-    ctx->dq = edge_matrix_alloc(4, 1);
-    if (!ctx->dq) { _ahrs_cleanup(ctx); free(s); return NULL; }
-    ctx->q_new = edge_matrix_alloc(4, 1);
-    if (!ctx->q_new) { _ahrs_cleanup(ctx); free(s); return NULL; }
-    
+    ctx->q = edge_matrix_init_in(ctx->q_buf.raw, sizeof(ctx->q_buf.raw), 4, 1);
+    ctx->dq = edge_matrix_init_in(ctx->dq_buf.raw, sizeof(ctx->dq_buf.raw), 4, 1);
+    ctx->q_new = edge_matrix_init_in(ctx->q_new_buf.raw, sizeof(ctx->q_new_buf.raw), 4, 1);
+    if (!ctx->q || !ctx->dq || !ctx->q_new) {
+        if (!storage) free(s);
+        return NULL;
+    }
+
     // 初始化为单位四元数
     edge_matrix_set(ctx->q, 0, 0, 1.0);
     edge_matrix_set(ctx->q, 1, 0, 0.0);
@@ -116,10 +121,23 @@ pipeline_stage_t *stage_ahrs_quaternion_create(uint32_t gyro_tag, uint32_t outpu
     strncpy(s->name, "AHRS_QUATERNION", 31);
     s->process = _ahrs_proc;
     s->priv_state = ctx;
-    s->cleanup_state = _ahrs_cleanup;
+    s->cleanup_state = NULL;
 
     LOG_INFO(LOG_CAT_CORE, "AHRS Quaternion Stage Created: GyroTag=%u, OutTag=%u", gyro_tag, output_tag);
     return s;
+}
+
+/**
+ * @brief AHRS 算子工厂
+ */
+pipeline_stage_t *stage_ahrs_quaternion_create(uint32_t gyro_tag, uint32_t output_tag) {
+    return _ahrs_build(NULL, gyro_tag, output_tag);
+}
+
+pipeline_stage_t *stage_ahrs_quaternion_create_in(pipeline_stage_storage_t *storage,
+                                                  uint32_t gyro_tag, uint32_t output_tag) {
+    if (!storage) return NULL;
+    return _ahrs_build(storage, gyro_tag, output_tag);
 }
 
 pipeline_stage_t *stage_ahrs_quaternion_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *loader_ctx) {

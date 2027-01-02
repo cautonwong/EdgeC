@@ -21,6 +21,26 @@ typedef struct edge_matrix_s edge_matrix_t;
 #define EDGE_MATRIX_STATIC_CAPACITY 64
 
 /**
+ * @brief [Issue #412] 紧凑矩阵 placement 存储字节数
+ *
+ * 64 字节留给后端矩阵头 (builtin 与 GSL 后端都保证
+ * offsetof(struct edge_matrix_s, inline_data) <= 64)，其余存放行主序数据。
+ * 调用方 storage 必须按 max_align_t 对齐。
+ */
+#define EDGE_MATRIX_STORAGE_BYTES(capacity_doubles) (64 + (capacity_doubles) * sizeof(double))
+
+/**
+ * @brief [Issue #412] 在调用方提供的紧凑存储中就地初始化矩阵 (从不堆分配)
+ *
+ * NULL storage、rows/cols 为 0、rows*cols > EDGE_MATRIX_STATIC_CAPACITY、
+ * storage_size < EDGE_MATRIX_STORAGE_BYTES(rows*cols) 或 storage 未按
+ * max_align_t 对齐时返回 NULL，且不写入 storage。
+ * 返回的矩阵由 edge_matrix_free 释放必须是无操作。
+ */
+edge_matrix_t *edge_matrix_init_in(void *storage, size_t storage_size, uint32_t rows,
+                                   uint32_t cols);
+
+/**
  * @brief [Issue #364] 矩阵预分配内存结构 (调用方预分配，零堆分配)
  */
 typedef struct {

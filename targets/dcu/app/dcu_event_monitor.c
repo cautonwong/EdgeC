@@ -25,7 +25,7 @@ enum {
     MONITOR_EVENT_COUNT = 2
 };
 
-typedef struct {
+typedef struct monitor_stage_ctx_s {
     dcu_inventory_t* inv;
     dcu_event_obj_t* evt_3000;
     dcu_event_obj_t* evt_3005;
@@ -37,6 +37,16 @@ typedef struct {
     uint64_t overlimit_start_ts[MONITOR_EVENT_COUNT][MAX_METERS][MONITOR_PHASE_COUNT];
     bool event_triggered[MONITOR_EVENT_COUNT][MAX_METERS][MONITOR_PHASE_COUNT];
 } monitor_stage_ctx_t;
+
+_Static_assert(sizeof(struct monitor_stage_ctx_s) <= sizeof(stage_event_monitor_storage_t),
+               "monitor ctx exceeds stage_event_monitor_storage_t");
+/* Node at storage head, ctx immediately after the aligned node. */
+#define MONITOR_CTX_OFFSET \
+    (((sizeof(pipeline_stage_t) + _Alignof(monitor_stage_ctx_t) - 1) / _Alignof(monitor_stage_ctx_t)) * \
+     _Alignof(monitor_stage_ctx_t))
+_Static_assert(MONITOR_CTX_OFFSET + sizeof(monitor_stage_ctx_t) <=
+                   sizeof(stage_event_monitor_storage_t),
+               "monitor node + ctx exceeds stage_event_monitor_storage_t");
 
 static int _tag_phase(uint32_t tag_id, uint32_t tag_a, uint32_t tag_b, uint32_t tag_c) {
     if (tag_id == tag_a) return MONITOR_PHASE_A;
@@ -123,19 +133,24 @@ static stage_ret_t _monitor_proc(pipeline_stage_t* stage, pipe_msg_t* ev) {
     return STAGE_OK;
 }
 
-static void _monitor_cleanup(void* priv) {
-    if (priv) free(priv);
-}
-
-pipeline_stage_t* stage_event_monitor_create(dcu_inventory_t* inv, dcu_event_obj_t* evt_3000,
-                                             dcu_event_obj_t* evt_3005) {
-    pipeline_stage_t* s = calloc(1, sizeof(pipeline_stage_t));
-    if (!s) return NULL;
-    monitor_stage_ctx_t* ctx = calloc(1, sizeof(monitor_stage_ctx_t));
-    if (!ctx) {
-        free(s);
-        return NULL;
+static pipeline_stage_t* _monitor_build(stage_event_monitor_storage_t* storage,
+                                        dcu_inventory_t* inv, dcu_event_obj_t* evt_3000,
+                                        dcu_event_obj_t* evt_3005) {
+    pipeline_stage_t* s;
+    monitor_stage_ctx_t* ctx;
+    if (storage) {
+        uint8_t* base = storage->raw;
+        s = (pipeline_stage_t*)(void*)base;
+        memset(s, 0, sizeof(*s));
+        s->node_pooled = true;
+        ctx = (monitor_stage_ctx_t*)(void*)(base + MONITOR_CTX_OFFSET);
+    } else {
+        uint8_t* mem = calloc(1, MONITOR_CTX_OFFSET + sizeof(monitor_stage_ctx_t));
+        if (!mem) return NULL;
+        s = (pipeline_stage_t*)(void*)mem;
+        ctx = (monitor_stage_ctx_t*)(void*)(mem + MONITOR_CTX_OFFSET);
     }
+    memset(ctx, 0, sizeof(*ctx));
 
     ctx->inv = inv;
     ctx->evt_3000 = evt_3000;
@@ -144,8 +159,20 @@ pipeline_stage_t* stage_event_monitor_create(dcu_inventory_t* inv, dcu_event_obj
     strncpy(s->name, "EVT_MONITOR", 31);
     s->process = _monitor_proc;
     s->priv_state = ctx;
-    s->cleanup_state = _monitor_cleanup;
+    s->cleanup_state = NULL;
     return s;
+}
+
+pipeline_stage_t* stage_event_monitor_create(dcu_inventory_t* inv, dcu_event_obj_t* evt_3000,
+                                             dcu_event_obj_t* evt_3005) {
+    return _monitor_build(NULL, inv, evt_3000, evt_3005);
+}
+
+pipeline_stage_t* stage_event_monitor_create_in(stage_event_monitor_storage_t* storage,
+                                                dcu_inventory_t* inv, dcu_event_obj_t* evt_3000,
+                                                dcu_event_obj_t* evt_3005) {
+    if (!storage) return NULL;
+    return _monitor_build(storage, inv, evt_3000, evt_3005);
 }
 
 // ==============================================================================
@@ -330,20 +357,20 @@ static stage_ret_t _logger_proc(pipeline_stage_t* stage, pipe_msg_t* ev) {
     return STAGE_OK;
 }
 
-static void _logger_cleanup(void* priv) {
-    if (priv) free(priv);
-}
-
-pipeline_stage_t* stage_event_logger_create(dcu_inventory_t* inv, dcu_event_obj_t* evt_3000,
-                                            dcu_event_obj_t* evt_3005, datahub_t* hub,
-                                            event_sink_ops_t sink_ops) {
-    pipeline_stage_t* s = calloc(1, sizeof(pipeline_stage_t));
-    if (!s) return NULL;
-    logger_stage_ctx_t* ctx = calloc(1, sizeof(logger_stage_ctx_t));
-    if (!ctx) {
-        free(s);
-        return NULL;
+static pipeline_stage_t* _logger_build(pipeline_stage_storage_t* storage, dcu_inventory_t* inv,
+                                       dcu_event_obj_t* evt_3000, dcu_event_obj_t* evt_3005,
+                                       datahub_t* hub, event_sink_ops_t sink_ops) {
+    pipeline_stage_t* s;
+    if (storage) {
+        s = (pipeline_stage_t*)(void*)storage->raw;
+        memset(s, 0, sizeof(*s));
+        s->node_pooled = true;
+    } else {
+        s = calloc(1, sizeof(pipeline_stage_t));
+        if (!s) return NULL;
     }
+    logger_stage_ctx_t* ctx = (logger_stage_ctx_t*)s->storage_state;
+    memset(ctx, 0, sizeof(*ctx));
 
     ctx->inv = inv;
     ctx->evt_3000 = evt_3000;
@@ -354,8 +381,22 @@ pipeline_stage_t* stage_event_logger_create(dcu_inventory_t* inv, dcu_event_obj_
     strncpy(s->name, "EVT_LOGGER", 31);
     s->process = _logger_proc;
     s->priv_state = ctx;
-    s->cleanup_state = _logger_cleanup;
+    s->cleanup_state = NULL;
     return s;
+}
+
+pipeline_stage_t* stage_event_logger_create(dcu_inventory_t* inv, dcu_event_obj_t* evt_3000,
+                                            dcu_event_obj_t* evt_3005, datahub_t* hub,
+                                            event_sink_ops_t sink_ops) {
+    return _logger_build(NULL, inv, evt_3000, evt_3005, hub, sink_ops);
+}
+
+pipeline_stage_t* stage_event_logger_create_in(pipeline_stage_storage_t* storage,
+                                               dcu_inventory_t* inv, dcu_event_obj_t* evt_3000,
+                                               dcu_event_obj_t* evt_3005, datahub_t* hub,
+                                               event_sink_ops_t sink_ops) {
+    if (!storage) return NULL;
+    return _logger_build(storage, inv, evt_3000, evt_3005, hub, sink_ops);
 }
 
 // ==============================================================================

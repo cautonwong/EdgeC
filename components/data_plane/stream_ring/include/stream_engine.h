@@ -359,6 +359,68 @@ pipeline_stage_t *stage_notch_filter_create_in(pipeline_stage_storage_t *storage
 pipeline_stage_t *stage_transfer_fn_create_in(pipeline_stage_storage_t *storage,
                                               const edge_stage_def_t *def);
 
+// --- Caller-allocated Batch 3 stage constructors (#412) ---
+// Ownership follows pipeline_stage_storage_t: storage == NULL returns NULL (no
+// allocation); callers own storage and must outlive the attached node; the node
+// is node_pooled so the engine never frees it. Legacy X_create keeps its heap
+// ownership semantics. Where a stage keeps a variable-length buffer in
+// storage_state, the *_INLINE_MAX_* bound below is the exact capacity that fits;
+// create_in rejects larger requests before touching caller storage.
+//
+// STAGE_COMPACTOR_INLINE_MAX_ELEMENTS: buffer + out_buf (2 arrays of doubles)
+// fit in storage_state after compactor_ctx_t: (2048 - 40) / (2 * 8) = 125.
+#define STAGE_COMPACTOR_INLINE_MAX_ELEMENTS 125
+pipeline_stage_t *stage_compactor_create_in(pipeline_stage_storage_t *storage,
+                                            uint32_t target_tag, uint32_t max_elements,
+                                            uint32_t output_tag);
+// STAGE_VIBRATION_INLINE_MAX_WINDOW: one double window after the ctx:
+// (2048 - 40) / 8 = 251.
+#define STAGE_VIBRATION_INLINE_MAX_WINDOW 251
+pipeline_stage_t *stage_vibration_features_create_in(pipeline_stage_storage_t *storage,
+                                                     size_t window_size, uint32_t rms_tag,
+                                                     uint32_t kurt_tag, uint32_t skew_tag);
+// STAGE_WAVELET_INLINE_MAX_SIZE: buffer + scratch + dwt_scratch (3 arrays of
+// doubles) after wavelet_st_t: (2048 - 64) / (3 * 8) = 82.
+// create_in rejects size == 0 too: legacy size 0 defaults to 256, which exceeds
+// this caller-allocated capacity.
+#define STAGE_WAVELET_INLINE_MAX_SIZE 82
+pipeline_stage_t *stage_wavelet_anomaly_create_in(pipeline_stage_storage_t *storage,
+                                                  uint32_t alarm_tag, double threshold,
+                                                  size_t size, uint32_t level);
+pipeline_stage_t *stage_sqlite_sink_create_in(pipeline_stage_storage_t *storage,
+                                              const stream_sqlite_port_t *db,
+                                              const char *table);
+// js_rule keeps cleanup_cfg (frees the JSValue persistent state): clear/detach
+// the stage from any pipeline before reusing storage so cleanup_cfg runs first.
+// QuickJS itself may still allocate internally during script execution.
+pipeline_stage_t *stage_js_rule_create_in(pipeline_stage_storage_t *storage,
+                                          js_engine_t *engine, const char *script_path,
+                                          bool is_async);
+pipeline_stage_t *stage_ahrs_quaternion_create_in(pipeline_stage_storage_t *storage,
+                                                  uint32_t gyro_tag, uint32_t output_tag);
+pipeline_stage_t *stage_ekf_soc_create_in(pipeline_stage_storage_t *storage, uint32_t current_tag,
+                                          uint32_t voltage_tag, uint32_t soc_out_tag);
+pipeline_stage_t *stage_mpc_dispatcher_create_in(pipeline_stage_storage_t *storage,
+                                                 uint32_t soc_tag, uint32_t out_pcs_tag,
+                                                 double dt, double capacity_ah,
+                                                 double target_soc);
+pipeline_stage_t *stage_sensor_fusion_create_in(pipeline_stage_storage_t *storage,
+                                                uint32_t imu_tag, uint32_t gps_tag,
+                                                uint32_t out_tag);
+// vpp_logger create_in copies secret into storage_cfg (max 255 bytes); longer
+// secrets and missing secrets in production are rejected before touching
+// storage. Legacy create keeps its borrowed-pointer semantics.
+pipeline_stage_t *stage_vpp_logger_create_in(pipeline_stage_storage_t *storage, const char *secret,
+                                             bool production);
+// stage_radar_tracker_storage_t: measured 32-track ctx (32 * 184 B
+// radar_target_t + 256 det_associated + tags/ts = 6160 B) follows the 2496 B
+// node; 8704 B covers both with alignment headroom.
+typedef struct {
+    alignas(max_align_t) uint8_t raw[8704];
+} stage_radar_tracker_storage_t;
+pipeline_stage_t *stage_radar_tracker_create_in(stage_radar_tracker_storage_t *storage,
+                                                uint32_t output_tag);
+
 // --- Stage factories (declared so definitions and callers share one signature) ---
 void stream_engine_register_sim_pipeline(stream_engine_t *engine, const stream_bus_port_t *bus, uint32_t trigger_tag, uint32_t target_tag);
 pipeline_stage_t *stage_energy_integrator_create(uint32_t state_tag_id);

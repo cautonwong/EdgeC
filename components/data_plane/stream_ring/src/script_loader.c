@@ -7,6 +7,7 @@
 #include <string.h>
 
 #define MAX_SCRIPTS 32
+#define SCRIPT_PATH_MAX 512
 
 struct script_loader_s {
     js_engine_t *engine;
@@ -17,18 +18,19 @@ struct script_loader_s {
     uv_timer_t timer;
     uv_fs_event_t fs_event;
 
-    char *scripts[MAX_SCRIPTS];
+    char scripts[MAX_SCRIPTS][SCRIPT_PATH_MAX];
     int script_count;
+    bool caller_owned;
 };
+
+_Static_assert(sizeof(struct script_loader_s) <= sizeof(script_loader_storage_t),
+               "script_loader_s exceeds script_loader_storage_t");
 
 // --- Helper: Scan directory for .js files ---
 static void scan_scripts(script_loader_t *loader) {
     printf("[Loader] Scanning directory: %s\n", loader->dir_path);
 
-    // Clear old list
-    for (int i = 0; i < loader->script_count; i++) {
-        free(loader->scripts[i]);
-    }
+    // Clear old list (fixed slots; no heap ownership)
     loader->script_count = 0;
 
     DIR *d = opendir(loader->dir_path);
@@ -41,9 +43,9 @@ static void scan_scripts(script_loader_t *loader) {
     while ((dir = readdir(d)) != NULL) {
         if (strstr(dir->d_name, ".js")) {
             if (loader->script_count < MAX_SCRIPTS) {
-                char full_path[512];
-                snprintf(full_path, sizeof(full_path), "%s/%s", loader->dir_path, dir->d_name);
-                loader->scripts[loader->script_count++] = strdup(full_path);
+                char *slot = loader->scripts[loader->script_count];
+                snprintf(slot, SCRIPT_PATH_MAX, "%s/%s", loader->dir_path, dir->d_name);
+                loader->script_count++;
                 printf("[Loader] Found script: %s\n", dir->d_name);
             }
         }
@@ -69,16 +71,27 @@ static void on_fs_event(uv_fs_event_t *handle, const char *filename, int events,
     scan_scripts(loader);
 }
 
-script_loader_t *script_loader_create(uv_loop_t *loop, js_engine_t *engine, const char *dir_path,
-                                      uint64_t interval_ms) {
+static script_loader_t *_script_loader_build(script_loader_storage_t *storage, uv_loop_t *loop,
+                                             js_engine_t *engine, const char *dir_path,
+                                             uint64_t interval_ms) {
     if (!engine || !dir_path || !loop) return NULL;
+    /* create_in must not silently truncate into the 256-byte dir field. */
+    if (storage && strlen(dir_path) > 255) return NULL;
 
-    script_loader_t *loader = calloc(1, sizeof(script_loader_t));
-    if (!loader) return NULL;
+    script_loader_t *loader;
+    if (storage) {
+        loader = (script_loader_t *)(void *)storage->raw;
+        memset(loader, 0, sizeof(*loader));
+        loader->caller_owned = true;
+    } else {
+        loader = calloc(1, sizeof(script_loader_t));
+        if (!loader) return NULL;
+    }
 
     loader->engine = engine;
     loader->loop = loop;
     strncpy(loader->dir_path, dir_path, sizeof(loader->dir_path) - 1);
+    loader->dir_path[sizeof(loader->dir_path) - 1] = '\0';
     loader->interval = interval_ms;
 
     uv_timer_init(loader->loop, &loader->timer);
@@ -88,6 +101,18 @@ script_loader_t *script_loader_create(uv_loop_t *loop, js_engine_t *engine, cons
     loader->fs_event.data = loader;
 
     return loader;
+}
+
+script_loader_t *script_loader_create(uv_loop_t *loop, js_engine_t *engine, const char *dir_path,
+                                      uint64_t interval_ms) {
+    return _script_loader_build(NULL, loop, engine, dir_path, interval_ms);
+}
+
+script_loader_t *script_loader_create_in(script_loader_storage_t *storage, uv_loop_t *loop,
+                                         js_engine_t *engine, const char *dir_path,
+                                         uint64_t interval_ms) {
+    if (!storage) return NULL;
+    return _script_loader_build(storage, loop, engine, dir_path, interval_ms);
 }
 
 int script_loader_start(script_loader_t *loader) {
@@ -119,8 +144,7 @@ void script_loader_destroy(script_loader_t *loader) {
         uv_close((uv_handle_t *)&loader->fs_event, on_close_cb);
     }
 
-    for (int i = 0; i < loader->script_count; i++) {
-        free(loader->scripts[i]);
+    if (!loader->caller_owned) {
+        free(loader);
     }
-    free(loader);
 }

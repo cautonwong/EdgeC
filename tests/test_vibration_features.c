@@ -36,9 +36,7 @@ static void test_vibration_features_logic(void** state) {
     assert_non_null(stage);
 
     pipeline_t* p = stream_engine_add_pipeline(se, "test_p", 1001);
-    pipeline_add_stage(p, stage->name, stage->process, stage->priv_state, stage->cleanup_state,
-                       NULL, NULL);
-    free(stage);  // Pipeline takes ownership of parts, stage helper was temporary
+    pipeline_add_stage_node(p, stage);
 
     pipe_msg_t ev = {0};
     ev.type = PIPEMSG_TYPE_SCALAR;

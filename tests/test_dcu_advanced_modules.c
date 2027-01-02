@@ -295,18 +295,14 @@ static void test_dcu_advanced_features_dispatch(void** state) {
 
     // 装配越限判定与快照记录管线
     pipeline_stage_t* mon_stage = stage_event_monitor_create(&test_inv, &evt_3000, &evt_3005);
-    pipeline_add_stage(evt_pipeline, mon_stage->name, mon_stage->process, mon_stage->priv_state,
-                       mon_stage->cleanup_state, NULL, NULL);
-    free(mon_stage);  // 管线复制 stage 字段，工厂对象只是临时描述符。
+    pipeline_add_stage_node(evt_pipeline, mon_stage);
 
     event_sink_ops_t event_sink = {.ctx = &storage,
                                    .archive_event = _test_archive_event,
                                    .archive_freeze = _test_archive_freeze};
     pipeline_stage_t* log_stage =
         stage_event_logger_create(&test_inv, &evt_3000, &evt_3005, &hub, event_sink);
-    pipeline_add_stage(evt_pipeline, log_stage->name, log_stage->process, log_stage->priv_state,
-                       log_stage->cleanup_state, NULL, NULL);
-    free(log_stage);
+    pipeline_add_stage_node(evt_pipeline, log_stage);
 
     uint64_t base_ts = 1716500000ULL * 1000000000ULL;
 
@@ -546,14 +542,10 @@ static void test_event_and_freeze_keep_slot_identity_after_archive_shift(void** 
     stream_engine_t* se = stream_engine_create_datahub(&g_se_storage, &hub, &loop, NULL, NULL);
     pipeline_t* evt_pipeline = stream_engine_add_pipeline(se, "TEST_SLOT_EVT", 0);
     pipeline_stage_t* mon_stage = stage_event_monitor_create(&inv, &evt_3000, &evt_3005);
-    pipeline_add_stage(evt_pipeline, mon_stage->name, mon_stage->process, mon_stage->priv_state,
-                       mon_stage->cleanup_state, NULL, NULL);
-    free(mon_stage);  // 管线复制 stage 字段，工厂对象只是临时描述符。
+    pipeline_add_stage_node(evt_pipeline, mon_stage);
     pipeline_stage_t* log_stage =
         stage_event_logger_create(&inv, &evt_3000, &evt_3005, &hub, event_sink);
-    pipeline_add_stage(evt_pipeline, log_stage->name, log_stage->process, log_stage->priv_state,
-                       log_stage->cleanup_state, NULL, NULL);
-    free(log_stage);
+    pipeline_add_stage_node(evt_pipeline, log_stage);
 
     uint64_t t0 = 1750000000000000000ULL;
     /* 两张表的电压影子：slot 0 是 A，slot 3 是 D。旧码把 OAD 低字节 0 当
@@ -734,14 +726,10 @@ static void test_event_recovery_start_time_is_per_slot(void** state) {
     stream_engine_t* se = stream_engine_create_datahub(&g_se_storage, &hub, &loop, NULL, NULL);
     pipeline_t* evt_pipeline = stream_engine_add_pipeline(se, "TEST_EVT_START_SLOT", 0);
     pipeline_stage_t* mon_stage = stage_event_monitor_create(&inv, &evt_3000, &evt_3005);
-    pipeline_add_stage(evt_pipeline, mon_stage->name, mon_stage->process, mon_stage->priv_state,
-                       mon_stage->cleanup_state, NULL, NULL);
-    free(mon_stage);
+    pipeline_add_stage_node(evt_pipeline, mon_stage);
     pipeline_stage_t* log_stage =
         stage_event_logger_create(&inv, &evt_3000, &evt_3005, &hub, event_sink);
-    pipeline_add_stage(evt_pipeline, log_stage->name, log_stage->process, log_stage->priv_state,
-                       log_stage->cleanup_state, NULL, NULL);
-    free(log_stage);
+    pipeline_add_stage_node(evt_pipeline, log_stage);
 
     const uint64_t sec = 1000000000ULL;
     pipe_msg_t msg;
@@ -958,7 +946,6 @@ static void test_event_archive_start_is_per_slot(void** state) {
     assert_int_equal(evt_3000.records[0].start_time.epoch_s, 1700000000ULL);
     assert_int_equal(evt_3000.last_start_time.epoch_s, 1700000001ULL);
 
-    log_stage->cleanup_state(log_stage->priv_state);
     free(log_stage);
     dcu_inventory_destroy(&inv);
 }
@@ -1010,7 +997,6 @@ static void test_event_recovery_evicted_occurrence_does_not_archive(void** state
     assert_true(evt_3000.records[0].is_active);
     assert_true(evt_3000.last_end_time.mono_ns == msg.ts);
 
-    log_stage->cleanup_state(log_stage->priv_state);
     free(log_stage);
     dcu_inventory_destroy(&inv);
 }
@@ -1098,7 +1084,6 @@ static void test_event_record_index_monotonic_after_eviction(void** state) {
 
     dcu_698_object_model_reset();
     dcu_poller_destroy(&poller);
-    log_stage->cleanup_state(log_stage->priv_state);
     free(log_stage);
     dcu_inventory_destroy(&inv);
 }
@@ -1154,9 +1139,7 @@ static void test_event_monitor_tracks_three_phases(void** state) {
     assert_non_null(pipe);
     pipeline_stage_t* mon = stage_event_monitor_create(&inv, &evt_3000, &evt_3005);
     assert_non_null(mon);
-    pipeline_add_stage(pipe, mon->name, mon->process, mon->priv_state, mon->cleanup_state, NULL,
-                       NULL);
-    free(mon);
+    pipeline_add_stage_node(pipe, mon);
     monitor_event_capture_t cap;
     memset(&cap, 0, sizeof(cap));
     pipeline_add_stage(pipe, "capture", _capture_monitor_event, &cap, NULL, NULL, NULL);
@@ -1247,9 +1230,7 @@ static void test_event_monitor_isolates_voltage_and_current_state(void** state) 
     assert_non_null(pipe);
     pipeline_stage_t* mon = stage_event_monitor_create(&inv, &evt_3000, &evt_3005);
     assert_non_null(mon);
-    pipeline_add_stage(pipe, mon->name, mon->process, mon->priv_state, mon->cleanup_state, NULL,
-                       NULL);
-    free(mon);
+    pipeline_add_stage_node(pipe, mon);
     monitor_event_capture_t cap;
     memset(&cap, 0, sizeof(cap));
     pipeline_add_stage(pipe, "capture", _capture_monitor_event, &cap, NULL, NULL, NULL);
@@ -1311,9 +1292,7 @@ static void test_event_monitor_simultaneous_events_single_recovery(void** state)
     assert_non_null(pipe);
     pipeline_stage_t* mon = stage_event_monitor_create(&inv, &evt_3000, &evt_3005);
     assert_non_null(mon);
-    pipeline_add_stage(pipe, mon->name, mon->process, mon->priv_state, mon->cleanup_state, NULL,
-                       NULL);
-    free(mon);
+    pipeline_add_stage_node(pipe, mon);
     monitor_event_capture_t cap;
     memset(&cap, 0, sizeof(cap));
     pipeline_add_stage(pipe, "capture", _capture_monitor_event, &cap, NULL, NULL, NULL);
