@@ -73,7 +73,7 @@ static int known_arch(const char *value) {
 static int valid_domain(const char *value) {
     if (!value || !value[0]) return 0;
     size_t len = strlen(value);
-    if (len > 31 || len >= APP_SPEC_DOMAIN_SIZE) return 0;
+    if (len >= APP_SPEC_DOMAIN_SIZE) return 0;
     if (value[0] < 'a' || value[0] > 'z') return 0;
     for (size_t i = 1; i < len; i++) {
         char c = value[i];

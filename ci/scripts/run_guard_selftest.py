@@ -2085,7 +2085,7 @@ SCAN_SURFACE_EXEMPTIONS = {
     "check_dcu_698_catalog.py": "delegates the doc comparison to scripts/extract_dcu_698_catalog.py",
     "check_dcu_698_registry.py": "delegates schema verification to the external hx compiler",
     "check_dcu_product_line.py": "reads registry YAML, vector index and product profile, not source",
-    "check_domain_pack.py": "reads catalog/seeds domain-pack manifests, profiles, mappings, READMEs and index, not source layers",
+    "check_domain_pack.py": "reads catalog/seeds domain-pack manifests, profiles, mappings, READMEs, index and pack C sources, but not the six-layer source roots",
     "check_dependencies.py": "reads the dependency manifest named by --file",
     "check_exemptions.py": "reads the exemption ledger named by --file",
     "check_head_tree_completeness.py": "inspects the git tree, not source files",

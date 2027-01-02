@@ -8,6 +8,9 @@ Validates every `catalog/seeds/*-pack` against the domain-pack contract:
   - config/edge_point_mapping.yaml shape, coverage equality, permissions
   - unit consistency across mapping / profiles / manifest contributes
   - README.md boundary section and source/tests layout
+  - static source scan of pack C files: no device open("/dev/..."),
+    no core connect(), glue connect() only with manifest egress hosts,
+    no malloc/calloc/realloc (red lines 1 and 2)
 
 The YAML reader is a small parser for the subset used by the pack files
 (block mappings/lists, inline flow maps/lists, quoted/plain scalars,
@@ -24,6 +27,8 @@ import re
 import shutil
 import sys
 import tempfile
+
+from c_source_scan import strip_comments
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 TAG = "[DOMAIN_PACK]"
@@ -873,7 +878,107 @@ def _check_readme(pack_id, pack_dir, manifest, errors):
                 "README.md must state 未真机/无真机/UNCHECKED for non-L3 pack")
 
 
-def _check_sources(pack_id, pack_dir, errors):
+_DEVICE_OPEN_RE = re.compile(
+    r'(?<![\w.>])(open64|open|fopen)\s*\(\s*"((?:[^"\\]|\\.)*)"')
+_CONNECT_RE = re.compile(r"(?<![\w.>])connect\s*\(")
+_ALLOC_RE = re.compile(r"(?<![\w.>])(malloc|calloc|realloc)\s*\(")
+
+
+def _mask_literals(text):
+    """Blank string/char literal contents, preserving offsets and newlines."""
+    out = list(text)
+    size = len(text)
+    i = 0
+    while i < size:
+        quote = text[i]
+        if quote not in "\"'":
+            i += 1
+            continue
+        i += 1
+        while i < size:
+            ch = text[i]
+            if ch == "\\" and i + 1 < size:
+                out[i] = " "
+                if text[i + 1] != "\n":
+                    out[i + 1] = " "
+                i += 2
+                continue
+            if ch == "\n":
+                break
+            if ch == quote:
+                i += 1
+                break
+            out[i] = " "
+            i += 1
+    return "".join(out)
+
+
+def _line_number(text, pos):
+    return text.count("\n", 0, pos) + 1
+
+
+def _egress_hosts_declared(manifest):
+    caps = manifest.get("capabilities") if isinstance(manifest, dict) else None
+    egress = caps.get("egress") if isinstance(caps, dict) else None
+    hosts = egress.get("hosts") if isinstance(egress, dict) else None
+    return isinstance(hosts, list) and any(
+        isinstance(host, str) and host.strip() for host in hosts)
+
+
+def _iter_pack_source_files(pack_dir):
+    for dirpath, dirnames, filenames in os.walk(pack_dir):
+        dirnames.sort()
+        for name in sorted(filenames):
+            if not name.endswith((".c", ".h")) or name.endswith("_test.c"):
+                continue
+            path = os.path.join(dirpath, name)
+            rel = os.path.relpath(path, pack_dir).replace(os.sep, "/")
+            if "tests" in rel.split("/")[:-1]:
+                continue
+            yield rel, path
+
+
+def _scan_pack_sources(pack_dir, manifest, errors):
+    egress_allowed = _egress_hosts_declared(manifest)
+    for rel, path in _iter_pack_source_files(pack_dir):
+        try:
+            with open(path, encoding="utf-8") as handle:
+                raw = handle.read()
+        except (OSError, UnicodeDecodeError) as exc:
+            errors.append(f"{rel}: unreadable: {exc}")
+            continue
+        stripped = strip_comments(raw)
+        masked = _mask_literals(stripped)
+        is_glue = os.path.basename(path).endswith("_app.c")
+        for match in _DEVICE_OPEN_RE.finditer(stripped):
+            literal = match.group(2)
+            if literal == "/dev" or literal.startswith("/dev/"):
+                lineno = _line_number(stripped, match.start())
+                errors.append(
+                    f'{rel}:{lineno}: forbidden device {match.group(1)}('
+                    f'"{literal}") in domain-pack source '
+                    "(red line 2: packs must not open devices)")
+        for match in _CONNECT_RE.finditer(masked):
+            if is_glue and egress_allowed:
+                continue
+            lineno = _line_number(masked, match.start())
+            if is_glue:
+                errors.append(
+                    f"{rel}:{lineno}: forbidden connect() in domain-pack app "
+                    "glue without manifest capabilities.egress.hosts "
+                    "(red line 2: packs must not open devices)")
+            else:
+                errors.append(
+                    f"{rel}:{lineno}: forbidden connect() in domain-pack core "
+                    "(red line 2: packs must not open devices)")
+        for match in _ALLOC_RE.finditer(masked):
+            lineno = _line_number(masked, match.start())
+            errors.append(
+                f"{rel}:{lineno}: forbidden {match.group(1)}() in domain-pack "
+                "source (red line 1: core zero-heap)")
+
+
+def _check_sources(pack_id, pack_dir, manifest, errors):
     try:
         entries = os.listdir(pack_dir)
     except OSError as exc:
@@ -885,14 +990,16 @@ def _check_sources(pack_id, pack_dir, errors):
     ]
     has_test = any(name.endswith("_test.c") for name in c_files)
     has_core = any(not name.endswith("_test.c") for name in c_files)
-    if has_test and has_core:
-        return
-    if os.path.isdir(os.path.join(pack_dir, "src")) and \
-            os.path.isdir(os.path.join(pack_dir, "tests")):
-        return
-    errors.append(
-        "source layout missing: need *_test.c + non-test .c (flat) or "
-        "src/ + tests/ directories")
+    layout_ok = has_test and has_core
+    if not layout_ok:
+        layout_ok = (
+            os.path.isdir(os.path.join(pack_dir, "src"))
+            and os.path.isdir(os.path.join(pack_dir, "tests")))
+    if not layout_ok:
+        errors.append(
+            "source layout missing: need *_test.c + non-test .c (flat) or "
+            "src/ + tests/ directories")
+    _scan_pack_sources(pack_dir, manifest, errors)
 
 
 def validate_pack(seeds_dir, pack_id, index_data):
@@ -907,7 +1014,7 @@ def validate_pack(seeds_dir, pack_id, index_data):
     mapping = _check_mapping(pack_id, pack_dir, manifest, errors)
     _check_units(pack_id, pack_dir, manifest, mapping, errors)
     _check_readme(pack_id, pack_dir, manifest, errors)
-    _check_sources(pack_id, pack_dir, errors)
+    _check_sources(pack_id, pack_dir, manifest, errors)
     info = {
         "domain": manifest.get("domain") if isinstance(manifest, dict) else None,
         "protocols": manifest.get("protocols") if isinstance(manifest, dict) else None,
@@ -1126,6 +1233,53 @@ def selftest(root):
                 return False
             _mutate_json(index_path, mutate_index, "h_index_evidence")
 
+        def _append_source(path, snippet, label):
+            if not os.path.isfile(path):
+                raise SelftestError(f"{label}: fixture anchor {path} missing")
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            if not text.strip():
+                raise SelftestError(f"{label}: fixture anchor {path} empty")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text + "\n" + snippet + "\n")
+
+        def setup_i(target):
+            path = os.path.join(
+                target,
+                "catalog/seeds/basestation-energy-pack/basestation_energy.c")
+            _append_source(path, (
+                "static int selftest_device_open(void) {\n"
+                "    return open(\"/dev/ttyS0\", 0);\n"
+                "}\n"), "i_core_device_open")
+
+        def setup_j(target):
+            path = os.path.join(
+                target,
+                "catalog/seeds/basestation-energy-pack/basestation_energy.c")
+            _append_source(path, (
+                "static int selftest_core_connect(void) {\n"
+                "    return connect(0, 0, 0);\n"
+                "}\n"), "j_core_connect")
+
+        def setup_k(target):
+            path = os.path.join(
+                target,
+                "catalog/seeds/basestation-energy-pack/basestation_energy.c")
+            _append_source(path, (
+                "static void *selftest_core_alloc(void) {\n"
+                "    return malloc(16);\n"
+                "}\n"), "k_core_malloc")
+
+        def setup_l(target):
+            path = os.path.join(
+                target,
+                "catalog/seeds/basestation-energy-pack/"
+                "basestation_energy_app.c")
+            _append_source(path, (
+                "static int selftest_glue_connect(void) {\n"
+                "    return connect(0, 0, 0);\n"
+                "}\n"), "l_glue_connect_without_egress")
+
         try:
             case_wrap("a_l3_without_evidence", setup_a,
                       "basestation-energy-pack", "L3_HARDWARE requires")
@@ -1143,6 +1297,14 @@ def selftest(root):
                       "basestation-energy-pack", "not in spec enum")
             case_wrap("h_index_evidence", setup_h,
                       "basestation-energy-pack", "eapp-host-run")
+            case_wrap("i_core_device_open", setup_i,
+                      "basestation-energy-pack", "/dev/")
+            case_wrap("j_core_connect", setup_j,
+                      "basestation-energy-pack", "forbidden connect()")
+            case_wrap("k_core_malloc", setup_k,
+                      "basestation-energy-pack", "forbidden malloc()")
+            case_wrap("l_glue_connect_without_egress", setup_l,
+                      "basestation-energy-pack", "app glue")
         except SelftestError as exc:
             print(f"❌ {TAG} selftest FAIL: {exc}", file=sys.stderr)
             return 1
