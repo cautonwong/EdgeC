@@ -1,0 +1,99 @@
+# marine-powertrain-pack engine ECU profile 'j1939_engine_ecu_brand_a':
+# declarative point mapping, zero C code.
+# UNCHECKED: no real-hardware evidence. This profile models a generic marine
+# propulsion engine ECU brand A answering at J1939 source address 0x00 and
+# exporting RAW 16-bit SPN words (gateway applies J1939 resolution/offset).
+# Candidate J1939 mappings (verify against the vendor manual before wiring a
+# codec; PGN/SPN values are UNCHECKED pending vendor documentation):
+#   ENGINE_RPM     EEC1 PGN 61444 SPN 190, raw x 0.125 rpm, offset 0
+#   TORQUE_PCT     EEC1 PGN 61444 SPN 513, raw x 1 %, offset -125
+#   COOLANT_TEMP_C ET1  PGN 65262 SPN 110, raw x 1 degC, offset -40
+#   OIL_PRESS_KPA  EFL/P1 PGN 65263 SPN 100, raw x 4 kPa, offset 0
+#   LINK_UP / DT_S / DATA_AGE_S are gateway-local sim/edge points, NOT J1939
+#   SPNs (northbound link flag, tick period, sample age).
+# The J1939 codec is Wave B work and not merged; inputs are sim point
+# injections. The address.addr / reg_type / count fields are UNCHECKED
+# placeholder slots required by the shared edge_point_mapping schema
+# (protocol-native PGN/SPN/source address live in the extra j1939_* fields
+# and comments). Fill every field from the vendor manual and read the live
+# bus before shipping, then:
+#   hx schema validate catalog/seeds/marine-powertrain-pack/profiles/j1939-engine-ecu-brand-a.yaml
+#   hx schema gen catalog/seeds/marine-powertrain-pack/profiles/j1939-engine-ecu-brand-a.yaml -o <gen-dir>
+# Every point is access RO (read-only): this seed never writes to the bus
+# and never sends J1939 commands.
+kind: edge_point_mapping
+name: j1939_engine_ecu_brand_a_map
+prefix: j1939_engine_ecu_brand_a
+protocol: j1939
+schema_version: 1
+points:
+  - handle: 7401
+    name: ENGINE_RPM
+    value_type: U16
+    access: RO
+    scale: 0.125          # UNCHECKED placeholder (J1939 SPN 190 resolution)
+    unit: "rpm"
+    min: 0.0
+    max: 10000.0
+    # UNCHECKED placeholder; native: src 0x00, EEC1 PGN 61444, SPN 190
+    address: { addr: 0, reg_type: U16, count: 1, j1939_source_addr: 0, j1939_pgn: 61444, j1939_spn: 190, j1939_offset: 0 }
+  - handle: 7402
+    name: TORQUE_PCT
+    value_type: U16
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (SPN 513, offset -125)
+    unit: "%"
+    min: 0.0
+    max: 100.0
+    # UNCHECKED placeholder; native: src 0x00, EEC1 PGN 61444, SPN 513
+    address: { addr: 1, reg_type: U16, count: 1, j1939_source_addr: 0, j1939_pgn: 61444, j1939_spn: 513, j1939_offset: -125 }
+  - handle: 7403
+    name: COOLANT_TEMP_C
+    value_type: U16
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (SPN 110, offset -40 degC)
+    unit: "degC"
+    min: -40.0
+    max: 150.0
+    # UNCHECKED placeholder; native: src 0x00, ET1 PGN 65262, SPN 110
+    address: { addr: 2, reg_type: U16, count: 1, j1939_source_addr: 0, j1939_pgn: 65262, j1939_spn: 110, j1939_offset: -40 }
+  - handle: 7404
+    name: OIL_PRESS_KPA
+    value_type: U16
+    access: RO
+    scale: 4.0            # UNCHECKED placeholder (SPN 100, 4 kPa/LSB)
+    unit: "kPa"
+    min: 0.0
+    max: 1000.0
+    # UNCHECKED placeholder; native: src 0x00, EFL/P1 PGN 65263, SPN 100
+    address: { addr: 3, reg_type: U16, count: 1, j1939_source_addr: 0, j1939_pgn: 65263, j1939_spn: 100, j1939_offset: 0 }
+  - handle: 7405
+    name: LINK_UP
+    value_type: U16
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (1 up / 0 down)
+    unit: ""
+    min: 0.0
+    max: 1.0
+    # UNCHECKED placeholder; gateway-local northbound link flag, not a SPN
+    address: { addr: 4, reg_type: U16, count: 1, gateway_local: true }
+  - handle: 7406
+    name: DT_S
+    value_type: U16
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder (100 ms LSB)
+    unit: "s"
+    min: 0.0
+    max: 3600.0
+    # UNCHECKED placeholder; gateway-local tick period, not a SPN
+    address: { addr: 5, reg_type: U16, count: 1, gateway_local: true }
+  - handle: 7407
+    name: DATA_AGE_S
+    value_type: U16
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "s"
+    min: 0.0
+    max: 3600.0
+    # UNCHECKED placeholder; gateway-local sample age, not a SPN
+    address: { addr: 6, reg_type: U16, count: 1, gateway_local: true }

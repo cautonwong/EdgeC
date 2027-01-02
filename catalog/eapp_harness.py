@@ -3195,8 +3195,187 @@ def run_hvac_coldchain_pack(root):
             "BACnet point injection, codec not merged)")
 
 
+# --------------------------------------------------------------------------
+# marine-powertrain-pack seed: vessel propulsion engine J1939 condition
+# monitoring, hysteresis grading + weak-link ring backlog + black-box events,
+# ten-tick assertion with carried state
+# --------------------------------------------------------------------------
+
+def run_marine_powertrain_pack(root):
+    input_names = (
+        "ENGINE_RPM", "TORQUE_PCT", "COOLANT_TEMP_C", "OIL_PRESS_KPA",
+        "LINK_UP", "DT_S", "DATA_AGE_S",
+    )
+    input_handles = {name: 151 + i for i, name in enumerate(input_names)}
+    output_names = (
+        "app.marine-powertrain-pack.alarm_level",
+        "app.marine-powertrain-pack.rpm_state",
+        "app.marine-powertrain-pack.torque_state",
+        "app.marine-powertrain-pack.coolant_state",
+        "app.marine-powertrain-pack.oil_state",
+        "app.marine-powertrain-pack.worst_param",
+        "app.marine-powertrain-pack.backlog",
+        "app.marine-powertrain-pack.dropped",
+        "app.marine-powertrain-pack.event_count",
+        "app.marine-powertrain-pack.valid",
+    )
+    output_handles = {name: 161 + i for i, name in enumerate(output_names)}
+
+    # Independent hand-computed expectations from the pack spec.
+    # Default config: rpm warn 1800 / crit 2400 / hyst 100, torque warn 85 /
+    # crit 95 / hyst 5, coolant warn 90 / crit 100 / hyst 3, oil LOW crit
+    # 200 / warn 350 / hyst 30, ring capacity 128, max age 60 s.
+    # publish order: (alarm_level, rpm_state, torque_state, coolant_state,
+    #  oil_state, worst_param, backlog, dropped, event_count, valid)
+    # input order: (rpm, torque, coolant, oil, link_up, dt_s, data_age_s)
+    # alarm: 0 ok / 1 warn / 2 critical / 3 data_invalid;
+    # states: 0 ok / 1 warn / 2 critical; worst_param: 0 none, 1 rpm,
+    # 2 torque, 3 coolant, 4 oil.
+    ticks = [
+        # t1 normal: 1500<1800, 60<85, 80<90, 450>350 -> all ok, no event.
+        dict(inputs=(1500.0, 60.0, 80.0, 450.0, 1.0, 1.0, 0.0),
+             bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+             alarm="ok", reason="ok", valid=1),
+        # t2 warn: 1900>=1800 -> rpm warn only; worst rpm; ALARM_CHANGE
+        # ok->warn = event 1.
+        dict(inputs=(1900.0, 60.0, 80.0, 450.0, 1.0, 1.0, 0.0),
+             bad=None,
+             publish=(1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0),
+             alarm="warn", reason="ok", valid=1),
+        # t3 critical: 2500>=2400, 96>=95, 105>=100, 150<=200 -> all crit;
+        # worst tie -> rpm; ALARM_CHANGE warn->crit = event 2.
+        dict(inputs=(2500.0, 96.0, 105.0, 150.0, 1.0, 1.0, 0.0),
+             bad=None,
+             publish=(2.0, 2.0, 2.0, 2.0, 2.0, 1.0, 0.0, 0.0, 2.0, 1.0),
+             alarm="critical", reason="ok", valid=1),
+        # t4 hysteresis hold at critical: 2350>=2300, 91>=90, 98>=97,
+        # 220<=230 -> all stay critical, no event.
+        dict(inputs=(2350.0, 91.0, 98.0, 220.0, 1.0, 1.0, 0.0),
+             bad=None,
+             publish=(2.0, 2.0, 2.0, 2.0, 2.0, 1.0, 0.0, 0.0, 2.0, 1.0),
+             alarm="critical", reason="ok", valid=1),
+        # t5 link down + drop below crit release: 2299->warn, 89->warn,
+        # 96->warn, 231->warn; ring write seq1 ts5 alarm1; LINK_DOWN event 3
+        # (value backlog 1) then ALARM_CHANGE crit->warn event 4.
+        dict(inputs=(2299.0, 89.0, 96.0, 231.0, 0.0, 1.0, 0.0),
+             bad=None,
+             publish=(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 4.0, 1.0),
+             alarm="warn", reason="ok", valid=1),
+        # t6 link down warn hold (1900/88/91/340 still warn): ring seq2 ts6,
+        # backlog 2, no event.
+        dict(inputs=(1900.0, 88.0, 91.0, 340.0, 0.0, 1.0, 0.0),
+             bad=None,
+             publish=(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 0.0, 4.0, 1.0),
+             alarm="warn", reason="ok", valid=1),
+        # t7 link down below warn release: 1699<1700, 79<80, 86<87,
+        # 381>380 -> all ok; ring seq3 ts7 alarm0; ALARM_CHANGE warn->ok
+        # = event 5; backlog 3.
+        dict(inputs=(1699.0, 79.0, 86.0, 381.0, 0.0, 1.0, 0.0),
+             bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 5.0, 1.0),
+             alarm="ok", reason="ok", valid=1),
+        # t8 bad quality on COOLANT_TEMP_C -> fail closed: alarm
+        # data_invalid, latched states all ok preserved, ring untouched
+        # (backlog 3), DATA_INVALID edge event 6.
+        dict(inputs=(1500.0, 60.0, 80.0, 450.0, 0.0, 1.0, 0.0),
+             bad="COOLANT_TEMP_C",
+             publish=(3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 6.0, 0.0),
+             alarm="data_invalid", reason="quality_bad", valid=0),
+        # t9 stale sample (age 61 > 60) with link up: still fail closed,
+        # already last_invalid so no extra event (6), backlog 3.
+        dict(inputs=(1500.0, 60.0, 80.0, 450.0, 1.0, 1.0, 61.0),
+             bad=None,
+             publish=(3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 6.0, 0.0),
+             alarm="data_invalid", reason="stale", valid=0),
+        # t10 valid recovery link up: all ok, LINK_UP event 7 (value backlog
+        # 3), no alarm change, backlog 3 pending undrained, dropped 0.
+        dict(inputs=(1500.0, 60.0, 80.0, 450.0, 1.0, 1.0, 0.0),
+             bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 7.0, 1.0),
+             alarm="ok", reason="ok", valid=1),
+    ]
+
+    def scenario(host):
+        host.hello()
+        for index, tick in enumerate(ticks):
+            host.send({"id": 9800 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for name in input_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": input_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"marine-powertrain-pack resolve input mismatch: "
+                            f"{args!r}")
+                for name in output_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": output_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"marine-powertrain-pack resolve output mismatch: "
+                            f"{args!r}")
+            for name, value in zip(input_names, tick["inputs"]):
+                point_quality = "bad" if name == tick["bad"] else "good"
+                args = host.expect_call("point_read", {
+                    "value": {"float": value},
+                    "quality": point_quality,
+                    "source_ts": 1720000000000})
+                if args.get("handle") != input_handles[name]:
+                    raise HarnessError(
+                        f"marine-powertrain-pack tick {index + 1} read "
+                        f"handle mismatch: {args!r}")
+            for name, want in zip(output_names, tick["publish"]):
+                args = host.expect_call("point_publish", {})
+                sample = args.get("sample") or {}
+                value = (sample.get("value") or {}).get("float")
+                if args.get("handle") != output_handles[name] or \
+                        sample.get("quality") != "good" or \
+                        not isinstance(value, (int, float)) or \
+                        abs(value - want) > 1e-6:
+                    raise HarnessError(
+                        f"marine-powertrain-pack tick {index + 1} publish "
+                        f"{name} mismatch: {args!r}, want {want}")
+            args = host.expect_call("log", {})
+            msg = str(args.get("message", ""))
+            if not msg.startswith("marine-powertrain-pack ") or \
+                    f"alarm={tick['alarm']}" not in msg or \
+                    f"reason={tick['reason']}" not in msg or \
+                    f"valid={tick['valid']}" not in msg:
+                raise HarnessError(
+                    f"marine-powertrain-pack tick {index + 1} log mismatch: "
+                    f"{args!r}")
+            ack = host.recv()
+            if ack.get("id") != 9800 + index or ack.get("ok") is not True:
+                raise HarnessError(
+                    f"marine-powertrain-pack tick {index + 1} ack mismatch: "
+                    f"{ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "marine-powertrain-pack",
+            ["catalog/seeds/marine-powertrain-pack/marine_powertrain_app.c",
+             "catalog/seeds/marine-powertrain-pack/marine_powertrain.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/marine-powertrain-pack",
+             LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("marine-powertrain-pack built, ran, 10 ticks asserted "
+            "(normal / rpm warn / all-parameter critical / critical "
+            "hysteresis hold / link-down + crit->warn hysteresis / warn "
+            "hold / warn->ok release / bad-quality fail-closed hold / "
+            "stale fail-closed / link-up recovery backlog 3 with 7 events; "
+            "synthetic J1939 sim injection, codec not merged)")
+
+
 SCENARIOS = {
     "hvac-coldchain-pack": run_hvac_coldchain_pack,
+    "marine-powertrain-pack": run_marine_powertrain_pack,
     "basestation-energy-pack": run_basestation_energy_pack,
     "marine-pack": run_marine_pack,
     "water-utility-pack": run_water_utility_pack,
