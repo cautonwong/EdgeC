@@ -341,6 +341,11 @@ add_edge_test(test_modbus_write_desc test_modbus_write_desc.c)
 
 add_edge_test(test_fuzz_modbus test_fuzz_modbus.c)
 
+add_edge_test(test_network_impairment_fuzz test_network_impairment_fuzz.c
+    ${CMAKE_SOURCE_DIR}/examples/extension_apps/southbound-xbus/src/xbus_frame.c)
+target_include_directories(test_network_impairment_fuzz PRIVATE
+    ${CMAKE_SOURCE_DIR}/examples/extension_apps/southbound-xbus/include)
+
 add_edge_test(test_proto_codec_golden test_proto_codec_golden.c)
 
 add_edge_test(test_io_http test_io_http.c)
