@@ -388,6 +388,13 @@ add_edge_test(test_foc_latency test_foc_latency.c)
 
 add_edge_test(test_wavelet_anomaly test_wavelet_anomaly.c)
 
+add_edge_test(test_waveform_comtrade
+  test_waveform_comtrade.c
+  ${CMAKE_SOURCE_DIR}/catalog/seeds/waveform-pq/waveform_pq.c
+  ${CMAKE_SOURCE_DIR}/catalog/seeds/waveform-pq/waveform_comtrade.c)
+target_include_directories(test_waveform_comtrade PRIVATE
+  ${CMAKE_SOURCE_DIR}/catalog/seeds/waveform-pq)
+
 add_edge_test(test_kinematics test_kinematics.c)
 
 add_edge_test(test_dlt645_codec test_dlt645_codec.c)

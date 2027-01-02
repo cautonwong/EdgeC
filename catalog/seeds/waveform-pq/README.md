@@ -116,8 +116,9 @@ FFT 谐波 / THD、基波频率跟踪、三相不平衡、IEEE 1159 暂降 / 暂
   触发帧的偏移（`-1024 .. +2048`）读取原始样本；越界 / 尚未收到 / 已被新环
   样本覆盖返回 `-1`。策略：**新事件覆盖旧捕获**（重新 arm、`capture_ready` 清零、
   触发元数据指向新事件）；持续流动下更旧样本随 4096 环自然老化，需要长期留存
-  时由宿主落盘，本种子不声称持久录波。北向只在 alarm detail 报 `capture=1`
-  （表示该事件触发 / armed 了捕获，不是原始波形上传）。
+  时由宿主落盘（本种子提供 opt-in COMTRADE 导出，见下节），本种子不声称持久录波。
+  北向只在 alarm detail 报 `capture=1`（表示该事件触发 / armed 了捕获，不是原始
+  波形上传）。
 
 ## 宿主胶水（ABI v2 native）
 
@@ -182,7 +183,8 @@ FFT 谐波 / THD、基波频率跟踪、三相不平衡、IEEE 1159 暂降 / 暂
   录波 / DC / 噪声 / 丢样 / 方波 / 全零 / NaN / bench），不是真机台架，也不声称
   IEC 61000-4-30 合规认证；事件持续时间按半周波刷新口径有 ~0.5 周波量化误差；
   频率估计假设单一主导基波（45–55 Hz）；一周波 RMS 使用标称 256 样本而非自适应
-  周期；故障录波为环内保留（新事件覆盖旧事件，长期留存需宿主落盘）。
+  周期；故障录波为环内保留（新事件覆盖旧事件，长期留存需宿主落盘；本种子的
+  opt-in COMTRADE 导出只写单条记录，不做保留策略 / 轮转）。
 - bench（100 窗）两档实测（本机 x86_64，见测试输出 `µs/窗`）：
   - `-O0`（catalog `gcc-run` 同款无优化构建）：约 5.0 ms/窗（空载；
     并发构建负载下约 7.1 ms/窗）；
@@ -191,6 +193,81 @@ FFT 谐波 / THD、基波频率跟踪、三相不平衡、IEEE 1159 暂降 / 暂
   测试内上界为 `<40 ms/窗`（半个 80 ms 窗周期），是防退化上界而非性能宣称；
   更换主机或编译器后以测试输出的实测值为准。
 
+## COMTRADE（IEEE C37.111-1999）录波导出与落盘
+
+- **选型理由（COMTRADE vs 分段环存）**：COMTRADE 是继电保护 / 故障录波工具
+  互认的标准交换格式（CFG 文本 + DAT 二进制），现场可直接用第三方分析软件
+  打开；分段环存（按时间段切分私有文件）本质是本机保留策略，不是标准格式，
+  需要自定义解析器且可读性依赖实现。先落标准 COMTRADE 单条记录；分段环存 /
+  保留策略 / 轮转可在宿主层后叠，不进入本导出模块。
+- **文件格式**：`waveform_comtrade.h` / `waveform_comtrade.c` 流式写出 15 行
+  CFG（**CRLF** 行尾，符合标准习惯）+ BINARY DAT：
+  - CFG 行 1 `station,device_id,1999`；行 2 `6,6A,0D`（6 模拟通道、0 数字
+    通道）；行 3–8 为 `Va/Vb/Vc`（单位 V，`a=0.02`，primary/secondary
+    `220,220`）与 `Ia/Ib/Ic`（单位 A，`a=0.001`，`5,5`），第 4 字段 `ccbm`
+    为空，`b=0, skew=0, min=-32767, max=32767, PS=S`；行 9 额定频率 `50`；
+    行 10 `1`（nrates）；行 11 `fs,frame_count`（如 `12800,3073`，整数 fs 打
+    整数）；行 12/13 `dd/mm/yyyy,hh:mm:ss.ssssss`（UTC，由 `epoch_us` 手算
+    民用日期，不依赖 `localtime`），trigger 时间 = start +
+    `trigger_offset_frames / fs`；行 14 `BINARY`；行 15 `1`（timemult）。
+  - DAT 每帧 20 字节小端：`uint32` 样本号（1 起）、`uint32` 相对 start 的
+    微秒时间戳（`round(idx * 1e6 / fs)` 最近整数，12800 时 idx=8 => 625）、
+    `int16 x6` 通道计数。`a` 固定打印 `0.02` / `0.001`（不用科学计数法，可
+    精确回读）。
+- **量程 / 分辨率 / 饱和语义**：
+  - 电压 `a=0.02 V/count` => 满量程 `±32767*0.02 = ±655.34 V` 峰值，约为
+    220 Vrms 峰值（311.13 V）的 2.1 倍（暂升 / 谐波余量），分辨率 20 mV。
+  - 电流 `a=0.001 A/count` => 满量程 `±32767*0.001 = ±32.767 A` 峰值，约为
+    5 Arms 峰值（7.07 A）的 4.6 倍，分辨率 1 mA。
+  - 计数 = `round_half_away_from_zero(value/a)`（对来自 float 的十进制半值点
+    如 `-0.03` 做 1e-6 count 吸附，使 `-0.03/0.02 = -1.5` 远离零取整为 -2，
+    重建误差仍 `<= a/2 + 1e-6*a`），钳制到 `±32767`；每个被钳制的通道样本
+    计入 `saturated_samples`。非有限样本（NaN/Inf）为 `ERR_SOURCE` fail-closed，
+    不写该帧及其后帧。
+- **零堆 / 有界栈**：无动态分配；CFG 单行缓冲 `<=256 B`、DAT 帧缓冲 20 B、
+  路径缓冲 `<=1024 B`，逐帧流式编码（不缓存整条记录）。捕获导出固定
+  `frame_count=3073`（-1024..+2048）、`trigger_offset=1024`、
+  `start_epoch_us = trigger_epoch_us - round(1024*1e6/fs)`（12800 为 -80 ms），
+  逐帧经 `wpq_capture_get` 读取；`wpq_capture_ready` 不成立或任一帧读取失败
+  （环已被覆盖 / 未收到 / 越界）直接 `ERR_SOURCE` fail-closed，不产出半截记录。
+- **落盘原子性与不覆写**（`wct_export_capture_file` / `wct_export_file`）：
+  1. 校验 `base`：非空、仅 `[A-Za-z0-9._-]`、不以 `.` 开头、无 `..`；`dir` +
+     `base` + 后缀长度有界（`WCT_PATH_MAX=1024`），不合法直接 `ERR_ARG`，不创建
+     任何文件。
+  2. `O_CREAT|O_EXCL|O_WRONLY, 0644` 创建 `<base>.dat.tmp` 与 `<base>.cfg.tmp`；
+     全写 + `fsync`（短写 / `ENOSPC` 等文件 API syscall 失败为 `ERR_IO`，调用方
+     内存 sink 回调返回非 0 为 `ERR_SINK`，出错时已写字节须由调用方丢弃）。
+  3. 先 `link(tmp, final)` 发布 `.dat`，再发布 `.cfg`（**CFG 是提交标记**）；
+     `final` 已存在时 `link` 返回 `EEXIST` => `ERR_EXISTS`，**绝不覆盖既有
+     文件**（已存在内容保持不变）。
+  4. `unlink` 两个 tmp 后 `fsync` 目录。任一步失败：删除本次全部 tmp 与本次
+     已发布的 `.dat`（CFG 未发布前；CFG 发布后失败则连本次 `.dat/.cfg` 一并
+     回滚），既有文件不动，不留半成品。
+  - 状态码：`WCT_OK` / `WCT_ERR_ARG` / `WCT_ERR_SOURCE` / `WCT_ERR_SINK` /
+    `WCT_ERR_EXISTS` / `WCT_ERR_IO`。
+  - 配置 fail-closed：`fs_hz`/`f_nominal_hz` 有限且 >0、`frame_count`
+    `1..1048576`、`trigger_offset_frames < frame_count`、station/device 非空且
+    不含逗号 / CR / LF / 不可打印字符、`start_epoch_us` 在 1970..2100 年、
+    相对 DAT 时间戳可放入 `uint32` 微秒。
+- **opt-in 落盘与诚实边界**：
+  - 环境变量 `WAVEFORM_PQ_COMTRADE_DIR` 未设（或空）= **完全不写文件**，默认
+    行为与旧版一致；设置后在 `capture_ready` 首次成立时对当前 trigger_seq
+    尝试导出一次，文件名 `waveform-<trigger_seq>.dat/.cfg`，成功 / 失败各
+    `log` 一行；失败不崩、同一 trigger 不重试（不产生重试风暴）。harness 不设
+    该环境变量，因此既有宿主断言不变。
+  - `manifest.json` 未新增 / 自创 storage capability 词汇（能力表不含存储
+    权限项）；`limits.storage_kb` 由 16 调整为 **128**：一条记录 DAT
+    `3073*20 = 61460 B` + CFG 约 368 B（约 60.4 KiB），16 KiB 装不下；128 KiB
+    约可容纳两条。沙箱真机落盘路径需宿主授予（如宿主 data_dir 配额的落点），
+    本种子只接受显式环境变量指定的目录。
+  - **trigger 时间近似**：app 用导出当刻 `clock_gettime(CLOCK_REALTIME)` 减去
+    触发后窗口时长（2048 帧 / fs，12800 时为 160 ms）作为 `trigger_epoch_us`；
+    残差为 tick 调度与导出耗时量级。真机应由采样时钟（或 host 提供的帧时间戳）
+    给 `trigger_epoch_us`，本种子不声称微秒级触发对时。
+  - 只导出当前这一条捕获；不做保留策略 / 轮转 / 清理 / 多记录索引；新事件仍按
+    原语义覆盖旧捕获。格式是 **1999 版**（非 2013），无数字通道、无 CFF/INF
+    伴随文件、无时标通道、无 2013 的 time_code / 采样率扩展。
+
 ## 验证
 
 ```sh
@@ -198,6 +275,11 @@ FFT 谐波 / THD、基波频率跟踪、三相不平衡、IEEE 1159 暂降 / 暂
 gcc -std=c11 -Wall -Wextra -Werror \
   catalog/seeds/waveform-pq/waveform_pq.c \
   catalog/seeds/waveform-pq/waveform_pq_test.c -lm -o /tmp/wpqt && /tmp/wpqt
+# COMTRADE 导出 + 独立解析回读 + 原子落盘/负向用例
+gcc -std=c11 -Wall -Wextra -Werror -I catalog/seeds/waveform-pq \
+  catalog/seeds/waveform-pq/waveform_pq.c \
+  catalog/seeds/waveform-pq/waveform_comtrade.c \
+  tests/test_waveform_comtrade.c -lm -o /tmp/wct && /tmp/wct
 # ASAN + UBSAN
 gcc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
   catalog/seeds/waveform-pq/waveform_pq.c \

@@ -14,6 +14,15 @@
  *      invalid windows only log a warning (no fake features),
  *   4. stream_ack the highest processed cursor at tick end.
  *
+ * Opt-in COMTRADE file export: when WAVEFORM_PQ_COMTRADE_DIR is unset (or
+ * empty) no file IO happens at all.  When set, the first time capture_ready
+ * holds for a given capture trigger_seq, the 3073-frame record is exported
+ * once to <dir>/waveform-<trigger_seq>.dat/.cfg via waveform_comtrade.c; a
+ * success or failure line is logged, failures never abort the app and the
+ * same trigger is never retried.  trigger_epoch_us is approximated from
+ * CLOCK_REALTIME at export time (2048 frames after the trigger); real
+ * deployments should take the trigger timestamp from the sampling clock.
+ *
  * Protocol note shared with catalog/eapp_harness.py: stream cursors are
  * unique per record and strictly monotonic (1..N).  The six channel records
  * of one frame share ts_ms, which is the demo frame sequence number here
@@ -29,15 +38,20 @@
  * analysis core is transport-agnostic.
  *
  * Host-side compile:
- *   gcc -std=c11 -Wall -Wextra -Werror waveform_pq.c waveform_pq_test.c -lm
+ *   gcc -std=c11 -Wall -Wextra -Werror waveform_pq.c waveform_comtrade.c \
+ *       waveform_pq_test.c -lm
  */
+#define _POSIX_C_SOURCE 200809L
+
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
+#include "waveform_comtrade.h"
 #include "waveform_pq.h"
 
 #ifndef WAVEFORM_PQ_HOST_TEST
@@ -88,6 +102,11 @@ typedef struct {
     uint64_t app_dropped_frames;
     uint64_t app_parse_errors;
     uint64_t app_dropped_outputs;
+    int comtrade_env_checked;
+    int comtrade_enabled;
+    const char *comtrade_dir;
+    int comtrade_attempted;
+    uint64_t comtrade_attempted_seq;
 } app_ctx_t;
 
 static const char *const kInputNames[WPQ_CHANNELS] = {
@@ -146,6 +165,70 @@ static int enqueue_output(app_ctx_t *ctx, const app_out_t *item) {
     return 0;
 }
 
+static void maybe_export_comtrade(app_ctx_t *ctx) {
+    if (!wpq_capture_ready(&ctx->pq)) return;
+    if (!ctx->comtrade_env_checked) {
+        const char *dir = getenv("WAVEFORM_PQ_COMTRADE_DIR");
+        ctx->comtrade_env_checked = 1;
+        if (dir && dir[0] != '\0') {
+            ctx->comtrade_enabled = 1;
+            ctx->comtrade_dir = dir;
+        }
+    }
+    if (!ctx->comtrade_enabled) return;
+    uint64_t trig = wpq_capture_trigger_seq(&ctx->pq);
+    if (ctx->comtrade_attempted && ctx->comtrade_attempted_seq == trig) {
+        return;
+    }
+    ctx->comtrade_attempted = 1;
+    ctx->comtrade_attempted_seq = trig;
+
+    struct timespec now;
+    int have_time = clock_gettime(CLOCK_REALTIME, &now) == 0;
+    int64_t trigger_epoch_us = 0;
+    if (have_time) {
+        /* Export runs when the post-trigger window completes, i.e. about
+         * WPQ_CAPTURE_POST_FRAMES/fs after the trigger; back that off so the
+         * CFG trigger time approximates the trigger, not the export. */
+        int64_t now_us =
+            (int64_t)now.tv_sec * 1000000LL + (int64_t)now.tv_nsec / 1000LL;
+        int64_t post_us = ctx->pq.cfg.fs > 0.0
+                              ? (int64_t)((double)WPQ_CAPTURE_POST_FRAMES *
+                                              1000000.0 / ctx->pq.cfg.fs +
+                                          0.5)
+                              : 0;
+        trigger_epoch_us = now_us - post_us;
+    }
+    char base[64];
+    int bn = snprintf(base, sizeof(base), "waveform-%llu",
+                      (unsigned long long)trig);
+    wct_result_t res;
+    memset(&res, 0, sizeof(res));
+    int rc;
+    if (!have_time || bn < 0 || (size_t)bn >= sizeof(base)) {
+        rc = WCT_ERR_IO;
+    } else {
+        rc = wct_export_capture_file(&ctx->pq, ctx->comtrade_dir, base,
+                                     "EDGEC", "waveform-pq", trigger_epoch_us,
+                                     &res);
+    }
+    char message[256];
+    if (rc == WCT_OK) {
+        snprintf(message, sizeof(message),
+                 "waveform-pq comtrade export ok base=%s frames=%u "
+                 "dat_bytes=%llu cfg_bytes=%llu saturated=%llu",
+                 base, res.frames, (unsigned long long)res.dat_bytes,
+                 (unsigned long long)res.cfg_bytes,
+                 (unsigned long long)res.saturated_samples);
+        (void)edge_app_log(ctx->sdk, "info", message);
+    } else {
+        snprintf(message, sizeof(message),
+                 "waveform-pq comtrade export failed base=%s rc=%d", base,
+                 rc);
+        (void)edge_app_log(ctx->sdk, "warn", message);
+    }
+}
+
 static void finalize_pending(app_ctx_t *ctx) {
     if (!ctx->has_pending) return;
     uint64_t ts = ctx->pending_ts;
@@ -194,6 +277,7 @@ static void finalize_pending(app_ctx_t *ctx) {
                     (void)enqueue_output(ctx, &item);
                 }
             }
+            maybe_export_comtrade(ctx);
         }
     } else {
         ctx->app_dropped_frames++;

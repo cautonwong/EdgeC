@@ -1203,6 +1203,7 @@ def run_waveform_pq(root):
             root, tmp, "waveform-pq",
             ["catalog/seeds/waveform-pq/waveform_pq_app.c",
              "catalog/seeds/waveform-pq/waveform_pq.c",
+             "catalog/seeds/waveform-pq/waveform_comtrade.c",
              "sdk/c/edge_app_sdk.c"],
             ["sdk/c", "catalog/seeds/waveform-pq", LOCAL_INCLUDE],
             libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
