@@ -1,0 +1,51 @@
+# UNCHECKED: generic BACnet edge_point_mapping schema template and one example.
+# No real-hardware evidence; copy and adapt per device class. Keep one scalar
+# key per line, points as "  - handle: N" blocks, no flow mappings or anchors.
+# Schema fields:
+#   top-level: kind, name, prefix, protocol, schema_version, device_instance
+#   point: handle, name, semantic_id, value_type, access, unit,
+#          min/max (numeric only), bacnet_object_type, bacnet_instance,
+#          bacnet_property, initial_value
+# value_type: Real, Boolean, Enumerated, Unsigned, CharacterString
+# access: RO, RW
+kind: edge_point_mapping
+name: bacnet_example_map
+prefix: example
+protocol: bacnet
+schema_version: 1
+device_instance: 1
+points:
+  - handle: 1
+    name: supply_air_temp_c
+    semantic_id: building.hvac.supply_air_temp_c
+    value_type: Real
+    access: RO
+    unit: degC
+    min: -50.0
+    max: 150.0
+    bacnet_object_type: analog-input
+    bacnet_instance: 1
+    bacnet_property: present-value
+    initial_value: 22.5
+  - handle: 2
+    name: setpoint_c
+    semantic_id: building.hvac.supply_air_temp_setpoint_c
+    value_type: Real
+    access: RW
+    unit: degC
+    min: 5.0
+    max: 40.0
+    bacnet_object_type: analog-value
+    bacnet_instance: 1
+    bacnet_property: present-value
+    initial_value: 21.0
+  - handle: 3
+    name: device_object
+    semantic_id: building.site.device_name
+    value_type: CharacterString
+    access: RO
+    unit: none
+    bacnet_object_type: device
+    bacnet_instance: 1
+    bacnet_property: object-name
+    initial_value: example_controller

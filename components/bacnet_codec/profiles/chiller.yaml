@@ -1,0 +1,91 @@
+# UNCHECKED: hand-authored BACnet profile for a chiller controller.
+# No real-hardware evidence yet; values, instances and semantics are provisional
+# and must be validated against a device before deployment.
+# semantic_id uses the provisional building.* namespace.
+kind: edge_point_mapping
+name: chiller_map
+prefix: chiller
+protocol: bacnet
+schema_version: 1
+device_instance: 2002
+points:
+  - handle: 1
+    name: chilled_water_supply_temp_c
+    semantic_id: building.hvac.chilled_water_supply_temp_c
+    value_type: Real
+    access: RO
+    unit: degC
+    min: -20.0
+    max: 60.0
+    bacnet_object_type: analog-input
+    bacnet_instance: 1
+    bacnet_property: present-value
+    initial_value: 7.0
+  - handle: 2
+    name: chilled_water_return_temp_c
+    semantic_id: building.hvac.chilled_water_return_temp_c
+    value_type: Real
+    access: RO
+    unit: degC
+    min: -20.0
+    max: 60.0
+    bacnet_object_type: analog-input
+    bacnet_instance: 2
+    bacnet_property: present-value
+    initial_value: 12.0
+  - handle: 3
+    name: compressor_run
+    semantic_id: building.hvac.compressor_run
+    value_type: Enumerated
+    access: RO
+    unit: none
+    min: 0.0
+    max: 1.0
+    bacnet_object_type: binary-input
+    bacnet_instance: 1
+    bacnet_property: present-value
+    initial_value: 1
+  - handle: 4
+    name: load_percent
+    semantic_id: building.hvac.load_percent
+    value_type: Real
+    access: RO
+    unit: percent
+    min: 0.0
+    max: 100.0
+    bacnet_object_type: analog-input
+    bacnet_instance: 3
+    bacnet_property: present-value
+    initial_value: 65.0
+  - handle: 5
+    name: chilled_water_setpoint_c
+    semantic_id: building.hvac.chilled_water_setpoint_c
+    value_type: Real
+    access: RW
+    unit: degC
+    min: 1.0
+    max: 30.0
+    bacnet_object_type: analog-value
+    bacnet_instance: 1
+    bacnet_property: present-value
+    initial_value: 7.0
+  - handle: 6
+    name: run_command
+    semantic_id: building.hvac.run_command
+    value_type: Boolean
+    access: RW
+    unit: none
+    bacnet_object_type: binary-value
+    bacnet_instance: 1
+    bacnet_property: present-value
+    initial_value: false
+  - handle: 7
+    name: device_object
+    semantic_id: building.site.device_name
+    value_type: CharacterString
+    access: RO
+    unit: none
+    bacnet_object_type: device
+    bacnet_instance: 2002
+    bacnet_property: object-name
+    initial_value: chiller
