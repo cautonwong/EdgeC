@@ -94,3 +94,10 @@ python3 catalog/check_catalog.py --root . --selftest && python3 catalog/check_ca
 - 默认支路额定、告警阈值、电池容量/DoD/效率/老化系数均为示例配置，上站
   必须按现场配电柜与电池铭牌/实测重整定；后备时间只是上述配置化近似。
 - `entry_sha256` 为 64 个 0 占位，打包/签名时填充；种子不进 `products/` 闭包。
+
+### Domain pack 边界（domain-pack-spec-v1）
+
+- 适用：中小机房双路市电/UPS/PDU 配电监测、PUE 快照、支路过载与三相不平衡告警、配置化 UPS 后备时间近似。
+- 不支持：不做能量累计/TOU 计费、谐波/THD 分析、断路器跳闸控制或电池 BMS 精确模型；后备时间为配置化近似，不是厂商放电曲线或保证时间；不实现 Modbus/SNMP/Redfish 驱动。
+- 依赖：宿主 tag 输入（manifest `capabilities.tags.read` 的 17 个点位）、`config/edge_point_mapping.yaml` 点位契约、profiles 下两份 UNCHECKED Modbus 模板（UPS 与配电柜/PDU）。
+- 实测状态：verification_level=L2_SIM_E2E；catalog/seeds/index.json 证据为 gcc-run 单测 + eapp-host-run fake-host 场景 `datacenter-pack`；未真机，profiles 为 UNCHECKED 模板，未接真实配电表/UPS/PDU/动环平台。

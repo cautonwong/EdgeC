@@ -1,0 +1,284 @@
+# Water utility pack semantic point contract (Scheme B: hx
+# edge_point_mapping style, no point-table generator).  Input points come
+# from manifest capabilities.tags.read; output points come from
+# capabilities.points.publish.  The pack reads host tags and never
+# implements a Modbus stack; profiles are southbound Modbus mapping
+# templates.  semantic_id uses the provisional water-utility.* namespace;
+# it is not registered in catalog/semantic-dict.  min/max values without
+# documented basis are UNCHECKED placeholder ranges.
+kind: edge_point_mapping
+name: water_utility_map
+prefix: water_utility
+protocol: host-tags
+schema_version: 1
+points:
+  - handle: 1
+    name: FLOW_M3H
+    semantic_id: water-utility.input.flow_m3h
+    value_type: Real
+    access: RO
+    unit: "m3/h"
+    min: 0.0
+    max: 100000.0
+    source: input
+    doc: "Plant discharge/station flow in cubic metres per hour (>= 0)"
+  - handle: 2
+    name: PRESSURE_KPA
+    semantic_id: water-utility.input.pressure_kpa
+    value_type: Real
+    access: RO
+    unit: "kPa"
+    min: 0.0
+    max: 2000.0
+    source: input
+    doc: "Pipe network pressure in kPa, must lie inside the configured pressure domain"
+  - handle: 3
+    name: LEVEL_M
+    semantic_id: water-utility.input.level_m
+    value_type: Real
+    access: RO
+    unit: "m"
+    min: 0.0
+    max: 20.0
+    source: input
+    doc: "Clear-well water level in metres (>= 0)"
+  - handle: 4
+    name: TURBIDITY_NTU
+    semantic_id: water-utility.input.turbidity_ntu
+    value_type: Real
+    access: RO
+    unit: "NTU"
+    min: 0.0
+    max: 100.0
+    source: input
+    doc: "Turbidity in NTU (>= 0); only drives water-quality alarms"
+  - handle: 5
+    name: RESIDUAL_CL_MG_L
+    semantic_id: water-utility.input.residual_cl_mg_l
+    value_type: Real
+    access: RO
+    unit: "mg/L"
+    min: 0.0
+    max: 20.0
+    source: input
+    doc: "Residual chlorine in mg/L (>= 0); only drives water-quality alarms"
+  - handle: 6
+    name: PH
+    semantic_id: water-utility.input.ph
+    value_type: Real
+    access: RO
+    unit: "pH"
+    min: 0.0
+    max: 14.0
+    source: input
+    doc: "Water pH (valid 0..14); only drives water-quality alarms"
+  - handle: 7
+    name: PUMP1_RUNNING
+    semantic_id: water-utility.input.pump1_running
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: input
+    doc: "Pump 1 running feedback flag (non-zero means running)"
+  - handle: 8
+    name: PUMP2_RUNNING
+    semantic_id: water-utility.input.pump2_running
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: input
+    doc: "Pump 2 running feedback flag (non-zero means running)"
+  - handle: 9
+    name: PUMP3_RUNNING
+    semantic_id: water-utility.input.pump3_running
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: input
+    doc: "Pump 3 running feedback flag (non-zero means running)"
+  - handle: 10
+    name: PUMP4_RUNNING
+    semantic_id: water-utility.input.pump4_running
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: input
+    doc: "Pump 4 running feedback flag (non-zero means running)"
+  - handle: 11
+    name: PUMP1_RUNTIME_H
+    semantic_id: water-utility.input.pump1_runtime_h
+    value_type: Real
+    access: RO
+    unit: "h"
+    min: 0.0
+    max: 100000.0
+    source: input
+    doc: "Pump 1 cumulative runtime in hours (>= 0), used for rotation selection"
+  - handle: 12
+    name: PUMP2_RUNTIME_H
+    semantic_id: water-utility.input.pump2_runtime_h
+    value_type: Real
+    access: RO
+    unit: "h"
+    min: 0.0
+    max: 100000.0
+    source: input
+    doc: "Pump 2 cumulative runtime in hours (>= 0), used for rotation selection"
+  - handle: 13
+    name: PUMP3_RUNTIME_H
+    semantic_id: water-utility.input.pump3_runtime_h
+    value_type: Real
+    access: RO
+    unit: "h"
+    min: 0.0
+    max: 100000.0
+    source: input
+    doc: "Pump 3 cumulative runtime in hours (>= 0), used for rotation selection"
+  - handle: 14
+    name: PUMP4_RUNTIME_H
+    semantic_id: water-utility.input.pump4_runtime_h
+    value_type: Real
+    access: RO
+    unit: "h"
+    min: 0.0
+    max: 100000.0
+    source: input
+    doc: "Pump 4 cumulative runtime in hours (>= 0), used for rotation selection"
+  - handle: 15
+    name: SUPPLY_M3
+    semantic_id: water-utility.input.supply_m3
+    value_type: Real
+    access: RO
+    unit: "m3"
+    min: 0.0
+    max: 100000000.0
+    source: input
+    doc: "Cumulative supply volume in cubic metres for leak-rate estimation"
+  - handle: 16
+    name: BILLED_M3
+    semantic_id: water-utility.input.billed_m3
+    value_type: Real
+    access: RO
+    unit: "m3"
+    min: 0.0
+    max: 100000000.0
+    source: input
+    doc: "Cumulative billed volume in cubic metres for leak-rate estimation"
+  - handle: 17
+    name: DATA_AGE_S
+    semantic_id: water-utility.input.data_age_s
+    value_type: Real
+    access: RO
+    unit: "s"
+    min: 0.0
+    max: 4294967295.0
+    source: input
+    doc: "Sample age in seconds; values above stale_limit_s force stale shutdown"
+  - handle: 18
+    name: pump_1_cmd
+    semantic_id: water-utility.output.pump_1_cmd
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: derived
+    doc: "Pump 1 command code: 0=hold, 1=start, 2=stop"
+  - handle: 19
+    name: pump_2_cmd
+    semantic_id: water-utility.output.pump_2_cmd
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: derived
+    doc: "Pump 2 command code: 0=hold, 1=start, 2=stop"
+  - handle: 20
+    name: pump_3_cmd
+    semantic_id: water-utility.output.pump_3_cmd
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: derived
+    doc: "Pump 3 command code: 0=hold, 1=start, 2=stop"
+  - handle: 21
+    name: pump_4_cmd
+    semantic_id: water-utility.output.pump_4_cmd
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: derived
+    doc: "Pump 4 command code: 0=hold, 1=start, 2=stop"
+  - handle: 22
+    name: target_pumps
+    semantic_id: water-utility.output.target_pumps
+    value_type: Unsigned
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 4.0
+    source: derived
+    doc: "Target number of running pumps after applying the commands (0..4)"
+  - handle: 23
+    name: dry_run
+    semantic_id: water-utility.output.dry_run
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: derived
+    doc: "Low-low level dry-run protection flag; true stops all pumps"
+  - handle: 24
+    name: leak_rate_pct
+    semantic_id: water-utility.output.leak_rate_pct
+    value_type: Real
+    access: RO
+    unit: "%"
+    min: -1.0
+    max: 100.0
+    source: derived
+    doc: "Estimated leak rate percentage; -1.0 sentinel when leak_valid is false"
+  - handle: 25
+    name: leak_valid
+    semantic_id: water-utility.output.leak_valid
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: derived
+    doc: "Leak-rate validity flag (1=valid estimate, 0=invalid domain sentinel)"
+  - handle: 26
+    name: alarm_mask
+    semantic_id: water-utility.output.alarm_mask
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 7.0
+    source: derived
+    doc: "Water-quality alarm bits: 0x01 turbidity, 0x02 residual chlorine, 0x04 pH"
+  - handle: 27
+    name: flags
+    semantic_id: water-utility.output.flags
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 31.0
+    source: derived
+    doc: "Status bits: 0x01 dry_run, 0x02 stale, 0x04 input_invalid, 0x08 config_error, 0x10 leak_invalid"

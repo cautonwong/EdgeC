@@ -1,0 +1,134 @@
+# Carbon metering pack semantic point contract (Scheme B: hx
+# edge_point_mapping style, no point-table generator).  Input points come
+# from manifest capabilities.tags.read; output points come from
+# capabilities.points.publish.  The pack reads host tags, talks MQTT QoS0
+# itself and never implements a Modbus stack; profiles are meter templates.
+# semantic_id uses the provisional carbon-metering.* namespace; it is not
+# registered in catalog/semantic-dict.  min/max values without documented
+# basis are UNCHECKED placeholder ranges.
+kind: edge_point_mapping
+name: carbon_metering_map
+prefix: carbon_metering
+protocol: host-tags
+schema_version: 1
+points:
+  - handle: 1
+    name: ELEC1_KWH
+    semantic_id: carbon-metering.input.elec1_kwh
+    value_type: Real
+    access: RO
+    unit: "kWh"
+    min: 0.0
+    max: 100000000.0
+    source: input
+    doc: "Cumulative electricity meter 1 reading in kWh, channel 0 of the carbon accounting core"
+  - handle: 2
+    name: ELEC2_KWH
+    semantic_id: carbon-metering.input.elec2_kwh
+    value_type: Real
+    access: RO
+    unit: "kWh"
+    min: 0.0
+    max: 100000000.0
+    source: input
+    doc: "Cumulative electricity meter 2 reading in kWh, channel 1 of the carbon accounting core"
+  - handle: 3
+    name: WATER_M3
+    semantic_id: carbon-metering.input.water_m3
+    value_type: Real
+    access: RO
+    unit: "m3"
+    min: 0.0
+    max: 100000000.0
+    source: input
+    doc: "Cumulative water meter reading in cubic metres, channel 2"
+  - handle: 4
+    name: GAS_M3
+    semantic_id: carbon-metering.input.gas_m3
+    value_type: Real
+    access: RO
+    unit: "m3"
+    min: 0.0
+    max: 100000000.0
+    source: input
+    doc: "Cumulative gas meter reading in cubic metres, channel 3"
+  - handle: 5
+    name: HEAT_GJ
+    semantic_id: carbon-metering.input.heat_gj
+    value_type: Real
+    access: RO
+    unit: "GJ"
+    min: 0.0
+    max: 100000000.0
+    source: input
+    doc: "Cumulative heat meter reading in gigajoules, channel 4"
+  - handle: 6
+    name: EPOCH_S
+    semantic_id: carbon-metering.input.epoch_s
+    value_type: Unsigned
+    access: RO
+    unit: "s"
+    min: 0.0
+    max: 4102444800.0
+    source: input
+    doc: "Synthetic Unix epoch clock in seconds used as ts_ms = EPOCH_S * 1000"
+  - handle: 7
+    name: carbon_kg_total
+    semantic_id: carbon-metering.output.carbon_kg_total
+    value_type: Real
+    access: RO
+    unit: "kg"
+    min: 0.0
+    max: 100000000.0
+    source: derived
+    doc: "Accumulated carbon emissions in kg using configured placeholder emission factors"
+  - handle: 8
+    name: elec_peak_kwh
+    semantic_id: carbon-metering.output.elec_peak_kwh
+    value_type: Real
+    access: RO
+    unit: "kWh"
+    min: 0.0
+    max: 100000000.0
+    source: derived
+    doc: "Accumulated peak-tariff electricity in kWh"
+  - handle: 9
+    name: elec_flat_kwh
+    semantic_id: carbon-metering.output.elec_flat_kwh
+    value_type: Real
+    access: RO
+    unit: "kWh"
+    min: 0.0
+    max: 100000000.0
+    source: derived
+    doc: "Accumulated flat-tariff electricity in kWh"
+  - handle: 10
+    name: elec_valley_kwh
+    semantic_id: carbon-metering.output.elec_valley_kwh
+    value_type: Real
+    access: RO
+    unit: "kWh"
+    min: 0.0
+    max: 100000000.0
+    source: derived
+    doc: "Accumulated valley-tariff electricity in kWh"
+  - handle: 11
+    name: queued_reports
+    semantic_id: carbon-metering.output.queued_reports
+    value_type: Unsigned
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 16.0
+    source: derived
+    doc: "Current report queue depth after sending, bounded by the 16-entry FIFO capacity"
+  - handle: 12
+    name: dropped_reports
+    semantic_id: carbon-metering.output.dropped_reports
+    value_type: Unsigned
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 4294967295.0
+    source: derived
+    doc: "Cumulative count of reports dropped because the 16-entry queue was full"

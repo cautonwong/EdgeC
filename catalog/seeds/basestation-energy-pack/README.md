@@ -154,3 +154,10 @@ python3 catalog/check_catalog.py
 - 小时归属按 `fmod(now_s,86400)` 整点窗口判定，`now_s` 若为 UTC epoch 需由
   调用方做本地时区平移；不处理多次峰谷窗口、需求响应、真实油机功率建模或
   电池充放电效率曲线。
+
+### Domain pack 边界（domain-pack-spec-v1）
+
+- 适用：基站市电/油机/蓄电池/光伏混合供电站点的后备时长估算、油机防频繁启停、峰谷削峰填谷与断站分级告警监测。
+- 不支持：不直控油机/电池/光伏设备（指令仅 publish 点位），不做真实油机功率建模、电池充放电效率曲线、多次峰谷窗口或需求响应；不声称 Modbus 协议栈实现。
+- 依赖：宿主 tag 输入（manifest `capabilities.tags.read` 的 8 个点位）、`config/edge_point_mapping.yaml` 点位契约、profiles 下两份 UNCHECKED Modbus 模板（上站前须按厂商手册核对）。
+- 实测状态：verification_level=L2_SIM_E2E；catalog/seeds/index.json 证据为 gcc-run 单测 + eapp-host-run fake-host 场景 `basestation-energy-pack`；未真机，profiles 为 UNCHECKED 模板，未接真实油机/电池/光伏/市电。

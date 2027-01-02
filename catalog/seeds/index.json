@@ -435,6 +435,16 @@
      ]
     },
     {
+     "file": "catalog/seeds/taiqu-pack/profiles/taiqu-meter-brand-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/taiqu-pack/profiles/taiqu-pv-inverter-brand-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
      "kind": "eapp-host-run",
      "scenario": "taiqu-pack"
     }
@@ -458,6 +468,16 @@
       "catalog/seeds/ev-station-pack/ev_station.c",
       "catalog/seeds/ev-station-pack/ev_station_test.c"
      ]
+    },
+    {
+     "file": "catalog/seeds/ev-station-pack/profiles/station-meter-brand-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/ev-station-pack/profiles/charger-controller-brand-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
     },
     {
      "kind": "eapp-host-run",
@@ -533,6 +553,16 @@
      ]
     },
     {
+     "file": "catalog/seeds/carbon-metering-pack/profiles/electricity-meter-brand-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/carbon-metering-pack/profiles/fluid-heat-meter-brand-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
      "kind": "eapp-host-run",
      "scenario": "carbon-metering-pack"
     }
@@ -559,6 +589,16 @@
       "catalog/seeds/datacenter-pack/datacenter_pack.c",
       "catalog/seeds/datacenter-pack/datacenter_pack_test.c"
      ]
+    },
+    {
+     "file": "catalog/seeds/datacenter-pack/profiles/ups-brand-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/datacenter-pack/profiles/power-distribution-panel-brand-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
     },
     {
      "kind": "eapp-host-run",
@@ -589,6 +629,16 @@
      ]
     },
     {
+     "file": "catalog/seeds/microgrid-pack/profiles/microgrid-pcs-brand-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/microgrid-pack/profiles/microgrid-meter-brand-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
      "kind": "eapp-host-run",
      "scenario": "microgrid-pack"
     }
@@ -612,6 +662,16 @@
       "catalog/seeds/coldchain-pack/coldchain.c",
       "catalog/seeds/coldchain-pack/coldchain_test.c"
      ]
+    },
+    {
+     "file": "catalog/seeds/coldchain-pack/profiles/cold-room-controller-brand-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/coldchain-pack/profiles/tariff-meter-brand-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
     },
     {
      "kind": "eapp-host-run",
@@ -671,6 +731,16 @@
       "catalog/seeds/basestation-energy-pack/basestation_energy.c",
       "catalog/seeds/basestation-energy-pack/basestation_energy_test.c"
      ]
+    },
+    {
+     "file": "catalog/seeds/basestation-energy-pack/profiles/genset-brand-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/basestation-energy-pack/profiles/bms-brand-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
     },
     {
      "kind": "eapp-host-run",
@@ -734,6 +804,21 @@
       "catalog/seeds/irrigation-pack/irrigation.c",
       "catalog/seeds/irrigation-pack/irrigation_test.c"
      ]
+    },
+    {
+     "file": "catalog/seeds/irrigation-pack/profiles/soil-sensor-brand-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/irrigation-pack/profiles/weather-station-brand-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/irrigation-pack/profiles/pump-valve-brand-c.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
     },
     {
      "kind": "eapp-host-run",

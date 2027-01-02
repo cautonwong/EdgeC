@@ -1026,6 +1026,15 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        # Domain pack 规范守卫：负例经 --selftest 动态验证（复制 catalog/seeds
+        # 后逐项篡改 manifest/profiles/mapping/README/index）。
+        "guard_name": "check_domain_pack.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_domain_pack.py"),
+        "good_target": REPO_ROOT,
+        "bad_target": None,
+        "arg_flag": "--root"
+    },
+    {
         "guard_name": "check_ci_gate_parity.py",
         "script": os.path.join(SCRIPTS_DIR, "check_ci_gate_parity.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_ci_gate_parity"),
@@ -2025,6 +2034,7 @@ LIVE_CHECK_SCRIPTS = [
     "check_dcu_698_catalog.py",
     "check_dcu_698_registry.py",
     "check_dcu_product_line.py",
+    "check_domain_pack.py",
     "check_iems_point_mapping.py",
     "check_backward_compat.py",
     "check_iems_control_slave.py",
@@ -2075,6 +2085,7 @@ SCAN_SURFACE_EXEMPTIONS = {
     "check_dcu_698_catalog.py": "delegates the doc comparison to scripts/extract_dcu_698_catalog.py",
     "check_dcu_698_registry.py": "delegates schema verification to the external hx compiler",
     "check_dcu_product_line.py": "reads registry YAML, vector index and product profile, not source",
+    "check_domain_pack.py": "reads catalog/seeds domain-pack manifests, profiles, mappings, READMEs and index, not source layers",
     "check_dependencies.py": "reads the dependency manifest named by --file",
     "check_exemptions.py": "reads the exemption ledger named by --file",
     "check_head_tree_completeness.py": "inspects the git tree, not source files",
@@ -3553,6 +3564,10 @@ def main():
         # live gate runs in the ci.yml arch step + run_arch_gates.sh.
         ("check_eapp_ci.py --selftest",
          [sys.executable, os.path.join(SCRIPTS_DIR, "check_eapp_ci.py"), "--root", REPO_ROOT, "--selftest"]),
+        ("check_domain_pack.py --selftest",
+         [sys.executable, os.path.join(SCRIPTS_DIR, "check_domain_pack.py"), "--root", REPO_ROOT, "--selftest"]),
+        ("check_domain_pack.py",
+         [sys.executable, os.path.join(SCRIPTS_DIR, "check_domain_pack.py"), "--root", REPO_ROOT]),
         # Southbound->mapping->northbound domain sample: negative
         # controls only here (mapping/dictionary drift must go red);
         # the live loopback gate runs in ci.yml arch step +

@@ -1,0 +1,184 @@
+# Basestation energy pack semantic point contract (Scheme B: hx
+# edge_point_mapping style, no point-table generator).  Input points come
+# from manifest capabilities.tags.read; output points come from
+# capabilities.points.publish.  The pack itself reads host tags and never
+# implements a Modbus stack.  semantic_id uses the provisional
+# basestation-energy.* namespace; it is not registered in
+# catalog/semantic-dict.  min/max values without documented basis are
+# UNCHECKED placeholder ranges.
+kind: edge_point_mapping
+name: basestation_energy_map
+prefix: basestation_energy
+protocol: host-tags
+schema_version: 1
+points:
+  - handle: 1
+    name: GRID_AVAILABLE
+    semantic_id: basestation-energy.input.grid_available
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: input
+    doc: "Grid availability flag read from the host (non-zero means grid available)"
+  - handle: 2
+    name: LOAD_KW
+    semantic_id: basestation-energy.input.load_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 100.0
+    source: input
+    doc: "Site load power in kW (>= 0); upper bound is an UNCHECKED placeholder"
+  - handle: 3
+    name: PV_KW
+    semantic_id: basestation-energy.input.pv_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 100.0
+    source: input
+    doc: "PV generation power in kW (>= 0); upper bound is an UNCHECKED placeholder"
+  - handle: 4
+    name: BATTERY_SOC_PCT
+    semantic_id: basestation-energy.input.battery_soc_pct
+    value_type: Real
+    access: RO
+    unit: "%"
+    min: 0.0
+    max: 100.0
+    source: input
+    doc: "Battery state of charge in percent (0..100)"
+  - handle: 5
+    name: FUEL_PCT
+    semantic_id: basestation-energy.input.fuel_pct
+    value_type: Real
+    access: RO
+    unit: "%"
+    min: 0.0
+    max: 100.0
+    source: input
+    doc: "Genset fuel tank level in percent (0..100)"
+  - handle: 6
+    name: GENSET_RUNNING
+    semantic_id: basestation-energy.input.genset_running
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: input
+    doc: "Genset running feedback flag (non-zero means running)"
+  - handle: 7
+    name: NOW_S
+    semantic_id: basestation-energy.input.now_s
+    value_type: Real
+    access: RO
+    unit: "s"
+    min: 0.0
+    max: 4102444800.0
+    source: input
+    doc: "Clock seconds supplied by the caller; local hour is fmod(now_s, 86400)/3600"
+  - handle: 8
+    name: DATA_AGE_S
+    semantic_id: basestation-energy.input.data_age_s
+    value_type: Real
+    access: RO
+    unit: "s"
+    min: 0.0
+    max: 3600.0
+    source: input
+    doc: "Age of the input sample in seconds; values above max_age_s fail closed"
+  - handle: 9
+    name: mode
+    semantic_id: basestation-energy.output.mode
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 4.0
+    source: derived
+    doc: "Operating mode code: 0=invalid, 1=grid, 2=battery, 3=genset, 4=pv_surplus"
+  - handle: 10
+    name: backup_hours
+    semantic_id: basestation-energy.output.backup_hours
+    value_type: Real
+    access: RO
+    unit: "h"
+    min: -1.0
+    max: 999.0
+    source: derived
+    doc: "Estimated backup hours; 999.0 is the unbounded sentinel and -1.0 the invalid sentinel"
+  - handle: 11
+    name: usable_kwh
+    semantic_id: basestation-energy.output.usable_kwh
+    value_type: Real
+    access: RO
+    unit: "kWh"
+    min: 0.0
+    max: 1000.0
+    source: derived
+    doc: "Usable battery energy above reserve in kWh; upper bound scales with configured capacity"
+  - handle: 12
+    name: net_load_kw
+    semantic_id: basestation-energy.output.net_load_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 100.0
+    source: derived
+    doc: "Net load max(load_kw - pv_kw, 0) in kW; upper bound is an UNCHECKED placeholder"
+  - handle: 13
+    name: battery_power_kw
+    semantic_id: basestation-energy.output.battery_power_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: -100.0
+    max: 100.0
+    source: derived
+    doc: "Advisory battery power in kW (positive discharge, negative charge)"
+  - handle: 14
+    name: grid_import_kw
+    semantic_id: basestation-energy.output.grid_import_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 100.0
+    source: derived
+    doc: "Grid import power in kW (>= 0); zero when grid is unavailable"
+  - handle: 15
+    name: genset_cmd
+    semantic_id: basestation-energy.output.genset_cmd
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: derived
+    doc: "Advisory genset command code: 0=hold, 1=start, 2=stop (publish only)"
+  - handle: 16
+    name: alarm
+    semantic_id: basestation-energy.output.alarm
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 3.0
+    source: derived
+    doc: "Alarm code: 0=ok, 1=warn, 2=critical, 3=data_invalid"
+  - handle: 17
+    name: valid
+    semantic_id: basestation-energy.output.valid
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: derived
+    doc: "Tick output validity flag: 1=valid, 0=fail-closed output"

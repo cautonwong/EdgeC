@@ -37,6 +37,12 @@
 #define APP_SPEC_MAX_SCHEDULES 8
 #define APP_SPEC_SCHEDULE_ID_SIZE 64
 #define APP_SPEC_SCHEDULE_CRON_SIZE 128
+/* Optional domain-pack metadata (domain-pack-spec-v1). */
+#define APP_SPEC_DOMAIN_SIZE 32
+#define APP_SPEC_MAX_PROTOCOLS 8
+#define APP_SPEC_PROTOCOL_SIZE 24
+#define APP_SPEC_VERIFICATION_LEVEL_SIZE 16
+#define APP_SPEC_VERIFICATION_EVIDENCE_SIZE 160
 
 /** Defaults for optional fields; keep in sync with the manifest contract. */
 #define APP_SPEC_DEFAULT_ARCH "any"
@@ -266,6 +272,12 @@ typedef struct {
     /** contributes.schedules; cron jobs gated by schedule.cron. */
     app_schedule_spec_t schedules[APP_SPEC_MAX_SCHEDULES];
     size_t schedules_count;
+    /** Optional domain-pack metadata (domain-pack-spec-v1); empty when absent. */
+    char domain[APP_SPEC_DOMAIN_SIZE];
+    char protocols[APP_SPEC_MAX_PROTOCOLS][APP_SPEC_PROTOCOL_SIZE];
+    size_t protocols_count;
+    char verification_level[APP_SPEC_VERIFICATION_LEVEL_SIZE];
+    char verification_evidence[APP_SPEC_VERIFICATION_EVIDENCE_SIZE];
 } app_spec_t;
 
 /** Validate an app.yaml manifest before registry mutation. */

@@ -71,6 +71,7 @@
    ]
   }
  },
+ "domain": "building-retrofit",
  "entry": "bin/building-retrofit-pack",
  "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
  "execution_profile": "native",
@@ -84,5 +85,11 @@
   "publishPerSec": 10,
   "storage_kb": 16
  },
+ "protocols": [
+  "bacnet",
+  "modbus"
+ ],
+ "verification_evidence": "catalog/seeds/index.json verify: gcc-run unit test + profile-run device-mapping checks; no fake-host scenario, no real hardware",
+ "verification_level": "L1_UNIT",
  "version": "1.0.0"
 }

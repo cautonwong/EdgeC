@@ -1,0 +1,74 @@
+# EV station pack semantic point contract (Scheme B: hx edge_point_mapping
+# style, no point-table generator).  Input points come from manifest
+# capabilities.tags.read; output points come from capabilities.points.publish.
+# The pack reads host tags, converts an OCPP 1.6J subset in its core and never
+# implements a Modbus stack; profiles are station meter / charger templates.
+# semantic_id uses the provisional ev-station.* namespace; it is not
+# registered in catalog/semantic-dict.  min/max values without documented
+# basis are UNCHECKED placeholder ranges.
+kind: edge_point_mapping
+name: ev_station_map
+prefix: ev_station
+protocol: host-tags
+schema_version: 1
+points:
+  - handle: 1
+    name: EV_TRANSFORMER_CAPACITY_W
+    semantic_id: ev-station.input.ev_transformer_capacity_w
+    value_type: Real
+    access: RO
+    unit: "W"
+    min: 0.0
+    max: 100000000.0
+    source: input
+    doc: "Station transformer capacity in W used to compute available charging power"
+  - handle: 2
+    name: EV_OTHER_LOAD_W
+    semantic_id: ev-station.input.ev_other_load_w
+    value_type: Real
+    access: RO
+    unit: "W"
+    min: 0.0
+    max: 100000000.0
+    source: input
+    doc: "Other station load in W excluded from the charging power budget"
+  - handle: 3
+    name: total_alloc_w
+    semantic_id: ev-station.output.total_alloc_w
+    value_type: Real
+    access: RO
+    unit: "W"
+    min: 0.0
+    max: 100000000.0
+    source: derived
+    doc: "Total allocated charging power for the station in W"
+  - handle: 4
+    name: total_energy_wh
+    semantic_id: ev-station.output.total_energy_wh
+    value_type: Real
+    access: RO
+    unit: "Wh"
+    min: 0.0
+    max: 4294967295.0
+    source: derived
+    doc: "Cumulative billed charging energy in Wh from stopped transactions"
+  - handle: 5
+    name: vpp_up_w
+    semantic_id: ev-station.output.vpp_up_w
+    value_type: Real
+    access: RO
+    unit: "W"
+    min: 0.0
+    max: 100000000.0
+    source: derived
+    doc: "VPP downward/curtailment headroom in W: sum max(0, alloc - effective_guarantee)"
+  - handle: 6
+    name: vpp_down_w
+    semantic_id: ev-station.output.vpp_down_w
+    value_type: Real
+    access: RO
+    unit: "W"
+    min: 0.0
+    max: 100000000.0
+    source: derived
+    doc: "VPP upward headroom in W, hard-bounded by raw transformer availability"

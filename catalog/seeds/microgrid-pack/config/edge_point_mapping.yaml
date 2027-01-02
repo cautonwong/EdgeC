@@ -1,0 +1,183 @@
+# Microgrid pack semantic point contract (Scheme B: hx edge_point_mapping
+# style, no point-table generator).  Input points come from manifest
+# capabilities.tags.read; output points come from capabilities.points.publish.
+# The pack reads host tags and never implements a Modbus stack; profiles are
+# southbound Modbus mapping templates.  semantic_id uses the provisional
+# microgrid.* namespace; it is not registered in catalog/semantic-dict.
+# min/max values without documented basis are UNCHECKED placeholder ranges.
+kind: edge_point_mapping
+name: microgrid_map
+prefix: microgrid
+protocol: host-tags
+schema_version: 1
+points:
+  - handle: 1
+    name: PV_KW
+    semantic_id: microgrid.input.pv_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    source: input
+    doc: "PV actual generation in kW (>= 0); upper bound is an UNCHECKED placeholder"
+  - handle: 2
+    name: SOC_PCT
+    semantic_id: microgrid.input.soc_pct
+    value_type: Real
+    access: RO
+    unit: "%"
+    min: 0.0
+    max: 100.0
+    source: input
+    doc: "Energy storage state of charge in percent (0..100)"
+  - handle: 3
+    name: ESS_ONLINE
+    semantic_id: microgrid.input.ess_online
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: input
+    doc: "Energy storage online flag (non-zero means online)"
+  - handle: 4
+    name: LOAD_CRITICAL_KW
+    semantic_id: microgrid.input.load_critical_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    source: input
+    doc: "Tier-1 critical load in kW (>= 0); never shed"
+  - handle: 5
+    name: LOAD_TIER2_KW
+    semantic_id: microgrid.input.load_tier2_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    source: input
+    doc: "Tier-2 important adjustable load in kW (>= 0)"
+  - handle: 6
+    name: LOAD_TIER3_KW
+    semantic_id: microgrid.input.load_tier3_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    source: input
+    doc: "Tier-3 normal load in kW (>= 0), shed first"
+  - handle: 7
+    name: GRID_VOLTAGE_OK
+    semantic_id: microgrid.input.grid_voltage_ok
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: input
+    doc: "Grid voltage health flag (non-zero means healthy)"
+  - handle: 8
+    name: GRID_FREQ_OK
+    semantic_id: microgrid.input.grid_freq_ok
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: input
+    doc: "Grid frequency health flag (non-zero means healthy)"
+  - handle: 9
+    name: PCC_BREAKER_CLOSED
+    semantic_id: microgrid.input.pcc_breaker_closed
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: input
+    doc: "PCC breaker closed flag (non-zero means closed)"
+  - handle: 10
+    name: BUS_ENERGIZED
+    semantic_id: microgrid.input.bus_energized
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: input
+    doc: "Bus energized flag; false enters or keeps the black-start placeholder mode"
+  - handle: 11
+    name: mode_code
+    semantic_id: microgrid.output.mode_code
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: derived
+    doc: "Mode code: 0=grid_connected, 1=islanded, 2=black_start_placeholder"
+  - handle: 12
+    name: ess_target_kw
+    semantic_id: microgrid.output.ess_target_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: -10000.0
+    max: 10000.0
+    source: derived
+    doc: "Signed ESS target in kW (positive discharge, negative charge)"
+  - handle: 13
+    name: pv_limit_kw
+    semantic_id: microgrid.output.pv_limit_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    source: derived
+    doc: "PV active-power limit in kW (>= 0)"
+  - handle: 14
+    name: shed_kw
+    semantic_id: microgrid.output.shed_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    source: derived
+    doc: "Total shed load in kW (tier2 plus tier3)"
+  - handle: 15
+    name: pcc_target_kw
+    semantic_id: microgrid.output.pcc_target_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: -10000.0
+    max: 10000.0
+    source: derived
+    doc: "Signed PCC target in kW (positive import, negative export); zero while islanded"
+  - handle: 16
+    name: vpp_up_kw
+    semantic_id: microgrid.output.vpp_up_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    source: derived
+    doc: "VPP upward adjustable capacity in kW (grid-connected only)"
+  - handle: 17
+    name: vpp_down_kw
+    semantic_id: microgrid.output.vpp_down_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    source: derived
+    doc: "VPP downward adjustable capacity in kW (grid-connected only)"

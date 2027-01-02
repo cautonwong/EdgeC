@@ -1,0 +1,54 @@
+# Cold-room controller vendor A profile 'cold_room_controller_brand_a':
+# declarative point mapping, zero C code.
+# UNCHECKED: no real-hardware evidence.  addr/scale/reg_type/fc/unit below
+# are UNCHECKED placeholders for a generic Modbus cold-room controller;
+# fill them from the vendor manual on site before shipping, then:
+#   hx schema validate catalog/seeds/coldchain-pack/profiles/cold-room-controller-brand-a.yaml
+#   hx schema gen catalog/seeds/coldchain-pack/profiles/cold-room-controller-brand-a.yaml -o <gen-dir>
+# Every point is access RO (read-only): this seed never writes to devices.
+kind: edge_point_mapping
+name: cold_room_controller_brand_a_map
+prefix: cold_room_controller_brand_a
+protocol: modbus
+schema_version: 1
+points:
+  - handle: 5001
+    name: COLDCHAIN_ROOM_TEMP_DC
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder (deci-degC)
+    unit: "degC"
+    min: -60.0
+    max: 60.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 1, fc: 3, addr: 0, reg_type: I16, count: 1 }
+  - handle: 5002
+    name: COLDCHAIN_VALID_MASK
+    value_type: U64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (per-room valid bitmask)
+    unit: ""
+    min: 0.0
+    max: 255.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 1, fc: 3, addr: 1, reg_type: U16, count: 1 }
+  - handle: 5003
+    name: COLDCHAIN_DOOR_MASK
+    value_type: U64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (per-room door bitmask)
+    unit: ""
+    min: 0.0
+    max: 255.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 1, fc: 3, addr: 2, reg_type: U16, count: 1 }
+  - handle: 5004
+    name: COLDCHAIN_FAULT_MASK
+    value_type: U64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (per-room fault bitmask)
+    unit: ""
+    min: 0.0
+    max: 255.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 1, fc: 3, addr: 3, reg_type: U16, count: 1 }

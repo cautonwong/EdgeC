@@ -31,6 +31,7 @@
    "write": []
   }
  },
+ "domain": "microgrid",
  "entry": "bin/microgrid-pack",
  "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
  "execution_profile": "native",
@@ -44,5 +45,11 @@
   "publishPerSec": 10,
   "storage_kb": 16
  },
+ "protocols": [
+  "host-tags",
+  "modbus"
+ ],
+ "verification_evidence": "catalog/seeds/index.json verify: gcc-run unit test + eapp-host-run fake-host scenario 'microgrid-pack'; no real hardware",
+ "verification_level": "L2_SIM_E2E",
  "version": "1.0.0"
 }

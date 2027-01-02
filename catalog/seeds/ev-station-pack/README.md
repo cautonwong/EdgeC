@@ -22,6 +22,13 @@
   编解码器进入管理器，测试期望值按规格独立手算对账。
 - `entry_sha256` 为打包占位；本种子不进产品闭包，不改 `products/`。
 
+### Domain pack 边界（domain-pack-spec-v1）
+
+- 适用：充电场站能量管理：OCPP 1.6J 消息转换子集、变压器约束多桩功率分配、峰谷封顶、计费电量与 VPP 可调容量上报。
+- 不支持：OCPP 仅为 6 个动作的转换子集，无 WebSocket/TLS/鉴权/完整 profile/固件管理，非认证实现；不接真实充电桩或 CSMS，不实现 Modbus 协议栈。
+- 依赖：宿主 tag 输入（manifest `capabilities.tags.read` 的 2 个点位）、`config/edge_point_mapping.yaml` 点位契约、profiles 下两份 UNCHECKED Modbus 站内总表/充电桩控制器模板。
+- 实测状态：verification_level=L2_SIM_E2E；catalog/seeds/index.json 证据为 gcc-run 单测 + eapp-host-run fake-host 场景 `ev-station-pack`；未真机，profiles 为 UNCHECKED 模板，未接真实桩/CSMS。
+
 ## 文件
 
 | 路径 | 说明 |

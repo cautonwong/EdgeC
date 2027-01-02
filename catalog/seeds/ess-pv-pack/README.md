@@ -98,3 +98,10 @@ python3 catalog/check_catalog.py   # 17 seeds；计数上限 16 待父代理整�
 - **壳层 `age_ms=0`**：数据新鲜度在壳层靠 host quality 判坏；`stale`
   检查只在决策核（`age_ms > stale_limit_ms`）生效，接线真实时间戳前
   壳层不声称做过陈旧判定。
+
+### Domain pack 边界（domain-pack-spec-v1）
+
+- 适用：工商业储能+分布式光伏的防逆流吸收、光伏限发、需量削峰与 VPP 可调容量上报（无峰谷时段表）。
+- 不支持：不声称真机 PCS/光伏逆变器闭环，不含峰谷时段表，不接真实品牌设备；壳层 `age_ms=0` 时陈旧判定仅在决策核生效。
+- 依赖：宿主 tag 输入（manifest `capabilities.tags.read` 的 5 个点位）、`config/edge_point_mapping.yaml` 点位契约、profiles 下三份 UNCHECKED Modbus 品牌模板。
+- 实测状态：verification_level=L2_SIM_E2E；catalog/seeds/index.json 证据为 gcc-run 单测 + eapp-host-run fake-host 场景 `ess-pv-pack`；未真机，profiles 为 UNCHECKED 模板，未接真实 PCS/光伏逆变器。

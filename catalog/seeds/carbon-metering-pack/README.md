@@ -131,6 +131,13 @@ JSON 字段名固定（数值 `%.4f`）：
   切换；不做多租户/多站点聚合。
 - `cm_report_json` 数值固定 `%.4f`，极小增量可能显示为 0；核心内累计仍是 double。
 
+### Domain pack 边界（domain-pack-spec-v1）
+
+- 适用：能耗监测与碳计量上报场景，按配置化 TOU 时段累计电/水/气/热用量与碳排，并经手写 MQTT QoS0 断网缓存上报。
+- 不支持：不接真实表计或真实 MQTT broker/碳平台，不做法定碳核算、因子按年/区域切换、多租户/多站点聚合；不实现 Modbus 协议栈，默认碳因子仅为 PLACEHOLDER 占位。
+- 依赖：宿主 tag 输入（manifest `capabilities.tags.read` 的 5 路累计表 + EPOCH_S）、`config/edge_point_mapping.yaml` 点位契约、profiles 下两份 UNCHECKED Modbus 表计模板、egress 仅 localhost。
+- 实测状态：verification_level=L2_SIM_E2E；catalog/seeds/index.json 证据为 gcc-run 单测 + eapp-host-run fake-host（loopback fake broker）场景 `carbon-metering-pack`；未真机，profiles 为 UNCHECKED 模板，未接真实表计/平台。
+
 ## 本地验证
 
 ```sh

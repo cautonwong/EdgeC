@@ -1,0 +1,163 @@
+# Taiqu pack semantic point contract (Scheme B: hx edge_point_mapping
+# style, no point-table generator).  Input points come from manifest
+# capabilities.tags.read; output points come from capabilities.points.publish.
+# The pack reads host tags and never implements a Modbus stack; profiles are
+# southbound Modbus mapping templates.  semantic_id uses the provisional
+# taiqu.* namespace; it is not registered in catalog/semantic-dict.
+# min/max values without documented basis are UNCHECKED placeholder ranges.
+kind: edge_point_mapping
+name: taiqu_map
+prefix: taiqu
+protocol: host-tags
+schema_version: 1
+points:
+  - handle: 1
+    name: TAIQU_SUPPLY_WH
+    semantic_id: taiqu.input.taiqu_supply_wh
+    value_type: Real
+    access: RO
+    unit: "Wh"
+    min: 0.0
+    max: 1000000000000.0
+    source: input
+    doc: "Total supply energy at the feeder transformer in Wh (int64 accumulator, wide placeholder max)"
+  - handle: 2
+    name: TAIQU_USER_WH
+    semantic_id: taiqu.input.taiqu_user_wh
+    value_type: Real
+    access: RO
+    unit: "Wh"
+    min: 0.0
+    max: 1000000000.0
+    source: input
+    doc: "Aggregated user meter energy in Wh; single valid meter must be in [0, 1e9]"
+  - handle: 3
+    name: TAIQU_IA_MA
+    semantic_id: taiqu.input.taiqu_ia_ma
+    value_type: Real
+    access: RO
+    unit: "mA"
+    min: 0.0
+    max: 2000000.0
+    source: input
+    doc: "Phase A current in mA, valid range [0, 2000000]"
+  - handle: 4
+    name: TAIQU_IB_MA
+    semantic_id: taiqu.input.taiqu_ib_ma
+    value_type: Real
+    access: RO
+    unit: "mA"
+    min: 0.0
+    max: 2000000.0
+    source: input
+    doc: "Phase B current in mA, valid range [0, 2000000]"
+  - handle: 5
+    name: TAIQU_IC_MA
+    semantic_id: taiqu.input.taiqu_ic_ma
+    value_type: Real
+    access: RO
+    unit: "mA"
+    min: 0.0
+    max: 2000000.0
+    source: input
+    doc: "Phase C current in mA, valid range [0, 2000000]"
+  - handle: 6
+    name: TAIQU_PV_VOLTAGE_DV
+    semantic_id: taiqu.input.taiqu_pv_voltage_dv
+    value_type: Real
+    access: RO
+    unit: "dV"
+    min: 1000.0
+    max: 3000.0
+    source: input
+    doc: "PV point-of-connection voltage in dV (0.1 V), valid range [1000, 3000]"
+  - handle: 7
+    name: TAIQU_PV_RATED_W
+    semantic_id: taiqu.input.taiqu_pv_rated_w
+    value_type: Real
+    access: RO
+    unit: "W"
+    min: 0.0
+    max: 100000000.0
+    source: input
+    doc: "PV inverter rated power in W, valid range [1, 100000000]"
+  - handle: 8
+    name: TAIQU_BASE_LOAD_W
+    semantic_id: taiqu.input.taiqu_base_load_w
+    value_type: Real
+    access: RO
+    unit: "W"
+    min: 0.0
+    max: 100000000.0
+    source: input
+    doc: "Taiqu base load in W (>= 0); negative values fail closed as range errors"
+  - handle: 9
+    name: TAIQU_CHARGE_DEMAND_W
+    semantic_id: taiqu.input.taiqu_charge_demand_w
+    value_type: Real
+    access: RO
+    unit: "W"
+    min: 0.0
+    max: 100000000.0
+    source: input
+    doc: "EV charger demand power in W, valid range [0, 100000000]"
+  - handle: 10
+    name: loss_rate_permille
+    semantic_id: taiqu.output.loss_rate_permille
+    value_type: Real
+    access: RO
+    unit: "permille"
+    min: -10000.0
+    max: 10000.0
+    source: derived
+    doc: "Line loss rate in permille (1000 = 100%); zero when loss_valid is false"
+  - handle: 11
+    name: unbalance_permille
+    semantic_id: taiqu.output.unbalance_permille
+    value_type: Real
+    access: RO
+    unit: "permille"
+    min: 0.0
+    max: 2000.0
+    source: derived
+    doc: "Three-phase current unbalance in permille (120/100/80 A gives 200)"
+  - handle: 12
+    name: pv_limit_w
+    semantic_id: taiqu.output.pv_limit_w
+    value_type: Real
+    access: RO
+    unit: "W"
+    min: 0.0
+    max: 100000000.0
+    source: derived
+    doc: "Inverter Volt-Watt active-power limit command in W"
+  - handle: 13
+    name: pv_pf_permille
+    semantic_id: taiqu.output.pv_pf_permille
+    value_type: Real
+    access: RO
+    unit: "permille"
+    min: -1000.0
+    max: 1000.0
+    source: derived
+    doc: "Power factor command in permille (negative absorbs reactive power, 1000 = unity)"
+  - handle: 14
+    name: charge_alloc_w
+    semantic_id: taiqu.output.charge_alloc_w
+    value_type: Real
+    access: RO
+    unit: "W"
+    min: 0.0
+    max: 100000000.0
+    source: derived
+    doc: "Allocated EV charger power in W under the transformer capacity constraint"
+  - handle: 15
+    name: status_code
+    semantic_id: taiqu.output.status_code
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: derived
+    doc: "Status code: 0=normal, 1=input bad quality/read failure/core error (other five points zero)"

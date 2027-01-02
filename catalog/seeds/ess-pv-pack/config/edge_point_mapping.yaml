@@ -1,0 +1,103 @@
+# ESS-PV pack semantic point contract (Scheme B: hx edge_point_mapping
+# style, no point-table generator).  Input points come from manifest
+# capabilities.tags.read; output points come from capabilities.points.publish.
+# The pack reads host tags and never implements a Modbus stack; profiles are
+# southbound Modbus mapping templates.  semantic_id uses the provisional
+# ess-pv.* namespace; it is not registered in catalog/semantic-dict.
+# min/max values without documented basis are UNCHECKED placeholder ranges.
+kind: edge_point_mapping
+name: ess_pv_map
+prefix: ess_pv
+protocol: host-tags
+schema_version: 1
+points:
+  - handle: 1
+    name: GRID_KW
+    semantic_id: ess-pv.input.grid_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: -10000.0
+    max: 10000.0
+    source: input
+    doc: "Instantaneous grid power in kW (positive import from grid, negative export); wide placeholder range"
+  - handle: 2
+    name: PV_KW
+    semantic_id: ess-pv.input.pv_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    source: input
+    doc: "Current PV generation in kW (>= 0); upper bound is an UNCHECKED placeholder"
+  - handle: 3
+    name: DEMAND_KW
+    semantic_id: ess-pv.input.demand_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    source: input
+    doc: "Windowed demand statistic in kW (>= 0); upper bound is an UNCHECKED placeholder"
+  - handle: 4
+    name: SOC_PCT
+    semantic_id: ess-pv.input.soc_pct
+    value_type: Real
+    access: RO
+    unit: "%"
+    min: 0.0
+    max: 100.0
+    source: input
+    doc: "Energy storage state of charge in percent (0..100)"
+  - handle: 5
+    name: PCS_ONLINE
+    semantic_id: ess-pv.input.pcs_online
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: input
+    doc: "PCS online flag (non-zero means online; a failed read makes inputs invalid)"
+  - handle: 6
+    name: pcs_target_kw
+    semantic_id: ess-pv.output.pcs_target_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: -10000.0
+    max: 10000.0
+    source: derived
+    doc: "Signed PCS target in kW (positive discharge, negative charge)"
+  - handle: 7
+    name: pv_limit_kw
+    semantic_id: ess-pv.output.pv_limit_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    source: derived
+    doc: "PV active-power limit in kW (>= 0); equal to PV_KW means no curtailment"
+  - handle: 8
+    name: vpp_up_kw
+    semantic_id: ess-pv.output.vpp_up_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    source: derived
+    doc: "VPP upward adjustable capacity in kW bounded by anti-reverse headroom and discharge capability"
+  - handle: 9
+    name: vpp_down_kw
+    semantic_id: ess-pv.output.vpp_down_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    source: derived
+    doc: "VPP downward adjustable capacity in kW bounded by remaining charge capability"

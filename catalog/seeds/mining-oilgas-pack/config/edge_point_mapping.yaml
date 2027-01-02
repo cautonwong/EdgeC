@@ -1,0 +1,124 @@
+# Mining oil & gas pack semantic point contract (Scheme B: hx
+# edge_point_mapping style, no point-table generator).  Input points come
+# from manifest capabilities.tags.read; output points come from
+# capabilities.points.publish.  The pack reads host tags and never
+# implements a Modbus stack; profiles are southbound Modbus mapping
+# templates.  semantic_id uses the provisional mining-oilgas.* namespace;
+# it is not registered in catalog/semantic-dict.  min/max values without
+# documented basis are UNCHECKED placeholder ranges.
+kind: edge_point_mapping
+name: mining_oilgas_map
+prefix: mining_oilgas
+protocol: host-tags
+schema_version: 1
+points:
+  - handle: 1
+    name: PUMPJACK_KW
+    semantic_id: mining-oilgas.input.pumpjack_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 1000.0
+    source: input
+    doc: "Pumpjack power in kW (>= 0); excluded from totals while offline"
+  - handle: 2
+    name: COMPRESSOR_KW
+    semantic_id: mining-oilgas.input.compressor_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 2000.0
+    source: input
+    doc: "Compressor power in kW (>= 0); excluded from totals while offline"
+  - handle: 3
+    name: VENT_FAN_KW
+    semantic_id: mining-oilgas.input.vent_fan_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 500.0
+    source: input
+    doc: "Vent fan power in kW (>= 0); excluded from totals while offline"
+  - handle: 4
+    name: CH4_PCT_LEL
+    semantic_id: mining-oilgas.input.ch4_pct_lel
+    value_type: Real
+    access: RO
+    unit: "%LEL"
+    min: 0.0
+    max: 100.0
+    source: input
+    doc: "Methane concentration in %LEL (>= 0; values above 100 are overrange, not invalid)"
+  - handle: 5
+    name: H2S_PPM
+    semantic_id: mining-oilgas.input.h2s_ppm
+    value_type: Real
+    access: RO
+    unit: "ppm"
+    min: 0.0
+    max: 500.0
+    source: input
+    doc: "Hydrogen sulfide concentration in ppm (>= 0; values above 100 are overrange, not invalid)"
+  - handle: 6
+    name: total_kw
+    semantic_id: mining-oilgas.output.total_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    source: derived
+    doc: "Sum of online load powers in kW (offline loads excluded)"
+  - handle: 7
+    name: energy_kwh
+    semantic_id: mining-oilgas.output.energy_kwh
+    value_type: Real
+    access: RO
+    unit: "kWh"
+    min: 0.0
+    max: 4294967295.0
+    source: derived
+    doc: "Cumulative site energy in kWh incremented by total_kw * dt_s / 3600"
+  - handle: 8
+    name: peak_kw
+    semantic_id: mining-oilgas.output.peak_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    source: derived
+    doc: "Held peak of total_kw in kW"
+  - handle: 9
+    name: headroom_kw
+    semantic_id: mining-oilgas.output.headroom_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: -10000.0
+    max: 10000.0
+    source: derived
+    doc: "Signed demand-cap headroom demand_cap_kw - total_kw in kW"
+  - handle: 10
+    name: shed_advisory_kw
+    semantic_id: mining-oilgas.output.shed_advisory_kw
+    value_type: Real
+    access: RO
+    unit: "kW"
+    min: 0.0
+    max: 10000.0
+    source: derived
+    doc: "Advisory-only shed suggestion max(0, total_kw - demand_cap_kw) in kW; no control write"
+  - handle: 11
+    name: gas_alarm_level
+    semantic_id: mining-oilgas.output.gas_alarm_level
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 3.0
+    source: derived
+    doc: "Gas alarm level max(ch4_level, h2s_level): 0 normal, 1 warn, 2 alarm, 3 unknown/fault"

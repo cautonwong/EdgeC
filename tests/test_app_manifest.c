@@ -739,6 +739,64 @@ static void test_contributes_mcp_tools_and_schedules(void **state) {
     }
 }
 
+static void test_domain_pack_fields_parse(void **state) {
+    (void)state;
+    char buf[1024];
+    char reason[160];
+    app_spec_t spec;
+    build_manifest(buf, sizeof(buf), "",
+                   ",\"domain\":\"basestation-energy\","
+                   "\"protocols\":[\"host-tags\",\"modbus\"],"
+                   "\"verification_level\":\"L2_SIM_E2E\","
+                   "\"verification_evidence\":\"fake-host scenario\"");
+    assert_int_equal(edge_app_manifest_validate_json(buf, reason, sizeof(reason)), 0);
+    assert_int_equal(edge_app_manifest_parse(buf, &spec, reason, sizeof(reason)), 0);
+    assert_string_equal(spec.domain, "basestation-energy");
+    assert_int_equal(spec.protocols_count, 2);
+    assert_string_equal(spec.protocols[0], "host-tags");
+    assert_string_equal(spec.protocols[1], "modbus");
+    assert_string_equal(spec.verification_level, "L2_SIM_E2E");
+    assert_string_equal(spec.verification_evidence, "fake-host scenario");
+
+    build_manifest(buf, sizeof(buf), "",
+                   ",\"verification_level\":\"L3_HARDWARE\","
+                   "\"verification_evidence\":\"bench log 2026-01-01\"");
+    assert_int_equal(edge_app_manifest_parse(buf, &spec, reason, sizeof(reason)), 0);
+    assert_string_equal(spec.verification_level, "L3_HARDWARE");
+    assert_string_equal(spec.verification_evidence, "bench log 2026-01-01");
+
+    assert_int_equal(edge_app_manifest_parse(minimal_manifest, &spec, reason, sizeof(reason)), 0);
+    assert_string_equal(spec.domain, "");
+    assert_int_equal(spec.protocols_count, 0);
+    assert_string_equal(spec.verification_level, "");
+    assert_string_equal(spec.verification_evidence, "");
+}
+
+static void expect_domain_pack_rejected(const char *extra, const char *expected) {
+    char buf[1024];
+    char reason[160];
+    app_spec_t spec;
+    build_manifest(buf, sizeof(buf), "", extra);
+    assert_int_equal(edge_app_manifest_validate_json(buf, reason, sizeof(reason)), -1);
+    assert_non_null(strstr(reason, expected));
+    assert_int_equal(edge_app_manifest_parse(buf, &spec, reason, sizeof(reason)), -1);
+}
+
+static void test_domain_pack_fields_rejections(void **state) {
+    (void)state;
+    expect_domain_pack_rejected(",\"verification_level\":\"L4_HARDWARE\"",
+                                "verification_level is invalid");
+    expect_domain_pack_rejected(",\"verification_level\":\"L3_HARDWARE\"",
+                                "requires verification_evidence");
+    expect_domain_pack_rejected(",\"protocols\":[\"zigbee\"]", "invalid protocol");
+    expect_domain_pack_rejected(",\"protocols\":[\"modbus\",\"modbus\"]",
+                                "duplicate protocol");
+    expect_domain_pack_rejected(",\"protocols\":[]", "non-empty array");
+    expect_domain_pack_rejected(",\"domain\":\"Bad_Domain\"", "domain must match");
+    expect_domain_pack_rejected(",\"verification_evidence\":\"\"",
+                                "verification_evidence must be 1..159");
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_valid_manifest),
@@ -763,6 +821,8 @@ int main(void) {
         cmocka_unit_test(test_settings_schema_rejections),
         cmocka_unit_test(test_accepts_v2_capabilities_and_enforces_abi_gate),
         cmocka_unit_test(test_contributes_mcp_tools_and_schedules),
+        cmocka_unit_test(test_domain_pack_fields_parse),
+        cmocka_unit_test(test_domain_pack_fields_rejections),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

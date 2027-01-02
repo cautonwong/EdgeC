@@ -20,6 +20,13 @@ PEAK 推迟与强制化霜）与温度越限记录面。纯 C11 核心，零堆�
 - `manifest.json` 的 `entry_sha256` 为 64 个 0 打包占位；本种子不进 `products/`
   产品闭包，不改 `products/`。
 
+### Domain pack 边界（domain-pack-spec-v1）
+
+- 适用：冷库/冷链群控的压缩机轮换错峰、谷电预冷、峰时抬设定、避峰化霜与温度越限内存记录面。
+- 不支持：不替代食品安全合规/HACCP 记录系统（无持久化、无时间戳完整性、无审计签名），不声称真机冷库控制器/传感器联调，也不含品牌适配 C 代码。
+- 依赖：宿主 tag 输入（manifest `capabilities.tags.read` 的 5 个点位）、`config/edge_point_mapping.yaml` 点位契约、profiles 下两份 UNCHECKED Modbus 设备模板。
+- 实测状态：verification_level=L2_SIM_E2E；catalog/seeds/index.json 证据为 gcc-run 单测 + eapp-host-run fake-host 场景 `coldchain-pack`；未真机，profiles 为 UNCHECKED 模板，未接真实冷库控制器/传感器。
+
 ## 文件
 
 | 路径 | 说明 |

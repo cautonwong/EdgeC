@@ -1,0 +1,25 @@
+# Tariff / energy meter terminal vendor B profile 'tariff_meter_brand_b':
+# declarative point mapping, zero C code.
+# UNCHECKED: no real-hardware evidence.  addr/scale/reg_type/fc/unit below
+# are UNCHECKED placeholders for a generic Modbus tariff terminal exposing
+# the current tariff period; fill them from the vendor manual on site
+# before shipping, then:
+#   hx schema validate catalog/seeds/coldchain-pack/profiles/tariff-meter-brand-b.yaml
+#   hx schema gen catalog/seeds/coldchain-pack/profiles/tariff-meter-brand-b.yaml -o <gen-dir>
+# Every point is access RO (read-only): this seed never writes to devices.
+kind: edge_point_mapping
+name: tariff_meter_brand_b_map
+prefix: tariff_meter_brand_b
+protocol: modbus
+schema_version: 1
+points:
+  - handle: 6001
+    name: COLDCHAIN_TARIFF
+    value_type: U64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (0=valley, 1=flat, 2=peak)
+    unit: ""
+    min: 0.0
+    max: 2.0
+    # UNCHECKED placeholder address
+    address: { unit_id: 2, fc: 3, addr: 0, reg_type: U16, count: 1 }
