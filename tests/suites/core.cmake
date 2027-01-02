@@ -83,6 +83,8 @@ add_edge_test(test_edge_authz_sqlite test_edge_authz_sqlite.c)
 add_edge_test(test_app_secret test_app_secret.c)
 target_link_libraries(test_app_secret PRIVATE crypto_backend_test_support)
 
+add_edge_test(test_crypto_soft_hsm test_crypto_soft_hsm.c)
+
 add_edge_test(test_app_task test_app_task.c)
 
 add_edge_test(test_app_backfill test_app_backfill.c)

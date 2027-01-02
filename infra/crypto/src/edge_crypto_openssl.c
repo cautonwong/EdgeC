@@ -57,9 +57,27 @@ static const EVP_MD *openssl_digest(crypto_hash_algo_t algo) {
             return EVP_sha384();
         case CRYPTO_HASH_SHA512:
             return EVP_sha512();
+        case CRYPTO_HASH_SM3:
+            return EVP_sm3();
         default:
             return NULL;
     }
+}
+
+/* Report only primitives this OpenSSL build actually provides. SM2/SM4 are
+ * intentionally absent: they live behind the slot-based soft HSM API in
+ * edge_gm_soft_hsm.h, not this raw-key ops table. */
+static uint32_t openssl_get_capabilities(void) {
+    uint32_t caps = 0;
+    if (EVP_aes_128_gcm() != NULL && EVP_aes_256_gcm() != NULL)
+        caps |= (uint32_t)CRYPTO_CAP_AES_GCM;
+    if (EVP_md5() != NULL) caps |= (uint32_t)CRYPTO_CAP_MD5;
+    if (EVP_sha1() != NULL && EVP_sha256() != NULL && EVP_sha384() != NULL &&
+        EVP_sha512() != NULL)
+        caps |= (uint32_t)CRYPTO_CAP_SHA;
+    if (EVP_sm3() != NULL) caps |= (uint32_t)CRYPTO_CAP_SM3;
+    caps |= (uint32_t)CRYPTO_CAP_ED25519;
+    return caps;
 }
 
 static int openssl_hash_calculate(crypto_hash_algo_t algo, const uint8_t *input, size_t ilen,
@@ -147,6 +165,7 @@ static int openssl_ed25519_public_key(const crypto_key_t *priv_key, uint8_t publ
 
 static const crypto_ops_t k_openssl_ops = {
     .name = "openssl-aes256gcm",
+    .get_capabilities = openssl_get_capabilities,
     .aes_gcm_process = openssl_gcm,
     .hash_calculate = openssl_hash_calculate,
     .hash_init = openssl_hash_init,

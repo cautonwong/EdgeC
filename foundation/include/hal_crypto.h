@@ -18,7 +18,8 @@ typedef enum {
     CRYPTO_CAP_CERT = 1 << 6,    // 证书解析与管理
     CRYPTO_CAP_HW_KEY = 1 << 7,  // 支持硬件隔离密钥
     CRYPTO_CAP_HMAC = 1 << 8,    // 支持 HMAC
-    CRYPTO_CAP_ED25519 = 1 << 9  // 支持 Ed25519 签名/验签
+    CRYPTO_CAP_ED25519 = 1 << 9, // 支持 Ed25519 签名/验签
+    CRYPTO_CAP_SM3 = 1 << 10     // 支持 SM3 摘要 (GB/T 32905)
 } crypto_cap_t;
 
 /**
@@ -29,7 +30,8 @@ typedef enum {
     CRYPTO_HASH_SHA1,
     CRYPTO_HASH_SHA256,
     CRYPTO_HASH_SHA384,
-    CRYPTO_HASH_SHA512
+    CRYPTO_HASH_SHA512,
+    CRYPTO_HASH_SM3
 } crypto_hash_algo_t;
 
 /**

@@ -7,6 +7,7 @@ set(SEC_SOURCES
     src/edge_esam_driver.c
     src/edge_sos_dscp.c
     src/edge_crypto_openssl.c
+    src/edge_gm_soft_hsm.c
 )
 
 # Compile the DPI entry points unconditionally so optional guard-port wiring
