@@ -71,10 +71,11 @@ static int send_request(int fd, const helper_request_t *req, const uint8_t *tail
     } control;
     memset(&control, 0, sizeof(control));
     if (fd_count > 0) {
-        if (fd_count > HELPER_FD_MAX) return -1;
+        if (fd_count > HELPER_FD_MAX || !fds) return -1;
         msg.msg_control = control.buf;
         msg.msg_controllen = CMSG_SPACE(fd_count * sizeof(int));
         struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+        if (!cmsg) return -1;
         cmsg->cmsg_level = SOL_SOCKET;
         cmsg->cmsg_type = SCM_RIGHTS;
         cmsg->cmsg_len = CMSG_LEN(fd_count * sizeof(int));

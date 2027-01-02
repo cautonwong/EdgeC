@@ -483,14 +483,15 @@ static int prepare_script_spawn(launch_spec_t *spec, const eapp_manifest_info_t 
     return EDGEC_LAUNCH_OK;
 }
 
-static void handle_client(int fd) {
+static int handle_client_read_request(int fd, launch_spec_t *spec, char *args[], char *env[],
+                                      int received[], size_t *received_count, pid_t *peer_pid) {
     struct timeval timeout = {.tv_sec = 5, .tv_usec = 0};
     (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     struct ucred cred;
     socklen_t cred_len = sizeof(cred);
     if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) != 0) {
         close(fd);
-        return;
+        return -1;
     }
     if (!uid_allowed(cred.uid)) {
         fprintf(stderr, "edgeos-launcher: denied spawn request from uid %u pid %d\n",
@@ -500,117 +501,163 @@ static void handle_client(int fd) {
          * peer see ECONNRESET and lose the denial report. */
         (void)recv(fd, g_wire, sizeof(g_wire), MSG_DONTWAIT);
         close(fd);
-        return;
+        return -1;
     }
 
     struct msghdr msg;
     memset(&msg, 0, sizeof(msg));
-    int received[EDGEC_LAUNCH_FD_MAX];
-    for (size_t i = 0; i < EDGEC_LAUNCH_FD_MAX; i++) received[i] = -1;
-    size_t received_count = 0;
-    int n = receive_fds(fd, &msg, received, EDGEC_LAUNCH_FD_MAX, &received_count);
+    memset(args, 0, EDGEC_LAUNCH_ARG_MAX * sizeof(args[0]));
+    memset(env, 0, EDGEC_LAUNCH_ARG_MAX * sizeof(env[0]));
+    int n = receive_fds(fd, &msg, received, EDGEC_LAUNCH_FD_MAX, received_count);
     if (n <= 0 || (size_t)n > EDGEC_LAUNCH_WIRE_MAX) {
-        close_received(received, received_count);
+        close_received(received, *received_count);
         (void)report(fd, EDGEC_LAUNCH_ERR_PROTOCOL, 0, 0);
         close(fd);
-        return;
+        return -1;
     }
 
-    launch_spec_t spec;
-    char *args[EDGEC_LAUNCH_ARG_MAX];
-    char *env[EDGEC_LAUNCH_ARG_MAX];
-    memset(args, 0, sizeof(args));
-    memset(env, 0, sizeof(env));
-    int rc = launcher_parse_wire(g_wire, (size_t)n, &spec, args, env);
-    if (rc == EDGEC_LAUNCH_OK && received_count != spec.fd_count) rc = EDGEC_LAUNCH_ERR_PROTOCOL;
+    int rc = launcher_parse_wire(g_wire, (size_t)n, spec, args, env);
+    if (rc == EDGEC_LAUNCH_OK && *received_count != spec->fd_count) rc = EDGEC_LAUNCH_ERR_PROTOCOL;
     if (rc != EDGEC_LAUNCH_OK) {
-        close_received(received, received_count);
+        close_received(received, *received_count);
         (void)report(fd, rc, 0, 0);
         close(fd);
-        return;
+        return -1;
     }
+    *peer_pid = cred.pid;
+    return 0;
+}
 
-    char reason[200];
+static int handle_client_load_manifest(int fd, launch_spec_t *spec,
+                                       eapp_manifest_info_t **minfo_out, uint8_t **payload_out,
+                                       size_t *payload_len_out, char reason[], size_t reason_size,
+                                       int received[], size_t received_count) {
     eapp_manifest_info_t *minfo = calloc(1, sizeof(*minfo));
     if (!minfo) {
         close_received(received, received_count);
         (void)report(fd, EDGEC_LAUNCH_ERR_SYSTEM, 0, 0);
         close(fd);
-        return;
+        return -1;
     }
     uint8_t *payload = NULL;
     size_t payload_len = 0;
-    if (launcher_read_eapp(g_apps_root, spec.app_id, g_pubkey, minfo, &payload, &payload_len,
-                           reason, sizeof(reason)) != 0) {
-        fprintf(stderr, "edgeos-launcher: refused %s: %s\n", spec.app_id, reason);
+    if (launcher_read_eapp(g_apps_root, spec->app_id, g_pubkey, minfo, &payload, &payload_len,
+                           reason, reason_size) != 0) {
+        fprintf(stderr, "edgeos-launcher: refused %s: %s\n", spec->app_id, reason);
         free(minfo);
         close_received(received, received_count);
         (void)report(fd, EDGEC_LAUNCH_ERR_SIGNATURE, 0, 0);
         close(fd);
-        return;
+        return -1;
     }
-    if (validate_launch_policy(&spec, minfo) != EDGEC_LAUNCH_OK) {
+    if (validate_launch_policy(spec, minfo) != EDGEC_LAUNCH_OK) {
         free(payload);
         free(minfo);
         close_received(received, received_count);
         (void)report(fd, EDGEC_LAUNCH_ERR_PRIVILEGE, 0, 0);
         close(fd);
-        return;
+        return -1;
     }
 
     int sidecar = strcmp(minfo->execution_profile, "sidecar") == 0;
-    int native = strcmp(minfo->execution_profile, "native") == 0;
-    int script = strcmp(minfo->execution_profile, "script") == 0;
     if (sidecar && !g_allow_sidecar_experimental) {
         /* Tier B stays unchartered: no-exec after the launcher exec is not
          * enforceable with the current seccomp filter, so fail closed unless
          * an operator explicitly starts the launcher in experimental mode. */
-        log_msg("refusing sidecar profile without --allow-sidecar-experimental", spec.app_id);
+        log_msg("refusing sidecar profile without --allow-sidecar-experimental", spec->app_id);
         free(payload);
         free(minfo);
         close_received(received, received_count);
         (void)report(fd, EDGEC_LAUNCH_ERR_PRIVILEGE, 0, 0);
         close(fd);
-        return;
+        return -1;
     }
     if (!sidecar) {
         /* Native/wasm/script always keep the seccomp minimal filter: socket()
          * is denied and allowlisted egress only leaves through the proxy fd. */
-        spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+        spec->seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    }
+    *minfo_out = minfo;
+    *payload_out = payload;
+    *payload_len_out = payload_len;
+    return 0;
+}
+
+static int handle_client_materialize_target(const launch_spec_t *spec,
+                                            const eapp_manifest_info_t *minfo, uint8_t *payload,
+                                            size_t payload_len, uint32_t *target_kind,
+                                            uint8_t sha256[32], char target[], size_t target_size,
+                                            int *target_fd, int *script_fd, char reason[],
+                                            size_t reason_size) {
+    int sidecar = strcmp(minfo->execution_profile, "sidecar") == 0;
+    int native = strcmp(minfo->execution_profile, "native") == 0;
+    int script = strcmp(minfo->execution_profile, "script") == 0;
+    int rc = EDGEC_LAUNCH_OK;
+    *target_kind = HELPER_TARGET_APP_HOST;
+    snprintf(target, target_size, "app-host");
+    if (native) {
+        rc = launcher_materialize_native(g_apps_root, spec->app_id, payload, payload_len,
+                                         minfo->entry_sha256, target, target_size, target_fd,
+                                         reason, reason_size);
+        if (rc == EDGEC_LAUNCH_OK && hex_to_digest(minfo->entry_sha256, sha256) != 0) {
+            if (*target_fd >= 0) close(*target_fd);
+            *target_fd = -1;
+            rc = EDGEC_LAUNCH_ERR_SIGNATURE;
+        }
+        *target_kind = HELPER_TARGET_NATIVE_MEMFD;
+    } else if (sidecar) {
+        rc = launcher_materialize_sidecar_memfd(payload, payload_len, target, target_size,
+                                                target_fd, sha256, reason, reason_size);
+        *target_kind = HELPER_TARGET_SIDECAR_PAYLOAD;
+    } else if (script) {
+        rc = launcher_materialize_script(g_apps_root, spec->app_id, payload, payload_len,
+                                         minfo->entry_sha256, target, target_size, script_fd,
+                                         reason, reason_size);
+        if (rc == EDGEC_LAUNCH_OK && hex_to_digest(minfo->entry_sha256, sha256) != 0) {
+            if (*script_fd >= 0) close(*script_fd);
+            *script_fd = -1;
+            rc = EDGEC_LAUNCH_ERR_SIGNATURE;
+        }
+        *target_kind = HELPER_TARGET_APP_HOST_SCRIPT;
+    }
+    if (rc == EDGEC_LAUNCH_OK && (sidecar || native || script)) {
+        fprintf(stderr, "edgeos-launcher: %s %s target %s\n",
+                native ? "native" : (sidecar ? "sidecar" : "script"), spec->app_id, target);
+    }
+    return rc;
+}
+
+static void handle_client(int fd) {
+    launch_spec_t spec;
+    char *args[EDGEC_LAUNCH_ARG_MAX];
+    char *env[EDGEC_LAUNCH_ARG_MAX];
+    int received[EDGEC_LAUNCH_FD_MAX];
+    for (size_t i = 0; i < EDGEC_LAUNCH_FD_MAX; i++) received[i] = -1;
+    size_t received_count = 0;
+    pid_t peer_pid = 0;
+    if (handle_client_read_request(fd, &spec, args, env, received, &received_count, &peer_pid) !=
+        0) {
+        return;
+    }
+
+    char reason[200];
+    eapp_manifest_info_t *minfo = NULL;
+    uint8_t *payload = NULL;
+    size_t payload_len = 0;
+    if (handle_client_load_manifest(fd, &spec, &minfo, &payload, &payload_len, reason,
+                                    sizeof(reason), received, received_count) != 0) {
+        return;
     }
 
     uint32_t target_kind = HELPER_TARGET_APP_HOST;
     uint8_t sha256[32];
     memset(sha256, 0, sizeof(sha256));
     char target[PATH_MAX];
-    snprintf(target, sizeof(target), "app-host");
     int target_fd = -1;
     int script_fd = -1;
-    if (native) {
-        rc = launcher_materialize_native(g_apps_root, spec.app_id, payload, payload_len,
-                                         minfo->entry_sha256, target, sizeof(target), &target_fd,
-                                         reason, sizeof(reason));
-        if (rc == EDGEC_LAUNCH_OK && hex_to_digest(minfo->entry_sha256, sha256) != 0) {
-            if (target_fd >= 0) close(target_fd);
-            target_fd = -1;
-            rc = EDGEC_LAUNCH_ERR_SIGNATURE;
-        }
-        target_kind = HELPER_TARGET_NATIVE_MEMFD;
-    } else if (sidecar) {
-        rc = launcher_materialize_sidecar_memfd(payload, payload_len, target, sizeof(target),
-                                                &target_fd, sha256, reason, sizeof(reason));
-        target_kind = HELPER_TARGET_SIDECAR_PAYLOAD;
-    } else if (script) {
-        rc = launcher_materialize_script(g_apps_root, spec.app_id, payload, payload_len,
-                                         minfo->entry_sha256, target, sizeof(target), &script_fd,
-                                         reason, sizeof(reason));
-        if (rc == EDGEC_LAUNCH_OK && hex_to_digest(minfo->entry_sha256, sha256) != 0) {
-            if (script_fd >= 0) close(script_fd);
-            script_fd = -1;
-            rc = EDGEC_LAUNCH_ERR_SIGNATURE;
-        }
-        target_kind = HELPER_TARGET_APP_HOST_SCRIPT;
-    }
+    int rc = handle_client_materialize_target(&spec, minfo, payload, payload_len, &target_kind,
+                                              sha256, target, sizeof(target), &target_fd,
+                                              &script_fd, reason, sizeof(reason));
     free(payload);
     if (rc != EDGEC_LAUNCH_OK) {
         if (target_fd >= 0) close(target_fd);
@@ -621,10 +668,6 @@ static void handle_client(int fd) {
         (void)report(fd, rc, 0, 0);
         close(fd);
         return;
-    }
-    if (sidecar || native || script) {
-        fprintf(stderr, "edgeos-launcher: %s %s target %s\n",
-                native ? "native" : (sidecar ? "sidecar" : "script"), spec.app_id, target);
     }
 
     app_slot_t *slot = free_slot();
@@ -662,7 +705,7 @@ static void handle_client(int fd) {
     script_spawn_argv_t script_argv;
     memset(&script_argv, 0, sizeof(script_argv));
     script_argv.child_fd = -1;
-    if (script) {
+    if (strcmp(minfo->execution_profile, "script") == 0) {
         int prep_rc = prepare_script_spawn(&spec, minfo, args, env, received, &total_fds,
                                            &script_fd, &script_argv, reason, sizeof(reason));
         if (prep_rc != EDGEC_LAUNCH_OK) {
@@ -699,7 +742,7 @@ static void handle_client(int fd) {
     }
     slot->used = 1;
     slot->pid = pid;
-    slot->peer_pid = cred.pid;
+    slot->peer_pid = peer_pid;
     slot->conn_fd = fd;
     slot->helper_fd = hfd;
     slot->uid = spec.uid;
