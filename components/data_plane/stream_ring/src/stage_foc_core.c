@@ -27,6 +27,8 @@ typedef struct {
     uint32_t output_tag;
 } foc_core_ctx_t;
 
+_Static_assert(sizeof(foc_core_ctx_t) <= 2048, "foc_core ctx exceeds stage state storage");
+
 /**
  * @brief FOC 核心处理函数
  * 输入向量 (PIPEMSG_TYPE_BATCH): [Ia, Ib, Theta, Id_ref, Iq_ref]
@@ -79,22 +81,19 @@ static stage_ret_t _foc_core_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
     return STAGE_OK;
 }
 
-static void _foc_core_cleanup(void *priv) {
-    foc_core_ctx_t *ctx = (foc_core_ctx_t *)priv;
-    if (ctx) free(ctx);
-}
-
-/**
- * @brief FOC 核心算子工厂
- */
-pipeline_stage_t *stage_foc_core_create(uint32_t output_tag, double v_dc, double dt, double kp_i, double ki_i) {
-    pipeline_stage_t *s = calloc(1, sizeof(pipeline_stage_t));
-    if (!s) return NULL;
-    foc_core_ctx_t *ctx = calloc(1, sizeof(foc_core_ctx_t));
-    if (!ctx) {
-        free(s);
-        return NULL;
+static pipeline_stage_t *_foc_core_build(pipeline_stage_storage_t *storage, uint32_t output_tag,
+                                         double v_dc, double dt, double kp_i, double ki_i) {
+    pipeline_stage_t *s;
+    if (storage) {
+        s = (pipeline_stage_t *)(void *)storage->raw;
+        memset(s, 0, sizeof(*s));
+        s->node_pooled = true;
+    } else {
+        s = calloc(1, sizeof(pipeline_stage_t));
+        if (!s) return NULL;
     }
+    foc_core_ctx_t *ctx = (foc_core_ctx_t *)s->storage_state;
+    memset(ctx, 0, sizeof(*ctx));
 
     ctx->output_tag = output_tag;
     ctx->v_dc = v_dc > 0 ? v_dc : 24.0;
@@ -109,12 +108,25 @@ pipeline_stage_t *stage_foc_core_create(uint32_t output_tag, double v_dc, double
     ctx->iq_pid.out_max = ctx->v_dc;
     ctx->iq_pid.out_min = -ctx->v_dc;
 
-    strncpy(s->name, "FOC_CORE", 31);
+    strncpy(s->name, "FOC_CORE", sizeof(s->name) - 1);
+    s->name[sizeof(s->name) - 1] = '\0';
     s->process = _foc_core_proc;
     s->priv_state = ctx;
-    s->cleanup_state = _foc_core_cleanup;
-
+    s->cleanup_state = NULL;
     return s;
+}
+
+/**
+ * @brief FOC 核心算子工厂
+ */
+pipeline_stage_t *stage_foc_core_create(uint32_t output_tag, double v_dc, double dt, double kp_i, double ki_i) {
+    return _foc_core_build(NULL, output_tag, v_dc, dt, kp_i, ki_i);
+}
+
+pipeline_stage_t *stage_foc_core_create_in(pipeline_stage_storage_t *storage, uint32_t output_tag,
+                                           double v_dc, double dt, double kp_i, double ki_i) {
+    if (!storage) return NULL;
+    return _foc_core_build(storage, output_tag, v_dc, dt, kp_i, ki_i);
 }
 
 

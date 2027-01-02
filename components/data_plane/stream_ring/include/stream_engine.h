@@ -106,6 +106,27 @@ struct pipeline_stage_s {
 };
 
 /**
+ * @brief Caller-owned storage for one standard stage node (#412).
+ *
+ * Measured sizeof(struct pipeline_stage_s) == 2496 bytes (alignof 16) with
+ * x86_64 gcc on 2027-01-01; rounded up to 3072 bytes (multiple of 16) to leave
+ * headroom. The implementation must keep
+ * `_Static_assert(sizeof(struct pipeline_stage_s) <= sizeof(pipeline_stage_storage_t))`.
+ *
+ * Ownership contract:
+ *  - The caller owns the storage and it must outlive the stage's use in the
+ *    pipeline (including any attached pipeline nodes).
+ *  - The engine does not free this node: the node is marked node_pooled, so
+ *    destroy/clear/replace only clear fields and never release() or free() it.
+ *  - One storage must not back two live stages at the same time.
+ *  - Before reusing the storage to construct another stage, detach the old
+ *    node from its pipeline (e.g. stream_engine_clear_pipeline_stages).
+ */
+typedef struct {
+    alignas(max_align_t) uint8_t raw[3072];
+} pipeline_stage_storage_t;
+
+/**
  * @brief 线程安全/循环重用的 Stage 节点静态分配器 (Zero-Alloc)
  *
  * 从调用方引擎的 stage arena 分配；无空闲槽时返回 NULL（调用方必须
@@ -289,6 +310,54 @@ pipeline_stage_t *stage_reflex_logic_create(stream_engine_t *engine,
 // --- Sprint 3: 工业级算法库扩展 ---
 pipeline_stage_t *stage_moving_average_create(stream_engine_t *engine, uint32_t window_size);
 pipeline_stage_t *stage_rbe_create(stream_engine_t *engine, double threshold_pct);
+
+// --- Caller-allocated standard stage constructors (#412) ---
+// Each stage_X_create_in places one stage node in caller-owned storage without
+// dynamic allocation (see pipeline_stage_storage_t ownership contract above).
+// Passing storage == NULL returns NULL.
+pipeline_stage_t *stage_filter_create_in(pipeline_stage_storage_t *storage, uint32_t tag_id);
+pipeline_stage_t *stage_filter_range_create_in(pipeline_stage_storage_t *storage, double min, double max);
+pipeline_stage_t *stage_transform_create_in(pipeline_stage_storage_t *storage, double alpha, double beta);
+pipeline_stage_t *stage_ema_create_in(pipeline_stage_storage_t *storage, double alpha);
+pipeline_stage_t *stage_clamp_create_in(pipeline_stage_storage_t *storage, double min, double max);
+pipeline_stage_t *stage_peak_shaving_create_in(pipeline_stage_storage_t *storage, double threshold_w,
+                                               uint32_t ctrl_tag);
+pipeline_stage_t *stage_accumulate_create_in(pipeline_stage_storage_t *storage);
+pipeline_stage_t *stage_periodic_freeze_create_in(pipeline_stage_storage_t *storage, int kind);
+pipeline_stage_t *stage_time_guard_create_in(pipeline_stage_storage_t *storage);
+pipeline_stage_t *stage_reflex_logic_create_in(pipeline_stage_storage_t *storage,
+                                               stream_control_ops_t control_ops, uint32_t bus_id,
+                                               const char *proto, uint32_t target_tag,
+                                               double threshold, bool greater_than, double action_val);
+pipeline_stage_t *stage_rbe_create_in(pipeline_stage_storage_t *storage, double threshold_pct);
+
+// --- Caller-allocated algorithm stage constructors (#412) ---
+// Same ownership contract as the block above: storage == NULL returns NULL and
+// the node lives in storage with node_pooled = true (engine never frees it).
+pipeline_stage_t *stage_advanced_pid_create_in(pipeline_stage_storage_t *storage, double kp,
+                                               double ki, double kd, double setpoint,
+                                               double out_min, double out_max, uint32_t out_tag);
+pipeline_stage_t *stage_battery_guard_create_in(pipeline_stage_storage_t *storage,
+                                                const battery_limit_t *limits);
+pipeline_stage_t *stage_dsp_rms_create_in(pipeline_stage_storage_t *storage, uint32_t output_tag_id);
+pipeline_stage_t *stage_energy_integrator_create_in(pipeline_stage_storage_t *storage,
+                                                    uint32_t state_tag_id);
+pipeline_stage_t *stage_foc_core_create_in(pipeline_stage_storage_t *storage, uint32_t output_tag,
+                                           double v_dc, double dt, double kp_i, double ki_i);
+pipeline_stage_t *stage_iir_filter_create_in(pipeline_stage_storage_t *storage, uint32_t order,
+                                             const double *b, const double *a);
+pipeline_stage_t *stage_kinematics_create_in(pipeline_stage_storage_t *storage, uint32_t output_tag,
+                                             double l1, double l2);
+// Max moving-average window that fits in storage_state after _ma_st_t:
+// (2048 - aligned_offsetof(double)) / sizeof(double) = (2048 - 32) / 8 = 252.
+// standard_stages.c _Static_asserts the aligned offset + 252 doubles fit.
+#define STAGE_MOVING_AVERAGE_INLINE_MAX_WINDOW 252
+pipeline_stage_t *stage_moving_average_create_in(pipeline_stage_storage_t *storage,
+                                                 uint32_t window_size);
+pipeline_stage_t *stage_notch_filter_create_in(pipeline_stage_storage_t *storage, double f0,
+                                               double fs, double q_factor, uint32_t output_tag);
+pipeline_stage_t *stage_transfer_fn_create_in(pipeline_stage_storage_t *storage,
+                                              const edge_stage_def_t *def);
 
 // --- Stage factories (declared so definitions and callers share one signature) ---
 void stream_engine_register_sim_pipeline(stream_engine_t *engine, const stream_bus_port_t *bus, uint32_t trigger_tag, uint32_t target_tag);

@@ -17,6 +17,8 @@ typedef struct {
     uint32_t output_tag;
 } kinematics_st_t;
 
+_Static_assert(sizeof(kinematics_st_t) <= 2048, "kinematics ctx exceeds stage state storage");
+
 /**
  * @brief SCARA 逆运动学解算
  * 输入向量 (PIPEMSG_TYPE_BATCH): [X, Y, Z, Yaw]
@@ -72,9 +74,30 @@ static stage_ret_t _kinematics_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
     return STAGE_OK;
 }
 
-static void _kinematics_cleanup(void *priv) {
-    kinematics_st_t *ctx = (kinematics_st_t *)priv;
-    if (ctx) free(ctx);
+static pipeline_stage_t *_kinematics_build(pipeline_stage_storage_t *storage, uint32_t output_tag,
+                                           double l1, double l2) {
+    pipeline_stage_t *s;
+    if (storage) {
+        s = (pipeline_stage_t *)(void *)storage->raw;
+        memset(s, 0, sizeof(*s));
+        s->node_pooled = true;
+    } else {
+        s = calloc(1, sizeof(pipeline_stage_t));
+        if (!s) return NULL;
+    }
+    kinematics_st_t *ctx = (kinematics_st_t *)s->storage_state;
+    memset(ctx, 0, sizeof(*ctx));
+
+    ctx->output_tag = output_tag;
+    ctx->l1 = l1 > 0 ? l1 : 0.4;
+    ctx->l2 = l2 > 0 ? l2 : 0.3;
+
+    strncpy(s->name, "KINEMATICS_IK", sizeof(s->name) - 1);
+    s->name[sizeof(s->name) - 1] = '\0';
+    s->process = _kinematics_proc;
+    s->priv_state = ctx;
+    s->cleanup_state = NULL;
+    return s;
 }
 
 /**
@@ -82,24 +105,13 @@ static void _kinematics_cleanup(void *priv) {
  * 参数: u1=output_tag, f1=l1, f2=l2
  */
 pipeline_stage_t *stage_kinematics_create(uint32_t output_tag, double l1, double l2) {
-    pipeline_stage_t *s = calloc(1, sizeof(pipeline_stage_t));
-    if (!s) return NULL;
-    kinematics_st_t *ctx = calloc(1, sizeof(kinematics_st_t));
-    if (!ctx) {
-        free(s);
-        return NULL;
-    }
+    return _kinematics_build(NULL, output_tag, l1, l2);
+}
 
-    ctx->output_tag = output_tag;
-    ctx->l1 = l1 > 0 ? l1 : 0.4;
-    ctx->l2 = l2 > 0 ? l2 : 0.3;
-
-    strncpy(s->name, "KINEMATICS_IK", 31);
-    s->process = _kinematics_proc;
-    s->priv_state = ctx;
-    s->cleanup_state = _kinematics_cleanup;
-
-    return s;
+pipeline_stage_t *stage_kinematics_create_in(pipeline_stage_storage_t *storage, uint32_t output_tag,
+                                             double l1, double l2) {
+    if (!storage) return NULL;
+    return _kinematics_build(storage, output_tag, l1, l2);
 }
 
 pipeline_stage_t *stage_kinematics_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {

@@ -451,6 +451,8 @@ add_edge_test(test_pid_antiwindup test_pid_antiwindup.c)
 
 add_edge_test(test_standard_stages_math test_standard_stages_math.c)
 
+add_edge_test(test_stage_create_in test_stage_create_in.c)
+
 add_edge_test(test_stream_engine_industrial test_stream_engine_industrial.c)
 
 add_edge_test(test_stream_engine_timeguard test_stream_engine_timeguard.c)

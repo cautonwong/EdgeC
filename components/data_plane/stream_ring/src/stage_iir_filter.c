@@ -46,6 +46,33 @@ static stage_ret_t _iir_filter_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
     return STAGE_OK;
 }
 
+static pipeline_stage_t *_iir_filter_build(stream_engine_t *engine,
+                                           pipeline_stage_storage_t *storage, uint32_t order,
+                                           const double *b, const double *a) {
+    if (order == 0 || order > IIR_MAX_ORDER || !b || !a) return NULL;
+    pipeline_stage_t *s;
+    if (storage) {
+        s = (pipeline_stage_t *)(void *)storage->raw;
+        memset(s, 0, sizeof(*s));
+        s->node_pooled = true;
+    } else {
+        s = stream_stage_alloc_node(engine);
+        if (!s) return NULL;
+    }
+    iir_filter_ctx_t *ctx = (iir_filter_ctx_t *)s->storage_state;
+    memset(ctx, 0, sizeof(*ctx));
+
+    ctx->order = order;
+    memcpy(ctx->b, b, (order + 1) * sizeof(double));
+    memcpy(ctx->a, a, (order + 1) * sizeof(double));
+
+    snprintf(s->name, sizeof(s->name), "IIR_Filter_%u", order);
+    s->process = _iir_filter_proc;
+    s->priv_state = ctx;
+    s->cleanup_state = NULL;
+    return s;
+}
+
 /**
  * @brief 创建 IIR 滤波器算子
  * @param order 阶数
@@ -54,20 +81,11 @@ static stage_ret_t _iir_filter_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
  */
 pipeline_stage_t *stage_iir_filter_create(stream_engine_t *engine, uint32_t order,
                                           const double *b, const double *a) {
-    if (order == 0 || order > IIR_MAX_ORDER || !b || !a) return NULL;
-    pipeline_stage_t *s = stream_stage_alloc_node(engine);
-    if (!s) return NULL;
-    iir_filter_ctx_t *ctx = (iir_filter_ctx_t *)s->storage_state;
-    memset(ctx, 0, sizeof(*ctx));
+    return _iir_filter_build(engine, NULL, order, b, a);
+}
 
-    ctx->order = order;
-    memcpy(ctx->b, b, (order + 1) * sizeof(double));
-    memcpy(ctx->a, a, (order + 1) * sizeof(double));
-
-    snprintf(s->name, 31, "IIR_Filter_%u", order);
-    s->process = _iir_filter_proc;
-    s->priv_state = ctx;
-    s->cleanup_state = NULL;
-
-    return s;
+pipeline_stage_t *stage_iir_filter_create_in(pipeline_stage_storage_t *storage, uint32_t order,
+                                             const double *b, const double *a) {
+    if (!storage) return NULL;
+    return _iir_filter_build(NULL, storage, order, b, a);
 }

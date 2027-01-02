@@ -18,6 +18,8 @@ typedef struct {
     bool is_dirty;           // 是否有未保存的变更
 } energy_ctx_t;
 
+_Static_assert(sizeof(energy_ctx_t) <= 2048, "energy_integrator ctx exceeds stage state storage");
+
 /**
  * @brief 电能算子处理逻辑 (Multi-modal Operator)
  */
@@ -74,29 +76,40 @@ static stage_ret_t _energy_integrator_proc(pipeline_stage_t *s, pipe_msg_t *msg)
     return STAGE_OK;
 }
 
-static void _energy_integrator_cleanup(void *p) {
-    free(p);
+static pipeline_stage_t *_energy_integrator_build(pipeline_stage_storage_t *storage,
+                                                  uint32_t state_tag_id) {
+    pipeline_stage_t *s;
+    if (storage) {
+        s = (pipeline_stage_t *)(void *)storage->raw;
+        memset(s, 0, sizeof(*s));
+        s->node_pooled = true;
+    } else {
+        s = calloc(1, sizeof(pipeline_stage_t));
+        if (!s) return NULL;
+    }
+    energy_ctx_t *ctx = (energy_ctx_t *)s->storage_state;
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->state_tag_id = state_tag_id;
+
+    strncpy(s->name, "energy_integrator", sizeof(s->name) - 1);
+    s->name[sizeof(s->name) - 1] = '\0';
+    s->process = _energy_integrator_proc;
+    s->priv_state = ctx;
+    s->cleanup_state = NULL;
+    return s;
 }
 
 /**
  * @brief 创建电能积分算子工厂
  */
 pipeline_stage_t *stage_energy_integrator_create(uint32_t state_tag_id) {
-    pipeline_stage_t *s = calloc(1, sizeof(pipeline_stage_t));
-    if (!s) return NULL;
-    strncpy(s->name, "energy_integrator", 31);
-    s->process = _energy_integrator_proc;
+    return _energy_integrator_build(NULL, state_tag_id);
+}
 
-    energy_ctx_t *ctx = calloc(1, sizeof(energy_ctx_t));
-    if (!ctx) {
-        free(s);
-        return NULL;
-    }
-    ctx->state_tag_id = state_tag_id;
-
-    s->priv_state = ctx;
-    s->cleanup_state = _energy_integrator_cleanup;
-    return s;
+pipeline_stage_t *stage_energy_integrator_create_in(pipeline_stage_storage_t *storage,
+                                                    uint32_t state_tag_id) {
+    if (!storage) return NULL;
+    return _energy_integrator_build(storage, state_tag_id);
 }
 
 pipeline_stage_t *stage_energy_integrator_create_v2(const edge_stage_def_t *def,
