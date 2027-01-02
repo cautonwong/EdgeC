@@ -12,7 +12,8 @@
 | `iems` | `build/products/iems/bin/iems` | IEMS |
 | `iems-cli` | `build/products/iems/bin/iems-cli` | IEMS 与 MCP CLI |
 | `app-host` | `libexec/edgeos/app-host` | IEMS（单产品）/ 全部（全产品构建）应用 |
-| `edgeos-launcher` | `libexec/edgeos/edgeos-launcher` | IEMS（单产品）/ 全部（全产品构建）应用 |
+| `edgeos-launcher` | `libexec/edgeos/edgeos-launcher` | IEMS（单产品）/ 全部（全产品构建）应用（非 root 监督面） |
+| `edgeos-launcher-helper` | `libexec/edgeos/edgeos-launcher-helper` | 仅 `edgeos-launcher` 通过固定 UDS 协议调用（root 极小特权面） |
 | `appctl`、`edgeos-pack`、`edgeos-backup` | `bin/` | 运维 |
 | `web_ui_dcu`、`web_ui_iems` | `products/<p>/www` | Web UI |
 
@@ -130,9 +131,9 @@ ctest --test-dir build --output-on-failure
 
 脚本 `./build.sh` 使用 Debug 与 `-DENABLE_WEB_BUILD=ON`（`build.sh:50`）；真实选项是 `ENABLE_WEB_BUILD`，默认即 ON，脚本还运行部分架构门禁（D-02 已修复旧 `-DENABLE_UI=ON` 问题）。
 
-打包用 CPack，产物是 TGZ 与 DEB（`CMakeLists.txt:544-602`，prefix `/usr`）。`cmake/EdgePackaging.cmake` 将 3 个 systemd 单元（`edge-iems.service`、`edge-dcu.service`、`edgeos-launcher.service`；`edge-webd@.service` 因 CMake 不构建/安装 `edge-webd` 二进制而明确不随包安装）、sysusers/tmpfiles、默认 `/etc/edgec` 与 `/etc/edgeos` 配置、LICENSE/NOTICE/README、SPDX/CycloneDX SBOM 装入 staging，并由 `cmake/install_runtime_deps.py` 按已安装 ELF 的 DT_NEEDED 把 `.local/<platform>/lib` 私有共享库连同 SONAME 符号链打进 `/usr/lib`（缺私有库即失败）；DEB 控制文件在 `packaging/debian/`（`conffiles`、`postinst`、`postrm`）。CI 在 `x86_64_release` 与 `arm64` 的 full 发布矩阵打包后运行 `python3 ci/scripts/check_package_contents.py --root . --build build` 校验运行库、单元、配置、许可证与 SBOM，并断言 `edge-webd@.service` 不在包内；该守卫的 `--selftest` 由 `run_guard_selftest.py` 执行。产品安装规则仍不统一：只有 DCU 调用 `install_edge_product`（`targets/dcu/CMakeLists.txt:156`）；IEMS 直接安装二进制（`targets/iems/CMakeLists.txt:211`、`:238`），D-03 仍开放。
+打包用 CPack，产物是 TGZ 与 DEB（`CMakeLists.txt:544-602`，prefix `/usr`）。`cmake/EdgePackaging.cmake` 将 4 个 systemd 单元（`edge-iems.service`、`edge-dcu.service`、`edgeos-launcher.service`、`edgeos-launcher-helper.service`；`edge-webd@.service` 因 CMake 不构建/安装 `edge-webd` 二进制而明确不随包安装）、sysusers/tmpfiles、默认 `/etc/edgec` 与 `/etc/edgeos` 配置、LICENSE/NOTICE/README、SPDX/CycloneDX SBOM 装入 staging，并由 `cmake/install_runtime_deps.py` 按已安装 ELF 的 DT_NEEDED 把 `.local/<platform>/lib` 私有共享库连同 SONAME 符号链打进 `/usr/lib`（缺私有库即失败）；DEB 控制文件在 `packaging/debian/`（`conffiles`、`postinst`、`postrm`）。CI 在 `x86_64_release` 与 `arm64` 的 full 发布矩阵打包后运行 `python3 ci/scripts/check_package_contents.py --root . --build build` 校验运行库、单元、配置、许可证与 SBOM，并断言 `edge-webd@.service` 不在包内；该守卫的 `--selftest` 由 `run_guard_selftest.py` 执行。产品安装规则仍不统一：只有 DCU 调用 `install_edge_product`（`targets/dcu/CMakeLists.txt:156`）；IEMS 直接安装二进制（`targets/iems/CMakeLists.txt:211`、`:238`），D-03 仍开放。
 
-运行时部署由 systemd 单元覆盖：`deploy/systemd/edgeos-launcher.service`、`deploy/systemd/edge-webd@.service`、`targets/dcu/systemd/edge-dcu.service`、`targets/iems/systemd/edge-iems.service`；CPack 包安装前三个单元（`edge-iems`、`edge-dcu`、`edgeos-launcher`），`edge-webd@.service` 仅保留在 `deploy/systemd/` 供 Go/Web 部署使用。已知部署缺口（DCU 单元缺 `edge-launcher` 组/`After`、单产品 DCU 构建缺 launcher/app-host、IEMS apps 目录属主、`edge-webd@` socket 默认名不一致）见 `docs/architecture/01-system-context.md` 的“已知部署缺口”。Docker 交付仍存在（`docker/Dockerfile.prod:71-72`），并已随包复制 SBOM、LICENSE/NOTICE 与 open62541 许可文件。
+运行时部署由 systemd 单元覆盖：`deploy/systemd/edgeos-launcher.service`、`deploy/systemd/edgeos-launcher-helper.service`、`deploy/systemd/edge-webd@.service`、`targets/dcu/systemd/edge-dcu.service`、`targets/iems/systemd/edge-iems.service`；CPack 包安装四个单元（`edge-iems`、`edge-dcu`、`edgeos-launcher`、`edgeos-launcher-helper`），`edge-webd@.service` 仅保留在 `deploy/systemd/` 供 Go/Web 部署使用。已知部署缺口（DCU 单元缺 `edge-launcher` 组/`After`、单产品 DCU 构建缺 launcher/app-host、IEMS apps 目录属主、`edge-webd@` socket 默认名不一致）见 `docs/architecture/01-system-context.md` 的“已知部署缺口”。Docker 交付仍存在（`docker/Dockerfile.prod:71-72`），并已随包复制 SBOM、LICENSE/NOTICE 与 open62541 许可文件。
 
 ## 5. 组合规则
 

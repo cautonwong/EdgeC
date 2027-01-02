@@ -15,7 +15,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "sandbox.h"
+#include "cgroup_delegate.h"
 
 #define EXPECTED_SUBTREE "+memory +pids +cpu\n"
 

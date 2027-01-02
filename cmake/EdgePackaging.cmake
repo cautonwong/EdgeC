@@ -17,6 +17,7 @@ install(FILES
         "${CMAKE_SOURCE_DIR}/targets/iems/systemd/edge-iems.service"
         "${CMAKE_SOURCE_DIR}/targets/dcu/systemd/edge-dcu.service"
         "${CMAKE_SOURCE_DIR}/deploy/systemd/edgeos-launcher.service"
+        "${CMAKE_SOURCE_DIR}/deploy/systemd/edgeos-launcher-helper.service"
         DESTINATION lib/systemd/system)
 
 # ---------------------------------------------------------------------------

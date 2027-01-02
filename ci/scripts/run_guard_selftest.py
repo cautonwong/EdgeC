@@ -3451,6 +3451,19 @@ def main():
         return 1
     print("  ✅ [LIVE_SELFTEST_PASS] check_hot_path_regressions.py --selftest")
 
+    # E2E process-tree discovery must keep finding app-host as a grandchild
+    # (launcher -> helper -> app-host, #652), not only as a direct child.
+    rc, out, err = run_cmd([
+        sys.executable,
+        os.path.join(REPO_ROOT, "tests", "e2e", "app_platform_e2e.py"),
+        "--selftest",
+    ])
+    if rc != 0:
+        print(f"❌ [LIVE_SELFTEST_FAIL] app_platform_e2e.py descendant search rejected its "
+              f"own fixtures:\n{out}{err}")
+        return 1
+    print("  ✅ [LIVE_SELFTEST_PASS] app_platform_e2e.py --selftest")
+
     for selftest_script in ("check_binary_hardening.py", "check_systemd_units.py",
                             "check_package_contents.py"):
         rc, out, err = run_cmd([

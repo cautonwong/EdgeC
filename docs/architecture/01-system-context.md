@@ -17,7 +17,8 @@ EdgeC（产品名 EdgeOS）运行在嵌入式 Linux 上，面向电力、储能�
 | 交付物 | 作用 | 入口 |
 |---|---|---|
 | `app-host` | 每个 WASM 应用一个独立进程，进程内链接 WAMR | `targets/app-host/main.c:308` |
-| `edgeos-launcher` | 唯一特权服务：校验 `.eapp`、沙箱、拉起并监督 app-host | `targets/edgeos-launcher/main.c:458` |
+| `edgeos-launcher` | 非 root 监督服务：UDS 管理面、SO_PEERCRED、`.eapp` 验签/清单/策略、配额记账、经 helper 拉起与监督 app-host | `targets/edgeos-launcher/main.c` |
+| `edgeos-launcher-helper` | 极小 root helper：唯一持权边界，仅 SPAWN 时做 setuid/setgid、mount namespace、chown、cgroup/kill 与 sidecar 物化 | `targets/edgeos-launcher/helper_main.c` |
 | `edge-webd` | 唯一 Go 二进制：TLS、认证、RBAC、CSRF、静态 WebUI、WS | `go/cmd/edge-webd` |
 | `appctl`、`edgeos-pack`、`edgeos-backup` | 运维工具 | `tools/appctl`、`tools/edgeos-pack`、`tools/edgeos-backup` |
 | 静态 WebUI | 产品前端资源 | `cmake/WebBuild.cmake` |
@@ -27,7 +28,8 @@ EdgeC（产品名 EdgeOS）运行在嵌入式 Linux 上，面向电力、储能�
 
 | 单元 | 用户 | 作用 |
 |---|---|---|
-| `edgeos-launcher.service` | root，组 `edge-launcher` | 常驻特权服务，监听 `/run/edgeos/launcher.sock` |
+| `edgeos-launcher.service` | `edge-launcher`，附加组 `edgec`，空 capability | 常驻非 root 监督服务，监听 `/run/edgeos/launcher.sock`，经 `/run/edgeos-helper/helper.sock` 调用 helper |
+| `edgeos-launcher-helper.service` | root，组 `edge-launcher` | 常驻极小特权 helper，仅接受 `edge-launcher` 的固定结构体请求 |
 | `edge-iems.service` | `edge-iems`，附加组 `edge-launcher` | IEMS 产品进程，监听 `/run/edgec/iems.sock` |
 | `edge-dcu.service` | `edge-dcu`，组 `edgec`（未加入 `edge-launcher`） | DCU 产品进程，监听 `/run/edgec/dcu.sock` |
 | `edge-webd@<product>.service` | `edge-web` | 每个产品一个 Web 网关实例 |
@@ -42,10 +44,11 @@ EdgeC（产品名 EdgeOS）运行在嵌入式 Linux 上，面向电力、储能�
 
 ```text
 systemd (root)
- ├─ edgeos-launcher.service        root, 常驻   /run/edgeos/launcher.sock
+ ├─ edgeos-launcher.service        edge-launcher(非 root), 常驻   /run/edgeos/launcher.sock
+ ├─ edgeos-launcher-helper.service root(极小), 常驻   /run/edgeos-helper/helper.sock
  ├─ edge-iems / edge-dcu            非 root, 常驻  /run/edgec/<product>.sock (UDS HTTP)
  │    └─ 启动请求 ──SEQPACKET + SCM_RIGHTS──> launcher
- │                                   └─ fork/exec ──> app-host ×N（进程内链接 WAMR）
+ │                                   └─ 固定协议 ──> helper ── fork/exec ──> app-host ×N（进程内链接 WAMR）
  └─ edge-webd@<product>             非 root, 常驻  TCP/TLS
 浏览器 ──TLS──> edge-webd ──HTTP/1.1 over UDS──> 产品
 app-host <──fd 3: 4B 大端长度 + JSON──> 产品
@@ -64,7 +67,7 @@ app-host 与 edge-webd 无直连；所有跨域数据经产品中转。
 
 生命周期：
 
-- 启动：产品 app-manager 生成启动描述；launcher 校验 `.eapp` 签名与路径，设置 cgroup、只读挂载、专属 UID 与 seccomp，`fexecve` 进入 `app-host`。
+- 启动：产品 app-manager 生成启动描述；非 root launcher 校验 `.eapp` 签名与路径并做策略/配额预检，再经固定结构体协议交给 root helper 设置 cgroup、只读挂载、专属 UID 与 seccomp，`fexecve` 进入 `app-host`。
 - 停止：产品发 `app_will_stop`，等 2 秒 ack，关闭控制 fd；launcher 发 SIGTERM，2 秒后 SIGKILL。
 - 异常退出：launcher 报 `launch_exit` 并给产品 SIGCHLD。IEMS 按 1/2/4/8/16 秒退避重试，最多 5 次；DCU 固定 100 ms。
 - launcher 退出：产品轮询控制 fd，读到 EOF 即认定应用退出。

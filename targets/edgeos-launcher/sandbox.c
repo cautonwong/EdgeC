@@ -27,6 +27,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "cgroup_delegate.h"
 #include "edge_fs_sync.h"
 
 _Static_assert(sizeof(launcher_child_result_t) == 8, "child result is pipe-stable");
@@ -50,60 +51,6 @@ static int write_text(const char *dir, const char *file, const char *text) {
     close(fd);
     errno = saved;
     return wrote == (ssize_t)len ? 0 : -1;
-}
-
-int launcher_mkdir_p(const char *path) {
-    return edge_fs_mkdir_p(path);
-}
-
-/* systemd Delegate=yes places the launcher in the unit cgroup, where enabling a
- * child controller hits the no-internal-process rule (EBUSY). Move the launcher
- * into <root>/daemon, then enable controllers top-down. */
-int launcher_cgroup_delegate(const char *cgroup_root) {
-    if (!cgroup_root || cgroup_root[0] == '\0') return 0;
-    char path[PATH_MAX];
-    struct stat st;
-    int n = snprintf(path, sizeof(path), "%s/cgroup.procs", cgroup_root);
-    if (n < 0 || (size_t)n >= sizeof(path) || stat(path, &st) != 0) return 0;
-    n = snprintf(path, sizeof(path), "%s/cgroup.subtree_control", cgroup_root);
-    if (n < 0 || (size_t)n >= sizeof(path) || stat(path, &st) != 0) return 0;
-
-    char daemon[PATH_MAX];
-    n = snprintf(daemon, sizeof(daemon), "%s/daemon", cgroup_root);
-    if (n < 0 || (size_t)n >= sizeof(daemon)) {
-        errno = ENAMETOOLONG;
-        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "cgroup daemon path");
-        return -1;
-    }
-    if (mkdir(daemon, 0755) != 0 && errno != EEXIST) {
-        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "cgroup daemon mkdir");
-        return -1;
-    }
-    char pid_text[32];
-    snprintf(pid_text, sizeof(pid_text), "%d\n", (int)getpid());
-    if (write_text(daemon, "cgroup.procs", pid_text) != 0) {
-        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "daemon cgroup.procs");
-        return -1;
-    }
-    if (write_text(cgroup_root, "cgroup.subtree_control", "+memory +pids +cpu\n") != 0) {
-        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "root cgroup.subtree_control");
-        return -1;
-    }
-    n = snprintf(path, sizeof(path), "%s/edgeos", cgroup_root);
-    if (n < 0 || (size_t)n >= sizeof(path)) {
-        errno = ENAMETOOLONG;
-        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "edgeos cgroup path");
-        return -1;
-    }
-    if (mkdir(path, 0755) != 0 && errno != EEXIST) {
-        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "edgeos cgroup mkdir");
-        return -1;
-    }
-    if (write_text(path, "cgroup.subtree_control", "+memory +pids +cpu\n") != 0) {
-        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "edgeos cgroup.subtree_control");
-        return -1;
-    }
-    return 0;
 }
 
 int launcher_resolve_target(const char *apps_root, const launch_spec_t *spec, char *out,
@@ -675,7 +622,7 @@ int launcher_build_fd_env(uint32_t fd_count, int egress_proxy_fd,
 }
 
 int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, int target_fd,
-                           const char *argv0, const char *args[], const char *env[],
+                           const char *argv0, const char *const args[], const char *const env[],
                            const int received[], int keep_fd, int result_fd, int egress_proxy_fd,
                            const int point_shm_fds[EDGEC_LAUNCH_POINT_SHM_FD_COUNT],
                            int exclude_fd, int native_no_exec, uint32_t *degraded) {

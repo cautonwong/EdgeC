@@ -90,17 +90,13 @@ int launcher_build_script_grants(const eapp_manifest_info_t *info, char **out, c
                                  size_t reason_size);
 
 /**
- * Extract a sidecar payload to the root-owned `<apps_root>/<app_id>/app.payload`
- * with a unique random-suffixed O_EXCL|O_NOFOLLOW temp creation (no
- * pre-unlink) and an fd-anchored reopen, verify its SHA-256 against the signed
- * payload bytes, and open the executable image for fexecve(). app_id must be a
- * single valid path component and the app directory must already exist and
- * resolve inside apps_root. Returns 0 with out/out_fd, or a negative
- * edge_launch_error_t.
+ * Copy a verified sidecar ELF payload into a sealed memfd and return its
+ * SHA-256 digest for the privileged helper, which materializes the root-owned
+ * `app.payload`, verifies the digest and fexecve()s it. Non-ELF payloads fail
+ * with EDGEC_LAUNCH_ERR_PATH.
  */
-int launcher_materialize_sidecar(const char *apps_root, const char *app_id,
-                                 const uint8_t *payload, size_t payload_len, char *out,
-                                 size_t out_size, int *out_fd, char *reason,
-                                 size_t reason_size);
+int launcher_materialize_sidecar_memfd(const uint8_t *payload, size_t payload_len, char *out,
+                                       size_t out_size, int *out_fd, uint8_t digest_out[32],
+                                       char *reason, size_t reason_size);
 
 #endif
