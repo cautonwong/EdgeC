@@ -18,8 +18,31 @@ struct edge_matrix_s {
     double inline_data[EDGE_MATRIX_STATIC_CAPACITY];
 };
 
+_Static_assert(offsetof(struct edge_matrix_s, inline_data) <= 64,
+               "edge_matrix_s header exceeds 64-byte compact placement prefix");
+_Static_assert(sizeof(struct edge_matrix_s) <=
+                   EDGE_MATRIX_STORAGE_BYTES(EDGE_MATRIX_STATIC_CAPACITY),
+               "edge_matrix_s exceeds compact placement storage");
+
 static bool _matrix_ok(const edge_matrix_t *m) {
     return m && m->data;
+}
+
+edge_matrix_t *edge_matrix_init_in(void *storage, size_t storage_size, uint32_t rows,
+                                   uint32_t cols) {
+    if (!storage || rows == 0 || cols == 0) return NULL;
+    uint64_t cells = (uint64_t)rows * (uint64_t)cols;
+    if (cells > EDGE_MATRIX_STATIC_CAPACITY) return NULL;
+    if (storage_size < EDGE_MATRIX_STORAGE_BYTES(cells)) return NULL;
+    if (((uintptr_t)storage % _Alignof(max_align_t)) != 0) return NULL;
+
+    edge_matrix_t *m = (edge_matrix_t *)storage;
+    m->rows = rows;
+    m->cols = cols;
+    m->data = m->inline_data;
+    m->is_allocated = false;
+    memset(m->inline_data, 0, (size_t)cells * sizeof(double));
+    return m;
 }
 
 edge_matrix_t *edge_matrix_init(edge_matrix_storage_t *storage, uint32_t rows, uint32_t cols) {

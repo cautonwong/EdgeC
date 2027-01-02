@@ -546,19 +546,23 @@ static bool _is_safe_table_name(const char *name) {
     return true;
 }
 
-pipeline_stage_t *stage_sqlite_sink_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
-    if (!ctx || !def || !ctx->db.exec || !def->params.s1) return NULL;
-    stream_engine_t *engine = ctx->engine;
-    if (!_is_safe_table_name(def->params.s1)) {
-        LOG_ERROR(LOG_CAT_CORE, "SQLite Sink: Invalid table name '%s'", def->params.s1);
+static pipeline_stage_t *_sqlite_sink_build(stream_engine_t *engine,
+                                            pipeline_stage_storage_t *storage,
+                                            const stream_sqlite_port_t *db, const char *table) {
+    if (!db || !db->exec || !table) return NULL;
+    /* create_in must not silently truncate the table name into the 64-byte
+     * cfg field; legacy keeps its truncating semantics. */
+    if (storage && strlen(table) > 63) return NULL;
+    if (!_is_safe_table_name(table)) {
+        LOG_ERROR(LOG_CAT_CORE, "SQLite Sink: Invalid table name '%s'", table);
         return NULL;
     }
-    pipeline_stage_t *s = _stage_node(engine, NULL, "sqlite_sink", _sink_proc);
+    pipeline_stage_t *s = _stage_node(engine, storage, "sqlite_sink", _sink_proc);
     if (!s) return NULL;
     _sink_cfg_t *c = (_sink_cfg_t *)s->storage_state;
     memset(c, 0, sizeof(*c));
-    c->db = ctx->db;
-    strncpy(c->table, def->params.s1, 63);
+    c->db = *db;
+    strncpy(c->table, table, 63);
     c->table[sizeof(c->table) - 1] = '\0';
     s->priv_cfg = c;
     char sql[256];
@@ -568,6 +572,18 @@ pipeline_stage_t *stage_sqlite_sink_create_v2(const edge_stage_def_t *def, pipel
         return NULL;
     }
     return s;
+}
+
+pipeline_stage_t *stage_sqlite_sink_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
+    if (!ctx || !def) return NULL;
+    return _sqlite_sink_build(ctx->engine, NULL, &ctx->db, def->params.s1);
+}
+
+pipeline_stage_t *stage_sqlite_sink_create_in(pipeline_stage_storage_t *storage,
+                                              const stream_sqlite_port_t *db,
+                                              const char *table) {
+    if (!storage) return NULL;
+    return _sqlite_sink_build(NULL, storage, db, table);
 }
 
 static pipeline_stage_t *_reflex_build(stream_engine_t *engine, pipeline_stage_storage_t *storage,
@@ -823,11 +839,7 @@ pipeline_stage_t *stage_time_guard_create_in(pipeline_stage_storage_t *storage) 
 
 pipeline_stage_t *stage_sqlite_sink_create(stream_engine_t *stream_engine,
                                            const stream_sqlite_port_t *db, const char *table) {
-    pipeline_loader_ctx_t ctx = {0};
-    ctx.engine = stream_engine;
-    ctx.db = db ? *db : (stream_sqlite_port_t){0};
-    edge_stage_def_t def = {0}; def.params.s1 = table;
-    return stage_sqlite_sink_create_v2(&def, &ctx);
+    return _sqlite_sink_build(stream_engine, NULL, db, table);
 }
 
 pipeline_stage_t *stage_reflex_logic_create(stream_engine_t *engine,

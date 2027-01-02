@@ -121,11 +121,21 @@ static void js_stage_cleanup(void *ptr) {
     JS_FreeValue(js_ctx, *ctx->persistent_state);
 }
 
-pipeline_stage_t *stage_js_rule_create(stream_engine_t *stream_engine, js_engine_t *engine,
-                                       const char *script_path, bool is_async) {
-    if (!engine) return NULL;
-    pipeline_stage_t *s = stream_stage_alloc_node(stream_engine);
-    if (!s) return NULL;
+static pipeline_stage_t *_js_rule_build(stream_engine_t *stream_engine,
+                                        pipeline_stage_storage_t *storage, js_engine_t *engine,
+                                        const char *script_path, bool is_async) {
+    if (!engine || !script_path) return NULL;
+    /* create_in must not silently truncate into the 128-byte path field. */
+    if (storage && strlen(script_path) > 127) return NULL;
+    pipeline_stage_t *s;
+    if (storage) {
+        s = (pipeline_stage_t *)(void *)storage->raw;
+        memset(s, 0, sizeof(*s));
+        s->node_pooled = true;
+    } else {
+        s = stream_stage_alloc_node(stream_engine);
+        if (!s) return NULL;
+    }
     strncpy(s->name, "js_rule", 31);
     s->process = js_stage_proc;
 
@@ -147,6 +157,17 @@ pipeline_stage_t *stage_js_rule_create(stream_engine_t *stream_engine, js_engine
     s->priv_cfg = ctx;
     s->cleanup_cfg = js_stage_cleanup;
     return s;
+}
+
+pipeline_stage_t *stage_js_rule_create(stream_engine_t *stream_engine, js_engine_t *engine,
+                                       const char *script_path, bool is_async) {
+    return _js_rule_build(stream_engine, NULL, engine, script_path, is_async);
+}
+
+pipeline_stage_t *stage_js_rule_create_in(pipeline_stage_storage_t *storage, js_engine_t *engine,
+                                          const char *script_path, bool is_async) {
+    if (!storage) return NULL;
+    return _js_rule_build(NULL, storage, engine, script_path, is_async);
 }
 
 

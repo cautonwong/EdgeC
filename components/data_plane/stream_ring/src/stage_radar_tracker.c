@@ -14,16 +14,26 @@
  * 改成按批次容量分配缓冲。 */
 #define MAX_DETECTIONS 256
 
-typedef struct {
+typedef struct radar_tracker_ctx_s {
     radar_target_t tracks[MAX_TRACKS];
     bool det_associated[MAX_DETECTIONS];
     uint32_t output_tag;
     uint64_t last_ts;
 } radar_tracker_ctx_t;
 
+_Static_assert(sizeof(struct radar_tracker_ctx_s) <= sizeof(stage_radar_tracker_storage_t),
+               "radar_tracker ctx exceeds stage storage");
+/* Node at storage head, ctx immediately after the aligned node. */
+#define RADAR_CTX_OFFSET \
+    (((sizeof(pipeline_stage_t) + _Alignof(radar_tracker_ctx_t) - 1) / _Alignof(radar_tracker_ctx_t)) * \
+     _Alignof(radar_tracker_ctx_t))
+_Static_assert(RADAR_CTX_OFFSET + sizeof(radar_tracker_ctx_t) <=
+                   sizeof(stage_radar_tracker_storage_t),
+               "radar_tracker node + ctx exceeds stage_radar_tracker_storage_t");
+
 static stage_ret_t _radar_tracker_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
     radar_tracker_ctx_t *ctx = (radar_tracker_ctx_t *)stage->priv_state;
-    
+
     // 期望输入是检测到的点迹 (x, y 数组对)
     if (ev->type != PIPEMSG_TYPE_BATCH) return STAGE_DROP;
     if (!ev->payload.batch.local || ev->payload.batch.local->count <= 0 ||
@@ -73,28 +83,42 @@ static stage_ret_t _radar_tracker_proc(pipeline_stage_t *stage, pipe_msg_t *ev) 
     return (active_count > 0) ? STAGE_OK : STAGE_DROP;
 }
 
-static void _radar_tracker_cleanup(void *priv) {
-    if (priv) free(priv);
-}
-
-pipeline_stage_t *stage_radar_tracker_create(uint32_t output_tag) {
-    pipeline_stage_t *s = calloc(1, sizeof(pipeline_stage_t));
-    if (!s) return NULL;
-    radar_tracker_ctx_t *ctx = calloc(1, sizeof(radar_tracker_ctx_t));
-    if (!ctx) {
-        free(s);
-        return NULL;
+static pipeline_stage_t *_radar_tracker_build(stage_radar_tracker_storage_t *storage,
+                                              uint32_t output_tag) {
+    pipeline_stage_t *s;
+    radar_tracker_ctx_t *ctx;
+    if (storage) {
+        uint8_t *base = storage->raw;
+        s = (pipeline_stage_t *)(void *)base;
+        memset(s, 0, sizeof(*s));
+        s->node_pooled = true;
+        ctx = (radar_tracker_ctx_t *)(void *)(base + RADAR_CTX_OFFSET);
+    } else {
+        uint8_t *mem = calloc(1, RADAR_CTX_OFFSET + sizeof(radar_tracker_ctx_t));
+        if (!mem) return NULL;
+        s = (pipeline_stage_t *)(void *)mem;
+        ctx = (radar_tracker_ctx_t *)(void *)(mem + RADAR_CTX_OFFSET);
     }
-    
+    memset(ctx, 0, sizeof(*ctx));
     ctx->output_tag = output_tag;
-    
+
     strncpy(s->name, "RADAR_TRACKER", 31);
     s->process = _radar_tracker_proc;
     s->priv_state = ctx;
-    s->cleanup_state = _radar_tracker_cleanup;
-    
+    s->cleanup_state = NULL;
+
     LOG_INFO(LOG_CAT_CORE, "Radar Tracker Stage created (Max Tracks: %d)", MAX_TRACKS);
     return s;
+}
+
+pipeline_stage_t *stage_radar_tracker_create(uint32_t output_tag) {
+    return _radar_tracker_build(NULL, output_tag);
+}
+
+pipeline_stage_t *stage_radar_tracker_create_in(stage_radar_tracker_storage_t *storage,
+                                                uint32_t output_tag) {
+    if (!storage) return NULL;
+    return _radar_tracker_build(storage, output_tag);
 }
 
 pipeline_stage_t *stage_radar_tracker_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *loader_ctx) {
