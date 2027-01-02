@@ -77,23 +77,30 @@ void oua_datetime_from_now_ms(uint64_t now_ms, int64_t *out) {
     *out = signed_ticks;
 }
 
+/* Indexed by opcua_client_status_t; enum values are contiguous from 0. The
+ * fixed-width char array keeps the table in .rodata with no relocations. */
+static const char k_status_names[][32] = {
+    "OK",
+    "ERR_ARG",
+    "ERR_STATE",
+    "ERR_BUSY",
+    "ERR_TIMEOUT",
+    "ERR_TRANSPORT",
+    "ERR_PROTOCOL",
+    "ERR_TOO_LARGE",
+    "ERR_UNKNOWN_TYPE",
+    "ERR_NAN",
+    "ERR_SECURITY_UNSUPPORTED",
+    "ERR_SERVICE",
+    "ERR_ABORTED",
+};
+
 const char *opcua_client_status_name(opcua_client_status_t status) {
-    switch (status) {
-        case OPCUA_CLIENT_OK: return "OK";
-        case OPCUA_CLIENT_ERR_ARG: return "ERR_ARG";
-        case OPCUA_CLIENT_ERR_STATE: return "ERR_STATE";
-        case OPCUA_CLIENT_ERR_BUSY: return "ERR_BUSY";
-        case OPCUA_CLIENT_ERR_TIMEOUT: return "ERR_TIMEOUT";
-        case OPCUA_CLIENT_ERR_TRANSPORT: return "ERR_TRANSPORT";
-        case OPCUA_CLIENT_ERR_PROTOCOL: return "ERR_PROTOCOL";
-        case OPCUA_CLIENT_ERR_TOO_LARGE: return "ERR_TOO_LARGE";
-        case OPCUA_CLIENT_ERR_UNKNOWN_TYPE: return "ERR_UNKNOWN_TYPE";
-        case OPCUA_CLIENT_ERR_NAN: return "ERR_NAN";
-        case OPCUA_CLIENT_ERR_SECURITY_UNSUPPORTED: return "ERR_SECURITY_UNSUPPORTED";
-        case OPCUA_CLIENT_ERR_SERVICE: return "ERR_SERVICE";
-        case OPCUA_CLIENT_ERR_ABORTED: return "ERR_ABORTED";
-        default: return "ERR_UNKNOWN";
+    unsigned idx = (unsigned)status;
+    if (idx >= sizeof(k_status_names) / sizeof(k_status_names[0])) {
+        return "ERR_UNKNOWN";
     }
+    return k_status_names[idx];
 }
 
 /* ------------------------------------------------------------------------- */

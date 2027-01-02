@@ -76,7 +76,8 @@ OPC UA Binary 子集客户端 CBB：纯 C11、零堆分配、调用方分配存�
 
 ## 文件
 
-- `include/opcua_client.h`：公开 API、类型、回调、上限
+- `include/opcua_client.h`：公开 API、回调、客户端状态/配置（单入口，包含 types 子头）
+- `include/opcua_client_types.h`：公开上限、状态码、值视图与 codec/variant API
 - `src/opcua_codec.c`：基础读写、NodeId/ExpandedNodeId 文本解析/格式化
 - `src/opcua_variant.c`：ExtensionObject/DiagnosticInfo/Variant/DataValue
 - `src/opcua_services.c`：请求编码与响应解码（Part 4 服务结构）

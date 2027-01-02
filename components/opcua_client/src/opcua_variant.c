@@ -105,6 +105,163 @@ static int64_t _sext32(uint32_t v) {
     return (v & 0x80000000u) != 0u ? (int64_t)v - 0x100000000LL : (int64_t)v;
 }
 
+typedef void (*oua_scalar_decoder_fn)(oua_reader_t *r, opcua_variant_t *out, int depth);
+
+static void _dec_bool(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    out->scalar.b = oua_rd_bool(r);
+}
+
+static void _dec_sbyte(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    out->scalar.i64 = _sext8(oua_rd_u8(r));
+}
+
+static void _dec_byte(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    out->scalar.u64 = oua_rd_u8(r);
+}
+
+static void _dec_int16(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    out->scalar.i64 = _sext16(oua_rd_u16(r));
+}
+
+static void _dec_uint16(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    out->scalar.u64 = oua_rd_u16(r);
+}
+
+static void _dec_int32(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    out->scalar.i64 = _sext32(oua_rd_u32(r));
+}
+
+static void _dec_uint32(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    out->scalar.u64 = oua_rd_u32(r);
+}
+
+static void _dec_int64(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    out->scalar.i64 = oua_rd_i64(r);
+}
+
+static void _dec_uint64(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    out->scalar.u64 = oua_rd_u64(r);
+}
+
+static void _dec_float(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    out->scalar.f64 = (double)oua_rd_f32(r);
+}
+
+static void _dec_double(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    out->scalar.f64 = oua_rd_f64(r);
+}
+
+static void _dec_string(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    oua_rd_string(r, r->limits->max_string_len, &out->scalar.str);
+}
+
+static void _dec_guid(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    oua_rd_fixed(r, out->scalar.guid, sizeof(out->scalar.guid));
+}
+
+static void _dec_bytes(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    oua_rd_bytes(r, r->limits->max_bytestring_len, &out->scalar.bytes);
+}
+
+static void _dec_nodeid(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    oua_decode_nodeid_r(r, &out->scalar.nodeid);
+}
+
+static void _dec_expanded_nodeid(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    oua_decode_expanded_r(r, &out->scalar.enodeid);
+}
+
+static void _dec_qualified_name(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    oua_decode_qn_r(r, &out->scalar.qn);
+}
+
+static void _dec_localized_text(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    oua_decode_lt_r(r, &out->scalar.lt);
+}
+
+static void _capture_wire(oua_reader_t *r, opcua_variant_t *out, size_t start) {
+    if (r->st == OPCUA_CLIENT_OK) {
+        out->wire = r->buf + start;
+        out->wire_len = r->pos - start;
+    }
+}
+
+static void _dec_extension_object(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    size_t start = r->pos;
+    opcua_extension_object_t eo;
+    oua_decode_ext_r(r, &eo);
+    _capture_wire(r, out, start);
+}
+
+static void _dec_data_value(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    size_t start = r->pos;
+    opcua_data_value_t dv;
+    oua_decode_dv_r(r, &dv, depth + 1);
+    _capture_wire(r, out, start);
+}
+
+static void _dec_variant(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    size_t start = r->pos;
+    opcua_variant_t nested;
+    oua_decode_variant_r(r, &nested, depth + 1);
+    _capture_wire(r, out, start);
+}
+
+static void _dec_diagnostic_info(oua_reader_t *r, opcua_variant_t *out, int depth) {
+    (void)depth;
+    size_t start = r->pos;
+    oua_skip_diag_r(r, r->limits->max_diag_depth);
+    _capture_wire(r, out, start);
+}
+
+/* Indexed by opcua_builtin_type_t; OPCUA_TYPE_NULL (0) has no scalar decoder. */
+static const oua_scalar_decoder_fn k_scalar_decoders[OPCUA_TYPE_DIAGNOSTICINFO + 1] = {
+    [OPCUA_TYPE_BOOLEAN] = _dec_bool,
+    [OPCUA_TYPE_SBYTE] = _dec_sbyte,
+    [OPCUA_TYPE_BYTE] = _dec_byte,
+    [OPCUA_TYPE_INT16] = _dec_int16,
+    [OPCUA_TYPE_UINT16] = _dec_uint16,
+    [OPCUA_TYPE_INT32] = _dec_int32,
+    [OPCUA_TYPE_UINT32] = _dec_uint32,
+    [OPCUA_TYPE_INT64] = _dec_int64,
+    [OPCUA_TYPE_UINT64] = _dec_uint64,
+    [OPCUA_TYPE_FLOAT] = _dec_float,
+    [OPCUA_TYPE_DOUBLE] = _dec_double,
+    [OPCUA_TYPE_STRING] = _dec_string,
+    [OPCUA_TYPE_DATETIME] = _dec_int64,
+    [OPCUA_TYPE_GUID] = _dec_guid,
+    [OPCUA_TYPE_BYTESTRING] = _dec_bytes,
+    [OPCUA_TYPE_XMLELEMENT] = _dec_string,
+    [OPCUA_TYPE_NODEID] = _dec_nodeid,
+    [OPCUA_TYPE_EXPANDEDNODEID] = _dec_expanded_nodeid,
+    [OPCUA_TYPE_STATUSCODE] = _dec_uint32,
+    [OPCUA_TYPE_QUALIFIEDNAME] = _dec_qualified_name,
+    [OPCUA_TYPE_LOCALIZEDTEXT] = _dec_localized_text,
+    [OPCUA_TYPE_EXTENSIONOBJECT] = _dec_extension_object,
+    [OPCUA_TYPE_DATAVALUE] = _dec_data_value,
+    [OPCUA_TYPE_VARIANT] = _dec_variant,
+    [OPCUA_TYPE_DIAGNOSTICINFO] = _dec_diagnostic_info,
+};
+
 static void _decode_scalar(oua_reader_t *r, opcua_variant_t *out, uint8_t type_id,
                            int depth) {
     if (r->st != OPCUA_CLIENT_OK) return;
@@ -112,111 +269,12 @@ static void _decode_scalar(oua_reader_t *r, opcua_variant_t *out, uint8_t type_i
         r->st = OPCUA_CLIENT_ERR_TOO_LARGE;
         return;
     }
-    switch ((opcua_builtin_type_t)type_id) {
-        case OPCUA_TYPE_BOOLEAN:
-            out->scalar.b = oua_rd_bool(r);
-            break;
-        case OPCUA_TYPE_SBYTE:
-            out->scalar.i64 = _sext8(oua_rd_u8(r));
-            break;
-        case OPCUA_TYPE_BYTE:
-            out->scalar.u64 = oua_rd_u8(r);
-            break;
-        case OPCUA_TYPE_INT16:
-            out->scalar.i64 = _sext16(oua_rd_u16(r));
-            break;
-        case OPCUA_TYPE_UINT16:
-            out->scalar.u64 = oua_rd_u16(r);
-            break;
-        case OPCUA_TYPE_INT32:
-            out->scalar.i64 = _sext32(oua_rd_u32(r));
-            break;
-        case OPCUA_TYPE_UINT32:
-            out->scalar.u64 = oua_rd_u32(r);
-            break;
-        case OPCUA_TYPE_INT64:
-            out->scalar.i64 = oua_rd_i64(r);
-            break;
-        case OPCUA_TYPE_UINT64:
-            out->scalar.u64 = oua_rd_u64(r);
-            break;
-        case OPCUA_TYPE_FLOAT:
-            out->scalar.f64 = (double)oua_rd_f32(r);
-            break;
-        case OPCUA_TYPE_DOUBLE:
-            out->scalar.f64 = oua_rd_f64(r);
-            break;
-        case OPCUA_TYPE_STRING:
-        case OPCUA_TYPE_XMLELEMENT:
-            oua_rd_string(r, r->limits->max_string_len, &out->scalar.str);
-            break;
-        case OPCUA_TYPE_DATETIME:
-            out->scalar.i64 = oua_rd_i64(r);
-            break;
-        case OPCUA_TYPE_GUID:
-            oua_rd_fixed(r, out->scalar.guid, sizeof(out->scalar.guid));
-            break;
-        case OPCUA_TYPE_BYTESTRING:
-            oua_rd_bytes(r, r->limits->max_bytestring_len, &out->scalar.bytes);
-            break;
-        case OPCUA_TYPE_NODEID:
-            oua_decode_nodeid_r(r, &out->scalar.nodeid);
-            break;
-        case OPCUA_TYPE_EXPANDEDNODEID:
-            oua_decode_expanded_r(r, &out->scalar.enodeid);
-            break;
-        case OPCUA_TYPE_STATUSCODE:
-            out->scalar.u64 = oua_rd_u32(r);
-            break;
-        case OPCUA_TYPE_QUALIFIEDNAME:
-            oua_decode_qn_r(r, &out->scalar.qn);
-            break;
-        case OPCUA_TYPE_LOCALIZEDTEXT:
-            oua_decode_lt_r(r, &out->scalar.lt);
-            break;
-        case OPCUA_TYPE_EXTENSIONOBJECT: {
-            size_t start = r->pos;
-            opcua_extension_object_t eo;
-            oua_decode_ext_r(r, &eo);
-            if (r->st == OPCUA_CLIENT_OK) {
-                out->wire = r->buf + start;
-                out->wire_len = r->pos - start;
-            }
-            break;
-        }
-        case OPCUA_TYPE_DATAVALUE: {
-            size_t start = r->pos;
-            opcua_data_value_t dv;
-            oua_decode_dv_r(r, &dv, depth + 1);
-            if (r->st == OPCUA_CLIENT_OK) {
-                out->wire = r->buf + start;
-                out->wire_len = r->pos - start;
-            }
-            break;
-        }
-        case OPCUA_TYPE_VARIANT: {
-            size_t start = r->pos;
-            opcua_variant_t nested;
-            oua_decode_variant_r(r, &nested, depth + 1);
-            if (r->st == OPCUA_CLIENT_OK) {
-                out->wire = r->buf + start;
-                out->wire_len = r->pos - start;
-            }
-            break;
-        }
-        case OPCUA_TYPE_DIAGNOSTICINFO: {
-            size_t start = r->pos;
-            oua_skip_diag_r(r, r->limits->max_diag_depth);
-            if (r->st == OPCUA_CLIENT_OK) {
-                out->wire = r->buf + start;
-                out->wire_len = r->pos - start;
-            }
-            break;
-        }
-        default:
-            r->st = OPCUA_CLIENT_ERR_PROTOCOL;
-            break;
+    if (type_id > (uint8_t)OPCUA_TYPE_DIAGNOSTICINFO ||
+        k_scalar_decoders[type_id] == NULL) {
+        r->st = OPCUA_CLIENT_ERR_PROTOCOL;
+        return;
     }
+    k_scalar_decoders[type_id](r, out, depth);
 }
 
 void oua_decode_variant_r(oua_reader_t *r, opcua_variant_t *out, int depth) {
@@ -319,6 +377,241 @@ void oua_decode_variant_r(oua_reader_t *r, opcua_variant_t *out, int depth) {
 /* ------------------------------------------------------------------------- */
 /* Variant encode                                                            */
 /* ------------------------------------------------------------------------- */
+typedef void (*oua_scalar_encoder_fn)(oua_writer_t *w, const opcua_variant_t *v, int depth);
+
+static void _enc_bool(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    oua_wr_bool(w, v->scalar.b);
+}
+
+static void _enc_sbyte(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    if (v->scalar.i64 < -128 || v->scalar.i64 > 127) {
+        w->st = OPCUA_CLIENT_ERR_ARG;
+        return;
+    }
+    oua_wr_i8(w, (int8_t)v->scalar.i64);
+}
+
+static void _enc_byte(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    if (v->scalar.u64 > 255u) {
+        w->st = OPCUA_CLIENT_ERR_ARG;
+        return;
+    }
+    oua_wr_u8(w, (uint8_t)v->scalar.u64);
+}
+
+static void _enc_int16(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    if (v->scalar.i64 < -32768 || v->scalar.i64 > 32767) {
+        w->st = OPCUA_CLIENT_ERR_ARG;
+        return;
+    }
+    oua_wr_i16(w, (int16_t)v->scalar.i64);
+}
+
+static void _enc_uint16(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    if (v->scalar.u64 > 65535u) {
+        w->st = OPCUA_CLIENT_ERR_ARG;
+        return;
+    }
+    oua_wr_u16(w, (uint16_t)v->scalar.u64);
+}
+
+static void _enc_int32(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    if (v->scalar.i64 < (int64_t)INT32_MIN ||
+        v->scalar.i64 > (int64_t)INT32_MAX) {
+        w->st = OPCUA_CLIENT_ERR_ARG;
+        return;
+    }
+    oua_wr_i32(w, (int32_t)v->scalar.i64);
+}
+
+static void _enc_uint32(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    if (v->scalar.u64 > 0xFFFFFFFFULL) {
+        w->st = OPCUA_CLIENT_ERR_ARG;
+        return;
+    }
+    oua_wr_u32(w, (uint32_t)v->scalar.u64);
+}
+
+static void _enc_int64(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    oua_wr_i64(w, v->scalar.i64);
+}
+
+static void _enc_uint64(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    oua_wr_u64(w, v->scalar.u64);
+}
+
+static void _enc_float(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    double d = v->scalar.f64;
+    if (d != d) {
+        w->st = OPCUA_CLIENT_ERR_NAN;
+        return;
+    }
+    /* Reject finite values outside float range; allow +/-Infinity. */
+    if (d > (double)FLT_MAX || d < -(double)FLT_MAX) {
+        if ((d - d) == 0.0) {
+            w->st = OPCUA_CLIENT_ERR_ARG;
+            return;
+        }
+    }
+    oua_wr_f32(w, (float)d);
+}
+
+static void _enc_double(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    oua_wr_f64(w, v->scalar.f64);
+}
+
+static void _enc_string(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    oua_wr_string(w, &v->scalar.str);
+}
+
+static void _enc_guid(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    oua_wr_fixed(w, v->scalar.guid, sizeof(v->scalar.guid));
+}
+
+static void _enc_bytes(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    oua_wr_bytes(w, &v->scalar.bytes);
+}
+
+static void _enc_nodeid(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    oua_encode_nodeid_w(w, &v->scalar.nodeid);
+}
+
+static void _enc_expanded_nodeid(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    oua_encode_expanded_w(w, &v->scalar.enodeid);
+}
+
+static void _enc_qualified_name(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    oua_encode_qn_w(w, &v->scalar.qn);
+}
+
+static void _enc_localized_text(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    oua_encode_lt_w(w, &v->scalar.lt);
+}
+
+static void _enc_extension_object(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    if (v->wire == NULL && v->wire_len != 0) {
+        w->st = OPCUA_CLIENT_ERR_ARG;
+        return;
+    }
+    oua_reader_t r;
+    oua_rd_init(&r, v->wire, v->wire_len, w->limits);
+    opcua_extension_object_t eo;
+    oua_decode_ext_r(&r, &eo);
+    if (r.st == OPCUA_CLIENT_OK && r.pos != r.len) {
+        r.st = OPCUA_CLIENT_ERR_PROTOCOL;
+    }
+    if (r.st != OPCUA_CLIENT_OK) {
+        w->st = r.st;
+        return;
+    }
+    oua_encode_ext_w(w, &eo);
+}
+
+static void _enc_data_value(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    if (v->wire == NULL && v->wire_len != 0) {
+        w->st = OPCUA_CLIENT_ERR_ARG;
+        return;
+    }
+    oua_reader_t r;
+    oua_rd_init(&r, v->wire, v->wire_len, w->limits);
+    opcua_data_value_t dv;
+    oua_decode_dv_r(&r, &dv, depth + 1);
+    if (r.st == OPCUA_CLIENT_OK && r.pos != r.len) {
+        r.st = OPCUA_CLIENT_ERR_PROTOCOL;
+    }
+    if (r.st != OPCUA_CLIENT_OK) {
+        w->st = r.st;
+        return;
+    }
+    oua_encode_dv_w(w, &dv, depth + 1);
+}
+
+static void _enc_variant(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    if (v->wire == NULL && v->wire_len != 0) {
+        w->st = OPCUA_CLIENT_ERR_ARG;
+        return;
+    }
+    oua_reader_t r;
+    oua_rd_init(&r, v->wire, v->wire_len, w->limits);
+    opcua_variant_t nested;
+    oua_decode_variant_r(&r, &nested, depth + 1);
+    if (r.st == OPCUA_CLIENT_OK && r.pos != r.len) {
+        r.st = OPCUA_CLIENT_ERR_PROTOCOL;
+    }
+    if (r.st != OPCUA_CLIENT_OK) {
+        w->st = r.st;
+        return;
+    }
+    oua_encode_variant_w(w, &nested, depth + 1);
+}
+
+static void _enc_diagnostic_info(oua_writer_t *w, const opcua_variant_t *v, int depth) {
+    (void)depth;
+    if (v->wire == NULL && v->wire_len != 0) {
+        w->st = OPCUA_CLIENT_ERR_ARG;
+        return;
+    }
+    oua_reader_t r;
+    oua_rd_init(&r, v->wire, v->wire_len, w->limits);
+    oua_skip_diag_r(&r, w->limits->max_diag_depth);
+    if (r.st == OPCUA_CLIENT_OK && r.pos != r.len) {
+        r.st = OPCUA_CLIENT_ERR_PROTOCOL;
+    }
+    if (r.st != OPCUA_CLIENT_OK) {
+        w->st = r.st;
+        return;
+    }
+    oua_wr_fixed(w, v->wire, v->wire_len);
+}
+
+/* Indexed by opcua_builtin_type_t; OPCUA_TYPE_NULL (0) has no scalar encoder. */
+static const oua_scalar_encoder_fn k_scalar_encoders[OPCUA_TYPE_DIAGNOSTICINFO + 1] = {
+    [OPCUA_TYPE_BOOLEAN] = _enc_bool,
+    [OPCUA_TYPE_SBYTE] = _enc_sbyte,
+    [OPCUA_TYPE_BYTE] = _enc_byte,
+    [OPCUA_TYPE_INT16] = _enc_int16,
+    [OPCUA_TYPE_UINT16] = _enc_uint16,
+    [OPCUA_TYPE_INT32] = _enc_int32,
+    [OPCUA_TYPE_UINT32] = _enc_uint32,
+    [OPCUA_TYPE_INT64] = _enc_int64,
+    [OPCUA_TYPE_UINT64] = _enc_uint64,
+    [OPCUA_TYPE_FLOAT] = _enc_float,
+    [OPCUA_TYPE_DOUBLE] = _enc_double,
+    [OPCUA_TYPE_STRING] = _enc_string,
+    [OPCUA_TYPE_DATETIME] = _enc_int64,
+    [OPCUA_TYPE_GUID] = _enc_guid,
+    [OPCUA_TYPE_BYTESTRING] = _enc_bytes,
+    [OPCUA_TYPE_XMLELEMENT] = _enc_string,
+    [OPCUA_TYPE_NODEID] = _enc_nodeid,
+    [OPCUA_TYPE_EXPANDEDNODEID] = _enc_expanded_nodeid,
+    [OPCUA_TYPE_STATUSCODE] = _enc_uint32,
+    [OPCUA_TYPE_QUALIFIEDNAME] = _enc_qualified_name,
+    [OPCUA_TYPE_LOCALIZEDTEXT] = _enc_localized_text,
+    [OPCUA_TYPE_EXTENSIONOBJECT] = _enc_extension_object,
+    [OPCUA_TYPE_DATAVALUE] = _enc_data_value,
+    [OPCUA_TYPE_VARIANT] = _enc_variant,
+    [OPCUA_TYPE_DIAGNOSTICINFO] = _enc_diagnostic_info,
+};
+
 static void _encode_scalar(oua_writer_t *w, const opcua_variant_t *v, uint8_t type_id,
                            int depth) {
     if (w->st != OPCUA_CLIENT_OK) return;
@@ -326,189 +619,12 @@ static void _encode_scalar(oua_writer_t *w, const opcua_variant_t *v, uint8_t ty
         w->st = OPCUA_CLIENT_ERR_TOO_LARGE;
         return;
     }
-    switch ((opcua_builtin_type_t)type_id) {
-        case OPCUA_TYPE_BOOLEAN:
-            oua_wr_bool(w, v->scalar.b);
-            break;
-        case OPCUA_TYPE_SBYTE:
-            if (v->scalar.i64 < -128 || v->scalar.i64 > 127) {
-                w->st = OPCUA_CLIENT_ERR_ARG;
-                return;
-            }
-            oua_wr_i8(w, (int8_t)v->scalar.i64);
-            break;
-        case OPCUA_TYPE_BYTE:
-            if (v->scalar.u64 > 255u) {
-                w->st = OPCUA_CLIENT_ERR_ARG;
-                return;
-            }
-            oua_wr_u8(w, (uint8_t)v->scalar.u64);
-            break;
-        case OPCUA_TYPE_INT16:
-            if (v->scalar.i64 < -32768 || v->scalar.i64 > 32767) {
-                w->st = OPCUA_CLIENT_ERR_ARG;
-                return;
-            }
-            oua_wr_i16(w, (int16_t)v->scalar.i64);
-            break;
-        case OPCUA_TYPE_UINT16:
-            if (v->scalar.u64 > 65535u) {
-                w->st = OPCUA_CLIENT_ERR_ARG;
-                return;
-            }
-            oua_wr_u16(w, (uint16_t)v->scalar.u64);
-            break;
-        case OPCUA_TYPE_INT32:
-            if (v->scalar.i64 < (int64_t)INT32_MIN ||
-                v->scalar.i64 > (int64_t)INT32_MAX) {
-                w->st = OPCUA_CLIENT_ERR_ARG;
-                return;
-            }
-            oua_wr_i32(w, (int32_t)v->scalar.i64);
-            break;
-        case OPCUA_TYPE_UINT32:
-            if (v->scalar.u64 > 0xFFFFFFFFULL) {
-                w->st = OPCUA_CLIENT_ERR_ARG;
-                return;
-            }
-            oua_wr_u32(w, (uint32_t)v->scalar.u64);
-            break;
-        case OPCUA_TYPE_INT64:
-            oua_wr_i64(w, v->scalar.i64);
-            break;
-        case OPCUA_TYPE_UINT64:
-            oua_wr_u64(w, v->scalar.u64);
-            break;
-        case OPCUA_TYPE_FLOAT: {
-            double d = v->scalar.f64;
-            if (d != d) {
-                w->st = OPCUA_CLIENT_ERR_NAN;
-                return;
-            }
-            /* Reject finite values outside float range; allow +/-Infinity. */
-            if (d > (double)FLT_MAX || d < -(double)FLT_MAX) {
-                if ((d - d) == 0.0) {
-                    w->st = OPCUA_CLIENT_ERR_ARG;
-                    return;
-                }
-            }
-            oua_wr_f32(w, (float)d);
-            break;
-        }
-        case OPCUA_TYPE_DOUBLE:
-            oua_wr_f64(w, v->scalar.f64);
-            break;
-        case OPCUA_TYPE_STRING:
-        case OPCUA_TYPE_XMLELEMENT:
-            oua_wr_string(w, &v->scalar.str);
-            break;
-        case OPCUA_TYPE_DATETIME:
-            oua_wr_i64(w, v->scalar.i64);
-            break;
-        case OPCUA_TYPE_GUID:
-            oua_wr_fixed(w, v->scalar.guid, sizeof(v->scalar.guid));
-            break;
-        case OPCUA_TYPE_BYTESTRING:
-            oua_wr_bytes(w, &v->scalar.bytes);
-            break;
-        case OPCUA_TYPE_NODEID:
-            oua_encode_nodeid_w(w, &v->scalar.nodeid);
-            break;
-        case OPCUA_TYPE_EXPANDEDNODEID:
-            oua_encode_expanded_w(w, &v->scalar.enodeid);
-            break;
-        case OPCUA_TYPE_STATUSCODE:
-            if (v->scalar.u64 > 0xFFFFFFFFULL) {
-                w->st = OPCUA_CLIENT_ERR_ARG;
-                return;
-            }
-            oua_wr_u32(w, (uint32_t)v->scalar.u64);
-            break;
-        case OPCUA_TYPE_QUALIFIEDNAME:
-            oua_encode_qn_w(w, &v->scalar.qn);
-            break;
-        case OPCUA_TYPE_LOCALIZEDTEXT:
-            oua_encode_lt_w(w, &v->scalar.lt);
-            break;
-        case OPCUA_TYPE_EXTENSIONOBJECT: {
-            if (v->wire == NULL && v->wire_len != 0) {
-                w->st = OPCUA_CLIENT_ERR_ARG;
-                return;
-            }
-            oua_reader_t r;
-            oua_rd_init(&r, v->wire, v->wire_len, w->limits);
-            opcua_extension_object_t eo;
-            oua_decode_ext_r(&r, &eo);
-            if (r.st == OPCUA_CLIENT_OK && r.pos != r.len) {
-                r.st = OPCUA_CLIENT_ERR_PROTOCOL;
-            }
-            if (r.st != OPCUA_CLIENT_OK) {
-                w->st = r.st;
-                return;
-            }
-            oua_encode_ext_w(w, &eo);
-            break;
-        }
-        case OPCUA_TYPE_DATAVALUE: {
-            if (v->wire == NULL && v->wire_len != 0) {
-                w->st = OPCUA_CLIENT_ERR_ARG;
-                return;
-            }
-            oua_reader_t r;
-            oua_rd_init(&r, v->wire, v->wire_len, w->limits);
-            opcua_data_value_t dv;
-            oua_decode_dv_r(&r, &dv, depth + 1);
-            if (r.st == OPCUA_CLIENT_OK && r.pos != r.len) {
-                r.st = OPCUA_CLIENT_ERR_PROTOCOL;
-            }
-            if (r.st != OPCUA_CLIENT_OK) {
-                w->st = r.st;
-                return;
-            }
-            oua_encode_dv_w(w, &dv, depth + 1);
-            break;
-        }
-        case OPCUA_TYPE_VARIANT: {
-            if (v->wire == NULL && v->wire_len != 0) {
-                w->st = OPCUA_CLIENT_ERR_ARG;
-                return;
-            }
-            oua_reader_t r;
-            oua_rd_init(&r, v->wire, v->wire_len, w->limits);
-            opcua_variant_t nested;
-            oua_decode_variant_r(&r, &nested, depth + 1);
-            if (r.st == OPCUA_CLIENT_OK && r.pos != r.len) {
-                r.st = OPCUA_CLIENT_ERR_PROTOCOL;
-            }
-            if (r.st != OPCUA_CLIENT_OK) {
-                w->st = r.st;
-                return;
-            }
-            oua_encode_variant_w(w, &nested, depth + 1);
-            break;
-        }
-        case OPCUA_TYPE_DIAGNOSTICINFO: {
-            if (v->wire == NULL && v->wire_len != 0) {
-                w->st = OPCUA_CLIENT_ERR_ARG;
-                return;
-            }
-            oua_reader_t r;
-            oua_rd_init(&r, v->wire, v->wire_len, w->limits);
-            oua_skip_diag_r(&r, w->limits->max_diag_depth);
-            if (r.st == OPCUA_CLIENT_OK && r.pos != r.len) {
-                r.st = OPCUA_CLIENT_ERR_PROTOCOL;
-            }
-            if (r.st != OPCUA_CLIENT_OK) {
-                w->st = r.st;
-                return;
-            }
-            oua_wr_fixed(w, v->wire, v->wire_len);
-            break;
-        }
-        default:
-            w->st = OPCUA_CLIENT_ERR_PROTOCOL;
-            break;
+    if (type_id > (uint8_t)OPCUA_TYPE_DIAGNOSTICINFO ||
+        k_scalar_encoders[type_id] == NULL) {
+        w->st = OPCUA_CLIENT_ERR_PROTOCOL;
+        return;
     }
+    k_scalar_encoders[type_id](w, v, depth);
 }
 
 void oua_encode_variant_w(oua_writer_t *w, const opcua_variant_t *variant, int depth) {

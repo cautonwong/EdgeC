@@ -601,98 +601,61 @@ static int _handle_frame(opcua_client_t *c, uint64_t now_ms, const char type[3],
 /* ------------------------------------------------------------------------- */
 /* Response dispatch                                                         */
 /* ------------------------------------------------------------------------- */
-static int _process_message(opcua_client_t *c, uint64_t now_ms, const uint8_t *body,
-                            size_t len, oua_fail_t *fail) {
-    oua_reader_t r;
-    oua_rd_init(&r, body, len, &c->limits);
-    opcua_expanded_nodeid_t type_id;
-    oua_decode_expanded_r(&r, &type_id);
-    if (r.st != OPCUA_CLIENT_OK) {
-        return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_PROTOCOL, 0,
-                                "bad response TypeId");
-    }
-    if (type_id.has_namespace_uri || type_id.has_server_index ||
-        type_id.node_id.kind != (uint8_t)OPCUA_NODEID_NUMERIC ||
-        type_id.node_id.ns != 0u) {
-        return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_UNKNOWN_TYPE, 0,
-                                "unknown response TypeId");
-    }
-    uint32_t msg_type = type_id.node_id.id.numeric;
-    if (!c->outstanding) {
-        return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_PROTOCOL, 0,
-                                "unsolicited response");
-    }
-    if (msg_type == OUA_TYPEID_SERVICE_FAULT) {
-        oua_response_header_t hdr;
-        opcua_status_t st = oua_decode_response_header(&r, &hdr);
-        if (st != OPCUA_CLIENT_OK || r.pos != r.len) {
-            return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_PROTOCOL, 0,
-                                    "bad ServiceFault");
-        }
-        c->last_service_status = hdr.service_result;
-        if (c->state == OPCUA_CLIENT_STATE_CLOSING &&
-            c->outstanding_op == OPCUA_CLIENT_OP_CLOSE_SESSION) {
-            oua_cli_emit_error(c, OPCUA_CLIENT_ERR_SERVICE, hdr.service_result,
-                               "service fault", 13u);
-            oua_cli_finish_close(c, now_ms);
-            return OPCUA_CLIENT_OK;
-        }
-        if (c->state == OPCUA_CLIENT_STATE_ACTIVE) {
-            oua_cli_clear_outstanding(c);
-            oua_cli_emit_error(c, OPCUA_CLIENT_ERR_SERVICE, hdr.service_result,
-                               "service fault", 13u);
-            return OPCUA_CLIENT_OK;
-        }
-        return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_SERVICE, hdr.service_result,
-                                "service fault");
-    }
-    uint32_t expected = 0;
-    opcua_status_t exp_st = _expected_response_type(c->outstanding_op, &expected);
-    if (exp_st != OPCUA_CLIENT_OK) {
-        if (_known_response_type(msg_type)) {
-            return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_PROTOCOL, 0,
-                                    "response not valid for outstanding request");
-        }
-        return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_UNKNOWN_TYPE, 0,
-                                "unknown response TypeId");
-    }
-    if (!_known_response_type(msg_type)) {
-        return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_UNKNOWN_TYPE, 0,
-                                "unknown response TypeId");
-    }
-    if (msg_type != expected) {
-        return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_PROTOCOL, 0,
-                                "response TypeId does not match outstanding request");
-    }
+static int _handle_service_fault(opcua_client_t *c, uint64_t now_ms, oua_reader_t *r,
+                                 oua_fail_t *fail) {
     oua_response_header_t hdr;
-    opcua_status_t st = oua_decode_response_header(&r, &hdr);
-    if (st != OPCUA_CLIENT_OK) {
-        return oua_cli_fail_set(fail, st, 0, "bad response header");
+    opcua_status_t st = oua_decode_response_header(r, &hdr);
+    if (st != OPCUA_CLIENT_OK || r->pos != r->len) {
+        return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_PROTOCOL, 0,
+                                "bad ServiceFault");
     }
-    if (hdr.service_result != 0u) {
-        c->last_service_status = hdr.service_result;
-        if (c->state == OPCUA_CLIENT_STATE_CLOSING &&
-            c->outstanding_op == OPCUA_CLIENT_OP_CLOSE_SESSION) {
-            oua_cli_emit_error(c, OPCUA_CLIENT_ERR_SERVICE, hdr.service_result,
-                               "service result error", 20u);
-            oua_cli_finish_close(c, now_ms);
-            return OPCUA_CLIENT_OK;
-        }
-        if (c->state == OPCUA_CLIENT_STATE_ACTIVE) {
-            oua_cli_clear_outstanding(c);
-            oua_cli_emit_error(c, OPCUA_CLIENT_ERR_SERVICE, hdr.service_result,
-                               "service result error", 20u);
-            return OPCUA_CLIENT_OK;
-        }
-        return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_SERVICE, hdr.service_result,
-                                "service result error");
+    c->last_service_status = hdr.service_result;
+    if (c->state == OPCUA_CLIENT_STATE_CLOSING &&
+        c->outstanding_op == OPCUA_CLIENT_OP_CLOSE_SESSION) {
+        oua_cli_emit_error(c, OPCUA_CLIENT_ERR_SERVICE, hdr.service_result,
+                           "service fault", 13u);
+        oua_cli_finish_close(c, now_ms);
+        return OPCUA_CLIENT_OK;
     }
-    uint32_t request_handle = c->outstanding_request_handle;
-    switch (c->outstanding_op) {
+    if (c->state == OPCUA_CLIENT_STATE_ACTIVE) {
+        oua_cli_clear_outstanding(c);
+        oua_cli_emit_error(c, OPCUA_CLIENT_ERR_SERVICE, hdr.service_result,
+                           "service fault", 13u);
+        return OPCUA_CLIENT_OK;
+    }
+    return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_SERVICE, hdr.service_result,
+                            "service fault");
+}
+
+static int _handle_service_result_error(opcua_client_t *c, uint64_t now_ms,
+                                        uint32_t service_result, oua_fail_t *fail) {
+    c->last_service_status = service_result;
+    if (c->state == OPCUA_CLIENT_STATE_CLOSING &&
+        c->outstanding_op == OPCUA_CLIENT_OP_CLOSE_SESSION) {
+        oua_cli_emit_error(c, OPCUA_CLIENT_ERR_SERVICE, service_result,
+                           "service result error", 20u);
+        oua_cli_finish_close(c, now_ms);
+        return OPCUA_CLIENT_OK;
+    }
+    if (c->state == OPCUA_CLIENT_STATE_ACTIVE) {
+        oua_cli_clear_outstanding(c);
+        oua_cli_emit_error(c, OPCUA_CLIENT_ERR_SERVICE, service_result,
+                           "service result error", 20u);
+        return OPCUA_CLIENT_OK;
+    }
+    return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_SERVICE, service_result,
+                            "service result error");
+}
+
+static int _process_session_response(opcua_client_t *c, uint64_t now_ms,
+                                     opcua_client_op_t op, oua_reader_t *r,
+                                     uint32_t request_handle, oua_fail_t *fail) {
+    opcua_status_t st;
+    switch (op) {
         case OPCUA_CLIENT_OP_CREATE_SESSION: {
             oua_create_session_result_t res;
-            st = oua_decode_create_session_body(&r, &res);
-            if (st != OPCUA_CLIENT_OK || r.pos != r.len) {
+            st = oua_decode_create_session_body(r, &res);
+            if (st != OPCUA_CLIENT_OK || r->pos != r->len) {
                 return oua_cli_fail_set(
                     fail, st != OPCUA_CLIENT_OK ? st : OPCUA_CLIENT_ERR_PROTOCOL, 0,
                     "bad CreateSession response");
@@ -731,8 +694,8 @@ static int _process_message(opcua_client_t *c, uint64_t now_ms, const uint8_t *b
         }
         case OPCUA_CLIENT_OP_ACTIVATE_SESSION: {
             oua_activate_session_result_t res;
-            st = oua_decode_activate_session_body(&r, &res);
-            if (st != OPCUA_CLIENT_OK || r.pos != r.len) {
+            st = oua_decode_activate_session_body(r, &res);
+            if (st != OPCUA_CLIENT_OK || r->pos != r->len) {
                 return oua_cli_fail_set(
                     fail, st != OPCUA_CLIENT_OK ? st : OPCUA_CLIENT_ERR_PROTOCOL, 0,
                     "bad ActivateSession response");
@@ -749,13 +712,42 @@ static int _process_message(opcua_client_t *c, uint64_t now_ms, const uint8_t *b
             oua_cli_set_state(c, OPCUA_CLIENT_STATE_ACTIVE);
             return OPCUA_CLIENT_OK;
         }
+        case OPCUA_CLIENT_OP_CLOSE_SESSION: {
+            if (r->pos != r->len) {
+                return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_PROTOCOL, 0,
+                                        "trailing bytes in CloseSession response");
+            }
+            oua_cli_clear_outstanding(c);
+            opcua_client_result_t result;
+            memset(&result, 0, sizeof(result));
+            result.op = OPCUA_CLIENT_OP_CLOSE_SESSION;
+            result.request_handle = request_handle;
+            result.close_session.status_code = 0;
+            if (c->cfg.on_response != NULL) {
+                c->cfg.on_response(c->cfg.callback_ctx, &result);
+            }
+            oua_cli_finish_close(c, now_ms);
+            return OPCUA_CLIENT_OK;
+        }
+        default:
+            return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_PROTOCOL, 0,
+                                    "response for unsupported operation");
+    }
+}
+
+static int _process_service_response(opcua_client_t *c, uint64_t now_ms,
+                                     opcua_client_op_t op, oua_reader_t *r,
+                                     uint32_t request_handle, oua_fail_t *fail) {
+    (void)now_ms;
+    opcua_status_t st;
+    switch (op) {
         case OPCUA_CLIENT_OP_BROWSE: {
             size_t count = 0;
             size_t refs_total = 0;
-            st = oua_decode_browse_body(&r, c->browse_results,
+            st = oua_decode_browse_body(r, c->browse_results,
                                         c->limits.max_results, &count, c->browse_refs,
                                         c->limits.max_references, &refs_total);
-            if (st != OPCUA_CLIENT_OK || r.pos != r.len) {
+            if (st != OPCUA_CLIENT_OK || r->pos != r->len) {
                 return oua_cli_fail_set(
                     fail, st != OPCUA_CLIENT_OK ? st : OPCUA_CLIENT_ERR_PROTOCOL, 0,
                     "bad Browse response");
@@ -774,9 +766,9 @@ static int _process_message(opcua_client_t *c, uint64_t now_ms, const uint8_t *b
         }
         case OPCUA_CLIENT_OP_READ: {
             size_t count = 0;
-            st = oua_decode_read_body(&r, c->read_results, c->limits.max_results,
+            st = oua_decode_read_body(r, c->read_results, c->limits.max_results,
                                       &count);
-            if (st != OPCUA_CLIENT_OK || r.pos != r.len) {
+            if (st != OPCUA_CLIENT_OK || r->pos != r->len) {
                 return oua_cli_fail_set(
                     fail, st != OPCUA_CLIENT_OK ? st : OPCUA_CLIENT_ERR_PROTOCOL, 0,
                     "bad Read response");
@@ -795,9 +787,9 @@ static int _process_message(opcua_client_t *c, uint64_t now_ms, const uint8_t *b
         }
         case OPCUA_CLIENT_OP_WRITE: {
             size_t count = 0;
-            st = oua_decode_write_body(&r, c->write_results, c->limits.max_results,
+            st = oua_decode_write_body(r, c->write_results, c->limits.max_results,
                                        &count);
-            if (st != OPCUA_CLIENT_OK || r.pos != r.len) {
+            if (st != OPCUA_CLIENT_OK || r->pos != r->len) {
                 return oua_cli_fail_set(
                     fail, st != OPCUA_CLIENT_OK ? st : OPCUA_CLIENT_ERR_PROTOCOL, 0,
                     "bad Write response");
@@ -816,8 +808,8 @@ static int _process_message(opcua_client_t *c, uint64_t now_ms, const uint8_t *b
         }
         case OPCUA_CLIENT_OP_CREATE_SUBSCRIPTION: {
             opcua_subscription_result_t sub;
-            st = oua_decode_create_subscription_body(&r, &sub);
-            if (st != OPCUA_CLIENT_OK || r.pos != r.len) {
+            st = oua_decode_create_subscription_body(r, &sub);
+            if (st != OPCUA_CLIENT_OK || r->pos != r->len) {
                 return oua_cli_fail_set(
                     fail, st != OPCUA_CLIENT_OK ? st : OPCUA_CLIENT_ERR_PROTOCOL, 0,
                     "bad CreateSubscription response");
@@ -835,9 +827,9 @@ static int _process_message(opcua_client_t *c, uint64_t now_ms, const uint8_t *b
         }
         case OPCUA_CLIENT_OP_CREATE_MONITORED_ITEMS: {
             size_t count = 0;
-            st = oua_decode_monitored_items_body(&r, c->monitored_results,
+            st = oua_decode_monitored_items_body(r, c->monitored_results,
                                                  c->limits.max_results, &count);
-            if (st != OPCUA_CLIENT_OK || r.pos != r.len) {
+            if (st != OPCUA_CLIENT_OK || r->pos != r->len) {
                 return oua_cli_fail_set(
                     fail, st != OPCUA_CLIENT_OK ? st : OPCUA_CLIENT_ERR_PROTOCOL, 0,
                     "bad CreateMonitoredItems response");
@@ -860,11 +852,11 @@ static int _process_message(opcua_client_t *c, uint64_t now_ms, const uint8_t *b
             size_t avail_count = 0;
             size_t result_count = 0;
             st = oua_decode_publish_body(
-                &r, &pub, c->notifications, c->limits.max_notifications,
+                r, &pub, c->notifications, c->limits.max_notifications,
                 &notif_count, c->publish_available, c->limits.max_results,
                 &avail_count, c->publish_statuses, c->limits.max_results,
                 &result_count);
-            if (st != OPCUA_CLIENT_OK || r.pos != r.len) {
+            if (st != OPCUA_CLIENT_OK || r->pos != r->len) {
                 return oua_cli_fail_set(
                     fail, st != OPCUA_CLIENT_OK ? st : OPCUA_CLIENT_ERR_PROTOCOL, 0,
                     "bad Publish response");
@@ -886,26 +878,72 @@ static int _process_message(opcua_client_t *c, uint64_t now_ms, const uint8_t *b
             }
             return OPCUA_CLIENT_OK;
         }
-        case OPCUA_CLIENT_OP_CLOSE_SESSION: {
-            if (r.pos != r.len) {
-                return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_PROTOCOL, 0,
-                                        "trailing bytes in CloseSession response");
-            }
-            oua_cli_clear_outstanding(c);
-            opcua_client_result_t result;
-            memset(&result, 0, sizeof(result));
-            result.op = OPCUA_CLIENT_OP_CLOSE_SESSION;
-            result.request_handle = request_handle;
-            result.close_session.status_code = 0;
-            if (c->cfg.on_response != NULL) {
-                c->cfg.on_response(c->cfg.callback_ctx, &result);
-            }
-            oua_cli_finish_close(c, now_ms);
-            return OPCUA_CLIENT_OK;
-        }
         default:
             return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_PROTOCOL, 0,
                                     "response for unsupported operation");
+    }
+}
+
+static int _process_message(opcua_client_t *c, uint64_t now_ms, const uint8_t *body,
+                            size_t len, oua_fail_t *fail) {
+    oua_reader_t r;
+    oua_rd_init(&r, body, len, &c->limits);
+    opcua_expanded_nodeid_t type_id;
+    oua_decode_expanded_r(&r, &type_id);
+    if (r.st != OPCUA_CLIENT_OK) {
+        return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_PROTOCOL, 0,
+                                "bad response TypeId");
+    }
+    if (type_id.has_namespace_uri || type_id.has_server_index ||
+        type_id.node_id.kind != (uint8_t)OPCUA_NODEID_NUMERIC ||
+        type_id.node_id.ns != 0u) {
+        return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_UNKNOWN_TYPE, 0,
+                                "unknown response TypeId");
+    }
+    uint32_t msg_type = type_id.node_id.id.numeric;
+    if (!c->outstanding) {
+        return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_PROTOCOL, 0,
+                                "unsolicited response");
+    }
+    if (msg_type == OUA_TYPEID_SERVICE_FAULT) {
+        return _handle_service_fault(c, now_ms, &r, fail);
+    }
+    uint32_t expected = 0;
+    opcua_status_t exp_st = _expected_response_type(c->outstanding_op, &expected);
+    if (exp_st != OPCUA_CLIENT_OK) {
+        if (_known_response_type(msg_type)) {
+            return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_PROTOCOL, 0,
+                                    "response not valid for outstanding request");
+        }
+        return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_UNKNOWN_TYPE, 0,
+                                "unknown response TypeId");
+    }
+    if (!_known_response_type(msg_type)) {
+        return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_UNKNOWN_TYPE, 0,
+                                "unknown response TypeId");
+    }
+    if (msg_type != expected) {
+        return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_PROTOCOL, 0,
+                                "response TypeId does not match outstanding request");
+    }
+    oua_response_header_t hdr;
+    opcua_status_t st = oua_decode_response_header(&r, &hdr);
+    if (st != OPCUA_CLIENT_OK) {
+        return oua_cli_fail_set(fail, st, 0, "bad response header");
+    }
+    if (hdr.service_result != 0u) {
+        return _handle_service_result_error(c, now_ms, hdr.service_result, fail);
+    }
+    uint32_t request_handle = c->outstanding_request_handle;
+    switch (c->outstanding_op) {
+        case OPCUA_CLIENT_OP_CREATE_SESSION:
+        case OPCUA_CLIENT_OP_ACTIVATE_SESSION:
+        case OPCUA_CLIENT_OP_CLOSE_SESSION:
+            return _process_session_response(c, now_ms, c->outstanding_op, &r,
+                                             request_handle, fail);
+        default:
+            return _process_service_response(c, now_ms, c->outstanding_op, &r,
+                                             request_handle, fail);
     }
 }
 
