@@ -454,8 +454,8 @@ static int parse_encoded(const uint8_t *data, size_t len, xbus_frame_t *out) {
     return got;
 }
 
-void xbus_bus_pump(xbus_bus_t *bus, xbus_master_t *m, uint64_t now_ms) {
-    if (bus == NULL || m == NULL) {
+void xbus_bus_dispatch(xbus_bus_t *bus, uint64_t now_ms) {
+    if (bus == NULL) {
         return;
     }
     bus->now_ms = now_ms;
@@ -475,6 +475,13 @@ void xbus_bus_pump(xbus_bus_t *bus, xbus_master_t *m, uint64_t now_ms) {
             slave_handle_frame(bus, &bus->slaves[j], &frame, now_ms);
         }
     }
+}
+
+void xbus_bus_pump(xbus_bus_t *bus, xbus_master_t *m, uint64_t now_ms) {
+    if (bus == NULL || m == NULL) {
+        return;
+    }
+    xbus_bus_dispatch(bus, now_ms);
     /* slaves -> master (byte-by-byte feed) */
     for (size_t i = 0; i < XBUS_BUS_QUEUE_FRAMES; i++) {
         xbus_bus_msg_t *msg = &bus->master_rx[i];
