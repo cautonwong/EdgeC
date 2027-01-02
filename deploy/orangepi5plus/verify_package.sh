@@ -10,10 +10,11 @@
 #           layout, ldd, unit files + systemd-analyze verify, default configs
 #           and permissions, SBOM JSON; also observes current service state
 #           and boot-journal errors read-only when the package is installed.
-#   start   enable + start edgeos-launcher, edge-iems, edge-dcu; wait for
-#           is-active, MainPID and the three UDS sockets; check journal.
-#   stop    stop them in reverse order; wait for inactive, process and socket
-#           cleanup (idempotent).
+#   start   enable + start edgeos-launcher-helper, edgeos-launcher, edge-iems,
+#           edge-dcu (helper before launcher); wait for is-active, MainPID and
+#           the four UDS sockets; check journal.
+#   stop    stop the four units in reverse order; wait for inactive, process
+#           and socket cleanup (idempotent).
 #   status  read-only unit/socket status report.
 #
 # Options:
@@ -33,13 +34,13 @@
 
 set -eu
 
-UNITS="edgeos-launcher.service edge-iems.service edge-dcu.service"
+UNITS="edgeos-launcher-helper.service edgeos-launcher.service edge-iems.service edge-dcu.service"
 UNIT_DIR="/usr/lib/systemd/system"
-REQUIRED_BINS="/usr/bin/iems /usr/bin/dcu /usr/libexec/edgeos/edgeos-launcher /usr/libexec/edgeos/app-host /usr/bin/appctl"
+REQUIRED_BINS="/usr/bin/iems /usr/bin/dcu /usr/libexec/edgeos/edgeos-launcher-helper /usr/libexec/edgeos/edgeos-launcher /usr/libexec/edgeos/app-host /usr/bin/appctl"
 REQUIRED_DOCS="/usr/share/doc/edgec/LICENSE /usr/share/doc/edgec/NOTICE /usr/share/doc/edgec/README.md /usr/lib/sysusers.d/edgec.conf /usr/lib/tmpfiles.d/edgec.conf"
 CONFIGS="/etc/edgec/iems.json /etc/edgec/dcu.json /etc/edgec/zlog.conf /etc/edgec/README.md /etc/edgeos/launcher-peers.conf /etc/edgeos/README.md"
 SBOMS="/usr/share/doc/edgec/sbom.spdx.json /usr/share/doc/edgec/sbom.cyclonedx.json"
-SOCKETS="/run/edgeos/launcher.sock /run/edgec/iems.sock /run/edgec/dcu.sock"
+SOCKETS="/run/edgeos-helper/helper.sock /run/edgeos/launcher.sock /run/edgec/iems.sock /run/edgec/dcu.sock"
 
 PASS=0
 FAIL=0
@@ -99,6 +100,7 @@ rootpath() {
 map_unit() {
     if [ "$SRC_MODE" = 1 ]; then
         case "$1" in
+            edgeos-launcher-helper.service) printf '%s/deploy/systemd/edgeos-launcher-helper.service' "$REPO" ;;
             edgeos-launcher.service) printf '%s/deploy/systemd/edgeos-launcher.service' "$REPO" ;;
             edge-iems.service) printf '%s/targets/iems/systemd/edge-iems.service' "$REPO" ;;
             edge-dcu.service) printf '%s/targets/dcu/systemd/edge-dcu.service' "$REPO" ;;
@@ -375,7 +377,7 @@ check_units() {
         fi
     done
     if [ -z "$missing" ]; then
-        pass systemd.units "$found/3 unit files present ($UNITS)"
+        pass systemd.units "$found/4 unit files present ($UNITS)"
     else
         fail systemd.units "missing/empty unit file(s):$missing"
     fi
@@ -412,7 +414,7 @@ check_systemd_verify() {
         fi
     done
     if [ -z "$out" ]; then
-        pass systemd.verify "systemd-analyze verify --man=no passed for 3 units"
+        pass systemd.verify "systemd-analyze verify --man=no passed for 4 units"
     else
         fail systemd.verify "systemd-analyze verify failed:$out"
     fi
@@ -438,7 +440,7 @@ check_ldd() {
     fi
     bad=
     checked=0
-    for rel in /usr/bin/iems /usr/bin/dcu /usr/libexec/edgeos/edgeos-launcher /usr/libexec/edgeos/app-host /usr/bin/appctl; do
+    for rel in $REQUIRED_BINS; do
         p=$(rootpath "$rel")
         [ -f "$p" ] || continue
         checked=$((checked + 1))
@@ -635,6 +637,7 @@ check_sbom() {
 is_systemd_host() {
     [ "$SRC_MODE" = 0 ] && [ "$MODE" = "installed" ] && [ "$ROOT" = "/" ] &&
         [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 &&
+        [ -f "$UNIT_DIR/edgeos-launcher-helper.service" ] &&
         [ -f "$UNIT_DIR/edgeos-launcher.service" ] && [ -f "$UNIT_DIR/edge-iems.service" ] &&
         [ -f "$UNIT_DIR/edge-dcu.service" ]
 }
@@ -657,8 +660,8 @@ check_runtime_state() {
     done
     if [ "$any_failed" = 1 ]; then
         fail service.state "failed unit(s):$states"
-    elif [ "$any_active" = 1 ] && [ "$(printf '%s' "$states" | grep -o '=active' | wc -l | tr -d ' ')" = "3" ]; then
-        pass service.state "all 3 units active:$states"
+    elif [ "$any_active" = 1 ] && [ "$(printf '%s' "$states" | grep -o '=active' | wc -l | tr -d ' ')" = "4" ]; then
+        pass service.state "all 4 units active:$states"
     else
         skip service.state "units not all active (run 'start'):$states"
     fi
@@ -695,7 +698,7 @@ check_runtime_state() {
         [ -e "$sock" ] || missing="$missing $sock"
     done
     if [ "$any_active" = 1 ] && [ -z "$missing" ]; then
-        pass service.sockets "launcher/iems/dcu sockets present"
+        pass service.sockets "helper/launcher/iems/dcu sockets present"
     elif [ "$any_active" = 1 ]; then
         fail service.sockets "active but missing socket(s):$missing"
     else
@@ -758,7 +761,7 @@ cmd_start() {
     else
         pass service.daemon_reload "daemon-reload ok"
     fi
-    for unit in edgeos-launcher.service edge-iems.service edge-dcu.service; do
+    for unit in edgeos-launcher-helper.service edgeos-launcher.service edge-iems.service edge-dcu.service; do
         if ! systemctl enable "$unit" >/dev/null 2>&1; then
             fail "service.enable.$unit" "systemctl enable failed"
             continue
@@ -791,7 +794,7 @@ cmd_start() {
         sleep 1
     done
     if [ -z "$missing" ]; then
-        pass service.sockets "launcher.sock + iems.sock + dcu.sock present"
+        pass service.sockets "helper.sock + launcher.sock + iems.sock + dcu.sock present"
     else
         fail service.sockets "missing socket(s) after 20s:$missing"
     fi
@@ -841,7 +844,7 @@ cmd_stop() {
     if [ "$(id -u)" != 0 ]; then
         fail service.stop "must run as root (systemctl stop)"; finish
     fi
-    for unit in edge-dcu.service edge-iems.service edgeos-launcher.service; do
+    for unit in edge-dcu.service edge-iems.service edgeos-launcher.service edgeos-launcher-helper.service; do
         if systemctl is-active --quiet "$unit" 2>/dev/null; then
             systemctl stop "$unit" >/dev/null 2>&1 || true
             if wait_inactive "$unit"; then
@@ -866,7 +869,7 @@ cmd_stop() {
         sleep 1
     done
     if [ -z "$left" ]; then
-        pass service.sockets_cleanup "launcher.sock/iems.sock/dcu.sock removed (RuntimeDirectoryPreserve=yes keeps /run/edgec dir)"
+        pass service.sockets_cleanup "helper.sock/launcher.sock/iems.sock/dcu.sock removed (helper has no RuntimeDirectoryPreserve: /run/edgeos-helper removed; RuntimeDirectoryPreserve=yes keeps /run/edgec dir)"
     else
         fail service.sockets_cleanup "socket(s) still present:$left"
     fi
@@ -876,12 +879,12 @@ cmd_stop() {
         pids=$(proc_pids "(^|/)$exe( |\$)")
         [ -z "$pids" ] || remaining="$remaining $exe:$pids"
     done
-    for pat in '/usr/libexec/edgeos/edgeos-launcher( |$)' '/usr/libexec/edgeos/app-host( |$)'; do
+    for pat in '/usr/libexec/edgeos/edgeos-launcher-helper( |$)' '/usr/libexec/edgeos/edgeos-launcher( |$)' '/usr/libexec/edgeos/app-host( |$)'; do
         pids=$(proc_pids "$pat")
         [ -z "$pids" ] || remaining="$remaining $pat:$pids"
     done
     if [ -z "$remaining" ]; then
-        pass service.processes "no iems/dcu/edgeos-launcher/app-host process remains"
+        pass service.processes "no iems/dcu/edgeos-launcher-helper/edgeos-launcher/app-host process remains"
     else
         fail service.processes "process(es) still running:$remaining"
     fi
@@ -912,7 +915,7 @@ cmd_status() {
             [ -e "$sock" ] || missing="$missing $sock"
         done
         if [ -z "$missing" ]; then
-            pass status.sockets "launcher.sock + iems.sock + dcu.sock present"
+            pass status.sockets "helper.sock + launcher.sock + iems.sock + dcu.sock present"
         else
             fail status.sockets "missing socket(s):$missing"
         fi

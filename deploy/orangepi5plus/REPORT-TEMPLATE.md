@@ -21,7 +21,7 @@
 | SoC | RK3588（待用 `cat /proc/device-tree/model` 等确认） |
 | 镜像（发行版/版本/来源/sha256） | 未实测 |
 | 内核（`uname -a`） | 未实测 |
-| EdgeC commit / 分支 | `feat/batch-l-orangepi-prep` / `319eb8c2`（基线 main 319eb8c2；实测时重记） |
+| EdgeC commit / 分支 | `feat/batch-l-orangepi-prep` / `40243f72`（基线 main 40243f72；实测时重记） |
 | 发行包名 | 未实测（`EdgeOS-<version>-Linux-aarch64.tar.gz` 或 `.deb`） |
 | 发行包 sha256 / 校验清单 | 未实测 |
 | 安装方式（deb / tar 手工） | 未实测 |
@@ -39,15 +39,15 @@
 |---|---|---|---|
 | P1 | `uname -m` = `aarch64` | 未实测（待实机） | |
 | P2 | 包 sha256 与清单一致 | 未实测（待实机） | |
-| P3 | 包必需文件齐全（iems/dcu/launcher/app-host/appctl、LICENSE/NOTICE/README、sysusers/tmpfiles） | 未实测（待实机） | |
-| P4 | 5 个 ELF `ldd` 无 `not found` | 未实测（待实机） | |
-| P5 | 3 个单元文件存在；`edge-webd@.service` 未随包；`systemd-analyze verify --man=no` 通过 | 未实测（待实机） | |
+| P3 | 包必需文件齐全（iems/dcu/launcher/launcher-helper/app-host/appctl、LICENSE/NOTICE/README、sysusers/tmpfiles） | 未实测（待实机） | |
+| P4 | 6 个 ELF `ldd` 无 `not found` | 未实测（待实机） | |
+| P5 | 4 个单元文件存在；`edge-webd@.service` 未随包；`systemd-analyze verify --man=no` 通过 | 未实测（待实机） | |
 | P6 | 6 个默认配置存在、mode 0644、root:root；iems/dcu JSON 可解析；zlog/README/peers 合法 | 未实测（待实机） | |
 | P7 | 两个 SBOM（spdx/cyclonedx）存在且 JSON 可解析 | 未实测（待实机） | |
-| P8 | `edgeos-launcher`/`edge-iems`/`edge-dcu` `enable + start` 后均 `is-active` 且 MainPID>0 | 未实测（待实机） | |
-| P9 | 启动后 `/run/edgeos/launcher.sock`、`/run/edgec/iems.sock`、`/run/edgec/dcu.sock` 存在 | 未实测（待实机） | |
+| P8 | `edgeos-launcher-helper`/`edgeos-launcher`/`edge-iems`/`edge-dcu` `enable + start` 后均 `is-active` 且 MainPID>0（helper 先于 launcher） | 未实测（待实机） | |
+| P9 | 启动后 `/run/edgeos-helper/helper.sock`、`/run/edgeos/launcher.sock`、`/run/edgec/iems.sock`、`/run/edgec/dcu.sock` 存在 | 未实测（待实机） | |
 | P10 | 启动后 journal 无 error 级、无 `Failed with result`/watchdog timeout/core dumped | 未实测（待实机） | |
-| P11 | `stop` 后三单元 inactive、无 iems/dcu/edgeos-launcher/app-host 进程、三 socket 清理 | 未实测（待实机） | |
+| P11 | `stop` 后四单元 inactive、无 iems/dcu/edgeos-launcher/edgeos-launcher-helper/app-host 进程、四 socket 清理 | 未实测（待实机） | |
 | P12 | 操作者密钥 `/etc/edgeos/launcher-ed25519.pub` 存在且 0644；`launcher-peers.conf` 含 `edge-iems` UID（若测 .eapp） | 未实测（待实机） | |
 
 ### 2.2 种子包装载与长稳（三包）
@@ -72,7 +72,7 @@
 | # | 场景 | 判据 | 结果 | 证据 |
 |---|---|---|---|---|
 | R1 | `systemctl restart edge-iems.service`（或 DCU 同测） | 停止 ≤15s、≤30s 恢复 active（记录实测秒数）、MainPID 变化、NRestarts 不异常增长、socket/应用状态/grants/配置一致 | 未实测（待实机） | |
-| R2 | 整机 `reboot` | 可登录后 ≤60s 三单元 active（记录实测）、enabled 保持、配置/grants/表计数/流游标一致 | 未实测（待实机） | |
+| R2 | 整机 `reboot` | 可登录后 ≤60s 四单元 active（记录实测）、enabled 保持、配置/grants/表计数/流游标一致 | 未实测（待实机） | |
 | R3 | `kill -9` 产品宿主进程 | ≤10s 新 MainPID active、NRestarts 增加、socket 重建、状态一致、journal 有退出原因 | 未实测（待实机） | |
 | R4 | `kill -9` app-host 进程（若应用可运行） | ≤5s 新 app-host PID、其它应用不受影响、应用重新出日志/点位 | 未实测（待实机） | |
 

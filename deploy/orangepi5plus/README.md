@@ -32,13 +32,13 @@
 |---|---|
 | arm64 CI 只交叉构建+打包，`run_tests: false` | `.github/workflows/ci.yml:218`；产物名 `EdgeOS-<version>-Linux-aarch64.tar.gz/.deb` 在 `CMakeLists.txt:589-590` 与 `.github/workflows/ci.yml:953-956` 生成；`CPack` 配置见 `CMakeLists.txt:547-602` |
 | 包内布局由打包守卫锁定 | `cmake/EdgePackaging.cmake`、`ci/scripts/check_package_contents.py` |
-| 包内安装 3 个 systemd 单元（`edge-webd@.service` 明确不随包安装） | `cmake/EdgePackaging.cmake`；单元源文件 `deploy/systemd/edgeos-launcher.service`、`targets/iems/systemd/edge-iems.service`、`targets/dcu/systemd/edge-dcu.service` |
-| 二元路径 | `/usr/bin/iems`、`/usr/bin/dcu`、`/usr/bin/appctl`、`/usr/libexec/edgeos/edgeos-launcher`、`/usr/libexec/edgeos/app-host`（`targets/iems/CMakeLists.txt`、`targets/dcu/CMakeLists.txt`、`targets/edgeos-launcher/CMakeLists.txt`、`targets/app-host/CMakeLists.txt`、`tools/appctl/CMakeLists.txt`） |
+| 包内安装 4 个 systemd 单元（`edge-webd@.service` 明确不随包安装） | `cmake/EdgePackaging.cmake`；单元源文件 `deploy/systemd/edgeos-launcher.service`、`deploy/systemd/edgeos-launcher-helper.service`、`targets/iems/systemd/edge-iems.service`、`targets/dcu/systemd/edge-dcu.service` |
+| 二元路径 | `/usr/bin/iems`、`/usr/bin/dcu`、`/usr/bin/appctl`、`/usr/libexec/edgeos/edgeos-launcher`、`/usr/libexec/edgeos/edgeos-launcher-helper`、`/usr/libexec/edgeos/app-host`（`targets/iems/CMakeLists.txt`、`targets/dcu/CMakeLists.txt`、`targets/edgeos-launcher/CMakeLists.txt`、`targets/app-host/CMakeLists.txt`、`tools/appctl/CMakeLists.txt`） |
 | 配置路径 | `/etc/edgec/iems.json`、`/etc/edgec/dcu.json`、`/etc/edgec/zlog.conf`、`/etc/edgec/README.md`、`/etc/edgeos/launcher-peers.conf`、`/etc/edgeos/README.md`（`cmake/EdgePackaging.cmake`、`packaging/debian/conffiles`） |
 | SBOM 路径与生成器 | `/usr/share/doc/edgec/sbom.spdx.json`、`/usr/share/doc/edgec/sbom.cyclonedx.json`；由 `ci/generate_sbom.py` 生成，`cmake/EdgePackaging.cmake` 安装，`ci/scripts/check_package_contents.py` 校验 JSON 结构 |
-| 单元关键语义 | 三个单元均 `Type=notify`、`WatchdogSec=15s`、`TimeoutStopSec=15s`、`Restart=on-failure`、`RestartSec=2s`；产品侧每 5s 调用 `edge_sd_notify_watchdog()`（`targets/common/product_skeleton/src/edge_product_boot.c`、`targets/edgeos-launcher/main.c`） |
-| UDS 路径 | launcher `/run/edgeos/launcher.sock`（单元 `ExecStart`）；iems `/run/edgec/iems.sock`、dcu `/run/edgec/dcu.sock`（`infra/uds_rpc/src/rest_uds_server.c` 默认 `/run/edgec/<product>.sock`）；`RuntimeDirectoryPreserve=yes` 仅用于 `edge-iems`/`edge-dcu` |
-| 默认服务账户 | `packaging/sysusers/edgec.conf` 创建 `edge-iems`/`edge-dcu`/`edgec`/`edge-launcher`；`edge-iems.service` 附加组含 `edge-launcher`，`edge-dcu.service` 不含 |
+| 单元关键语义 | 四个单元均 `Type=notify`、`WatchdogSec=15s`、`TimeoutStopSec=15s`、`Restart=on-failure`、`RestartSec=2s`；产品侧、launcher 与 helper 每 5s 调用 `edge_sd_notify_watchdog()`（`targets/common/product_skeleton/src/edge_product_boot.c`、`targets/edgeos-launcher/main.c`、`targets/edgeos-launcher/helper_main.c`） |
+| UDS 路径 | helper `/run/edgeos-helper/helper.sock`（`deploy/systemd/edgeos-launcher-helper.service` 的 `ExecStart`；`RuntimeDirectory=edgeos-helper`、`RuntimeDirectoryMode=0750`、无 `RuntimeDirectoryPreserve`）；launcher `/run/edgeos/launcher.sock`（单元 `ExecStart`，并以 `--helper-socket /run/edgeos-helper/helper.sock` 连接 helper）；iems `/run/edgec/iems.sock`、dcu `/run/edgec/dcu.sock`（`infra/uds_rpc/src/rest_uds_server.c` 默认 `/run/edgec/<product>.sock`）；`RuntimeDirectoryPreserve=yes` 仅用于 `edge-iems`/`edge-dcu` |
+| 默认服务账户 | `packaging/sysusers/edgec.conf` 创建 `edge-iems`/`edge-dcu`/`edge-launcher` 用户与 `edgec`/`edge-launcher` 组。两层组关系需区分：unit 层 `edge-iems.service` 为 `SupplementaryGroups=dialout edge-launcher edgec`，`edge-dcu.service` 为 `SupplementaryGroups=dialout edgec`（未声明 `edge-launcher`）；账户层 `edgec.conf` 第 7–11 行 `m edge-iems edgec`、`m edge-dcu edgec`、`m edge-iems edge-launcher`、`m edge-dcu edge-launcher`、`m edge-launcher edgec`，即 `edge-iems`/`edge-dcu` 同时是 `edgec` 与 `edge-launcher` 组成员，`edge-launcher` 以同名组为主组并加入 `edgec`。因此 `edge-dcu` 虽在 unit 未声明 `edge-launcher`，账户层仍是 `edge-launcher` 组成员；上板时以 `id edge-dcu` 实测为准 |
 | launcher 公钥不随包发布 | `/etc/edgeos/README.md` 与 `ci/scripts/check_package_contents.py`：`launcher-ed25519.pub` 必须由操作者注入，权限 0644；格式 32 raw 或 64 hex（`targets/edgeos-launcher/eapp_verify.c`） |
 | launcher peer 白名单默认空 | `packaging/etc/edgeos/launcher-peers.conf` 仅注释；默认所有 spawn 请求被拒（`targets/edgeos-launcher/main.c`）。需操作者加入 `id -u edge-iems` |
 | 三个种子包 | `catalog/seeds/ess-pv-pack/`、`catalog/seeds/taiqu-pack/`、`catalog/seeds/waveform-pq/`；manifest `entry_sha256` 均为 64 个 0 占位，打包时填充 |
@@ -113,7 +113,7 @@
    sudo deploy/orangepi5plus/verify_package.sh stop
    ```
    预期：`check` 中架构、ldd、systemd-analyze、SBOM 等为 PASS；作业前未启动时
-   运行态检查为 SKIP；`start` 后三个单元 `is-active`、socket 就绪、journal 无
+   运行态检查为 SKIP；`start` 后四个单元 `is-active`、socket 就绪、journal 无
    error 级；`stop` 后进程与 socket 清理干净。**本批未在真机跑过，这里是判据，
    不是结果。**
 5. **种子包与 Profile**：按 `soak-and-recovery.md` 准备签名/公钥/白名单/grants，
@@ -178,14 +178,15 @@
 |---|---|
 | `/usr/bin/iems` | `targets/iems/CMakeLists.txt:211`（`install(TARGETS iems DESTINATION bin)`） |
 | `/usr/bin/dcu` | `targets/dcu/CMakeLists.txt:156`（`install_edge_product(dcu)` → `cmake/EdgeInstall.cmake` 的 `install(TARGETS dcu DESTINATION bin)`） |
-| `/usr/libexec/edgeos/edgeos-launcher` | `targets/edgeos-launcher/CMakeLists.txt:24-25`；`deploy/systemd/edgeos-launcher.service` 的 `ExecStart` |
+| `/usr/libexec/edgeos/edgeos-launcher` | `targets/edgeos-launcher/CMakeLists.txt:45-47`（`install(TARGETS edgeos-launcher edgeos-launcher-helper DESTINATION libexec/edgeos)`）；`deploy/systemd/edgeos-launcher.service` 的 `ExecStart` |
+| `/usr/libexec/edgeos/edgeos-launcher-helper` | `targets/edgeos-launcher/CMakeLists.txt:45-47`（`install(TARGETS edgeos-launcher edgeos-launcher-helper DESTINATION libexec/edgeos)`）；`deploy/systemd/edgeos-launcher-helper.service` 的 `ExecStart` |
 | `/usr/libexec/edgeos/app-host` | `targets/app-host/CMakeLists.txt:16-17`；`targets/iems/app/iems_app_runtime.c:109-111` 默认路径 |
 | `/usr/bin/appctl` | `tools/appctl/CMakeLists.txt:3-4`；默认 socket `/run/edgec/iems.sock` 在 `tools/appctl/main.c` |
-| `/usr/lib/systemd/system/{edgeos-launcher,edge-iems,edge-dcu}.service`（及 `edge-webd@.service` 不安装） | `cmake/EdgePackaging.cmake` 注释与 `install(FILES ... DESTINATION lib/systemd/system)`；`ci/scripts/check_package_contents.py` 的 `REQUIRED_UNITS`/`FORBIDDEN_UNITS` |
+| `/usr/lib/systemd/system/{edgeos-launcher,edgeos-launcher-helper,edge-iems,edge-dcu}.service`（及 `edge-webd@.service` 不安装） | `cmake/EdgePackaging.cmake` 注释与 `install(FILES ... DESTINATION lib/systemd/system)`；`ci/scripts/check_package_contents.py` 的 `REQUIRED_UNITS`/`FORBIDDEN_UNITS` |
 | `/etc/edgec/{iems.json,dcu.json,zlog.conf,README.md}`、`/etc/edgeos/{launcher-peers.conf,README.md}` | `cmake/EdgePackaging.cmake` 的 `DESTINATION ../etc/edgec` 与 `../etc/edgeos`；`packaging/debian/conffiles`；`config/zlog.conf` |
 | `/usr/share/doc/edgec/{LICENSE,NOTICE,README.md,sbom.spdx.json,sbom.cyclonedx.json}` | `cmake/EdgePackaging.cmake` 的 `install(FILES ... DESTINATION share/doc/edgec)`；`ci/scripts/check_package_contents.py` 的 `REQUIRED_DOCS`；`ci/generate_sbom.py` |
 | `/usr/lib/sysusers.d/edgec.conf`、`/usr/lib/tmpfiles.d/edgec.conf` | `cmake/EdgePackaging.cmake` 的 `DESTINATION lib/sysusers.d` / `lib/tmpfiles.d`；`packaging/sysusers/edgec.conf`、`packaging/tmpfiles/edgec.conf` |
-| `/run/edgeos/launcher.sock`、`/run/edgec/{iems,dcu}.sock`、`/run/edgec` 保留语义、运行账户 | `deploy/systemd/edgeos-launcher.service`、`targets/iems/systemd/edge-iems.service`、`targets/dcu/systemd/edge-dcu.service`；`infra/uds_rpc/src/rest_uds_server.c`（默认 `/run/edgec/<product>.sock`）；`packaging/sysusers/edgec.conf`；`docs/architecture/01-system-context.md` |
+| `/run/edgeos-helper/helper.sock`、`/run/edgeos/launcher.sock`、`/run/edgec/{iems,dcu}.sock`、`/run/edgec` 保留语义、运行账户 | `deploy/systemd/edgeos-launcher-helper.service`、`deploy/systemd/edgeos-launcher.service`、`targets/iems/systemd/edge-iems.service`、`targets/dcu/systemd/edge-dcu.service`；`infra/uds_rpc/src/rest_uds_server.c`（默认 `/run/edgec/<product>.sock`）；`packaging/sysusers/edgec.conf`；`docs/architecture/01-system-context.md` |
 | 安装后处理（sysusers/tmpfiles/daemon-reload） | `packaging/debian/postinst`、`packaging/etc/edgec/README.md` |
 | 包名/版本与 arm64 CI 证据 | `CMakeLists.txt`（`CPACK_PACKAGE_FILE_NAME`）、`.github/workflows/ci.yml:218` 与 `:953-956` |
 | 种子规格与点表 | `catalog/seeds/ess-pv-pack/{README.md,manifest.json}`、`catalog/seeds/taiqu-pack/{README.md,manifest.json}`、`catalog/seeds/waveform-pq/{README.md,manifest.json}`；`catalog/check_catalog.py`、`tools/free/profile_check.py`、`catalog/seeds/*/profiles/*.yaml`、`targets/iems/mappings/profiles/*.yaml` |

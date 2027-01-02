@@ -305,7 +305,7 @@ grep -E 'denied_|not_found|point_resolve' /var/log/edgec-apps.log || true
 
 ## 4. 通过判据（逐条可复核）
 
-1. **零崩溃**：三个 systemd 单元 `NRestarts=0`、`ActiveState=active`、
+1. **零崩溃**：四个 systemd 单元 `NRestarts=0`、`ActiveState=active`、
    `ExecMainStatus=0`；`appctl status <app>` 为运行态且 `restart_count=0`；
    journal 无 `exited unexpectedly`、`core dumped`、`segfault`；无 OOM。
 2. **零 watchdog 重启**：`journalctl` 无 `watchdog timeout` /
@@ -339,7 +339,7 @@ sha256sum /etc/edgec/iems.json /etc/edgec/dcu.json /etc/edgec/zlog.conf \
 appctl list --sock /run/edgec/iems.sock > "$SNAP/apps.json" 2>&1 || true
 appctl status --sock /run/edgec/iems.sock > "$SNAP/status.json" 2>&1 || true
 appctl grants --sock /run/edgec/iems.sock > "$SNAP/grants.json" 2>&1 || true
-for u in edgeos-launcher.service edge-iems.service edge-dcu.service; do
+for u in edgeos-launcher-helper.service edgeos-launcher.service edge-iems.service edge-dcu.service; do
   systemctl show -p MainPID -p NRestarts -p ActiveState "$u"
 done > "$SNAP/units.txt"
 journalctl --since "$(date '+%Y-%m-%d %H:%M:%S')" -u edge-iems --no-pager -q >/dev/null 2>&1 || true
@@ -382,18 +382,18 @@ systemctl show -p MainPID -p NRestarts -p ActiveState edge-iems.service
 sync
 sudo reboot
 # 重新 SSH 后：
-for u in edgeos-launcher.service edge-iems.service edge-dcu.service; do
+for u in edgeos-launcher-helper.service edgeos-launcher.service edge-iems.service edge-dcu.service; do
   systemctl is-enabled "$u"; systemctl is-active "$u";
 done
 uptime -s; systemd-analyze time 2>/dev/null || true
 journalctl -b -p err --no-pager -q | tail -20
 ```
 
-- **时限判据（建议基线）**：从系统可登录（SSH 可连）起 60s 内三个单元全部
+- **时限判据（建议基线）**：从系统可登录（SSH 可连）起 60s 内四个单元全部
   `active`、socket 出现、iems 有首个应用日志/状态；同时记录
   `systemd-analyze time` 与 Boot 耗时。注意：首次启动可能受文件系统 fsck /
   镜像初始化影响，如实记录。
-- **核对点**：三个单元 `is-enabled` 仍为 enabled；`MainPID` 变化且
+- **核对点**：四个单元 `is-enabled` 仍为 enabled；`MainPID` 变化且
   `NRestarts=0`； `/etc/edgec/*` sha256 不变；`appctl list`/`grants` 与快照
   逐项一致；`app_registry`/`app_grant`/`app_point` 计数一致；waveform
   `app_stream_state.acked_cursor` 保持（不因重启丢失已 ack 游标），重启后
