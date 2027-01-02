@@ -98,7 +98,7 @@ target_include_directories(test_launcher_egress_policy PRIVATE
     ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher)
 
 add_edge_test(test_launcher_cgroup_delegate test_launcher_cgroup_delegate.c
-              ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher/sandbox.c
+              ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher/cgroup_delegate.c
               ${CMAKE_SOURCE_DIR}/infra/storage/edge_infra_storage/edge_fs_sync.c
               ${CMAKE_SOURCE_DIR}/infra/platform/src/edge_launcher_spec.c)
 target_include_directories(test_launcher_cgroup_delegate PRIVATE
@@ -226,6 +226,9 @@ if(TARGET edge_app_host_runtime AND TARGET edge_mgmt AND TARGET app-host AND
     if(TARGET edgeos-launcher)
         add_dependencies(test_sidecar_guardrail edgeos-launcher)
         list(APPEND _sidecar_env "EDGEC_LAUNCHER_PATH=$<TARGET_FILE:edgeos-launcher>")
+        if(TARGET edgeos-launcher-helper)
+            add_dependencies(test_sidecar_guardrail edgeos-launcher-helper)
+        endif()
     endif()
     set_property(TEST test_sidecar_guardrail APPEND PROPERTY ENVIRONMENT "${_sidecar_env}")
 endif()
@@ -261,7 +264,7 @@ if(TARGET edge_app_host_runtime AND TARGET edge_mgmt AND TARGET app-host AND
     target_compile_definitions(test_extension_app_e2e PRIVATE
         EDGEC_REF_DRIVER_MANIFEST_PATH="${CMAKE_SOURCE_DIR}/examples/extension_apps/driver/app.yaml"
         EDGEC_REF_CONNECTOR_MANIFEST_PATH="${CMAKE_SOURCE_DIR}/examples/extension_apps/connector/app.yaml")
-    add_dependencies(test_extension_app_e2e app-host edgeos-launcher ext_ref_driver
+    add_dependencies(test_extension_app_e2e app-host edgeos-launcher edgeos-launcher-helper ext_ref_driver
                      ext_ref_connector)
     set(_eap6_env
         "EDGEC_REF_DRIVER=$<TARGET_FILE:ext_ref_driver>"
@@ -743,4 +746,23 @@ if(TARGET edge_domain_app_governance)
     add_test(NAME test_domain_app_governance COMMAND test_domain_app_governance)
 endif()
 
-add_edge_test(test_launcher_helper_request test_launcher_helper_request.c ../targets/edgeos-launcher/helper_request.c)
+add_edge_test(test_launcher_helper_request test_launcher_helper_request.c
+              ../targets/edgeos-launcher/helper_request.c
+              ../infra/platform/src/edge_launcher_spec.c)
+target_include_directories(test_launcher_helper_request PRIVATE
+    ${CMAKE_SOURCE_DIR}/components/edge_app_host/include
+    ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include
+    ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher)
+
+add_edge_test(test_launcher_helper_protocol test_launcher_helper_protocol.c
+              ../targets/edgeos-launcher/helper_request.c
+              ../infra/platform/src/edge_launcher_spec.c)
+target_include_directories(test_launcher_helper_protocol PRIVATE
+    ${CMAKE_SOURCE_DIR}/components/edge_app_host/include
+    ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include
+    ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher)
+if(TARGET edgeos-launcher-helper)
+    add_dependencies(test_launcher_helper_protocol edgeos-launcher-helper)
+    set_property(TEST test_launcher_helper_protocol APPEND PROPERTY
+        ENVIRONMENT "EDGEC_LAUNCHER_HELPER_PATH=$<TARGET_FILE:edgeos-launcher-helper>")
+endif()

@@ -20,6 +20,7 @@ __attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, u
 #include <openssl/evp.h>
 #include <poll.h>
 #include <pthread.h>
+#include <pwd.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -834,6 +835,50 @@ static int copy_file(const char *src, const char *dst) {
     return 0;
 }
 
+/* Copy non-system shared libraries needed by the launcher into a directory
+ * readable by the unprivileged test uid: build trees link .local libraries
+ * with mode 0770, which the dropped uid cannot open once the launcher is
+ * copied out of its $ORIGIN/RUNPATH layout. */
+static int copy_launcher_libs(const char *launcher, const char *lib_dir) {
+    if (mkdir(lib_dir, 0755) != 0 && errno != EEXIST) return -1;
+    if (chmod(lib_dir, 0755) != 0) return -1;
+    char cmd[1200];
+    int cn = snprintf(cmd, sizeof(cmd), "ldd '%s' 2>/dev/null", launcher);
+    if (cn <= 0 || (size_t)cn >= sizeof(cmd)) return -1;
+    FILE *fp = popen(cmd, "r");
+    if (!fp) return -1;
+    char line[1024];
+    while (fgets(line, sizeof(line), fp)) {
+        char *arrow = strstr(line, "=>");
+        if (!arrow) continue;
+        char *name = line;
+        while (*name == ' ' || *name == '\t') name++;
+        char *name_end = arrow;
+        while (name_end > name && (name_end[-1] == ' ' || name_end[-1] == '\t')) name_end--;
+        *name_end = '\0';
+        if (!name[0] || strchr(name, '/') != NULL) continue;
+        char *path = arrow + 2;
+        while (*path == ' ' || *path == '\t') path++;
+        if (strncmp(path, "not found", 9) == 0) continue;
+        char *end = path;
+        while (*end && *end != '\n' && *end != '\r' && *end != ' ' && *end != '\t') end++;
+        *end = '\0';
+        if (path[0] != '/') continue;
+        if (strncmp(path, "/lib/", 5) == 0 || strncmp(path, "/lib64/", 7) == 0 ||
+            strncmp(path, "/usr/lib", 8) == 0) {
+            continue;
+        }
+        char dst[512];
+        int dn = snprintf(dst, sizeof(dst), "%s/%s", lib_dir, name);
+        if (dn <= 0 || (size_t)dn >= sizeof(dst) || copy_file(path, dst) != 0) {
+            pclose(fp);
+            return -1;
+        }
+    }
+    (void)pclose(fp);
+    return 0;
+}
+
 static int read_text(const char *path, char *buf, size_t cap) {
     int fd = open(path, O_RDONLY);
     if (fd < 0) return -1;
@@ -898,13 +943,13 @@ static pid_t start_launcher_with(const char *socket_path, const char *peers,
         if (allow_loopback) {
             execl(g_launcher_path, "edgeos-launcher", "--socket", socket_path, "--peers-file",
                   peers, "--pubkey", g_pubkey, "--apps-root", g_apps_root, "--cgroup-root",
-                  cgroup_root, "--allow-egress", egress_allow, "--allow-egress-loopback",
-                  "--allow-sidecar-experimental", (char *)NULL);
+                  cgroup_root, "--data-root", g_tmp, "--allow-egress", egress_allow,
+                  "--allow-egress-loopback", "--allow-sidecar-experimental", (char *)NULL);
         } else {
             execl(g_launcher_path, "edgeos-launcher", "--socket", socket_path, "--peers-file",
                   peers, "--pubkey", g_pubkey, "--apps-root", g_apps_root, "--cgroup-root",
-                  cgroup_root, "--allow-egress", egress_allow, "--allow-sidecar-experimental",
-                  (char *)NULL);
+                  cgroup_root, "--data-root", g_tmp, "--allow-egress", egress_allow,
+                  "--allow-sidecar-experimental", (char *)NULL);
         }
         _exit(127);
     }
@@ -2000,7 +2045,7 @@ static void test_data_dir_quota_and_upgrade_preservation(void **state) {
         return;
     }
     char data_dir[512];
-    snprintf(data_dir, sizeof(data_dir), "%s/natquota-data", g_tmp);
+    snprintf(data_dir, sizeof(data_dir), "%s/natquota", g_tmp);
     assert_int_equal(mkdir(data_dir, 0755), 0);
     assert_int_equal(chown(data_dir, (uid_t)EDGEC_LAUNCH_UID_MIN, (gid_t)EDGEC_LAUNCH_UID_MIN),
                      0);
@@ -2073,7 +2118,7 @@ static void test_data_dir_quota_and_upgrade_preservation(void **state) {
 
     /* Periodic host-side quota enforcement faults an app that outgrows data_dir. */
     char data_dir2[512];
-    snprintf(data_dir2, sizeof(data_dir2), "%s/natquota2-data", g_tmp);
+    snprintf(data_dir2, sizeof(data_dir2), "%s/natquota2", g_tmp);
     assert_int_equal(mkdir(data_dir2, 0755), 0);
     assert_int_equal(chown(data_dir2, (uid_t)EDGEC_LAUNCH_UID_MIN,
                            (gid_t)EDGEC_LAUNCH_UID_MIN),
@@ -2114,7 +2159,7 @@ static void test_data_dir_quota_symlinks_dirs_and_nested(void **state) {
     const char *sleep_args[] = {"--launcher-probe", "sleep", "0"};
 
     char data_dir[512];
-    snprintf(data_dir, sizeof(data_dir), "%s/natquota4-data", g_tmp);
+    snprintf(data_dir, sizeof(data_dir), "%s/natquota4", g_tmp);
     assert_int_equal(mkdir(data_dir, 0755), 0);
     char path[600];
     snprintf(path, sizeof(path), "%s/a", data_dir);
@@ -2152,23 +2197,25 @@ static void test_data_dir_quota_symlinks_dirs_and_nested(void **state) {
     assert_int_equal(unlink(link_path), 0);
 
     char real_dir[512];
-    char symlink_dir[512];
+    char moved_dir[512];
     snprintf(real_dir, sizeof(real_dir), "%s/natquota4-real", g_tmp);
-    snprintf(symlink_dir, sizeof(symlink_dir), "%s/natquota4-symlink", g_tmp);
+    snprintf(moved_dir, sizeof(moved_dir), "%s/natquota4-orig", g_tmp);
+    assert_int_equal(rename(data_dir, moved_dir), 0);
     assert_int_equal(mkdir(real_dir, 0755), 0);
-    assert_int_equal(symlink(real_dir, symlink_dir), 0);
+    assert_int_equal(symlink(real_dir, data_dir), 0);
     launch_spec_t linked = base_spec("natquota4");
     linked.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
-    assert_true(strlen(symlink_dir) < sizeof(linked.data_dir));
-    memcpy(linked.data_dir, symlink_dir, strlen(symlink_dir) + 1);
+    memcpy(linked.data_dir, data_dir, strlen(data_dir) + 1);
     linked.argv_count = 3;
     assert_int_equal(spawn_probe_env(&linked, sleep_args, NULL, &result),
                      EDGEC_LAUNCH_ERR_PRIVILEGE);
     assert_int_equal(result.pid, 0);
     assert_int_equal(result.control_fd, -1);
+    assert_int_equal(unlink(data_dir), 0);
+    assert_int_equal(rename(moved_dir, data_dir), 0);
 
     char heavy_dir[512];
-    snprintf(heavy_dir, sizeof(heavy_dir), "%s/natquota3-data", g_tmp);
+    snprintf(heavy_dir, sizeof(heavy_dir), "%s/natquota3", g_tmp);
     assert_int_equal(mkdir(heavy_dir, 0755), 0);
     launch_spec_t heavy = base_spec("natquota3");
     heavy.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
@@ -2380,7 +2427,7 @@ static void test_data_dir_mount_hardening(void **state) {
         return;
     }
     char data_dir[512];
-    snprintf(data_dir, sizeof(data_dir), "%s/data", g_tmp);
+    snprintf(data_dir, sizeof(data_dir), "%s/probe", g_tmp);
     assert_int_equal(mkdir(data_dir, 0755), 0);
     launch_spec_t spec = base_spec("probe");
     spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_OFF;
@@ -2438,7 +2485,7 @@ static void test_data_dir_v1_manifest_without_storage_limit(void **state) {
         return;
     }
     char data_dir[512];
-    snprintf(data_dir, sizeof(data_dir), "%s/probev1-data", g_tmp);
+    snprintf(data_dir, sizeof(data_dir), "%s/probev1", g_tmp);
     assert_int_equal(mkdir(data_dir, 0755), 0);
     launch_spec_t spec = base_spec("probev1");
     spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
@@ -2461,8 +2508,11 @@ static void test_grandchild_killed_with_process_group(void **state) {
         return;
     }
     char data_dir[512];
-    snprintf(data_dir, sizeof(data_dir), "%s/grandchild-data", g_tmp);
-    assert_int_equal(mkdir(data_dir, 0755), 0);
+    snprintf(data_dir, sizeof(data_dir), "%s/probe", g_tmp);
+    if (mkdir(data_dir, 0755) != 0 && errno != EEXIST) {
+        fail_msg("cannot create grandchild data dir");
+        return;
+    }
     char pidfile[600];
     snprintf(pidfile, sizeof(pidfile), "%s/grandchild.pid", data_dir);
     int fd = open(pidfile, O_WRONLY | O_CREAT | O_TRUNC, 0666);
@@ -2504,6 +2554,365 @@ static void test_grandchild_killed_with_process_group(void **state) {
         kill((pid_t)grandchild, SIGKILL);
     }
     assert_int_equal(alive, 0);
+}
+
+static int process_euid(pid_t pid, unsigned *euid_out) {
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/status", (int)pid);
+    char status[4096];
+    if (read_text(path, status, sizeof(status)) != 0) return -1;
+    char *uid_line = strstr(status, "\nUid:");
+    if (!uid_line) return -1;
+    unsigned ru = 0, eu = 0, su = 0, fu = 0;
+    if (sscanf(uid_line + 1, "Uid: %u %u %u %u", &ru, &eu, &su, &fu) != 4) return -1;
+    *euid_out = eu;
+    return 0;
+}
+
+static void test_unprivileged_launcher_via_root_helper(void **state) {
+    (void)state;
+    if (geteuid() != 0) {
+        skip();
+        return;
+    }
+    struct passwd *pw = getpwnam("nobody");
+    if (!pw) {
+        skip();
+        return;
+    }
+    uid_t nobody_uid = pw->pw_uid;
+    gid_t nobody_gid = pw->pw_gid;
+
+    char helper_path[1024];
+    const char *env_helper = getenv("EDGEC_LAUNCHER_HELPER_PATH");
+    if (env_helper && env_helper[0]) {
+        snprintf(helper_path, sizeof(helper_path), "%s", env_helper);
+    } else {
+        snprintf(helper_path, sizeof(helper_path), "%s", g_launcher_path);
+        char *slash = strrchr(helper_path, '/');
+        assert_non_null(slash);
+        snprintf(slash + 1, sizeof(helper_path) - (size_t)(slash + 1 - helper_path),
+                 "edgeos-launcher-helper");
+    }
+    assert_int_equal(access(helper_path, X_OK), 0);
+
+    char priv_run[256];
+    char priv_cgroup[256];
+    char launcher_bin[256];
+    char helper_socket[256];
+    char launcher_socket[512];
+    char helper_uid[32];
+    snprintf(priv_run, sizeof(priv_run), "%s/priv-run", g_tmp);
+    snprintf(priv_cgroup, sizeof(priv_cgroup), "%s/priv-cgroup", g_tmp);
+    snprintf(launcher_bin, sizeof(launcher_bin), "%s/priv-launcher", g_tmp);
+    assert_int_equal(copy_file(g_launcher_path, launcher_bin), 0);
+    snprintf(helper_socket, sizeof(helper_socket), "%s/priv-helper.sock", g_tmp);
+    snprintf(launcher_socket, sizeof(launcher_socket), "%s/launcher.sock", priv_run);
+    snprintf(helper_uid, sizeof(helper_uid), "%u", (unsigned)nobody_uid);
+    char probe_dir[512];
+    char probe_pkg[576];
+    char probe_host[576];
+    snprintf(probe_dir, sizeof(probe_dir), "%s/probe", g_apps_root);
+    snprintf(probe_pkg, sizeof(probe_pkg), "%s/package.eapp", probe_dir);
+    snprintf(probe_host, sizeof(probe_host), "%s/app-host", probe_dir);
+    assert_int_equal(chmod(g_tmp, 0755), 0);
+    assert_int_equal(chmod(g_apps_root, 0755), 0);
+    assert_int_equal(chmod(probe_dir, 0755), 0);
+    assert_int_equal(chmod(probe_pkg, 0644), 0);
+    assert_int_equal(chmod(probe_host, 0755), 0);
+    assert_int_equal(chmod(g_pubkey, 0644), 0);
+    assert_int_equal(chmod(g_peers, 0644), 0);
+    assert_int_equal(mkdir(priv_run, 0755), 0);
+    assert_int_equal(chown(priv_run, nobody_uid, nobody_gid), 0);
+    assert_int_equal(mkdir(priv_cgroup, 0755), 0);
+
+    pid_t helper_pid = fork();
+    assert_true(helper_pid >= 0);
+    if (helper_pid == 0) {
+        execl(helper_path, "edgeos-launcher-helper", "--socket", helper_socket,
+              "--allowed-uid", helper_uid, "--apps-root", g_apps_root, "--data-root", g_tmp,
+              "--cgroup-root", priv_cgroup, "--require-root", (char *)NULL);
+        _exit(127);
+    }
+    assert_int_equal(wait_for_socket(helper_socket, helper_pid), 0);
+
+    /* The launcher is copied to g_tmp so the unprivileged uid can execute it
+     * (build artifacts are mode 0770). Preserve $ORIGIN-style library lookup
+     * by adding the original install prefix's lib dirs to LD_LIBRARY_PATH. */
+    char launcher_libs[300];
+    char launcher_prefix_libs[4 * PATH_MAX];
+    char launcher_copy_dir[PATH_MAX];
+    snprintf(launcher_libs, sizeof(launcher_libs), "%s/priv-libs", g_tmp);
+    assert_int_equal(copy_launcher_libs(g_launcher_path, launcher_libs), 0);
+    snprintf(launcher_copy_dir, sizeof(launcher_copy_dir), "%s", g_launcher_path);
+    char *copy_slash = strrchr(launcher_copy_dir, '/');
+    if (copy_slash) *copy_slash = '\0';
+    const char *old_ld = getenv("LD_LIBRARY_PATH");
+    snprintf(launcher_prefix_libs, sizeof(launcher_prefix_libs),
+             "%s:%s/../../lib:%s/../lib%s%s", launcher_libs, launcher_copy_dir,
+             launcher_copy_dir, old_ld && old_ld[0] ? ":" : "",
+             old_ld && old_ld[0] ? old_ld : "");
+
+    pid_t launcher_pid = fork();
+    assert_true(launcher_pid >= 0);
+    if (launcher_pid == 0) {
+        setenv("LD_LIBRARY_PATH", launcher_prefix_libs, 1);
+        gid_t groups[8];
+        int ngroups = 0;
+        groups[ngroups++] = nobody_gid;
+        struct group *launcher_group = getgrnam("edge-launcher");
+        if (launcher_group) groups[ngroups++] = launcher_group->gr_gid;
+        if (setgroups((size_t)ngroups, groups) != 0) _exit(120);
+        if (setgid(nobody_gid) != 0) _exit(121);
+        if (setuid(nobody_uid) != 0) _exit(122);
+        execl(launcher_bin, "edgeos-launcher", "--socket", launcher_socket, "--peers-file",
+              g_peers, "--pubkey", g_pubkey, "--apps-root", g_apps_root, "--cgroup-root",
+              priv_cgroup, "--helper-socket", helper_socket, "--data-root", g_tmp,
+              "--forbid-root", (char *)NULL);
+        _exit(127);
+    }
+    if (wait_for_socket(launcher_socket, launcher_pid) != 0) {
+        kill(launcher_pid, SIGKILL);
+        waitpid(launcher_pid, NULL, 0);
+        kill(helper_pid, SIGKILL);
+        waitpid(helper_pid, NULL, 0);
+        fail_msg("unprivileged launcher did not start");
+        return;
+    }
+    unsigned launcher_euid = 0;
+    assert_int_equal(process_euid(launcher_pid, &launcher_euid), 0);
+    assert_int_equal(launcher_euid, nobody_uid);
+    assert_int_not_equal(launcher_euid, 0);
+
+    launch_spec_t spec = base_spec("probe");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    const char *exit_args[] = {"--launcher-probe", "sleep", "30"};
+    spec.argv_count = 3;
+    launch_result_t result;
+    assert_int_equal(edge_launcher_spawn(launcher_socket, &spec, exit_args, NULL, NULL, &result),
+                     EDGEC_LAUNCH_OK);
+    pid_t app_pid = result.pid;
+    unsigned app_euid = 0;
+    assert_int_equal(process_euid(app_pid, &app_euid), 0);
+    assert_int_equal(app_euid, EDGEC_LAUNCH_UID_MIN);
+    assert_true(proc_running(app_pid));
+    edge_launcher_release(&result);
+    int first_alive = 1;
+    for (int i = 0; i < 500 && first_alive; i++) {
+        first_alive = proc_running(app_pid);
+        if (first_alive) usleep(10 * 1000);
+    }
+    if (first_alive) kill(app_pid, SIGKILL);
+    assert_int_equal(first_alive, 0);
+
+    spec = base_spec("probe");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    const char *sleep_args[] = {"--launcher-probe", "sleep", "30"};
+    spec.argv_count = 3;
+    assert_int_equal(edge_launcher_spawn(launcher_socket, &spec, sleep_args, NULL, NULL, &result),
+                     EDGEC_LAUNCH_OK);
+    pid_t sleep_pid = result.pid;
+    assert_int_equal(process_euid(sleep_pid, &app_euid), 0);
+    assert_int_equal(app_euid, EDGEC_LAUNCH_UID_MIN);
+    assert_true(proc_running(sleep_pid));
+    edge_launcher_release(&result);
+    int alive = 1;
+    for (int i = 0; i < 500 && alive; i++) {
+        alive = proc_running(sleep_pid);
+        if (alive) usleep(10 * 1000);
+    }
+    if (alive) kill(sleep_pid, SIGKILL);
+    assert_int_equal(alive, 0);
+
+    kill(launcher_pid, SIGTERM);
+    waitpid(launcher_pid, NULL, 0);
+    kill(helper_pid, SIGTERM);
+    waitpid(helper_pid, NULL, 0);
+}
+
+static void test_helper_cross_app_and_duplicate_rejections(void **state) {
+    (void)state;
+    if (!g_root) {
+        skip();
+        return;
+    }
+    static const char *long_args[] = {"--launcher-probe", "sleep", "30"};
+
+    /* Cross-app data_dir hijack: app_id=evil pointing at victim's data dir. */
+    char victim_dir[512];
+    char victim_marker[600];
+    snprintf(victim_dir, sizeof(victim_dir), "%s/victim", g_tmp);
+    if (mkdir(victim_dir, 0755) != 0 && errno != EEXIST) {
+        fail_msg("cannot create victim data dir");
+        return;
+    }
+    assert_int_equal(chmod(victim_dir, 0755), 0);
+    assert_int_equal(chown(victim_dir, 0, 0), 0);
+    snprintf(victim_marker, sizeof(victim_marker), "%s/keep", victim_dir);
+    int marker_fd = open(victim_marker, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert_true(marker_fd >= 0);
+    assert_int_equal((int)write(marker_fd, "keep", 4), 4);
+    close(marker_fd);
+
+    launch_spec_t spec = base_spec("evil");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    assert_true(strlen(victim_dir) < sizeof(spec.data_dir));
+    memcpy(spec.data_dir, victim_dir, strlen(victim_dir) + 1);
+    spec.argv_count = 3;
+    launch_result_t result;
+    int rc = edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, long_args, NULL, NULL,
+                                 &result);
+    assert_int_not_equal(rc, EDGEC_LAUNCH_OK);
+    assert_int_equal(result.pid, 0);
+    assert_int_equal(result.control_fd, -1);
+    struct stat st;
+    assert_int_equal(stat(victim_dir, &st), 0);
+    assert_int_equal(st.st_uid, 0);
+    assert_int_equal(st.st_mode & 0777, 0755);
+    char kept[8] = {0};
+    int kfd = open(victim_marker, O_RDONLY);
+    assert_true(kfd >= 0);
+    assert_int_equal((int)read(kfd, kept, sizeof(kept) - 1), 4);
+    close(kfd);
+    assert_string_equal(kept, "keep");
+
+    /* Cross-app cgroup_path is rejected and never touches victim's cgroup.kill. */
+    assert_int_equal(make_cgroup_leaf("victim"), 0);
+    char victim_kill[600];
+    snprintf(victim_kill, sizeof(victim_kill), "%s/edgeos/victim/cgroup.kill", g_cgroup_root);
+    int vk = open(victim_kill, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert_true(vk >= 0);
+    assert_int_equal((int)write(vk, "0\n", 2), 2);
+    close(vk);
+
+    launch_spec_t cg = base_spec("probe");
+    cg.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    snprintf(cg.cgroup_path, sizeof(cg.cgroup_path), "edgeos/victim");
+    cg.argv_count = 3;
+    rc = edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &cg, long_args, NULL, NULL,
+                             &result);
+    assert_int_not_equal(rc, EDGEC_LAUNCH_OK);
+    assert_int_equal(result.pid, 0);
+    launch_spec_t daemon_cg = base_spec("probe");
+    daemon_cg.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    snprintf(daemon_cg.cgroup_path, sizeof(daemon_cg.cgroup_path), "daemon");
+    daemon_cg.argv_count = 3;
+    rc = edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &daemon_cg, long_args, NULL, NULL,
+                             &result);
+    assert_int_not_equal(rc, EDGEC_LAUNCH_OK);
+    assert_int_equal(result.pid, 0);
+
+    char vk_buf[8] = {0};
+    vk = open(victim_kill, O_RDONLY);
+    assert_true(vk >= 0);
+    assert_int_equal((int)read(vk, vk_buf, sizeof(vk_buf) - 1), 2);
+    close(vk);
+    assert_string_equal(vk_buf, "0\n");
+
+    /* Same app_id concurrent spawn: the second request is rejected while the
+     * first app is still alive, and normal kill must not touch victim cgroup. */
+    launch_spec_t first = base_spec("probe");
+    first.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    first.argv_count = 3;
+    launch_result_t first_result;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &first, long_args, NULL,
+                                         NULL, &first_result),
+                     EDGEC_LAUNCH_OK);
+    launch_spec_t second = base_spec("probe");
+    second.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    second.argv_count = 3;
+    launch_result_t second_result;
+    rc = edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &second, long_args, NULL, NULL,
+                             &second_result);
+    assert_int_not_equal(rc, EDGEC_LAUNCH_OK);
+    assert_int_equal(second_result.pid, 0);
+    assert_int_equal(second_result.control_fd, -1);
+
+    pid_t first_pid = first_result.pid;
+    edge_launcher_release(&first_result);
+    int alive = 1;
+    for (int i = 0; i < 500 && alive; i++) {
+        alive = proc_running(first_pid);
+        if (alive) usleep(10 * 1000);
+    }
+    if (alive) kill(first_pid, SIGKILL);
+    assert_int_equal(alive, 0);
+
+    memset(vk_buf, 0, sizeof(vk_buf));
+    vk = open(victim_kill, O_RDONLY);
+    assert_true(vk >= 0);
+    assert_int_equal((int)read(vk, vk_buf, sizeof(vk_buf) - 1), 2);
+    close(vk);
+    assert_string_equal(vk_buf, "0\n");
+}
+
+static int wait_child_exit_code(pid_t pid) {
+    int status = 0;
+    if (waitpid(pid, &status, 0) != pid) return -1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static void test_launcher_startup_refusals(void **state) {
+    (void)state;
+    char missing_helper[256];
+    char launcher_socket[512];
+    snprintf(missing_helper, sizeof(missing_helper), "%s/no-such-helper.sock", g_tmp);
+    snprintf(launcher_socket, sizeof(launcher_socket), "%s/missing-helper-launcher.sock", g_tmp);
+    pid_t pid = fork();
+    assert_true(pid >= 0);
+    if (pid == 0) {
+        execl(g_launcher_path, "edgeos-launcher", "--socket", launcher_socket, "--peers-file",
+              g_peers, "--pubkey", g_pubkey, "--apps-root", g_apps_root, "--cgroup-root",
+              g_cgroup_root, "--data-root", g_tmp, "--helper-socket", missing_helper,
+              (char *)NULL);
+        _exit(127);
+    }
+    assert_int_equal(wait_child_exit_code(pid), 2);
+    struct stat st;
+    assert_int_equal(lstat(launcher_socket, &st), -1);
+    assert_int_equal(errno, ENOENT);
+    assert_int_equal(stat(missing_helper, &st), -1);
+
+    /* Auto-started helper is reaped and its socket cleaned when the public
+     * launcher socket cannot be published (e.g. a non-socket path clashes). */
+    {
+        char clash[512];
+        char clash_helper[600];
+        snprintf(clash, sizeof(clash), "%s/clash.sock", g_tmp);
+        snprintf(clash_helper, sizeof(clash_helper), "%s.helper", clash);
+        int cfd = open(clash, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        assert_true(cfd >= 0);
+        close(cfd);
+        pid_t clash_pid = fork();
+        assert_true(clash_pid >= 0);
+        if (clash_pid == 0) {
+            execl(g_launcher_path, "edgeos-launcher", "--socket", clash, "--peers-file", g_peers,
+                  "--pubkey", g_pubkey, "--apps-root", g_apps_root, "--cgroup-root",
+                  g_cgroup_root, "--data-root", g_tmp, (char *)NULL);
+            _exit(127);
+        }
+        assert_int_equal(wait_child_exit_code(clash_pid), 2);
+        assert_int_equal(lstat(clash, &st), 0);
+        assert_true(S_ISREG(st.st_mode));
+        assert_int_equal(stat(clash_helper, &st), -1);
+        assert_int_equal(errno, ENOENT);
+    }
+
+    if (g_root) {
+        char forbidden_socket[512];
+        snprintf(forbidden_socket, sizeof(forbidden_socket), "%s/forbid-root.sock", g_tmp);
+        pid = fork();
+        assert_true(pid >= 0);
+        if (pid == 0) {
+            execl(g_launcher_path, "edgeos-launcher", "--socket", forbidden_socket, "--peers-file",
+                  g_peers, "--pubkey", g_pubkey, "--apps-root", g_apps_root, "--cgroup-root",
+                  g_cgroup_root, "--data-root", g_tmp, "--helper-socket", missing_helper,
+                  "--forbid-root", (char *)NULL);
+            _exit(127);
+        }
+        assert_int_equal(wait_child_exit_code(pid), 2);
+        assert_int_equal(lstat(forbidden_socket, &st), -1);
+    }
 }
 
 static void test_product_death_kills_app_host(void **state) {
@@ -2770,6 +3179,9 @@ int main(int argc, char **argv) {
         cmocka_unit_test(test_readonly_root),
         cmocka_unit_test(test_grandchild_killed_with_process_group),
         cmocka_unit_test(test_product_death_kills_app_host),
+        cmocka_unit_test(test_launcher_startup_refusals),
+        cmocka_unit_test(test_unprivileged_launcher_via_root_helper),
+        cmocka_unit_test(test_helper_cross_app_and_duplicate_rejections),
     };
     return cmocka_run_group_tests(tests, setup, teardown);
 }

@@ -83,6 +83,7 @@ set_property(TEST test_iems_reactive_stub_app APPEND PROPERTY
 add_executable(test_edge_launcher
     test_edge_launcher.c
     ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher/sandbox.c
+    ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher/cgroup_delegate.c
     ${CMAKE_SOURCE_DIR}/infra/storage/edge_infra_storage/edge_fs_sync.c
     ${CMAKE_SOURCE_DIR}/infra/platform/src/edge_launcher_client.c
     ${CMAKE_SOURCE_DIR}/infra/platform/src/edge_launcher_spec.c)
@@ -95,7 +96,7 @@ target_link_libraries(test_edge_launcher PRIVATE
     OpenSSL::Crypto
     cmocka::cmocka
     pthread dl rt m)
-add_dependencies(test_edge_launcher edgeos-launcher)
+add_dependencies(test_edge_launcher edgeos-launcher edgeos-launcher-helper)
 add_test(NAME test_edge_launcher COMMAND test_edge_launcher)
 set_tests_properties(test_edge_launcher PROPERTIES TIMEOUT 180)
 set(_launcher_test_env "EDGEC_LAUNCHER_PATH=$<TARGET_FILE:edgeos-launcher>")

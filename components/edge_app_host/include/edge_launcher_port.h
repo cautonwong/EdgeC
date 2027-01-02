@@ -3,16 +3,25 @@
 
 /**
  * @file edge_launcher_port.h
- * @brief Client protocol for the privileged edgeos-launcher service (W1-04).
+ * @brief Client protocol for the edgeos-launcher service (W1-04, #652).
  *
- * The launcher is a standalone root service on /run/edgeos/launcher.sock
- * (mode 0660, group edge-launcher). A non-root product connects, is checked
- * against an explicit UID allowlist with SO_PEERCRED, and sends a launch_spec_t
- * plus up to EDGEC_LAUNCH_FD_MAX inherited fds over SCM_RIGHTS. The launcher
- * verifies the installed .eapp signature, opens the fixed app-host path (root
- * owned, no setuid), applies cgroup v2 + mount namespace + UID drop + seccomp,
- * and fexecve()s app-host. The connection stays open as the app's lifetime
- * token; closing it makes the launcher terminate the app.
+ * The launcher is an unprivileged service (User=edge-launcher) on
+ * /run/edgeos/launcher.sock (mode 0660, group edge-launcher). It owns the
+ * UDS management plane, SO_PEERCRED allowlist, Ed25519 package verification,
+ * manifest/policy checks and quota accounting. Privileged operations are
+ * delegated over a separate fixed-struct SOCK_SEQPACKET protocol to the tiny
+ * root helper edgeos-launcher-helper (setuid/setgid/mount/chown/cgroup/kill and
+ * root-owned payload materialization; see targets/edgeos-launcher/helper_main.c),
+ * which accepts only the launcher uid and never parses JSON or signatures.
+ *
+ * A product connects, is checked against an explicit UID allowlist with
+ * SO_PEERCRED, and sends a launch_spec_t plus up to EDGEC_LAUNCH_FD_MAX
+ * inherited fds over SCM_RIGHTS. The launcher verifies the installed .eapp
+ * signature and forwards the validated spec to the helper, which opens the
+ * fixed app-host path (root owned, no setuid), applies cgroup v2 + mount
+ * namespace + UID drop + seccomp, and fexecve()s app-host. The connection stays
+ * open as the app's lifetime token; closing it makes the launcher terminate the
+ * app through the helper.
  *
  * The daemon is configured by flags (systemd unit), not by the client:
  *   --socket <path>       default /run/edgeos/launcher.sock

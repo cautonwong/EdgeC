@@ -36,6 +36,7 @@ REQUIRED_UNITS = (
     "usr/lib/systemd/system/edge-iems.service",
     "usr/lib/systemd/system/edge-dcu.service",
     "usr/lib/systemd/system/edgeos-launcher.service",
+    "usr/lib/systemd/system/edgeos-launcher-helper.service",
 )
 FORBIDDEN_UNITS = ("usr/lib/systemd/system/edge-webd@.service",)
 REQUIRED_DOCS = (
@@ -664,6 +665,9 @@ def _build_selftest_tree(base, repo_root, host_arch, probes, local_lib):
     shutil.copyfile(probes["libexec"],
                     os.path.join(root, "usr/libexec/edgeos/edgeos-launcher"))
     os.chmod(os.path.join(root, "usr/libexec/edgeos/edgeos-launcher"), 0o755)
+    shutil.copyfile(probes["libexec"],
+                    os.path.join(root, "usr/libexec/edgeos/edgeos-launcher-helper"))
+    os.chmod(os.path.join(root, "usr/libexec/edgeos/edgeos-launcher-helper"), 0o755)
 
     lib_dir = os.path.join(root, "usr/lib")
     os.makedirs(lib_dir, exist_ok=True)
@@ -682,6 +686,10 @@ def _build_selftest_tree(base, repo_root, host_arch, probes, local_lib):
            "[Service]\nExecStart=/usr/libexec/edgeos/edgeos-launcher "
            "--peers-file /etc/edgeos/launcher-peers.conf "
            "--pubkey /etc/edgeos/launcher-ed25519.pub\n"
+           "Documentation=file:///usr/share/doc/edgec/README.md\n")
+    _write(os.path.join(root, "usr/lib/systemd/system/edgeos-launcher-helper.service"),
+           "[Service]\nExecStart=/usr/libexec/edgeos/edgeos-launcher-helper "
+           "--socket /run/edgeos-helper/helper.sock --require-root\n"
            "Documentation=file:///usr/share/doc/edgec/README.md\n")
     _write(os.path.join(root, "etc/edgec/iems.json"),
            '{"db_path": "/var/lib/edgec/iems.db", "log_conf": "/etc/edgec/zlog.conf"}\n')
@@ -724,10 +732,13 @@ def _build_selftest_tree(base, repo_root, host_arch, probes, local_lib):
     _write(os.path.join(root, "usr/lib/sysusers.d/edgec.conf"),
            "u edge-iems - \"IEMS\" /var/lib/edgec /usr/sbin/nologin\n"
            "u edge-dcu - \"DCU\" /var/lib/edgec /usr/sbin/nologin\n"
-           "g edgec -\ng edge-launcher -\n")
+           "u edge-launcher - \"EdgeC launcher\" /var/edgeos /usr/sbin/nologin\n"
+           "g edgec -\ng edge-launcher -\nm edge-launcher edgec\n")
     _write(os.path.join(root, "usr/lib/tmpfiles.d/edgec.conf"),
            "d /var/lib/edgec 0775 edge-iems edgec -\n"
-           "d /var/edgeos/apps 0775 root edgec -\n")
+           "d /var/edgeos/apps 0775 root edgec -\n"
+           "d /var/edgeos/data 0755 root root -\n"
+           "d /var/edgeos/data/apps 0775 root edgec -\n")
     return root
 
 

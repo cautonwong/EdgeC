@@ -1,0 +1,36 @@
+[Unit]
+Description=EdgeC app-host privileged helper (setuid/mount/chown/cgroup)
+Documentation=file:///usr/share/doc/edgec/README.md
+After=network.target
+
+[Service]
+Type=notify
+User=root
+Group=edge-launcher
+RuntimeDirectory=edgeos-helper
+RuntimeDirectoryMode=0750
+ExecStart=/usr/libexec/edgeos/edgeos-launcher-helper --socket /run/edgeos-helper/helper.sock --apps-root /var/edgeos/apps --data-root /var/edgeos/data/apps --cgroup-root /sys/fs/cgroup/system.slice/edgeos-launcher.service --require-root
+ReadWritePaths=/var/edgeos/apps /var/edgeos/data/apps
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# Minimal capability set for the fixed helper protocol; no general root shell.
+# CAP_SETUID / CAP_SETGID: drop app, broker and seccomp-listener children to
+#   their per-app uid/gid from the 20000-29999 pool.
+# CAP_SYS_ADMIN: unshare(CLONE_NEWNS), private propagation and bind mounts for
+#   the read-only root plus writable data_dir.
+# CAP_CHOWN: fchown data_dir to the app uid/gid and create root-owned sidecar
+#   app.payload files.
+# CAP_DAC_OVERRIDE: read root-only app roots and write cgroup control files in
+#   the delegated subtree.
+# CAP_KILL: signal the per-app process group, egress broker and listener.
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SYS_ADMIN CAP_CHOWN CAP_DAC_OVERRIDE CAP_KILL
+LimitNOFILE=4096
+WatchdogSec=15s
+TimeoutStopSec=15s
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

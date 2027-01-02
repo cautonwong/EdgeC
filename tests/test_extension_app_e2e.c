@@ -211,14 +211,15 @@ static int wait_for_socket(const char *path, pid_t pid) {
 }
 
 static pid_t start_launcher(const char *launcher, const char *socket_path, const char *apps_root,
-                            const char *pubkey, const char *peers, const char *cgroup_root) {
+                            const char *pubkey, const char *peers, const char *cgroup_root,
+                            const char *data_root) {
     pid_t pid = fork();
     if (pid < 0) return -1;
     if (pid == 0) {
         (void)prctl(PR_SET_PDEATHSIG, SIGKILL);
         execl(launcher, "edgeos-launcher", "--socket", socket_path, "--peers-file", peers,
               "--pubkey", pubkey, "--apps-root", apps_root, "--cgroup-root", cgroup_root,
-              "--allow-egress", "localhost", (char *)NULL);
+              "--data-root", data_root, "--allow-egress", "localhost", (char *)NULL);
         _exit(127);
     }
     if (wait_for_socket(socket_path, pid) != 0) {
@@ -666,7 +667,8 @@ static void fixture_setup(fixture_t *f) {
     snprintf(peers, sizeof(peers), "%u\n", (unsigned)geteuid());
     assert_int_equal(write_file(f->peers_path, peers, strlen(peers), 0644), 0);
     f->launcher_pid = start_launcher(f->launcher_path, f->launcher_socket, f->apps_dir,
-                                     f->pubkey_path, f->peers_path, f->cgroup_root);
+                                     f->pubkey_path, f->peers_path, f->cgroup_root,
+                                     f->data_root);
     assert_true(f->launcher_pid > 0);
 
     assert_int_equal(uv_loop_init(&f->loop), 0);

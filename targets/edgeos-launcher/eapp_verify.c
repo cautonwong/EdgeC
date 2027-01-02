@@ -142,26 +142,6 @@ static int eapp_app_id_valid(const char *id) {
     return 1;
 }
 
-static uint64_t eapp_random_nonce(void) {
-    uint64_t nonce = 0;
-    size_t got = 0;
-    while (got < sizeof(nonce)) {
-        ssize_t n = getrandom((uint8_t *)&nonce + got, sizeof(nonce) - got, 0);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            break;
-        }
-        got += (size_t)n;
-    }
-    if (got == sizeof(nonce)) return nonce;
-    struct timespec ts = {0};
-    (void)clock_gettime(CLOCK_MONOTONIC, &ts);
-    nonce ^= ((uint64_t)ts.tv_sec << 32) ^ (uint64_t)ts.tv_nsec;
-    nonce ^= (uint64_t)getpid() << 16;
-    nonce ^= (uint64_t)(uintptr_t)&nonce;
-    return nonce;
-}
-
 static int hex_value(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -1018,120 +998,54 @@ int launcher_build_script_grants(const eapp_manifest_info_t *info, char **out, c
     return 0;
 }
 
-int launcher_materialize_sidecar(const char *apps_root, const char *app_id,
-                                 const uint8_t *payload, size_t payload_len, char *out,
-                                 size_t out_size, int *out_fd, char *reason,
-                                 size_t reason_size) {
-    if (!apps_root || !app_id || !payload || payload_len == 0 || !out || !out_fd) {
+int launcher_materialize_sidecar_memfd(const uint8_t *payload, size_t payload_len, char *out,
+                                       size_t out_size, int *out_fd, uint8_t digest_out[32],
+                                       char *reason, size_t reason_size) {
+    if (!payload || payload_len == 0 || !out || !out_fd || !digest_out) {
         set_reason(reason, reason_size, "bad payload arguments");
         return EDGEC_LAUNCH_ERR_ARG;
-    }
-    if (!eapp_app_id_valid(app_id)) {
-        set_reason(reason, reason_size, "invalid app_id");
-        return EDGEC_LAUNCH_ERR_PATH;
     }
     if (payload_len < 4 || memcmp(payload, "\x7f" "ELF", 4) != 0) {
         set_reason(reason, reason_size, "sidecar payload is not an ELF binary");
         return EDGEC_LAUNCH_ERR_PATH;
     }
-
-    uint8_t payload_hash[32];
     unsigned int hash_len = 0;
-    if (EVP_Digest(payload, payload_len, payload_hash, &hash_len, EVP_sha256(), NULL) != 1 ||
-        hash_len != sizeof(payload_hash)) {
+    if (EVP_Digest(payload, payload_len, digest_out, &hash_len, EVP_sha256(), NULL) != 1 ||
+        hash_len != 32u) {
         set_reason(reason, reason_size, "cannot hash payload");
         return EDGEC_LAUNCH_ERR_SYSTEM;
     }
-
-    char root_real[PATH_MAX]; // stack-ok: launcher is single-threaded, one spawn at a time
-    char dir[PATH_MAX]; // stack-ok: launcher is single-threaded, one spawn at a time
-    char expected[PATH_MAX]; // stack-ok: launcher is single-threaded, one spawn at a time
-    if (!realpath(apps_root, root_real)) {
-        set_reason(reason, reason_size, "app directory escapes apps root");
-        return EDGEC_LAUNCH_ERR_PATH;
-    }
-    int n = snprintf(dir, sizeof(dir), "%s/%s", root_real, app_id);
-    if (n < 0 || (size_t)n >= sizeof(dir) || !realpath(dir, expected) ||
-        strcmp(dir, expected) != 0) {
-        set_reason(reason, reason_size, "app directory escapes apps root");
-        return EDGEC_LAUNCH_ERR_PATH;
-    }
-
-    char target[PATH_MAX]; // stack-ok: launcher is single-threaded, one spawn at a time
-    char tmp[PATH_MAX]; // stack-ok: launcher is single-threaded, one spawn at a time
-    n = snprintf(target, sizeof(target), "%s/app.payload", expected);
-    if (n < 0 || (size_t)n >= sizeof(target)) {
-        set_reason(reason, reason_size, "payload path too long");
-        return EDGEC_LAUNCH_ERR_PATH;
-    }
-    /* Unique random suffix + O_EXCL|O_NOFOLLOW, without pre-unlink: a planted
-     * symlink or a stale PID-named file cannot redirect/alias the temp write. */
-    int fd = -1;
-    for (unsigned attempt = 0; attempt < 16u; attempt++) {
-        uint64_t nonce = eapp_random_nonce() ^ ((uint64_t)attempt << 56);
-        n = snprintf(tmp, sizeof(tmp), "%s.tmp.%ld.%016llx", target, (long)getpid(),
-                     (unsigned long long)nonce);
-        if (n < 0 || (size_t)n >= sizeof(tmp)) {
-            set_reason(reason, reason_size, "payload path too long");
-            return EDGEC_LAUNCH_ERR_PATH;
-        }
-        fd = open(tmp, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0700);
-        if (fd >= 0) break;
-        if (errno != EEXIST) break;
-    }
-    bool tmp_created = fd >= 0;
-    if (fd < 0 || write_all(fd, payload, payload_len) != 0 || fchmod(fd, 0755) != 0 ||
-        fsync(fd) != 0) {
-        int saved = errno;
-        if (fd >= 0) close(fd);
-        if (tmp_created) unlink(tmp);
-        errno = saved;
-        set_reason(reason, reason_size, "cannot write payload");
+    int fd = (int)syscall(SYS_memfd_create, "edgeos-sidecar", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0) {
+        set_reason(reason, reason_size, "cannot create sealed sidecar memfd");
         return EDGEC_LAUNCH_ERR_SYSTEM;
     }
-    uint8_t file_hash[32];
-    if (lseek(fd, 0, SEEK_SET) != 0 || hash_file(fd, file_hash) != 0 ||
-        CRYPTO_memcmp(payload_hash, file_hash, sizeof(file_hash)) != 0) {
+    uint8_t memfd_hash[32];
+    if (write_all(fd, payload, payload_len) != 0 || lseek(fd, 0, SEEK_SET) != 0 ||
+        hash_file(fd, memfd_hash) != 0) {
         close(fd);
-        unlink(tmp);
-        set_reason(reason, reason_size, "payload hash mismatch");
+        set_reason(reason, reason_size, "cannot verify sealed sidecar memfd");
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    if (CRYPTO_memcmp(digest_out, memfd_hash, sizeof(memfd_hash)) != 0) {
+        close(fd);
+        set_reason(reason, reason_size, "sidecar payload sha256 mismatch");
         return EDGEC_LAUNCH_ERR_SIGNATURE;
     }
-    struct stat written_st;
-    if (fstat(fd, &written_st) != 0 || !S_ISREG(written_st.st_mode) ||
-        written_st.st_uid != 0 || (written_st.st_mode & (S_ISUID | S_ISGID)) ||
-        (written_st.st_mode & S_IXUSR) == 0) {
+    if (lseek(fd, 0, SEEK_SET) != 0 ||
+        fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) != 0) {
         close(fd);
-        unlink(tmp);
-        set_reason(reason, reason_size, "payload is not a root-owned executable");
-        return EDGEC_LAUNCH_ERR_PATH;
-    }
-    if (rename(tmp, target) != 0) {
-        close(fd);
-        unlink(tmp);
-        set_reason(reason, reason_size, "cannot publish payload");
+        set_reason(reason, reason_size, "cannot seal sidecar memfd");
         return EDGEC_LAUNCH_ERR_SYSTEM;
     }
-    char proc_path[48];
-    snprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", fd);
-    int opened = open(proc_path, O_PATH | O_CLOEXEC);
+    int high = fcntl(fd, F_DUPFD_CLOEXEC, 256);
     close(fd);
-    struct stat st;
-    if (opened < 0 || fstat(opened, &st) != 0 || !S_ISREG(st.st_mode) ||
-        st.st_dev != written_st.st_dev || st.st_ino != written_st.st_ino ||
-        st.st_uid != 0 || (st.st_mode & (S_ISUID | S_ISGID)) || (st.st_mode & S_IXUSR) == 0) {
-        if (opened >= 0) close(opened);
-        set_reason(reason, reason_size, "payload is not a root-owned executable");
-        return EDGEC_LAUNCH_ERR_PATH;
-    }
-    int high = fcntl(opened, F_DUPFD_CLOEXEC, 256);
-    close(opened);
     if (high < 0) {
-        set_reason(reason, reason_size, "cannot hold payload fd");
+        set_reason(reason, reason_size, "cannot hold sealed sidecar memfd");
         return EDGEC_LAUNCH_ERR_SYSTEM;
     }
-    int path_len = snprintf(out, out_size, "%s", target);
-    if (path_len < 0 || (size_t)path_len >= out_size) {
+    int n = snprintf(out, out_size, "memfd:edgeos-sidecar");
+    if (n < 0 || (size_t)n >= out_size) {
         close(high);
         set_reason(reason, reason_size, "payload path too long");
         return EDGEC_LAUNCH_ERR_PATH;

@@ -18,7 +18,7 @@ import tempfile
 
 PREFIX = "[SYSTEMD_UNITS]"
 PRODUCT_UNITS = ("edge-dcu.service", "edge-iems.service", "edge-webd@.service")
-ALL_UNITS = PRODUCT_UNITS + ("edgeos-launcher.service",)
+ALL_UNITS = PRODUCT_UNITS + ("edgeos-launcher.service", "edgeos-launcher-helper.service")
 
 REQUIRED_ALL = {
     "NoNewPrivileges": "yes",
@@ -75,11 +75,33 @@ def check_unit(path):
     if name == "edgeos-launcher.service":
         exec_start = values.get("ExecStart", "")
         tokens = exec_start.split()
+        if values.get("User") != "edge-launcher":
+            failures.append(f"User={values.get('User', '<missing>')} (launcher must run as edge-launcher)")
+        if values.get("Group") != "edge-launcher":
+            failures.append("Group=edge-launcher is missing")
+        if "edgec" not in values.get("SupplementaryGroups", "").split():
+            failures.append("SupplementaryGroups is missing edgec")
+        if "CapabilityBoundingSet" not in values or values.get("CapabilityBoundingSet") != "":
+            failures.append("CapabilityBoundingSet must be empty for the unprivileged launcher")
+        if "edgeos-launcher-helper.service" not in values.get("After", ""):
+            failures.append("After is missing edgeos-launcher-helper.service")
         for needle in ("/run/edgeos/launcher.sock", "--peers-file", "--pubkey"):
             if needle not in exec_start:
                 failures.append(f"ExecStart is missing {needle}")
-        if values.get("Group") != "edge-launcher":
-            failures.append("Group=edge-launcher is missing")
+        helper_socket = None
+        for index, token in enumerate(tokens):
+            if token == "--helper-socket" and index + 1 < len(tokens):
+                helper_socket = tokens[index + 1]
+            elif token.startswith("--helper-socket="):
+                helper_socket = token.split("=", 1)[1]
+        if helper_socket != "/run/edgeos-helper/helper.sock":
+            failures.append("ExecStart must pass --helper-socket /run/edgeos-helper/helper.sock")
+        if "--forbid-root" not in tokens:
+            failures.append("ExecStart is missing --forbid-root")
+        if "/var/edgeos/apps" in values.get("ReadWritePaths", "").split():
+            failures.append("ReadWritePaths must not include /var/edgeos/apps (launcher is non-root)")
+        if "/var/edgeos/apps" not in values.get("ReadOnlyPaths", "").split():
+            failures.append("ReadOnlyPaths is missing /var/edgeos/apps")
         if values.get("Delegate") != "yes":
             failures.append("Delegate=yes is missing for the delegated cgroup subtree")
         if any(token == "--allow-egress-loopback" or token.startswith("--allow-egress-loopback=")
@@ -104,6 +126,42 @@ def check_unit(path):
         for key in ("MemoryMax", "CPUQuota"):
             if values.get(key):
                 failures.append(f"{key} must not cap delegated child apps")
+    if name == "edgeos-launcher-helper.service":
+        exec_start = values.get("ExecStart", "")
+        tokens = exec_start.split()
+        if values.get("User") != "root":
+            failures.append("helper must run as User=root")
+        if values.get("Group") != "edge-launcher":
+            failures.append("Group=edge-launcher is missing")
+        if values.get("RuntimeDirectory") != "edgeos-helper":
+            failures.append("RuntimeDirectory=edgeos-helper is missing")
+        if values.get("RuntimeDirectoryMode") != "0750":
+            failures.append("RuntimeDirectoryMode=0750 is missing")
+        if not tokens or tokens[0] != "/usr/libexec/edgeos/edgeos-launcher-helper":
+            failures.append("ExecStart must invoke /usr/libexec/edgeos/edgeos-launcher-helper")
+        for needle in ("--require-root", "--socket /run/edgeos-helper/helper.sock",
+                       "--apps-root /var/edgeos/apps",
+                       "--data-root /var/edgeos/data/apps",
+                       "--cgroup-root /sys/fs/cgroup/system.slice/edgeos-launcher.service"):
+            if needle not in exec_start:
+                failures.append(f"helper ExecStart is missing {needle}")
+        if any(token == "--allow-egress-loopback" or token.startswith("--allow-egress-loopback=")
+               for token in tokens):
+            failures.append("helper ExecStart enables loopback egress")
+        if "--allow-sidecar-experimental" in exec_start:
+            failures.append("helper ExecStart enables the experimental sidecar profile")
+        caps = set(values.get("CapabilityBoundingSet", "").split())
+        expected_caps = {"CAP_SETUID", "CAP_SETGID", "CAP_SYS_ADMIN", "CAP_CHOWN",
+                         "CAP_DAC_OVERRIDE", "CAP_KILL"}
+        if caps != expected_caps:
+            failures.append(
+                "helper CapabilityBoundingSet must be exactly "
+                + " ".join(sorted(expected_caps))
+            )
+        write_paths = values.get("ReadWritePaths", "").split()
+        for needed in ("/var/edgeos/apps", "/var/edgeos/data/apps"):
+            if needed not in write_paths:
+                failures.append(f"helper ReadWritePaths is missing {needed}")
     if name == "edge-iems.service" and "edge-launcher" not in values.get(
         "SupplementaryGroups", ""
     ):
@@ -113,10 +171,6 @@ def check_unit(path):
             failures.append("After is missing edgeos-launcher.service")
         if "/var/edgeos/apps" not in values.get("ReadWritePaths", "").split():
             failures.append("ReadWritePaths is missing /var/edgeos/apps")
-    if name == "edgeos-launcher.service" and "/var/edgeos/apps" not in values.get(
-        "ReadWritePaths", ""
-    ).split():
-        failures.append("ReadWritePaths is missing /var/edgeos/apps")
     return failures
 
 
@@ -232,29 +286,53 @@ def selftest():
             ("ExecStart=", "ExecStart=--allow-egress-loopback ", "launcher loopback egress"),
             ("Delegate=yes", "Delegate=yes\nMemoryMax=128M", "launcher unit memory cap"),
             ("Delegate=yes", "Delegate=yes\nCPUQuota=50%", "launcher unit CPU quota"),
+            ("User=edge-launcher", "User=root", "launcher running as root"),
+            (" --helper-socket /run/edgeos-helper/helper.sock", "",
+             "launcher without --helper-socket"),
+            (" --forbid-root", "", "launcher without --forbid-root"),
+            ("CapabilityBoundingSet=\n", "CapabilityBoundingSet=CAP_SYS_ADMIN\n",
+             "launcher with capabilities"),
+            ("ReadOnlyPaths=/var/edgeos/apps", "ReadWritePaths=/var/edgeos/apps",
+             "launcher writable apps path"),
+            ("After=network.target edgeos-launcher-helper.service", "After=network.target",
+             "launcher without helper ordering"),
         )
-        for old, new, label in launcher_mutations:
-            mutation_root = os.path.join(tmp, "launcher-" + label.replace(" ", "-"))
-            os.makedirs(os.path.join(mutation_root, "deploy"))
-            shutil.copytree(source, os.path.join(mutation_root, "deploy", "systemd"))
-            shutil.copytree(os.path.join(good_root, "targets"),
-                            os.path.join(mutation_root, "targets"))
-            launcher_unit = os.path.join(mutation_root, "deploy", "systemd",
-                                         "edgeos-launcher.service")
-            with open(launcher_unit, encoding="utf-8") as handle:
-                text = handle.read()
-            if old not in text:
-                print(f"{PREFIX} FAIL selftest: fixture missing {old!r}")
-                return 1
-            text = text.replace(old, new, 1)
-            with open(launcher_unit, "w", encoding="utf-8") as handle:
-                handle.write(text)
-            if check_root(mutation_root) == 0:
-                print(f"{PREFIX} FAIL selftest: {label} accepted")
-                return 1
+        helper_mutations = (
+            ("User=root", "User=edge-launcher", "helper running non-root"),
+            (" --require-root", "", "helper without --require-root"),
+            ("ExecStart=", "ExecStart=--allow-egress-loopback ", "helper loopback egress"),
+            ("ExecStart=", "ExecStart=--allow-sidecar-experimental ",
+             "helper sidecar experimental"),
+            ("CapabilityBoundingSet=CAP_SETUID",
+             "CapabilityBoundingSet=CAP_SYS_PTRACE CAP_SETUID", "helper extra capability"),
+            ("ReadWritePaths=/var/edgeos/apps /var/edgeos/data/apps",
+             "ReadWritePaths=/var/edgeos/apps", "helper missing data write path"),
+        )
+        for unit_name, mutations in (
+            ("edgeos-launcher.service", launcher_mutations),
+            ("edgeos-launcher-helper.service", helper_mutations),
+        ):
+            for old, new, label in mutations:
+                mutation_root = os.path.join(tmp, "mut-" + label.replace(" ", "-"))
+                os.makedirs(os.path.join(mutation_root, "deploy"))
+                shutil.copytree(source, os.path.join(mutation_root, "deploy", "systemd"))
+                shutil.copytree(os.path.join(good_root, "targets"),
+                                os.path.join(mutation_root, "targets"))
+                unit_path = os.path.join(mutation_root, "deploy", "systemd", unit_name)
+                with open(unit_path, encoding="utf-8") as handle:
+                    text = handle.read()
+                if old not in text:
+                    print(f"{PREFIX} FAIL selftest: fixture missing {old!r} in {unit_name}")
+                    return 1
+                text = text.replace(old, new, 1)
+                with open(unit_path, "w", encoding="utf-8") as handle:
+                    handle.write(text)
+                if check_root(mutation_root) == 0:
+                    print(f"{PREFIX} FAIL selftest: {label} accepted")
+                    return 1
         print(f"{PREFIX} selftest PASS: hardened units accepted; weakened unit rejected; "
-              "experimental sidecar unit rejected; launcher delegation/cgroup/egress/CPUQuota "
-              "mutations rejected")
+              "experimental sidecar unit rejected; launcher/helper privilege, capability, "
+              "cgroup, egress and write-path mutations rejected")
     return 0
 
 
