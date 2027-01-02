@@ -60,6 +60,7 @@ macro(add_edge_test TEST_NAME)
         edge_dlms_cosem_codec
         edge_modbus_codec
         edge_can_j1939_codec
+        edge_bacnet_codec
         edge_point_store
         ${TEST_DEPS}
         iems_app_lib

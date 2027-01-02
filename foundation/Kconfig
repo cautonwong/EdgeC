@@ -6,6 +6,10 @@ config EDGEC_PROTO_MODBUS
     bool "Modbus RTU/TCP"
     default y
 
+config EDGEC_PROTO_BACNET
+    bool "BACnet/IP + MS/TP codec"
+    default y
+
 config EDGEC_PROTO_IEC104
     bool "IEC 60870-5-104"
     default y
