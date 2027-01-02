@@ -605,7 +605,10 @@ static pipeline_stage_t *_moving_average_build(stream_engine_t *engine,
                                                pipeline_stage_storage_t *storage,
                                                uint32_t window_size) {
     if (window_size == 0) window_size = 1;
-    /* Reject before touching caller storage so a failed create_in leaves it intact. */
+    /* Reject before touching caller storage so a failed create_in leaves it
+     * intact, and before _stage_node so a failed create never holds a pool slot.
+     * The heap path is config-driven (params.u1) and must be bounded too. */
+    if (window_size > STAGE_MOVING_AVERAGE_MAX_WINDOW) return NULL;
     if (storage && window_size > STAGE_MOVING_AVERAGE_INLINE_MAX_WINDOW) return NULL;
     pipeline_stage_t *s = _stage_node(engine, storage, "moving_average", _ma_proc);
     if (!s) return NULL;
@@ -618,7 +621,10 @@ static pipeline_stage_t *_moving_average_build(stream_engine_t *engine,
         st->window = window;
     } else {
         st->window = calloc(window_size, sizeof(double));
-        if (!st->window) return NULL;
+        if (!st->window) {
+            stream_stage_release_node(engine, s);
+            return NULL;
+        }
         s->cleanup_state = _ma_cleanup;
     }
     s->priv_state = st;
@@ -662,7 +668,10 @@ pipeline_stage_t *stage_fir_filter_create_v2(const edge_stage_def_t *def, pipeli
     /* Own the FIR state inside the pooled stage's inline storage so two
      * FIR stages never share filter state. */
     dsp_fir_t *fir = dsp_fir_create_in((dsp_fir_storage_t *)s->storage_state, dummy_taps, 5);
-    if (!fir) return NULL;
+    if (!fir) {
+        stream_stage_release_node(engine, s);
+        return NULL;
+    }
     s->priv_state = fir;
     return s;
 }

@@ -163,6 +163,16 @@ pipeline_stage_t *stream_stage_alloc_node(stream_engine_t *engine) {
     return _engine_stage_alloc(engine);
 }
 
+void stream_stage_release_node(stream_engine_t *engine, pipeline_stage_t *s) {
+    if (!engine || !s) {
+        return;
+    }
+    /* Caller-owned storage nodes also have node_pooled=true, but the
+     * pointer-difference range check in _engine_stage_release rejects any
+     * pointer outside engine->stage_pool, so they are a natural no-op here. */
+    _engine_stage_release(engine, s);
+}
+
 static void _stream_engine_thread_entry(void *arg) {
     stream_engine_t *engine = (stream_engine_t *)arg;
     uv_loop_t *compute_loop = &engine->compute_loop_inst;

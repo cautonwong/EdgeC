@@ -26,7 +26,7 @@ loopback 真跑；传输层与故障注入套件用 pty、socketpair 与 127.0.0
 | `src/xbus_transport.c` | 串口/流式 socket 配置、写全量/读超时、退避重连状态机 |
 | `src/main.c` | .eapp 入口：`--selftest` 或经 granted fd 真跑 discover+collect |
 | `tests/test_xbus.c` | 场景套件独立二进制入口 |
-| `tests/test_xbus_transport.c` | 16 个 fd 传输/故障注入场景（pty/socketpair/TCP） |
+| `tests/test_xbus_transport.c` | 17 个 fd 传输/故障注入场景（pty/socketpair/TCP） |
 | `config/edge_point_mapping.yaml` | hx edge_point_mapping 风格映射样例 |
 | `tools/check_mapping.py` | 代码表 / YAML / manifest 三方一致性校验（含 `--selftest`） |
 
@@ -140,7 +140,7 @@ len <= 64；CRC16-CCITT-FALSE 覆盖 addr..payload
 恢复地址表，不重新冲突分配。映射三方不一致由 `tools/check_mapping.py
 --selftest` 四项篡改用例覆盖。
 
-## fd 传输与故障注入场景（16 项全 PASS）
+## fd 传输与故障注入场景（17 项全 PASS）
 
 `tests/test_xbus_transport.c` 单进程单线程 pump 循环，主站侧走
 transport + link pump，peer 侧 harness 读主站帧入 `xbus_bus_dispatch`
@@ -177,6 +177,8 @@ timeout 1ms：
     `reconnect_attempts==0`。
 16. 主站重启+传输重建：kv 影子恢复后经新 socketpair/新 transport
     collect 成功，地址表/影子/样本正确（场景 25 的 fd 版）。
+17. init 失败回滚 fd flags：socketpair(AF_UNIX) 上 `tcp_nodelay=1` 必失败，
+    失败后 `O_NONBLOCK`/`FD_CLOEXEC`（完整 F_GETFL/F_GETFD）恢复为 init 前值。
 
 ## 能力清单（manifest）
 

@@ -24,7 +24,7 @@ typedef struct {
     double deadband_ratio; /**< [0, 1], relative to |last published| */
     double high_alarm_val;
     double low_alarm_val;
-    double hysteresis_band; /**< >= 0 */
+    double hysteresis_band; /**< >= 0; band == 0 keeps the alarm latched at the exact threshold */
     double min_clamp, max_clamp;
     uint32_t debounce_ms;
     bool enable_high, enable_low;
@@ -60,7 +60,10 @@ int edge_calib_validate_cfg(const edge_calib_cfg_t *cfg);
 /** @brief Bytes required for one instance's caller-allocated storage. */
 size_t edge_calib_storage_size(void);
 
-/** @brief Placement-init in caller storage; NULL when storage or cfg is invalid. */
+/** @brief Required alignment (power of two) of caller-allocated storage. */
+size_t edge_calib_storage_alignment(void);
+
+/** @brief Placement-init in caller storage; NULL when storage (size or alignment) or cfg is invalid. */
 edge_calib_t *edge_calib_init_in(void *storage, size_t storage_size, const edge_calib_cfg_t *cfg);
 
 /** @brief Pure calibration for one raw sample; -1 on invalid cfg/raw/out. */

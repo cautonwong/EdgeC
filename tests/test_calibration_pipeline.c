@@ -743,6 +743,83 @@ static void test_null_arguments(void **state) {
     free(storage);
 }
 
+static void test_hysteresis_zero_band_high_no_chatter(void **state) {
+    (void)state;
+    edge_calib_cfg_t cfg = identity_cfg();
+    cfg.deadband_abs = 0.0;
+    cfg.enable_high = true;
+    cfg.enable_low = false;
+    cfg.hysteresis_band = 0.0;
+    cfg.debounce_ms = 0u;
+
+    void *storage = NULL;
+    edge_calib_t *st = new_instance(&cfg, &storage);
+    const struct {
+        double y;
+        edge_calib_alarm_t alarm;
+        edge_calib_event_t event;
+    } steps[] = {
+        {80.0, EDGE_CALIB_ALARM_HIGH, EDGE_CALIB_EVENT_HIGH_RAISED},
+        {80.0, EDGE_CALIB_ALARM_HIGH, EDGE_CALIB_EVENT_NONE},
+        {80.0, EDGE_CALIB_ALARM_HIGH, EDGE_CALIB_EVENT_NONE},
+        {79.999, EDGE_CALIB_ALARM_NONE, EDGE_CALIB_EVENT_HIGH_CLEARED},
+    };
+    edge_calib_result_t r;
+    for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+        assert_int_equal(edge_calib_push(st, steps[i].y, (uint64_t)i, &r), 0);
+        assert_int_equal(r.alarm, steps[i].alarm);
+        assert_int_equal(r.event, steps[i].event);
+    }
+    free(storage);
+}
+
+static void test_hysteresis_zero_band_low_no_chatter(void **state) {
+    (void)state;
+    edge_calib_cfg_t cfg = identity_cfg();
+    cfg.deadband_abs = 0.0;
+    cfg.enable_high = false;
+    cfg.enable_low = true;
+    cfg.hysteresis_band = 0.0;
+    cfg.debounce_ms = 0u;
+
+    void *storage = NULL;
+    edge_calib_t *st = new_instance(&cfg, &storage);
+    const struct {
+        double y;
+        edge_calib_alarm_t alarm;
+        edge_calib_event_t event;
+    } steps[] = {
+        {20.0, EDGE_CALIB_ALARM_LOW, EDGE_CALIB_EVENT_LOW_RAISED},
+        {20.0, EDGE_CALIB_ALARM_LOW, EDGE_CALIB_EVENT_NONE},
+        {20.0, EDGE_CALIB_ALARM_LOW, EDGE_CALIB_EVENT_NONE},
+        {20.001, EDGE_CALIB_ALARM_NONE, EDGE_CALIB_EVENT_LOW_CLEARED},
+    };
+    edge_calib_result_t r;
+    for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+        assert_int_equal(edge_calib_push(st, steps[i].y, (uint64_t)i, &r), 0);
+        assert_int_equal(r.alarm, steps[i].alarm);
+        assert_int_equal(r.event, steps[i].event);
+    }
+    free(storage);
+}
+
+static void test_storage_alignment_contract(void **state) {
+    (void)state;
+    size_t align = edge_calib_storage_alignment();
+    assert_true(align > 0u);
+    assert_int_equal(align & (align - 1u), 0u);
+
+    edge_calib_cfg_t cfg = identity_cfg();
+    size_t size = edge_calib_storage_size();
+    unsigned char *raw = malloc(size + align + 1u);
+    assert_non_null(raw);
+    uintptr_t aligned = ((uintptr_t)raw + align - 1u) & ~(uintptr_t)(align - 1u);
+    assert_int_equal(aligned % align, 0u);
+    assert_non_null(edge_calib_init_in((void *)aligned, size, &cfg));
+    assert_null(edge_calib_init_in((void *)(aligned + 1u), size, &cfg));
+    free(raw);
+}
+
 static void test_instance_isolation_and_reset(void **state) {
     (void)state;
     edge_calib_cfg_t cfg_a = identity_cfg();
@@ -821,6 +898,9 @@ int main(void) {
         cmocka_unit_test(test_alarm_enable_gating),
         cmocka_unit_test(test_rejected_samples_leave_state_untouched),
         cmocka_unit_test(test_null_arguments),
+        cmocka_unit_test(test_hysteresis_zero_band_high_no_chatter),
+        cmocka_unit_test(test_hysteresis_zero_band_low_no_chatter),
+        cmocka_unit_test(test_storage_alignment_contract),
         cmocka_unit_test(test_instance_isolation_and_reset),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

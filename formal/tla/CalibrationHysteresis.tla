@@ -5,6 +5,15 @@
 \* a pending target plus pending_since/now counters; EnforceHysteresis=FALSE
 \* (negative cfg) lets high_band clear HIGH (and low_band clear LOW), which must
 \* violate HysteresisRespected.
+\*
+\* Band == 0 semantics (matching edge_calibration.c next_alarm):
+\* y == high belongs to above_high (alarm stays latched), y == low belongs to
+\* below_low (alarm stays latched). Clearing requires strictly crossing the
+\* threshold: y < high to clear HIGH, y > low to clear LOW, mirroring the
+\* implementation guards `y <= high - band && y < high` (HIGH clear) and
+\* `y >= low + band && y > low` (LOW clear). For band > 0 the high_band and
+\* low_band zone definitions are unchanged (Release bands: HIGH clears at
+\* y <= high - hysteresis, LOW at y >= low + hysteresis).
 EXTENDS Naturals
 
 CONSTANTS Debounce, MaxTime, EnforceHysteresis

@@ -74,10 +74,12 @@ typedef struct {
 
 static int parse_u32(const char *text, uint32_t *out) {
     if (!text || !text[0]) return -1;
-    errno = 0;
-    char *end = NULL;
-    unsigned long value = strtoul(text, &end, 10);
-    if (errno != 0 || !end || *end != '\0' || value > 0xFFFFFFFFul) return -1;
+    uint64_t value = 0;
+    for (const char *p = text; *p; p++) {
+        if (*p < '0' || *p > '9') return -1;
+        value = value * 10u + (uint64_t)(*p - '0');
+        if (value > 0xFFFFFFFFull) return -1;
+    }
     *out = (uint32_t)value;
     return 0;
 }

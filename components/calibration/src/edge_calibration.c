@@ -48,8 +48,13 @@ size_t edge_calib_storage_size(void) {
     return sizeof(edge_calib_t);
 }
 
+size_t edge_calib_storage_alignment(void) {
+    return _Alignof(edge_calib_t);
+}
+
 edge_calib_t *edge_calib_init_in(void *storage, size_t storage_size, const edge_calib_cfg_t *cfg) {
     if (!storage || storage_size < sizeof(edge_calib_t)) return NULL;
+    if ((uintptr_t)storage % _Alignof(edge_calib_t) != 0) return NULL;
     if (edge_calib_validate_cfg(cfg) != 0) return NULL;
     edge_calib_t *st = (edge_calib_t *)storage;
     memset(st, 0, sizeof(*st));
@@ -88,11 +93,13 @@ static edge_calib_alarm_t next_alarm(const edge_calib_cfg_t *cfg, edge_calib_ala
         return EDGE_CALIB_ALARM_NONE;
     case EDGE_CALIB_ALARM_HIGH:
         if (cfg->enable_low && y <= cfg->low_alarm_val) return EDGE_CALIB_ALARM_LOW;
-        if (y <= cfg->high_alarm_val - cfg->hysteresis_band) return EDGE_CALIB_ALARM_NONE;
+        if (y <= cfg->high_alarm_val - cfg->hysteresis_band && y < cfg->high_alarm_val)
+            return EDGE_CALIB_ALARM_NONE;
         return EDGE_CALIB_ALARM_HIGH;
     case EDGE_CALIB_ALARM_LOW:
         if (cfg->enable_high && y >= cfg->high_alarm_val) return EDGE_CALIB_ALARM_HIGH;
-        if (y >= cfg->low_alarm_val + cfg->hysteresis_band) return EDGE_CALIB_ALARM_NONE;
+        if (y >= cfg->low_alarm_val + cfg->hysteresis_band && y > cfg->low_alarm_val)
+            return EDGE_CALIB_ALARM_NONE;
         return EDGE_CALIB_ALARM_LOW;
     }
     return current;

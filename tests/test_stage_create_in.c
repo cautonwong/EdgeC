@@ -5,9 +5,11 @@
  * against the engine-arena constructors, and storage reuse after detach.
  */
 #include <cmocka.h>
+#include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -562,6 +564,78 @@ static void test_create_in_batch2_storage_reuse(void **state) {
     assert_float_equal(msg.payload.val.f, 42.0, 1e-12);
 }
 
+static edge_stage_def_t _valid_tf_def(void) {
+    edge_stage_def_t def;
+    memset(&def, 0, sizeof(def));
+    def.params.f1 = 1000.0;
+    def.params.f2 = 1.0;
+    def.params.f3 = 0.0;
+    def.params.u1 = 1;
+    return def;
+}
+
+static void test_transfer_fn_rejects_nonfinite_params(void **state) {
+    (void)state;
+    static pipeline_stage_storage_t storage;
+    const struct {
+        double f1;
+        double f2;
+        double f3;
+        const char *label;
+    } cases[] = {
+        {1000.0, NAN, 0.0, "f2 NAN"},
+        {INFINITY, 1.0, 0.0, "f1 INFINITY"},
+        {1000.0, 1.0, INFINITY, "f3 INFINITY"},
+        {NAN, 1.0, 0.0, "f1 NAN"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        edge_stage_def_t def = _valid_tf_def();
+        def.params.f1 = cases[i].f1;
+        def.params.f2 = cases[i].f2;
+        def.params.f3 = cases[i].f3;
+        assert_null(stage_transfer_fn_create_in(&storage, &def));
+        pipeline_stage_t *rejected = (pipeline_stage_t *)(void *)storage.raw;
+        assert_null(rejected->process);
+        assert_null(rejected->priv_state);
+        assert_string_equal(rejected->name, "");
+        assert_null(stage_transfer_fn_create(g_engine, &def));
+    }
+    edge_stage_def_t good = _valid_tf_def();
+    assert_non_null(stage_transfer_fn_create_in(&storage, &good));
+    assert_non_null(stage_transfer_fn_create(g_engine, &good));
+}
+
+static void test_transfer_fn_failure_releases_pool_slot(void **state) {
+    (void)state;
+    edge_stage_def_t bad = _valid_tf_def();
+    bad.params.f2 = NAN;
+    for (int i = 0; i < STREAM_ENGINE_MAX_STAGES + 8; i++) {
+        assert_null(stage_transfer_fn_create(g_engine, &bad));
+    }
+    edge_stage_def_t good = _valid_tf_def();
+    assert_non_null(stage_transfer_fn_create(g_engine, &good));
+}
+
+static void test_moving_average_oversized_window_rejected_without_pool_leak(void **state) {
+    (void)state;
+    /* Oversized windows must be rejected before pool allocation. Previously
+     * this test used UINT32_MAX through the heap path to force calloc(0xFFFFFFFF,
+     * sizeof(double)) to fail, but ASAN/TSAN allocators abort on such requests
+     * instead of returning NULL unless allocator_may_return_null is set. The
+     * calloc-failure release path still shares stream_stage_release_node with
+     * test_transfer_fn_failure_releases_pool_slot, so here we pin the bound
+     * guard: both UINT32_MAX and MAX+1 return NULL without consuming pool slots. */
+    const uint32_t rejected[] = {UINT32_MAX, STAGE_MOVING_AVERAGE_MAX_WINDOW + 1u};
+    for (int i = 0; i < STREAM_ENGINE_MAX_STAGES + 8; i++) {
+        assert_null(stage_moving_average_create(g_engine, rejected[i % 2]));
+    }
+    pipeline_stage_t *s = stage_moving_average_create(g_engine, 4);
+    assert_non_null(s);
+    if (s && s->cleanup_state) {
+        s->cleanup_state(s->priv_state);
+    }
+}
+
 int main(void) {
     g_engine = stream_engine_create_in(&g_engine_storage, NULL, NULL, NULL, NULL);
     if (!g_engine) return 1;
@@ -586,6 +660,9 @@ int main(void) {
         cmocka_unit_test(test_create_in_batch2_foc_core_equivalence),
         cmocka_unit_test(test_create_in_batch2_transfer_fn_equivalence),
         cmocka_unit_test(test_create_in_batch2_storage_reuse),
+        cmocka_unit_test(test_transfer_fn_rejects_nonfinite_params),
+        cmocka_unit_test(test_transfer_fn_failure_releases_pool_slot),
+        cmocka_unit_test(test_moving_average_oversized_window_rejected_without_pool_leak),
     };
     int rc = cmocka_run_group_tests(tests, NULL, NULL);
     stream_engine_destroy(g_engine);
