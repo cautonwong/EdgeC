@@ -1,0 +1,44 @@
+# Unified device profile: agricultural engine control unit.
+# Same schema as marine_engine.yaml; only data differs. Loaded by the
+# restricted zero-heap parser in can_j1939_profile.c.
+kind: device_profile
+name: agri_engine
+protocol: j1939_canopen
+schema_version: 1
+j1939_sa: 0
+canopen_node: 1
+signals:
+  - ref: engine_speed
+  - ref: actual_torque
+  - ref: demanded_torque
+  - ref: coolant_temp
+  - ref: fuel_rate
+pdo_mappings:
+  - name: rpm_window
+    pdo: tpdo1
+    byte_offset: 0
+    bit_length: 16
+    scale: 0.125
+    offset: 0.0
+    min: 0.0
+    max: 8191.625
+    unit: rpm
+  - name: coolant_window
+    pdo: tpdo1
+    byte_offset: 2
+    bit_offset: 0
+    bit_length: 8
+    scale: 1.0
+    offset: -40.0
+    min: -40.0
+    max: 213.0
+    unit: degC
+  - name: fuel_window
+    pdo: rpdo1
+    byte_offset: 4
+    bit_length: 16
+    scale: 0.05
+    offset: 0.0
+    min: 0.0
+    max: 3276.65
+    unit: L/h

@@ -358,6 +358,16 @@ add_edge_test(test_modbus_write_desc test_modbus_write_desc.c)
 
 add_edge_test(test_fuzz_modbus test_fuzz_modbus.c)
 
+add_edge_test(test_can_j1939_codec test_can_j1939_codec.c)
+target_compile_definitions(test_can_j1939_codec PRIVATE
+    CAN_J1939_PROFILE_DIR="${CMAKE_SOURCE_DIR}/components/can_j1939_codec/profiles"
+    CAN_J1939_CORPUS_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/can_j1939_corpus")
+
+add_edge_test(test_fuzz_can_j1939 test_fuzz_can_j1939.c)
+target_compile_definitions(test_fuzz_can_j1939 PRIVATE
+    CAN_J1939_PROFILE_DIR="${CMAKE_SOURCE_DIR}/components/can_j1939_codec/profiles"
+    CAN_J1939_CORPUS_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/can_j1939_corpus")
+
 add_edge_test(test_proto_codec_golden test_proto_codec_golden.c)
 
 add_edge_test(test_io_http test_io_http.c)

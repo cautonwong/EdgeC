@@ -1,0 +1,18 @@
+kind: device_profile
+name: corpus_dev
+protocol: j1939_canopen
+schema_version: 1
+j1939_sa: 5
+canopen_node: 3
+signals:
+  - ref: engine_speed
+pdo_mappings:
+  - name: p1
+    pdo: tpdo1
+    byte_offset: 0
+    bit_length: 8
+    scale: 1.0
+    offset: 0.0
+    min: 0.0
+    max: 100.0
+    unit: "%"

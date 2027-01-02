@@ -1,0 +1,142 @@
+# Edge point mapping in the hx edge_point_mapping style.
+# Corresponds one-to-one with the built-in signal names used by
+# agri_engine.yaml and marine_engine.yaml; semantic_id lives in the generic
+# engine.* namespace (separate catalog review is out of scope here).
+kind: edge_point_mapping
+name: engine_points_map
+prefix: engine
+protocol: j1939_canopen
+schema_version: 1
+points:
+  - handle: 1
+    name: engine_speed
+    semantic_id: engine.speed
+    value_type: F32
+    access: RO
+    scale: 0.125
+    offset: 0.0
+    unit: rpm
+    min: 0.0
+    max: 8191.625
+    doc: "Engine speed from EEC1 PGN 61444"
+  - handle: 2
+    name: actual_torque
+    semantic_id: engine.torque.actual
+    value_type: F32
+    access: RO
+    scale: 1.0
+    offset: -125.0
+    unit: "%"
+    min: -125.0
+    max: 128.0
+    doc: "Actual engine percent torque from EEC1"
+  - handle: 3
+    name: demanded_torque
+    semantic_id: engine.torque.demanded
+    value_type: F32
+    access: RO
+    scale: 1.0
+    offset: -125.0
+    unit: "%"
+    min: -125.0
+    max: 128.0
+    doc: "Drivers demand engine percent torque from EEC1"
+  - handle: 4
+    name: coolant_temp
+    semantic_id: engine.temp.coolant
+    value_type: F32
+    access: RO
+    scale: 1.0
+    offset: -40.0
+    unit: degC
+    min: -40.0
+    max: 213.0
+    doc: "Engine coolant temperature from ET1 PGN 65262"
+  - handle: 5
+    name: oil_temp
+    semantic_id: engine.temp.oil
+    value_type: F32
+    access: RO
+    scale: 0.03125
+    offset: -273.0
+    unit: degC
+    min: -273.0
+    max: 1774.90625
+    doc: "Engine oil temperature from ET1"
+  - handle: 6
+    name: fuel_rate
+    semantic_id: engine.fuel.rate
+    value_type: F32
+    access: RO
+    scale: 0.05
+    offset: 0.0
+    unit: L/h
+    min: 0.0
+    max: 3276.65
+    doc: "Engine fuel rate from LFE PGN 65266"
+  - handle: 7
+    name: throttle_position
+    semantic_id: engine.throttle.position
+    value_type: F32
+    access: RO
+    scale: 0.4
+    offset: 0.0
+    unit: "%"
+    min: 0.0
+    max: 101.2
+    doc: "Accelerator pedal position from LFE"
+  - handle: 8
+    name: oil_pressure
+    semantic_id: engine.pressure.oil
+    value_type: F32
+    access: RO
+    scale: 4.0
+    offset: 0.0
+    unit: kPa
+    min: 0.0
+    max: 1012.0
+    doc: "Engine oil pressure from EFL/P1 PGN 65263"
+  - handle: 9
+    name: coolant_level
+    semantic_id: engine.level.coolant
+    value_type: F32
+    access: RO
+    scale: 0.4
+    offset: 0.0
+    unit: "%"
+    min: 0.0
+    max: 101.2
+    doc: "Engine coolant level from EFL/P1"
+  - handle: 10
+    name: boost_pressure
+    semantic_id: engine.pressure.boost
+    value_type: F32
+    access: RO
+    scale: 2.0
+    offset: 0.0
+    unit: kPa
+    min: 0.0
+    max: 506.0
+    doc: "Boost pressure from IC1 PGN 65270"
+  - handle: 11
+    name: intake_temp
+    semantic_id: engine.temp.intake
+    value_type: F32
+    access: RO
+    scale: 1.0
+    offset: -40.0
+    unit: degC
+    min: -40.0
+    max: 213.0
+    doc: "Intake manifold temperature from IC1"
+  - handle: 12
+    name: vehicle_speed
+    semantic_id: engine.speed.vehicle
+    value_type: F32
+    access: RO
+    scale: 0.00390625
+    offset: 0.0
+    unit: km/h
+    min: 0.0
+    max: 255.98828125
+    doc: "Wheel-based vehicle speed from CCVS PGN 65265"
