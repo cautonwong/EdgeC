@@ -140,6 +140,13 @@ stale_limit_ms` 陈旧判定在决策核生效（核内也校验 pv/负荷 ≥ 0
 - **`entry_sha256` 占位**：64 个 0，打包/签名时填充；不进 `products/` 闭包。
 - **壳层 `age_ms=0`**：陈旧判定在决策核；壳层靠 host quality 判坏，未接线真实时间戳。
 
+### Domain pack 边界（domain-pack-spec-v1）
+
+- 适用：园区微电网/源网荷储并网购售电限协调、孤岛功率平衡与三级负荷分级切除、防误判/恢复防抖与 VPP 可调容量上报。
+- 不支持：黑启动仅状态机占位（不建压/不同期/不合闸/不发建压或同期指令），同期未实现；不接真实 PCC/PCS/光伏/保护装置，默认限值仅为示例。
+- 依赖：宿主 tag 输入（manifest `capabilities.tags.read` 的 10 个点位）、`config/edge_point_mapping.yaml` 点位契约、profiles 下两份 UNCHECKED Modbus 模板（PCS 与站点功率表）。
+- 实测状态：verification_level=L2_SIM_E2E；catalog/seeds/index.json 证据为 gcc-run 单测 + eapp-host-run fake-host 场景 `microgrid-pack`；未真机，profiles 为 UNCHECKED 模板，未接真实品牌设备或平台。
+
 ## 二开路径
 
 1. **换品牌**：改点位映射/标签名（`PV_KW` 等 10 个 tag 改为现场点表名，或按

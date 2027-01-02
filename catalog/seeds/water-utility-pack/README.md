@@ -109,6 +109,13 @@ min>=max、pH 越出 [0,14]、`stale_limit_s==0` 等）→ 核拒绝该步，
 - 数据内容不作控制安全认证：防干转仅凭液位单点，真实工程应加独立硬
   接线保护/冗余液位开关与泵保护（过载/缺相/低流量）联锁。
 
+### Domain pack 边界（domain-pack-spec-v1）
+
+- 适用：水务厂站管网恒压供水 4 泵启停轮换、低液位防干转、供/售水漏损率估算与水质越限报警。
+- 不支持：不接真实水厂设备/泵/VFD/PLC，不实现 Modbus 协议栈；指令仅 publish 点位、不做下行写点或闭环确认；漏损率仅为估算口径，非执法/法定认定。
+- 依赖：宿主 tag 输入（manifest `capabilities.tags.read` 的 17 个点位）、`config/edge_point_mapping.yaml` 点位契约、profiles 下两份 UNCHECKED Modbus 模板。
+- 实测状态：verification_level=L2_SIM_E2E；catalog/seeds/index.json 证据为 gcc-run 单测 + eapp-host-run fake-host 场景 `water-utility-pack`；未真机，profiles 为 UNCHECKED 模板，未接真实水厂设备。
+
 ## 本地验证
 
 ```sh

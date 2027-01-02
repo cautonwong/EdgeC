@@ -127,3 +127,10 @@ python3 -c "import sys; sys.path.insert(0,'catalog'); import eapp_harness; print
 - `entry_sha256` 为 64 个 0 占位，打包/签名时填充；种子不进 product 闭包。
 - `limits.heapKb=64` 只覆盖宿主胶水/SDK 的小额分配；纯核零堆（无
   malloc、无全局可写状态）。
+
+### Domain pack 边界（domain-pack-spec-v1）
+
+- 适用：配电台区单窗口实时整合：线损率、三相不平衡度、光伏 Volt-Watt/功率因数指令与有序充电分配。
+- 不支持：不做时序窗口统计/技术线损残差/异常用电分析（由 taiqu-algo 承担），不接真实逆变器/充电桩或下行 Modbus/698 适配器，不声称计量精度或并网认证。
+- 依赖：宿主 tag 输入（manifest `capabilities.tags.read` 的 9 个点位）、`config/edge_point_mapping.yaml` 点位契约、profiles 下两份 UNCHECKED Modbus 模板（台区表计与光伏逆变器）。
+- 实测状态：verification_level=L2_SIM_E2E；catalog/seeds/index.json 证据为 gcc-run 单测 + eapp-host-run fake-host 场景 `taiqu-pack`；未真机，profiles 为 UNCHECKED 模板，未接真实台区设备。

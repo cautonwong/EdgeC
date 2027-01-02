@@ -20,6 +20,13 @@
   4 区 10-bit 墒情，1 tick = 60 s），未声称已打包集成；manifest 的
   `tags.read` 命名是宿主接线契约。
 
+### Domain pack 边界（domain-pack-spec-v1）
+
+- 适用：农业灌溉多区轮灌调度、墒情迟滞确认、雨量/预报跳过、防冻、光伏提水暂停与防淹/防破管保护。
+- 不支持：不接真实土壤传感器/气象站/水泵/阀门/光伏阵列，无品牌适配 C 代码；水量/能量为估算面，不是计量表计或水费/电费结算依据。
+- 依赖：宿主 tag 输入（manifest `capabilities.tags.read` 的 8 个点位）、`config/edge_point_mapping.yaml` 点位契约、profiles 下三份 UNCHECKED Modbus 模板。
+- 实测状态：verification_level=L2_SIM_E2E；catalog/seeds/index.json 证据为 gcc-run 单测 + eapp-host-run fake-host 场景 `irrigation-pack`；未真机，profiles 为 UNCHECKED 模板，未接真实田间设备。
+
 ## 文件表
 
 | 文件 | 作用 |

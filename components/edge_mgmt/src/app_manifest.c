@@ -70,6 +70,112 @@ static int known_arch(const char *value) {
     return 0;
 }
 
+static int valid_domain(const char *value) {
+    if (!value || !value[0]) return 0;
+    size_t len = strlen(value);
+    if (len >= APP_SPEC_DOMAIN_SIZE) return 0;
+    if (value[0] < 'a' || value[0] > 'z') return 0;
+    for (size_t i = 1; i < len; i++) {
+        char c = value[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return 0;
+    }
+    return 1;
+}
+
+static int known_protocol(const char *value) {
+    static const char *known[] = {"modbus",     "bacnet",    "mqtt", "ocpp", "host-tags",
+                                  "dlt698",     "dlms-cosem", "iec104", "opc-ua", NULL};
+    for (int i = 0; known[i]; i++) {
+        if (strcmp(value, known[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+static int known_verification_level(const char *value) {
+    static const char *known[] = {"L1_UNIT", "L2_SIM_E2E", "L3_HARDWARE", NULL};
+    for (int i = 0; known[i]; i++) {
+        if (strcmp(value, known[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+static int validate_domain_pack_fields(cJSON *root, app_spec_t *out, char *reason, size_t size) {
+    cJSON *domain = cJSON_GetObjectItemCaseSensitive(root, "domain");
+    if (domain) {
+        if (!cJSON_IsString(domain) || !valid_domain(domain->valuestring)) {
+            return fail(reason, size, "domain must match [a-z][a-z0-9-]{0,30}");
+        }
+        if (out) {
+            size_t len = strlen(domain->valuestring);
+            memcpy(out->domain, domain->valuestring, len + 1);
+        }
+    }
+    cJSON *protocols = cJSON_GetObjectItemCaseSensitive(root, "protocols");
+    if (protocols) {
+        if (!cJSON_IsArray(protocols)) {
+            return fail(reason, size, "protocols must be a non-empty array of supported protocols");
+        }
+        char seen[APP_SPEC_MAX_PROTOCOLS][APP_SPEC_PROTOCOL_SIZE];
+        size_t count = 0;
+        for (cJSON *item = protocols->child; item; item = item->next) {
+            if (count >= (size_t)APP_SPEC_MAX_PROTOCOLS) {
+                return fail(reason, size, "protocols lists too many protocols");
+            }
+            if (!cJSON_IsString(item) || !item->valuestring ||
+                !known_protocol(item->valuestring)) {
+                return fail(reason, size, "protocols contains an invalid protocol");
+            }
+            for (size_t i = 0; i < count; i++) {
+                if (strcmp(seen[i], item->valuestring) == 0) {
+                    return fail(reason, size, "protocols contains duplicate protocol");
+                }
+            }
+            if (strlen(item->valuestring) >= APP_SPEC_PROTOCOL_SIZE) {
+                return fail(reason, size, "protocols entry is too long");
+            }
+            memcpy(seen[count], item->valuestring, strlen(item->valuestring) + 1);
+            count++;
+        }
+        if (count == 0) {
+            return fail(reason, size, "protocols must be a non-empty array of supported protocols");
+        }
+        if (out) {
+            for (size_t i = 0; i < count; i++) {
+                memcpy(out->protocols[i], seen[i], strlen(seen[i]) + 1);
+            }
+            out->protocols_count = count;
+        }
+    }
+    cJSON *level = cJSON_GetObjectItemCaseSensitive(root, "verification_level");
+    cJSON *evidence = cJSON_GetObjectItemCaseSensitive(root, "verification_evidence");
+    int level_is_l3 = 0;
+    if (level) {
+        if (!cJSON_IsString(level) || !known_verification_level(level->valuestring)) {
+            return fail(reason, size, "verification_level is invalid");
+        }
+        level_is_l3 = strcmp(level->valuestring, "L3_HARDWARE") == 0;
+        if (out) {
+            size_t len = strlen(level->valuestring);
+            memcpy(out->verification_level, level->valuestring, len + 1);
+        }
+    }
+    if (evidence) {
+        if (!cJSON_IsString(evidence)) {
+            return fail(reason, size, "verification_evidence must be a string");
+        }
+        size_t len = strlen(evidence->valuestring);
+        if (len == 0 || len >= APP_SPEC_VERIFICATION_EVIDENCE_SIZE) {
+            return fail(reason, size, "verification_evidence must be 1..159 characters");
+        }
+        if (out) memcpy(out->verification_evidence, evidence->valuestring, len + 1);
+    }
+    if (level_is_l3 && (!evidence || !cJSON_IsString(evidence) || !evidence->valuestring[0])) {
+        return fail(reason, size,
+                    "verification_level L3_HARDWARE requires verification_evidence");
+    }
+    return 0;
+}
+
 /* "<product>@<major>", e.g. dcu@1; product ids follow the app-id alphabet. */
 static int valid_product_profile(const char *value) {
     if (!value || value[0] < 'a' || value[0] > 'z') return 0;
@@ -1067,7 +1173,8 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
         "name",        "description",  "products",     "settings",
         "contributes", "requires",     "fault_policy", "tick_ms",
         "python",      "javascript",   "diagnostics",  "arch",
-        "license",     "resources",    "preview"};
+        "license",     "resources",    "preview",      "domain",
+        "protocols",   "verification_level", "verification_evidence"};
     int rc =
         reject_unknown(root, known, (int)(sizeof(known) / sizeof(known[0])), reason, reason_size);
 
@@ -1207,6 +1314,9 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
     if (rc == 0) {
         rc = validate_products(cJSON_GetObjectItemCaseSensitive(root, "products"), out, reason,
                                reason_size);
+    }
+    if (rc == 0) {
+        rc = validate_domain_pack_fields(root, out, reason, reason_size);
     }
     cJSON *resources = cJSON_GetObjectItemCaseSensitive(root, "resources");
     if (rc == 0 && resources) {

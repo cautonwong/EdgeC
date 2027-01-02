@@ -1,0 +1,243 @@
+# Datacenter pack semantic point contract (Scheme B: hx edge_point_mapping
+# style, no point-table generator).  Input points come from manifest
+# capabilities.tags.read; output points come from capabilities.points.publish.
+# The pack reads host tags and never implements a Modbus stack.  semantic_id
+# uses the provisional datacenter.* namespace; it is not registered in
+# catalog/semantic-dict.  min/max values without documented basis are
+# UNCHECKED placeholder ranges.
+kind: edge_point_mapping
+name: datacenter_map
+prefix: datacenter
+protocol: host-tags
+schema_version: 1
+points:
+  - handle: 1
+    name: DC_FEED_A_W
+    semantic_id: datacenter.input.dc_feed_a_w
+    value_type: Real
+    access: RO
+    unit: "W"
+    min: 0.0
+    max: 1000000000.0
+    source: input
+    doc: "Utility feed A active power in W, valid range [0, 1e9]"
+  - handle: 2
+    name: DC_FEED_B_W
+    semantic_id: datacenter.input.dc_feed_b_w
+    value_type: Real
+    access: RO
+    unit: "W"
+    min: 0.0
+    max: 1000000000.0
+    source: input
+    doc: "Utility feed B active power in W, valid range [0, 1e9]"
+  - handle: 3
+    name: DC_UPS_INPUT_W
+    semantic_id: datacenter.input.dc_ups_input_w
+    value_type: Real
+    access: RO
+    unit: "W"
+    min: 0.0
+    max: 1000000000.0
+    source: input
+    doc: "UPS input active power in W, valid range [0, 1e9]; zero on battery mode"
+  - handle: 4
+    name: DC_UPS_OUTPUT_W
+    semantic_id: datacenter.input.dc_ups_output_w
+    value_type: Real
+    access: RO
+    unit: "W"
+    min: 0.0
+    max: 1000000000.0
+    source: input
+    doc: "UPS output active power in W used as the backup-runtime load, valid (0, 1e9]"
+  - handle: 5
+    name: DC_IT_LOAD_W
+    semantic_id: datacenter.input.dc_it_load_w
+    value_type: Real
+    access: RO
+    unit: "W"
+    min: 0.0
+    max: 1000000000.0
+    source: input
+    doc: "PDU/IT total load active power in W, the PUE denominator, valid (0, 1e9]"
+  - handle: 6
+    name: DC_BRANCH1_IA_A
+    semantic_id: datacenter.input.dc_branch1_ia_a
+    value_type: Real
+    access: RO
+    unit: "A"
+    min: 0.0
+    max: 2000.0
+    source: input
+    doc: "PDU branch 1 phase A current in A, valid range [0, 2000]"
+  - handle: 7
+    name: DC_BRANCH1_IB_A
+    semantic_id: datacenter.input.dc_branch1_ib_a
+    value_type: Real
+    access: RO
+    unit: "A"
+    min: 0.0
+    max: 2000.0
+    source: input
+    doc: "PDU branch 1 phase B current in A, valid range [0, 2000]"
+  - handle: 8
+    name: DC_BRANCH1_IC_A
+    semantic_id: datacenter.input.dc_branch1_ic_a
+    value_type: Real
+    access: RO
+    unit: "A"
+    min: 0.0
+    max: 2000.0
+    source: input
+    doc: "PDU branch 1 phase C current in A, valid range [0, 2000]"
+  - handle: 9
+    name: DC_BRANCH2_IA_A
+    semantic_id: datacenter.input.dc_branch2_ia_a
+    value_type: Real
+    access: RO
+    unit: "A"
+    min: 0.0
+    max: 2000.0
+    source: input
+    doc: "PDU branch 2 phase A current in A, valid range [0, 2000]"
+  - handle: 10
+    name: DC_BRANCH2_IB_A
+    semantic_id: datacenter.input.dc_branch2_ib_a
+    value_type: Real
+    access: RO
+    unit: "A"
+    min: 0.0
+    max: 2000.0
+    source: input
+    doc: "PDU branch 2 phase B current in A, valid range [0, 2000]"
+  - handle: 11
+    name: DC_BRANCH2_IC_A
+    semantic_id: datacenter.input.dc_branch2_ic_a
+    value_type: Real
+    access: RO
+    unit: "A"
+    min: 0.0
+    max: 2000.0
+    source: input
+    doc: "PDU branch 2 phase C current in A, valid range [0, 2000]"
+  - handle: 12
+    name: DC_BRANCH3_IA_A
+    semantic_id: datacenter.input.dc_branch3_ia_a
+    value_type: Real
+    access: RO
+    unit: "A"
+    min: 0.0
+    max: 2000.0
+    source: input
+    doc: "PDU branch 3 phase A current in A, valid range [0, 2000]"
+  - handle: 13
+    name: DC_BRANCH3_IB_A
+    semantic_id: datacenter.input.dc_branch3_ib_a
+    value_type: Real
+    access: RO
+    unit: "A"
+    min: 0.0
+    max: 2000.0
+    source: input
+    doc: "PDU branch 3 phase B current in A, valid range [0, 2000]"
+  - handle: 14
+    name: DC_BRANCH3_IC_A
+    semantic_id: datacenter.input.dc_branch3_ic_a
+    value_type: Real
+    access: RO
+    unit: "A"
+    min: 0.0
+    max: 2000.0
+    source: input
+    doc: "PDU branch 3 phase C current in A, valid range [0, 2000]"
+  - handle: 15
+    name: DC_BRANCH4_IA_A
+    semantic_id: datacenter.input.dc_branch4_ia_a
+    value_type: Real
+    access: RO
+    unit: "A"
+    min: 0.0
+    max: 2000.0
+    source: input
+    doc: "PDU branch 4 phase A current in A, valid range [0, 2000]"
+  - handle: 16
+    name: DC_BRANCH4_IB_A
+    semantic_id: datacenter.input.dc_branch4_ib_a
+    value_type: Real
+    access: RO
+    unit: "A"
+    min: 0.0
+    max: 2000.0
+    source: input
+    doc: "PDU branch 4 phase B current in A, valid range [0, 2000]"
+  - handle: 17
+    name: DC_BRANCH4_IC_A
+    semantic_id: datacenter.input.dc_branch4_ic_a
+    value_type: Real
+    access: RO
+    unit: "A"
+    min: 0.0
+    max: 2000.0
+    source: input
+    doc: "PDU branch 4 phase C current in A, valid range [0, 2000]"
+  - handle: 18
+    name: pue
+    semantic_id: datacenter.output.pue
+    value_type: Real
+    access: RO
+    unit: ""
+    min: 1.0
+    max: 100.0
+    source: derived
+    doc: "Power usage effectiveness (feed_a_w + feed_b_w) / it_load_w; valid values are >= 1.0"
+  - handle: 19
+    name: ups_runtime_min
+    semantic_id: datacenter.output.ups_runtime_min
+    value_type: Real
+    access: RO
+    unit: "min"
+    min: 0.0
+    max: 10000.0
+    source: derived
+    doc: "Approximate UPS backup runtime in floored whole minutes from the configured battery model"
+  - handle: 20
+    name: max_branch_load_permille
+    semantic_id: datacenter.output.max_branch_load_permille
+    value_type: Real
+    access: RO
+    unit: "permille"
+    min: 0.0
+    max: 10000.0
+    source: derived
+    doc: "Worst branch load in permille of its rated current across the 4 PDU branches"
+  - handle: 21
+    name: max_unbalance_permille
+    semantic_id: datacenter.output.max_unbalance_permille
+    value_type: Real
+    access: RO
+    unit: "permille"
+    min: 0.0
+    max: 2000.0
+    source: derived
+    doc: "Worst three-phase unbalance in permille across the 4 PDU branches"
+  - handle: 22
+    name: alarm_flags
+    semantic_id: datacenter.output.alarm_flags
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 15.0
+    source: derived
+    doc: "Alarm bitmask: 0x01 overload, 0x02 unbalance, 0x04 low runtime, 0x08 high PUE"
+  - handle: 23
+    name: status_code
+    semantic_id: datacenter.output.status_code
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: derived
+    doc: "Status code: 0=normal, 1=bad quality/read failure/core error (other five points zero)"

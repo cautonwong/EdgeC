@@ -24,6 +24,13 @@
 - **`entry_sha256` 占位**：64 个 0，打包/签名时填充。
 - **不进 products 闭包**：种子独立于 `products/`，不进任何产品二进制。
 
+### Domain pack 边界（domain-pack-spec-v1）
+
+- 适用：船舶混动/岸电能量监测与建议型管理：发电机/岸电/蓄电池 mode 判定、电池建议功率、建议切负载等级与航次燃油/电能/航程估算。
+- 不支持：非船级社认证/型式认可，不进推进/操舵/动力定位/安全系统控制，不做并车同步与岸电联锁控制；指令仅建议值，不直控设备。
+- 依赖：宿主 tag 输入（manifest `capabilities.tags.read` 的 10 个点位）、`config/edge_point_mapping.yaml` 点位契约、profiles 下两份 UNCHECKED Modbus 模板。
+- 实测状态：verification_level=L2_SIM_E2E；catalog/seeds/index.json 证据为 gcc-run 单测 + eapp-host-run fake-host 场景 `marine-pack`；未真机，profiles 为 UNCHECKED 模板，未接真实船舶品牌设备。
+
 ## 输入点位（`tags.read`，每 tick 全读 10 个不短路）
 
 | 点位 | 含义 | 单位 / 约束 |

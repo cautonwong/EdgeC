@@ -109,3 +109,10 @@ schema + 普通构建运行 + ASAN/UBSAN 构建运行 + check_mapping 正反校�
   `catalog/semantic-dict/` 注册，须经该流程后才算正式语义。
 - **`entry_sha256` 占位**：64 个 0，打包/签名时填充。
 - **不进 products 闭包**：种子独立于 `products/`，不修改 `products/`。
+
+### Domain pack 边界（domain-pack-spec-v1）
+
+- 适用：既有楼宇改造的 BACnet/IP 对象读写子集（loopback 模拟）+ Modbus 存量寄存器解码 + provisional `building.*` 语义映射样例。
+- 不支持：非完整 BACnet 栈/未过 BTL（无分段、COV、趋势、报警、路由、BBMD、BACnet/SC、认证），不接真实 UDP 设备或 Modbus 从站，不声称现场闭环；`semantic_id` 未注册。
+- 依赖：由 launcher 授出的 `device_io` fd 模型（BACnet/IP UDP 与 legacy Modbus）、profiles 下两份 UNCHECKED Modbus 模板、`config/edge_point_mapping.yaml` 与 `BR_POINTS` 的三方一致性（`tools/check_mapping.py` 守卫）。
+- 实测状态：verification_level=L1_UNIT；catalog/seeds/index.json 证据为 gcc-run 单测 + profile-run 点位映射检查，无 fake-host 场景；未真机，profiles 为 UNCHECKED 模板，未接真实楼宇设备。

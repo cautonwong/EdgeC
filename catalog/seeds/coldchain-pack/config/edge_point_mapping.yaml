@@ -1,0 +1,123 @@
+# Coldchain pack semantic point contract (Scheme B: hx
+# edge_point_mapping style, no point-table generator).  Input points come
+# from manifest capabilities.tags.read; output points come from
+# capabilities.points.publish.  The pack reads host tags and never
+# implements a Modbus stack.  semantic_id uses the provisional coldchain.*
+# namespace; it is not registered in catalog/semantic-dict.  min/max values
+# without documented basis are UNCHECKED placeholder ranges.
+kind: edge_point_mapping
+name: coldchain_map
+prefix: coldchain
+protocol: host-tags
+schema_version: 1
+points:
+  - handle: 1
+    name: COLDCHAIN_TARIFF
+    semantic_id: coldchain.input.coldchain_tariff
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: input
+    doc: "Tariff period code: 0=valley, 1=flat, 2=peak"
+  - handle: 2
+    name: COLDCHAIN_ROOM_TEMP_DC
+    semantic_id: coldchain.input.coldchain_room_temp_dc
+    value_type: Real
+    access: RO
+    unit: "degC"
+    min: -60.0
+    max: 60.0
+    source: input
+    doc: "Per-room cold-room temperature in engineering degC (raw tag lanes are deci-degC, valid [-600, 600])"
+  - handle: 3
+    name: COLDCHAIN_DOOR_MASK
+    semantic_id: coldchain.input.coldchain_door_mask
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 255.0
+    source: input
+    doc: "Per-room door switch bitmask, up to 8 rooms (bit i = room i)"
+  - handle: 4
+    name: COLDCHAIN_FAULT_MASK
+    semantic_id: coldchain.input.coldchain_fault_mask
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 255.0
+    source: input
+    doc: "Per-room compressor fault bitmask, up to 8 rooms (bit i = room i)"
+  - handle: 5
+    name: COLDCHAIN_VALID_MASK
+    semantic_id: coldchain.input.coldchain_valid_mask
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 255.0
+    source: input
+    doc: "Per-room sensor validity bitmask, up to 8 rooms (0 marks a bad sensor sample)"
+  - handle: 6
+    name: run_mask
+    semantic_id: coldchain.output.run_mask
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 255.0
+    source: derived
+    doc: "Compressor run command bitmask (defrost, bad-sensor and fault rooms are cleared)"
+  - handle: 7
+    name: defrost_mask
+    semantic_id: coldchain.output.defrost_mask
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 255.0
+    source: derived
+    doc: "Defrost command bitmask; at most one room defrosts at a time"
+  - handle: 8
+    name: alarm_high_mask
+    semantic_id: coldchain.output.alarm_high_mask
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 255.0
+    source: derived
+    doc: "High-temperature alarm bitmask latched after delay plus door grace"
+  - handle: 9
+    name: degraded_mask
+    semantic_id: coldchain.output.degraded_mask
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 255.0
+    source: derived
+    doc: "Degraded bitmask equal to bad-sensor OR compressor-fault rooms"
+  - handle: 10
+    name: running_count
+    semantic_id: coldchain.output.running_count
+    value_type: Unsigned
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 8.0
+    source: derived
+    doc: "Number of compressors currently running (<= max_running, at most 8 rooms)"
+  - handle: 11
+    name: excursion_total_s
+    semantic_id: coldchain.output.excursion_total_s
+    value_type: Unsigned
+    access: RO
+    unit: "s"
+    min: 0.0
+    max: 4294967295.0
+    source: derived
+    doc: "In-memory cumulative seconds of valid high-temperature excursion across all rooms"

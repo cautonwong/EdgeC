@@ -85,6 +85,47 @@ def manifest_schema_errors(path):
         for host in egress.get("hosts", []):
             if "*" in host:
                 errors.append(f"wildcard egress host {host!r}")
+    # Optional domain-pack metadata (domain-pack-spec-v1); validated only
+    # when present so legacy manifests without these fields stay valid.
+    protocols_known = {"modbus", "bacnet", "mqtt", "ocpp", "host-tags",
+                       "dlt698", "dlms-cosem", "iec104", "opc-ua"}
+    levels_known = {"L1_UNIT", "L2_SIM_E2E", "L3_HARDWARE"}
+    if "domain" in m:
+        domain = m.get("domain")
+        if not isinstance(domain, str) or not re.fullmatch(
+                r"[a-z][a-z0-9-]{0,30}", domain):
+            errors.append(f"domain must match [a-z][a-z0-9-]{{0,30}}, "
+                          f"got {domain!r}")
+    if "protocols" in m:
+        protocols = m.get("protocols")
+        if not isinstance(protocols, list) or not protocols:
+            errors.append("protocols must be a non-empty array")
+        else:
+            if len(protocols) > 8:
+                errors.append("protocols lists too many entries")
+            seen = set()
+            for protocol in protocols:
+                if not isinstance(protocol, str) or \
+                        protocol not in protocols_known:
+                    errors.append(f"protocols contains an invalid protocol "
+                                  f"{protocol!r}")
+                elif protocol in seen:
+                    errors.append(f"protocols contains duplicate protocol "
+                                  f"{protocol!r}")
+                else:
+                    seen.add(protocol)
+    level = m.get("verification_level")
+    if "verification_level" in m:
+        if not isinstance(level, str) or level not in levels_known:
+            errors.append(f"verification_level is invalid: {level!r}")
+    evidence = m.get("verification_evidence")
+    if "verification_evidence" in m:
+        if not isinstance(evidence, str) or not 1 <= len(evidence) <= 159:
+            errors.append("verification_evidence must be a 1..159 character "
+                          "string")
+    if level == "L3_HARDWARE" and not (isinstance(evidence, str) and evidence):
+        errors.append("verification_level L3_HARDWARE requires "
+                      "verification_evidence")
     return errors
 
 

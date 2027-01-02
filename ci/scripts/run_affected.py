@@ -348,6 +348,14 @@ def select_guards(root, changed):
         elif re.match(r"ci/scripts/check_[^/]+\.py$", path):
             add("run_guard_selftest",
                 [sys.executable, "ci/scripts/run_guard_selftest.py"])
+        elif path == "docs/domain-pack-spec-v1.md":
+            add("check_domain_pack",
+                [sys.executable, "ci/scripts/check_domain_pack.py", "--root", "."])
+            add("check_doc_references",
+                [sys.executable, "ci/scripts/check_doc_references.py", "--root", "."])
+        elif re.match(r"catalog/seeds/[^/]+-pack/", path):
+            add("check_domain_pack",
+                [sys.executable, "ci/scripts/check_domain_pack.py", "--root", "."])
         elif path.startswith("docs/") and path.endswith(".md"):
             add("check_doc_references",
                 [sys.executable, "ci/scripts/check_doc_references.py", "--root", "."])
@@ -439,6 +447,13 @@ def selftest():
         deleted = select_guards(tmp, ["targets/iems/mappings/profiles/gone.yaml"])
         if deleted:
             failures.append(f"deleted profile must skip hx validate: {sorted(deleted)}")
+        domain_guards = select_guards(tmp, [
+            "catalog/seeds/basestation-energy-pack/manifest.json",
+            "docs/domain-pack-spec-v1.md",
+        ])
+        if "check_domain_pack" not in domain_guards:
+            failures.append(
+                f"domain pack paths must select check_domain_pack: {sorted(domain_guards)}")
     if len(guards) != 3:
         failures.append(f"guard mapping selected {sorted(guards)}, expected 3")
     if fallback_tests(".", ["tests/test_foo.c"], {"test_foo": "test_foo"}) != {"test_foo"}:

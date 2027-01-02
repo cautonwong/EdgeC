@@ -1,0 +1,163 @@
+# Irrigation pack semantic point contract (Scheme B: hx edge_point_mapping
+# style, no point-table generator).  Input points come from manifest
+# capabilities.tags.read; output points come from capabilities.points.publish.
+# The pack reads host tags and never implements a Modbus stack; profiles are
+# southbound Modbus mapping templates.  semantic_id uses the provisional
+# irrigation.* namespace; it is not registered in catalog/semantic-dict.
+# min/max values without documented basis are UNCHECKED placeholder ranges.
+kind: edge_point_mapping
+name: irrigation_map
+prefix: irrigation
+protocol: host-tags
+schema_version: 1
+points:
+  - handle: 1
+    name: IRRIGATION_MOISTURE_DP
+    semantic_id: irrigation.input.irrigation_moisture_dp
+    value_type: Real
+    access: RO
+    unit: "%"
+    min: 0.0
+    max: 100.0
+    source: input
+    doc: "Soil moisture in percent (deci-% encoding, valid raw 0..1000 deci-%)"
+  - handle: 2
+    name: IRRIGATION_VALID_MASK
+    semantic_id: irrigation.input.irrigation_valid_mask
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 255.0
+    source: input
+    doc: "Per-zone moisture sample validity bitmask, up to 8 zones (bit i = zone i)"
+  - handle: 3
+    name: IRRIGATION_VALVE_FAULT_MASK
+    semantic_id: irrigation.input.irrigation_valve_fault_mask
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 255.0
+    source: input
+    doc: "Per-zone valve fault bitmask, up to 8 zones (bit i = zone i)"
+  - handle: 4
+    name: IRRIGATION_PUMP_FAULT
+    semantic_id: irrigation.input.irrigation_pump_fault
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: input
+    doc: "Shared pump fault flag; true forces all valves closed and degrades every zone"
+  - handle: 5
+    name: IRRIGATION_RAIN_DMM
+    semantic_id: irrigation.input.irrigation_rain_dmm
+    value_type: Real
+    access: RO
+    unit: "mm"
+    min: 0.0
+    max: 500.0
+    source: input
+    doc: "Rainfall for the current tick in mm (deci-mm encoding, 0.1 mm resolution)"
+  - handle: 6
+    name: IRRIGATION_AIR_TEMP_DC
+    semantic_id: irrigation.input.irrigation_air_temp_dc
+    value_type: Real
+    access: RO
+    unit: "C"
+    min: -40.0
+    max: 80.0
+    source: input
+    doc: "Air temperature in degrees Celsius (deci-degC encoding, 0.1 C resolution)"
+  - handle: 7
+    name: IRRIGATION_PV_POWER_W
+    semantic_id: irrigation.input.irrigation_pv_power_w
+    value_type: Real
+    access: RO
+    unit: "W"
+    min: 0.0
+    max: 100000.0
+    source: input
+    doc: "Current PV power in W used for the solar pumping gate; upper bound is an UNCHECKED placeholder"
+  - handle: 8
+    name: IRRIGATION_FORECAST_RAIN
+    semantic_id: irrigation.input.irrigation_forecast_rain
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: input
+    doc: "Rain forecast flag; true forbids new irrigation starts"
+  - handle: 9
+    name: valve_mask
+    semantic_id: irrigation.output.valve_mask
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 255.0
+    source: derived
+    doc: "Valve open command bitmask, up to 8 zones (bit i = zone i)"
+  - handle: 10
+    name: pump_on
+    semantic_id: irrigation.output.pump_on
+    value_type: Boolean
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: derived
+    doc: "Pump running flag, true when at least one zone is running"
+  - handle: 11
+    name: running_count
+    semantic_id: irrigation.output.running_count
+    value_type: Unsigned
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 8.0
+    source: derived
+    doc: "Number of zones currently running (at most 8 zones)"
+  - handle: 12
+    name: degraded_mask
+    semantic_id: irrigation.output.degraded_mask
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 255.0
+    source: derived
+    doc: "Degraded zone bitmask: bad sensor, valve fault, pump fault or no-rise latch"
+  - handle: 13
+    name: alarm_mask
+    semantic_id: irrigation.output.alarm_mask
+    value_type: Enumerated
+    access: RO
+    unit: ""
+    min: 0.0
+    max: 255.0
+    source: derived
+    doc: "Alarm zone bitmask: pump fault, max-run stop, volume cap or no-rise latch"
+  - handle: 14
+    name: volume_total_l
+    semantic_id: irrigation.output.volume_total_l
+    value_type: Unsigned
+    access: RO
+    unit: "L"
+    min: 0.0
+    max: 4294967295.0
+    source: derived
+    doc: "Estimated total water volume delivered today across zones in litres"
+  - handle: 15
+    name: pv_energy_wh
+    semantic_id: irrigation.output.pv_energy_wh
+    value_type: Unsigned
+    access: RO
+    unit: "Wh"
+    min: 0.0
+    max: 4294967295.0
+    source: derived
+    doc: "Accumulated estimated PV pumping energy in Wh (integer accumulator)"

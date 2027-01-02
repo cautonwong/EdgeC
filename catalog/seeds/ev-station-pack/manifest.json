@@ -20,6 +20,7 @@
    "write": []
   }
  },
+ "domain": "ev-station",
  "entry": "bin/ev-station-pack",
  "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
  "execution_profile": "native",
@@ -33,5 +34,12 @@
   "publishPerSec": 20,
   "storage_kb": 16
  },
+ "protocols": [
+  "host-tags",
+  "modbus",
+  "ocpp"
+ ],
+ "verification_evidence": "catalog/seeds/index.json verify: gcc-run unit test + eapp-host-run fake-host scenario 'ev-station-pack'; no real hardware",
+ "verification_level": "L2_SIM_E2E",
  "version": "1.0.0"
 }

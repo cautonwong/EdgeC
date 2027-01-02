@@ -21,6 +21,13 @@
   H2S 10/20 ppm、需量 120 kW、stale 5000 ms 只是示例，不得直接作为
   现场报警定值。
 
+### Domain pack 边界（domain-pack-spec-v1）
+
+- 适用：油气/矿山站场抽油机/压缩机/通风机负荷聚合、需量余量/建议削减、累计电量峰值与 CH4/H2S 分级报警。
+- 不支持：仅报警面，无联锁/跳闸/切断或控制写；不是防爆设备，不能替代安全仪表系统（SIS）；不接真实设备/站点，不实现 Modbus 协议栈。
+- 依赖：宿主 tag 输入（manifest `capabilities.tags.read` 的 5 个点位）、`config/edge_point_mapping.yaml` 点位契约、profiles 下四份 UNCHECKED Modbus 模板。
+- 实测状态：verification_level=L2_SIM_E2E；catalog/seeds/index.json 证据为 gcc-run 单测 + eapp-host-run fake-host 场景 `mining-oilgas-pack`；未真机，profiles 为 UNCHECKED 模板，全部为合成数据。
+
 ## 文件与构建
 
 | 路径 | 说明 |
