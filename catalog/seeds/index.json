@@ -332,7 +332,7 @@
   },
   {
    "name": "waveform-pq",
-   "notes": "gcc-run 纯核算手算对账(谐波/THD/频率偏移/相位/不平衡/IEEE 1159 事件+录波捕获/DC/噪声/丢样/方波/全零/NaN/bench)+eapp-host-run 真构建对 fake host 两 tick stream_pull 断言(tick1 THD/freq/unbalance, tick2 sag 事件 alarm+detail<c128);cursor 逐条唯一单调、同帧六通道靠 ts_ms 组帧(演示口径)为控制面小流量协议,12.8kSPS×6ch 全速率生产接入走共享内存热路径/stream slice,不声称 JSON 面扛全速率;entry_sha256 占位打包填充;不进 product 闭包;COMTRADE(IEEE C37.111-1999) BINARY CFG/DAT 导出+原子落盘(gcc-run 独立解析回读:手算量化/饱和/时间戳/日期换算/3073 帧捕获对账/不覆写/只读目录/fail-closed/截断检测),app 仅在 WAVEFORM_PQ_COMTRADE_DIR 设置时 opt-in 每次触发导出一次(trigger 时间用 CLOCK_REALTIME 近似),默认不写文件;storage_kb 16->128 容纳一条 61460B DAT+CFG",
+   "notes": "gcc-run 纯核算手算对账(谐波/THD/频率偏移/相位/不平衡/IEEE 1159 事件+录波捕获/DC/噪声/丢样/方波/全零/NaN/bench)+eapp-host-run 真构建对 fake host 两 tick stream_pull 断言(tick1 THD/freq/unbalance, tick2 sag 事件 alarm+detail<c128);cursor 逐条唯一单调、同帧六通道靠 ts_ms 组帧(演示口径)为控制面小流量协议,12.8kSPS×6ch 全速率生产接入走共享内存热路径/stream slice,不声称 JSON 面扛全速率;entry_sha256 占位打包填充;不进 product 闭包;共享内存热路径已落地(waveform_shm.{h,c}: 64B stream_event 帧布局 tag 'WPQ1'/type BATCH/state 1 + CRC32 篡改检测 + 覆盖最旧背压 + 窗 gap invalid 不产假特征, gcc-run 假环验证编解码位精确/端到端 THD/seq 缺口/背压/篡改负向/max_frames/容量账, 真 shmring 跨进程/背压/篡改/bench 由 ctest test_waveform_shm_hotpath 覆盖); JSON 仍控制面演示, 真机 ADC/DMA 接入与 RK3588 实测未做;COMTRADE(IEEE C37.111-1999) BINARY CFG/DAT 导出+原子落盘(gcc-run 独立解析回读:手算量化/饱和/时间戳/日期换算/3073 帧捕获对账/不覆写/只读目录/fail-closed/截断检测),app 仅在 WAVEFORM_PQ_COMTRADE_DIR 设置时 opt-in 每次触发导出一次(trigger 时间用 CLOCK_REALTIME 近似),默认不写文件;storage_kb 16->128 容纳一条 61460B DAT+CFG",
    "path": "catalog/seeds/waveform-pq",
    "purpose": "电力波形/电能质量 .eapp:FFT 谐波/THD、基波跟踪、三相不平衡、IEEE 1159 暂降/暂升/中断检测与故障录波(特征压缩北向,核心零改动)",
    "status": "runnable",
@@ -369,6 +369,20 @@
     {
      "kind": "eapp-host-run",
      "scenario": "waveform-pq"
+    },
+    {
+     "includes": [
+      "components/edge_core/include"
+     ],
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/waveform-pq/waveform_pq.c",
+      "catalog/seeds/waveform-pq/waveform_shm.c",
+      "catalog/seeds/waveform-pq/waveform_shm_test.c"
+     ]
     }
    ]
   },
