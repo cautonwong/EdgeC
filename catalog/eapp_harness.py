@@ -3001,7 +3001,202 @@ def run_mfg_oee_vibration_pack(root):
             "OPC-UA point injection, codec not merged)")
 
 
+# --------------------------------------------------------------------------
+# hvac-coldchain-pack seed: cold-chain zone adjudication + AHU advisory
+# state machine, ten-tick assertion with carried state
+# --------------------------------------------------------------------------
+
+def run_hvac_coldchain_pack(root):
+    input_names = (
+        "ZONE1_TEMP_C", "ZONE2_TEMP_C", "ZONE3_TEMP_C", "ZONE4_TEMP_C",
+        "CO2_PPM", "RETURN_AIR_TEMP_C", "DT_S", "DATA_AGE_S",
+    )
+    input_handles = {name: 121 + i for i, name in enumerate(input_names)}
+    output_names = (
+        "app.hvac-coldchain-pack.zone1_state",
+        "app.hvac-coldchain-pack.zone2_state",
+        "app.hvac-coldchain-pack.zone3_state",
+        "app.hvac-coldchain-pack.zone4_state",
+        "app.hvac-coldchain-pack.zone_worst_idx",
+        "app.hvac-coldchain-pack.zone_worst_state",
+        "app.hvac-coldchain-pack.excursion_s",
+        "app.hvac-coldchain-pack.sat_setpoint_c",
+        "app.hvac-coldchain-pack.damper_pct",
+        "app.hvac-coldchain-pack.ahu_mode",
+        "app.hvac-coldchain-pack.alarm",
+        "app.hvac-coldchain-pack.valid",
+    )
+    output_handles = {name: 131 + i for i, name in enumerate(output_names)}
+
+    # Independent hand-computed expectations from the pack spec.
+    # Default config: zones 1-2 chilled [2,8] degC (mid 5), zones 3-4 frozen
+    # [-25,-18] degC (mid -21.5), hyst 0.5; SAT 12..18 degC span 3;
+    # DCV CO2 600..1200 ppm -> damper 10..100 %; excursion alarm 300 s;
+    # economy enter <=800 ppm & load<=0.5, exit >=1000 ppm or >=1.5;
+    # SAFE recovery 2 valid ticks.
+    # publish order:
+    # (z1,z2,z3,z4, worst_idx, worst_state, excursion_s, sat, damper,
+    #  ahu_mode, alarm, valid) with zone state 0=in_band/1=high/2=low,
+    #  ahu_mode 0=normal/1=economy/2=alarm/3=safe,
+    #  alarm 0=ok/1=excursion/2=data_invalid.
+    # input order:
+    # (z1,z2,z3,z4, co2, return_air, dt, data_age).
+    mid = (5.0, 5.0, -21.5, -21.5)
+    ticks = [
+        # t1: all mid -> hottest_dev 0 -> SAT 18; CO2 900 -> damper
+        # 10+90*(300/600)=55; CO2 900 > 800 so economy stays false ->
+        # normal; all in band, deviation tie -> worst idx 0, excursion 0.
+        dict(inputs=mid + (900.0, 5.0, 100.0, 0.0), bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 18.0, 55.0,
+                      0.0, 0.0, 1.0),
+             mode="normal", alarm="ok", reason="ok", valid=1),
+        # t2: CO2 600 <= 800 with load_dev 0 <= 0.5 -> ECONOMY;
+        # damper endpoint 10; SAT 18.
+        dict(inputs=mid + (600.0, 5.0, 100.0, 0.0), bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 18.0, 10.0,
+                      1.0, 0.0, 1.0),
+             mode="economy", alarm="ok", reason="ok", valid=1),
+        # t3: CO2 1500 >= exit 1000 -> economy exits; >= 1200 -> damper
+        # endpoint 100; normal.
+        dict(inputs=mid + (1500.0, 5.0, 100.0, 0.0), bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 18.0, 100.0,
+                      0.0, 0.0, 1.0),
+             mode="normal", alarm="ok", reason="ok", valid=1),
+        # t4: zone1 9.0 > high 8 -> HIGH; dt 100 -> excursion 100,
+        # continuous 100 < 300. hottest_dev 9-5=4 -> SAT clamped 12;
+        # CO2 900 -> damper 55; normal.
+        dict(inputs=(9.0, 5.0, -21.5, -21.5, 900.0, 9.0, 100.0, 0.0),
+             bad=None,
+             publish=(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 100.0, 12.0, 55.0,
+                      0.0, 0.0, 1.0),
+             mode="normal", alarm="ok", reason="ok", valid=1),
+        # t5: zone1 stays HIGH -> excursion 200, continuous 200 < 300.
+        dict(inputs=(9.0, 5.0, -21.5, -21.5, 900.0, 9.0, 100.0, 0.0),
+             bad=None,
+             publish=(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 200.0, 12.0, 55.0,
+                      0.0, 0.0, 1.0),
+             mode="normal", alarm="ok", reason="ok", valid=1),
+        # t6: continuous reaches 300 >= alarm 300 -> ALARM; excursion 300.
+        dict(inputs=(9.0, 5.0, -21.5, -21.5, 900.0, 9.0, 100.0, 0.0),
+             bad=None,
+             publish=(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 300.0, 12.0, 55.0,
+                      2.0, 1.0, 1.0),
+             mode="alarm", alarm="excursion", reason="ok", valid=1),
+        # t7: zone1 6.0 < high - hyst 7.5 (and >= low 2) -> IN_BAND;
+        # continuous resets, cumulative kept 300; all in band -> alarm
+        # clears -> normal. hottest_dev 6-5=1 -> SAT 18-6*(1/3)=16;
+        # CO2 900 -> damper 55; worst idx 0 in_band excursion 300.
+        dict(inputs=(6.0, 5.0, -21.5, -21.5, 900.0, 6.0, 100.0, 0.0),
+             bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 300.0, 16.0, 55.0,
+                      0.0, 0.0, 1.0),
+             mode="normal", alarm="ok", reason="ok", valid=1),
+        # t8: ZONE1_TEMP_C quality bad -> quality_good false -> SAFE:
+        # preserved zone states in_band, worst idx 0 (max excursion 300),
+        # excursion 300, SAT midpoint (12+18)/2=15, damper min 10,
+        # valid 0, alarm data_invalid.
+        dict(inputs=mid + (900.0, 5.0, 100.0, 0.0), bad="ZONE1_TEMP_C",
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 300.0, 15.0, 10.0,
+                      3.0, 2.0, 0.0),
+             mode="safe", alarm="data_invalid", reason="quality_bad",
+             valid=0),
+        # t9: valid data, recovery tick 1 of 2 -> stays SAFE, state not
+        # advanced (excursion still 300, not 400), reason safe_recovering.
+        dict(inputs=mid + (900.0, 5.0, 100.0, 0.0), bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 300.0, 15.0, 10.0,
+                      3.0, 2.0, 0.0),
+             mode="safe", alarm="data_invalid", reason="safe_recovering",
+             valid=0),
+        # t10: valid data, recovery tick 2 of 2 -> exits SAFE and runs a
+        # normal evaluation: zone1 6.0 in band, SAT 16, damper 55,
+        # excursion stays 300, worst idx 0 in_band, normal, valid 1.
+        dict(inputs=(6.0, 5.0, -21.5, -21.5, 900.0, 6.0, 100.0, 0.0),
+             bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 300.0, 16.0, 55.0,
+                      0.0, 0.0, 1.0),
+             mode="normal", alarm="ok", reason="ok", valid=1),
+    ]
+
+    def scenario(host):
+        host.hello()
+        for index, tick in enumerate(ticks):
+            host.send({"id": 9700 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for name in input_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": input_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"hvac-coldchain-pack resolve input mismatch: "
+                            f"{args!r}")
+                for name in output_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": output_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"hvac-coldchain-pack resolve output mismatch: "
+                            f"{args!r}")
+            for name, value in zip(input_names, tick["inputs"]):
+                point_quality = "bad" if name == tick["bad"] else "good"
+                args = host.expect_call("point_read", {
+                    "value": {"float": value},
+                    "quality": point_quality,
+                    "source_ts": 1720000000000})
+                if args.get("handle") != input_handles[name]:
+                    raise HarnessError(
+                        f"hvac-coldchain-pack tick {index + 1} read handle "
+                        f"mismatch: {args!r}")
+            for name, want in zip(output_names, tick["publish"]):
+                args = host.expect_call("point_publish", {})
+                sample = args.get("sample") or {}
+                value = (sample.get("value") or {}).get("float")
+                if args.get("handle") != output_handles[name] or \
+                        sample.get("quality") != "good" or \
+                        not isinstance(value, (int, float)) or \
+                        abs(value - want) > 1e-6:
+                    raise HarnessError(
+                        f"hvac-coldchain-pack tick {index + 1} publish "
+                        f"{name} mismatch: {args!r}, want {want}")
+            args = host.expect_call("log", {})
+            msg = str(args.get("message", ""))
+            if not msg.startswith("hvac-coldchain-pack ") or \
+                    f"ahu_mode={tick['mode']}" not in msg or \
+                    f"alarm={tick['alarm']}" not in msg or \
+                    f"reason={tick['reason']}" not in msg or \
+                    f"valid={tick['valid']}" not in msg:
+                raise HarnessError(
+                    f"hvac-coldchain-pack tick {index + 1} log mismatch: "
+                    f"{args!r}")
+            ack = host.recv()
+            if ack.get("id") != 9700 + index or ack.get("ok") is not True:
+                raise HarnessError(
+                    f"hvac-coldchain-pack tick {index + 1} ack mismatch: "
+                    f"{ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "hvac-coldchain-pack",
+            ["catalog/seeds/hvac-coldchain-pack/hvac_coldchain_app.c",
+             "catalog/seeds/hvac-coldchain-pack/hvac_coldchain.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/hvac-coldchain-pack",
+             LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("hvac-coldchain-pack built, ran, 10 ticks asserted "
+            "(in-band normal SAT max / economy DCV min / high CO2 damper "
+            "max & economy exit / zone high excursion timing to alarm / "
+            "hysteresis return keeps cumulative / bad-quality SAFE hold / "
+            "recovery tick / 2-tick recovery exit to normal; synthetic "
+            "BACnet point injection, codec not merged)")
+
+
 SCENARIOS = {
+    "hvac-coldchain-pack": run_hvac_coldchain_pack,
     "basestation-energy-pack": run_basestation_energy_pack,
     "marine-pack": run_marine_pack,
     "water-utility-pack": run_water_utility_pack,

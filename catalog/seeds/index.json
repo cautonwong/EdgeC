@@ -937,6 +937,49 @@
      "scenario": "mfg-oee-vibration-pack"
     }
    ]
+  },
+  {
+   "name": "hvac-coldchain-pack",
+   "notes": "gcc-run 决策核手算对账(多温区冷链温区判定+边沿迟滞+越界累计/连续计时, AHU 建议状态机 NORMAL/ECONOMY/ALARM/SAFE, SAT 线性重置端点/中点, DCV CO2 分段线性端点, SAFE 连续 N tick 恢复, 断链/脏数据/配置倒挂/未init fail-closed)+eapp-host-run 真构建对 fake host 10 tick 断言(正常带内/经济/高CO2开大/单区越界计时报警/迟滞回带/坏质量SAFE保持/恢复回NORMAL); BACnet codec 属 Wave B 未合, 输入为 sim 点位注入, 未接真实楼宇/冷库控制器; 两份异构 Profile 与 canonical 映射为 UNCHECKED 占位(analog-input vs analog-value 实例段/scale, addr/reg_type 无真机证据, 上站按厂商手册填写); 仅发布建议点位不写设备/不做安全或控制闭环; entry_sha256 占位打包填充; 不进 products 闭包; L2_SIM_E2E 仅仿真",
+   "path": "catalog/seeds/hvac-coldchain-pack",
+   "purpose": "暖通冷链领域 .eapp:多温区冷链温区判定(迟滞与越界累计)、AHU 送风温度重置建议、CO2 需求控制通风开度建议与 NORMAL/ECONOMY/ALARM/SAFE 状态机(BACnet 点位输入, 决策核零依赖只吃点位; 不进任何产品二进制)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/hvac-coldchain-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/hvac-coldchain-pack/hvac_coldchain.c",
+      "catalog/seeds/hvac-coldchain-pack/hvac_coldchain_test.c"
+     ]
+    },
+    {
+     "file": "catalog/seeds/hvac-coldchain-pack/profiles/bacnet-building-ctrl-vendor-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/hvac-coldchain-pack/profiles/bacnet-coldstore-ctrl-vendor-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/hvac-coldchain-pack/config/edge_point_mapping.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "hvac-coldchain-pack"
+    }
+   ]
   }
  ],
  "status_legend": {

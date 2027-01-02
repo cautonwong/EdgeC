@@ -1,0 +1,103 @@
+# hvac-coldchain-pack cold-storage controller profile 'bacnet_coldstore_ctrl_vendor_b':
+# declarative point mapping, zero C code.
+# UNCHECKED: no real-hardware evidence. This second profile is deliberately
+# heterogeneous versus vendor A: points are analog-value (AV) instances in a
+# different instance segment (200..207), integer-encoded present-values with
+# per-point scaling (deci-degC 0.1, centi-seconds 0.01 for sample age,
+# ppm/seconds direct) and different register slots. The address.addr /
+# reg_type / count fields are UNCHECKED placeholder slots required by the
+# shared edge_point_mapping schema; the protocol-native BACnet address lives
+# in the extra bacnet_object_type / bacnet_instance / bacnet_property fields
+# and comments. Fill every field from the vendor EDE/manual and read the
+# live device before shipping, then:
+#   hx schema validate catalog/seeds/hvac-coldchain-pack/profiles/bacnet-coldstore-ctrl-vendor-b.yaml
+#   hx schema gen catalog/seeds/hvac-coldchain-pack/profiles/bacnet-coldstore-ctrl-vendor-b.yaml -o <gen-dir>
+# Every point is access RO (read-only): this seed never writes BACnet objects.
+# The BACnet codec itself is Wave B work and not merged; these profiles are
+# declarations only, exercised in CI through profile-run device-mapping.
+kind: edge_point_mapping
+name: bacnet_coldstore_ctrl_vendor_b_map
+prefix: bacnet_coldstore_ctrl_vendor_b
+protocol: bacnet
+schema_version: 1
+points:
+  - handle: 8211
+    name: ZONE1_TEMP_C
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder (raw deci-degC)
+    unit: "degC"
+    min: -100.0
+    max: 150.0
+    # UNCHECKED placeholder; native address: analog-value instance 200
+    address: { addr: 2000, reg_type: I16, count: 1, bacnet_object_type: analog-value, bacnet_instance: 200, bacnet_property: present-value }
+  - handle: 8212
+    name: ZONE2_TEMP_C
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder (raw deci-degC)
+    unit: "degC"
+    min: -100.0
+    max: 150.0
+    # UNCHECKED placeholder; native address: analog-value instance 201
+    address: { addr: 2001, reg_type: I16, count: 1, bacnet_object_type: analog-value, bacnet_instance: 201, bacnet_property: present-value }
+  - handle: 8213
+    name: ZONE3_TEMP_C
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder (raw deci-degC)
+    unit: "degC"
+    min: -100.0
+    max: 150.0
+    # UNCHECKED placeholder; native address: analog-value instance 202
+    address: { addr: 2002, reg_type: I16, count: 1, bacnet_object_type: analog-value, bacnet_instance: 202, bacnet_property: present-value }
+  - handle: 8214
+    name: ZONE4_TEMP_C
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder (raw deci-degC)
+    unit: "degC"
+    min: -100.0
+    max: 150.0
+    # UNCHECKED placeholder; native address: analog-value instance 203
+    address: { addr: 2003, reg_type: I16, count: 1, bacnet_object_type: analog-value, bacnet_instance: 203, bacnet_property: present-value }
+  - handle: 8215
+    name: CO2_PPM
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (raw ppm)
+    unit: "ppm"
+    min: 0.0
+    max: 10000.0
+    # UNCHECKED placeholder; native address: analog-value instance 204
+    address: { addr: 2004, reg_type: U16, count: 1, bacnet_object_type: analog-value, bacnet_instance: 204, bacnet_property: present-value }
+  - handle: 8216
+    name: RETURN_AIR_TEMP_C
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder (raw deci-degC)
+    unit: "degC"
+    min: -100.0
+    max: 150.0
+    # UNCHECKED placeholder; native address: analog-value instance 205
+    address: { addr: 2005, reg_type: I16, count: 1, bacnet_object_type: analog-value, bacnet_instance: 205, bacnet_property: present-value }
+  - handle: 8217
+    name: DT_S
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (raw seconds)
+    unit: "s"
+    min: 0.0
+    max: 600.0
+    # UNCHECKED placeholder; native address: analog-value instance 206
+    address: { addr: 2006, reg_type: U32, count: 2, bacnet_object_type: analog-value, bacnet_instance: 206, bacnet_property: present-value }
+  - handle: 8218
+    name: DATA_AGE_S
+    value_type: F64
+    access: RO
+    scale: 0.01           # UNCHECKED placeholder (raw centi-seconds)
+    unit: "s"
+    min: 0.0
+    max: 3600.0
+    # UNCHECKED placeholder; native address: analog-value instance 207
+    address: { addr: 2008, reg_type: U32, count: 2, bacnet_object_type: analog-value, bacnet_instance: 207, bacnet_property: present-value }

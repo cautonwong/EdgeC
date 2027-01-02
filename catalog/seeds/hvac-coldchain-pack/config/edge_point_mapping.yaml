@@ -1,0 +1,97 @@
+# hvac-coldchain-pack canonical point mapping: one point per decision-core
+# input tag, declarative, zero C code.
+# UNCHECKED: no real-hardware evidence. addr/reg_type/count are placeholder
+# slots required by the shared edge_point_mapping schema; protocol-native
+# BACnet addresses live in the extra bacnet_object_type / bacnet_instance /
+# bacnet_property fields and comments (example layout: analog-input 1..8).
+# The BACnet codec is Wave B work and not merged; CI injects sim points.
+# Fill from the target device manual / BACnet EDE export, then:
+#   hx schema validate catalog/seeds/hvac-coldchain-pack/config/edge_point_mapping.yaml
+#   hx schema gen catalog/seeds/hvac-coldchain-pack/config/edge_point_mapping.yaml -o <gen-dir>
+# Every point is access RO (read-only): this seed never writes BACnet objects.
+kind: edge_point_mapping
+name: hvac_coldchain_canonical_map
+prefix: hvac_coldchain
+protocol: bacnet
+schema_version: 1
+points:
+  - handle: 8101
+    name: ZONE1_TEMP_C
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "degC"
+    min: -100.0
+    max: 150.0
+    # UNCHECKED placeholder; native address: analog-input instance 1
+    address: { addr: 0, reg_type: F64, count: 4, bacnet_object_type: analog-input, bacnet_instance: 1, bacnet_property: present-value }
+  - handle: 8102
+    name: ZONE2_TEMP_C
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "degC"
+    min: -100.0
+    max: 150.0
+    # UNCHECKED placeholder; native address: analog-input instance 2
+    address: { addr: 4, reg_type: F64, count: 4, bacnet_object_type: analog-input, bacnet_instance: 2, bacnet_property: present-value }
+  - handle: 8103
+    name: ZONE3_TEMP_C
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "degC"
+    min: -100.0
+    max: 150.0
+    # UNCHECKED placeholder; native address: analog-input instance 3
+    address: { addr: 8, reg_type: F64, count: 4, bacnet_object_type: analog-input, bacnet_instance: 3, bacnet_property: present-value }
+  - handle: 8104
+    name: ZONE4_TEMP_C
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "degC"
+    min: -100.0
+    max: 150.0
+    # UNCHECKED placeholder; native address: analog-input instance 4
+    address: { addr: 12, reg_type: F64, count: 4, bacnet_object_type: analog-input, bacnet_instance: 4, bacnet_property: present-value }
+  - handle: 8105
+    name: CO2_PPM
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "ppm"
+    min: 0.0
+    max: 10000.0
+    # UNCHECKED placeholder; native address: analog-input instance 5
+    address: { addr: 16, reg_type: F64, count: 4, bacnet_object_type: analog-input, bacnet_instance: 5, bacnet_property: present-value }
+  - handle: 8106
+    name: RETURN_AIR_TEMP_C
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "degC"
+    min: -100.0
+    max: 150.0
+    # UNCHECKED placeholder; native address: analog-input instance 6
+    address: { addr: 20, reg_type: F64, count: 4, bacnet_object_type: analog-input, bacnet_instance: 6, bacnet_property: present-value }
+  - handle: 8107
+    name: DT_S
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "s"
+    min: 0.0
+    max: 600.0
+    # UNCHECKED placeholder; native address: analog-input instance 7
+    address: { addr: 24, reg_type: F64, count: 4, bacnet_object_type: analog-input, bacnet_instance: 7, bacnet_property: present-value }
+  - handle: 8108
+    name: DATA_AGE_S
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "s"
+    min: 0.0
+    max: 3600.0
+    # UNCHECKED placeholder; native address: analog-input instance 8
+    address: { addr: 28, reg_type: F64, count: 4, bacnet_object_type: analog-input, bacnet_instance: 8, bacnet_property: present-value }
