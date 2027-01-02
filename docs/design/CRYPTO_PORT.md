@@ -83,5 +83,8 @@ int (*rsa_pkcs1v15_sha256_verify)(const char *public_key_pem, const uint8_t *msg
 ## 7. 未决
 
 - 硬件密码后端（TPM、SE）的能力位图和密钥句柄还没有设计。
-- FIPS 或国密要求是否需要独立后端，取决于目标市场。
+- FIPS 或国密要求是否需要独立后端，取决于目标市场。国密软 HSM（SM2/SM3/SM4）已按槽位
+  API 落在 `infra/crypto`（`hal_crypto.h` 只扩展 SM3 摘要能力，SM2/SM4 不走 raw-key
+  `crypto_ops_t`），设计见 `docs/design/GM_SOFT_HSM.md`；硬件 HSM 接入仍取决于目标市场与
+  合规要求。
 - `crypto_ops_t` 的 `ecdsa_*` 方法参数不含 hash 算法和签名长度，迁移到真实后端前需要重新评审签名。
