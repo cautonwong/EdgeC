@@ -4,7 +4,7 @@
 
 ## 工件与覆盖
 
-当前 `formal/manifest/` 有 **3 份分片**：`iems.tsv`（7 行）、`dcu.tsv`（23 行）、`dist_terminal.tsv`（1 行）。owner 允许集是 `{iems, dcu, dist_terminal}`（`ci/scripts/formal_manifest.py:40`）。
+当前 `formal/manifest/` 有 **3 份分片**：`iems.tsv`（7 行）、`dcu.tsv`（23 行）、`dist_terminal.tsv`（2 行）。owner 允许集是 `{iems, dcu, dist_terminal}`（`ci/scripts/formal_manifest.py:40`）。
 
 | 工件 | manifest 分片 | 覆盖 / 属性 |
 | --- | --- | --- |
@@ -17,6 +17,7 @@
 | `formal/tla/AppRegistryTx.tla` | `iems.tsv`（tla，`state_count=44160466`） | D-60 注册表+点位+授权原子事务抽象模型：崩溃回滚、读者只见已提交行、撤销后旧 handle 被拒 |
 | `formal/cbmc/dlt698_decode.c`、`formal/cbmc/dlt698_get_record.c`、`formal/cbmc/dlt698_encode_report.c`、`formal/cbmc/dlt698_encode_get_list.c`、`formal/cbmc/dlt698_encode_get_record.c`、`formal/cbmc/dlt698_encode_responses.c`、`formal/cbmc/dlt698_encode_get_list_multi.c`、`formal/cbmc/dlt698_encode_requests.c` | `dcu.tsv`（8 proof / 8 cover / 7 function，共 23 行） | DL/T 698.45 解码、GetRecord 解码、REPORT-Notification 编码、GetList 编码、流式 GetRecord 编码、响应编码、多对象 GetList、请求编码与负例变异；各 proof `property_count` 依次为 2952/2940/2934/3611/3631/3611/3600/3608（详见 `formal/manifest/dcu.tsv`） |
 | `formal/tla/SboControl.tla` | `dist_terminal.tsv`（tla，`state_count=175`） | SBO 选择/操作/取消：无有效选择不得成功、选择窗口有界；负例 `formal/tla/negative/SboControlNoEnforce.cfg#NoIllegalOperate` |
+| `formal/tla/CalibrationHysteresis.tla` | `dist_terminal.tsv`（tla，`state_count=297`） | 标定报警状态机（#166）：HIGH 须防抖满期才进入、HIGH/LOW 只在迟滞带外复归；负例 `formal/tla/negative/CalibrationHysteresisNoHysteresis.cfg#HysteresisRespected` |
 | `formal/tools/tla2tools.jar` | 工具（不参与产品构建） | TLC 2026.11.15.002146 运行器；哈希与版本见下 |
 
 `formal/manifest/dcu.tsv` 的 8 个 CBMC 工件带 8 个 mutation 负例（`formal/cbmc/negative/dlt698_*_mutation.sh`）；IEMS 的 `modbus_decode` 与 `point_store_bounds` 各带一个 mutation 负例，`Arbiter.tla` 带两个 TLA 负例。manifest 以 owner 分片，新增分片只要登记 manifest 即被 runner 自动发现。
