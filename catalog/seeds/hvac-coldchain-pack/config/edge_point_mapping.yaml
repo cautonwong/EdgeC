@@ -1,0 +1,269 @@
+# hvac-coldchain-pack canonical point mapping: one point per decision-core
+# input tag, declarative, zero C code.
+# UNCHECKED: no real-hardware evidence. addr/reg_type/count are placeholder
+# slots required by the shared edge_point_mapping schema; protocol-native
+# BACnet addresses live in the extra bacnet_object_type / bacnet_instance /
+# bacnet_property fields and comments (example layout: analog-input 1..8).
+# The BACnet codec is Wave B work and not merged; CI injects sim points.
+# Fill from the target device manual / BACnet EDE export, then:
+#   hx schema validate catalog/seeds/hvac-coldchain-pack/config/edge_point_mapping.yaml
+#   hx schema gen catalog/seeds/hvac-coldchain-pack/config/edge_point_mapping.yaml -o <gen-dir>
+# Every point is access RO (read-only): this seed never writes BACnet objects.
+kind: edge_point_mapping
+name: hvac_coldchain_canonical_map
+prefix: hvac_coldchain
+protocol: bacnet
+schema_version: 1
+points:
+  - handle: 8101
+    name: ZONE1_TEMP_C
+    semantic_id: hvac-coldchain.input.zone1_temp_c
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "degC"
+    min: -100.0
+    max: 150.0
+    source: input
+    # UNCHECKED placeholder; native address: analog-input instance 1
+    address: { addr: 0, reg_type: F64, count: 4, bacnet_object_type: analog-input, bacnet_instance: 1, bacnet_property: present-value }
+  - handle: 8102
+    name: ZONE2_TEMP_C
+    semantic_id: hvac-coldchain.input.zone2_temp_c
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "degC"
+    min: -100.0
+    max: 150.0
+    source: input
+    # UNCHECKED placeholder; native address: analog-input instance 2
+    address: { addr: 4, reg_type: F64, count: 4, bacnet_object_type: analog-input, bacnet_instance: 2, bacnet_property: present-value }
+  - handle: 8103
+    name: ZONE3_TEMP_C
+    semantic_id: hvac-coldchain.input.zone3_temp_c
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "degC"
+    min: -100.0
+    max: 150.0
+    source: input
+    # UNCHECKED placeholder; native address: analog-input instance 3
+    address: { addr: 8, reg_type: F64, count: 4, bacnet_object_type: analog-input, bacnet_instance: 3, bacnet_property: present-value }
+  - handle: 8104
+    name: ZONE4_TEMP_C
+    semantic_id: hvac-coldchain.input.zone4_temp_c
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "degC"
+    min: -100.0
+    max: 150.0
+    source: input
+    # UNCHECKED placeholder; native address: analog-input instance 4
+    address: { addr: 12, reg_type: F64, count: 4, bacnet_object_type: analog-input, bacnet_instance: 4, bacnet_property: present-value }
+  - handle: 8105
+    name: CO2_PPM
+    semantic_id: hvac-coldchain.input.co2_ppm
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "ppm"
+    min: 0.0
+    max: 10000.0
+    source: input
+    # UNCHECKED placeholder; native address: analog-input instance 5
+    address: { addr: 16, reg_type: F64, count: 4, bacnet_object_type: analog-input, bacnet_instance: 5, bacnet_property: present-value }
+  - handle: 8106
+    name: RETURN_AIR_TEMP_C
+    semantic_id: hvac-coldchain.input.return_air_temp_c
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "degC"
+    min: -100.0
+    max: 150.0
+    source: input
+    # UNCHECKED placeholder; native address: analog-input instance 6
+    address: { addr: 20, reg_type: F64, count: 4, bacnet_object_type: analog-input, bacnet_instance: 6, bacnet_property: present-value }
+  - handle: 8107
+    name: DT_S
+    semantic_id: hvac-coldchain.input.dt_s
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "s"
+    min: 0.0
+    max: 600.0
+    source: input
+    # UNCHECKED placeholder; native address: analog-input instance 7
+    address: { addr: 24, reg_type: F64, count: 4, bacnet_object_type: analog-input, bacnet_instance: 7, bacnet_property: present-value }
+  - handle: 8108
+    name: DATA_AGE_S
+    semantic_id: hvac-coldchain.input.data_age_s
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "s"
+    min: 0.0
+    max: 3600.0
+    source: input
+    # UNCHECKED placeholder; native address: analog-input instance 8
+    address: { addr: 28, reg_type: F64, count: 4, bacnet_object_type: analog-input, bacnet_instance: 8, bacnet_property: present-value }
+  - handle: 8109
+    name: zone1_state
+    semantic_id: hvac-coldchain.output.zone1_state
+    value_type: Enumerated
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3000, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Zone 1 state: 0=in_band, 1=high, 2=low"
+  - handle: 8110
+    name: zone2_state
+    semantic_id: hvac-coldchain.output.zone2_state
+    value_type: Enumerated
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3004, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Zone 2 state: 0=in_band, 1=high, 2=low"
+  - handle: 8111
+    name: zone3_state
+    semantic_id: hvac-coldchain.output.zone3_state
+    value_type: Enumerated
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3008, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Zone 3 state: 0=in_band, 1=high, 2=low"
+  - handle: 8112
+    name: zone4_state
+    semantic_id: hvac-coldchain.output.zone4_state
+    value_type: Enumerated
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3012, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Zone 4 state: 0=in_band, 1=high, 2=low"
+  - handle: 8113
+    name: zone_worst_idx
+    semantic_id: hvac-coldchain.output.zone_worst_idx
+    value_type: Unsigned
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 3.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3016, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Worst zone index 0..zone_count-1"
+  - handle: 8114
+    name: zone_worst_state
+    semantic_id: hvac-coldchain.output.zone_worst_state
+    value_type: Enumerated
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3020, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Worst zone state 0/1/2; retained state during SAFE"
+  - handle: 8115
+    name: excursion_s
+    semantic_id: hvac-coldchain.output.excursion_s
+    value_type: Real
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "s"
+    min: 0.0
+    max: 1000000000.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3024, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Cumulative worst-zone excursion seconds"
+  - handle: 8116
+    name: sat_setpoint_c
+    semantic_id: hvac-coldchain.output.sat_setpoint_c
+    value_type: Real
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "degC"
+    min: -100.0
+    max: 200.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3028, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Advisory supply-air temperature reset setpoint; SAFE midpoint or -1 sentinel on config/parameter failure"
+  - handle: 8117
+    name: damper_pct
+    semantic_id: hvac-coldchain.output.damper_pct
+    value_type: Real
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "%"
+    min: -1.0
+    max: 100.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3032, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Advisory fresh-air damper opening percent; damper_min_pct in SAFE or -1 sentinel on failure"
+  - handle: 8118
+    name: ahu_mode
+    semantic_id: hvac-coldchain.output.ahu_mode
+    value_type: Enumerated
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 3.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3036, reg_type: F64, count: 4, gateway_local: true }
+    doc: "AHU mode: 0=NORMAL, 1=ECONOMY, 2=ALARM, 3=SAFE"
+  - handle: 8119
+    name: alarm
+    semantic_id: hvac-coldchain.output.alarm
+    value_type: Enumerated
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3040, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Alarm: 0=ok, 1=excursion, 2=data_invalid"
+  - handle: 8120
+    name: valid
+    semantic_id: hvac-coldchain.output.valid
+    value_type: Boolean
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3044, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Tick output validity: 1=valid, 0=fail-closed"

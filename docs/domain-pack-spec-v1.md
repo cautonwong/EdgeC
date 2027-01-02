@@ -29,7 +29,7 @@
 - 行业 pack 以 `.eapp` 形态交付，位于 `catalog/seeds/<domain>-pack/`，
   不侵入产品组合根（composition root 零污染，新 pack 不改产品组合根代码，
   由 `ci/scripts/check_composition_root.py` 等组合根守卫保持约束）。
-- 存量 13 个 pack 均不进 `products/` 闭包，不进任何产品主二进制。
+- 存量 16 个 pack 均不进 `products/` 闭包，不进任何产品主二进制。
 
 ## 2. 载体选型表
 
@@ -51,13 +51,14 @@
 - `domain`：枚举值，v1 为：
   `basestation-energy`、`building-retrofit`、`carbon-metering`、`coldchain`、
   `datacenter`、`ess-pv`、`ev-station`、`irrigation`、`marine`、`microgrid`、
-  `mining-oilgas`、`taiqu`、`water-utility`。
+  `mining-oilgas`、`taiqu`、`water-utility`、`mfg-oee-vibration`、
+  `hvac-coldchain`、`marine-powertrain`。
 - `execution_profile`：`native` | `wasm` | `script` | `sidecar`。
 - `capabilities`：object；包含 `tags.read` / `tags.write` / `points.publish`
   等权限声明（`tags` 与 `points` 为 object）。
 - `protocols`：非空、无重复、取值 ⊆
   `modbus` | `bacnet` | `mqtt` | `ocpp` | `host-tags` | `dlt698` |
-  `dlms-cosem` | `iec104` | `opc-ua`。
+  `dlms-cosem` | `iec104` | `opc-ua` | `j1939`。
   其中 `host-tags` = 核心消费宿主点位，不是无线协议实现；无线协议实现需
   单独的协议枚举与 codec，另行立项。
 - `verification_level`：`L1_UNIT` | `L2_SIM_E2E` | `L3_HARDWARE`。
@@ -136,7 +137,7 @@
 
 证据对账：`index.json` 必须存在对应 seed；`L2_SIM_E2E` 缺 `eapp-host-run`
 或 `L1_UNIT` 缺 `gcc-run` 都门禁红。`L1_UNIT` 额外带 `eapp-host-run` 属低报，
-允许。存量 13 个 pack 无一 `L3_HARDWARE`。
+允许。存量 16 个 pack 无一 `L3_HARDWARE`。
 
 ## 5. 七条红线
 
@@ -156,7 +157,7 @@
 7. **组合根零污染**：新 pack 只进 `catalog/seeds` + profiles/mapping，不改
    组合根；同域新产品加东西不改老东西，非改不可改的人负责全部回归。
 
-## 6. 存量 13 pack 清单
+## 6. 存量 16 pack 清单
 
 以下与各 `manifest.json` 当前值一致（门禁实时校验）：
 
@@ -175,6 +176,9 @@
 | `mining-oilgas-pack` | `mining-oilgas` | `host-tags`, `modbus` | `L2_SIM_E2E` | 4 |
 | `taiqu-pack` | `taiqu` | `host-tags`, `modbus` | `L2_SIM_E2E` | 2 |
 | `water-utility-pack` | `water-utility` | `host-tags`, `modbus` | `L2_SIM_E2E` | 2 |
+| `mfg-oee-vibration-pack` | `mfg-oee-vibration` | `opc-ua` | `L2_SIM_E2E` | 2 |
+| `hvac-coldchain-pack` | `hvac-coldchain` | `bacnet` | `L2_SIM_E2E` | 2 |
+| `marine-powertrain-pack` | `marine-powertrain` | `j1939` | `L2_SIM_E2E` | 2 |
 
 ## 7. 门禁
 
@@ -182,11 +186,11 @@
 不依赖 PyYAML）校验上述全部内容：
 
 - 逐 pack 校验 manifest、index 证据对账、profiles、mapping、单位一致性、
-  README 边界段与源码等价结构；期望的 13 个 pack id 必须齐全，额外
+  README 边界段与源码等价结构；期望的 16 个 pack id 必须齐全，额外
   `*-pack` 一并校验。
-- 成功时每个 pack 打印一行 `ok ...`，末行汇总 `13/13 domain packs ok`；
+- 成功时每个 pack 打印一行 `ok ...`，末行汇总 `16/16 domain packs ok`；
   失败时逐条向 stderr 打印 `❌ [DOMAIN_PACK] <pack>: <原因>` 并 exit 1。
-- `--selftest` 把 13 个 pack 与 `index.json` 复制到临时目录：干净副本必须
+- `--selftest` 把 16 个 pack 与 `index.json` 复制到临时目录：干净副本必须
   全绿，再逐个篡改（L3 无证据、只剩 1 个 profile、mapping 孤立点、单位冲突、
   未声明权限的 RW、README 缺「不支持」、domain 越界、index 删
   `eapp-host-run`）必须变红；篡改锚点找不到同样失败。

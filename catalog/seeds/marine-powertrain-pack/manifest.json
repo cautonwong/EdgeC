@@ -1,0 +1,56 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true,
+  "points": {
+   "publish": [
+    "app.marine-powertrain-pack.alarm_level",
+    "app.marine-powertrain-pack.rpm_state",
+    "app.marine-powertrain-pack.torque_state",
+    "app.marine-powertrain-pack.coolant_state",
+    "app.marine-powertrain-pack.oil_state",
+    "app.marine-powertrain-pack.worst_param",
+    "app.marine-powertrain-pack.backlog",
+    "app.marine-powertrain-pack.dropped",
+    "app.marine-powertrain-pack.event_count",
+    "app.marine-powertrain-pack.valid"
+   ],
+   "reason": "publishes worst alarm level, per-parameter hysteresis states, worst parameter, weak-link summary backlog and dropped counters, black-box event count and validity flag"
+  },
+  "tags": {
+   "read": [
+    "ENGINE_RPM",
+    "TORQUE_PCT",
+    "COOLANT_TEMP_C",
+    "OIL_PRESS_KPA",
+    "LINK_UP",
+    "DT_S",
+    "DATA_AGE_S"
+   ],
+   "reason": "synthetic J1939 engine telemetry (rpm, torque, coolant temperature, oil pressure), northbound link flag, tick period and sample age; read-only, no egress"
+  }
+ },
+ "dependencies": [
+  "j1939-codec (Wave B, not yet merged); sim point injection only"
+ ],
+ "domain": "marine-powertrain",
+ "entry": "bin/marine-powertrain-pack",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "marine-powertrain-pack",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 4,
+  "publishPerSec": 10,
+  "storage_kb": 16
+ },
+ "protocols": [
+  "j1939"
+ ],
+ "verification_level": "L2_SIM_E2E",
+ "version": "1.0.0",
+ "verification_evidence": "catalog/seeds/index.json verify: gcc-run unit test + eapp-host-run fake-host sim 'marine-powertrain-pack'; no real hardware (UNCHECKED)"
+}

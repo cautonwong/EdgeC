@@ -1,0 +1,102 @@
+# marine-powertrain-pack engine ECU profile 'j1939_engine_ecu_brand_b':
+# declarative point mapping, zero C code.
+# UNCHECKED: no real-hardware evidence. This profile models a generic marine
+# propulsion engine ECU brand B at J1939 source address 0x01 behind a
+# gateway that already applies its own scaling/offset before exposing F64
+# engineering values (different scale/offset convention from brand A):
+#   ENGINE_RPM     0.25 rpm/LSB (gateway pre-scaled)
+#   TORQUE_PCT     0.5 %/LSB, gateway already applies its own torque zero
+#                  offset (j1939_offset 0 here vs brand A's raw -125)
+#   COOLANT_TEMP_C gateway reports 0.1 degC/LSB with -40 degC already
+#                  applied at the gateway (offset 0; brand A exposes the raw
+#                  byte with offset -40)
+#   OIL_PRESS_KPA  gateway reports 1 kPa/LSB with scaling already applied
+#                  (offset 0; brand A exposes raw 4 kPa/LSB)
+# Candidate J1939 PGN/SPN identities are the same families as brand A
+# (EEC1 PGN 61444 rpm SPN 190 / torque SPN 513, ET1 PGN 65262 coolant
+# SPN 110, EFL/P1 PGN 65263 oil pressure SPN 100) and are UNCHECKED pending
+# the vendor manual — do not assume brand B emits identical raw encodings.
+# LINK_UP / DT_S / DATA_AGE_S are gateway-local sim/edge points, NOT SPNs.
+# The J1939 codec is Wave B work and not merged; inputs are sim point
+# injections. address.addr / reg_type / count are UNCHECKED placeholder
+# slots required by the shared edge_point_mapping schema; fill every field
+# from the vendor manual and read the live bus before shipping, then:
+#   hx schema validate catalog/seeds/marine-powertrain-pack/profiles/j1939-engine-ecu-brand-b.yaml
+#   hx schema gen catalog/seeds/marine-powertrain-pack/profiles/j1939-engine-ecu-brand-b.yaml -o <gen-dir>
+# Every point is access RO (read-only): this seed never writes to the bus.
+kind: edge_point_mapping
+name: j1939_engine_ecu_brand_b_map
+prefix: j1939_engine_ecu_brand_b
+protocol: j1939
+schema_version: 1
+points:
+  - handle: 7501
+    name: ENGINE_RPM
+    value_type: F64
+    access: RO
+    scale: 0.25           # UNCHECKED placeholder (gateway pre-scaled)
+    unit: "rpm"
+    min: 0.0
+    max: 10000.0
+    # UNCHECKED placeholder; native: src 0x01, SPN 190 family, gateway scaled
+    address: { addr: 100, reg_type: F64, count: 4, j1939_source_addr: 1, j1939_pgn: 61444, j1939_spn: 190, j1939_offset: 0 }
+  - handle: 7502
+    name: TORQUE_PCT
+    value_type: F64
+    access: RO
+    scale: 0.5            # UNCHECKED placeholder (gateway applied zero offset)
+    unit: "%"
+    min: 0.0
+    max: 100.0
+    # UNCHECKED placeholder; native: src 0x01, SPN 513 family, offset 0
+    address: { addr: 104, reg_type: F64, count: 4, j1939_source_addr: 1, j1939_pgn: 61444, j1939_spn: 513, j1939_offset: 0 }
+  - handle: 7503
+    name: COOLANT_TEMP_C
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder (degC x10, -40 already applied)
+    unit: "degC"
+    min: -40.0
+    max: 150.0
+    # UNCHECKED placeholder; native: src 0x01, SPN 110 family, offset 0 at gateway
+    address: { addr: 108, reg_type: F64, count: 4, j1939_source_addr: 1, j1939_pgn: 65262, j1939_spn: 110, j1939_offset: 0 }
+  - handle: 7504
+    name: OIL_PRESS_KPA
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (gateway already kPa)
+    unit: "kPa"
+    min: 0.0
+    max: 1000.0
+    # UNCHECKED placeholder; native: src 0x01, SPN 100 family, offset 0
+    address: { addr: 112, reg_type: F64, count: 4, j1939_source_addr: 1, j1939_pgn: 65263, j1939_spn: 100, j1939_offset: 0 }
+  - handle: 7505
+    name: LINK_UP
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (1 up / 0 down)
+    unit: ""
+    min: 0.0
+    max: 1.0
+    # UNCHECKED placeholder; gateway-local northbound link flag, not a SPN
+    address: { addr: 116, reg_type: F64, count: 4, gateway_local: true }
+  - handle: 7506
+    name: DT_S
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder
+    unit: "s"
+    min: 0.0
+    max: 3600.0
+    # UNCHECKED placeholder; gateway-local tick period, not a SPN
+    address: { addr: 120, reg_type: F64, count: 4, gateway_local: true }
+  - handle: 7507
+    name: DATA_AGE_S
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder
+    unit: "s"
+    min: 0.0
+    max: 3600.0
+    # UNCHECKED placeholder; gateway-local sample age, not a SPN
+    address: { addr: 124, reg_type: F64, count: 4, gateway_local: true }

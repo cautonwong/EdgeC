@@ -1,0 +1,90 @@
+# mfg-oee-vibration-pack CNC machine profile 'mfg_cnc_opcua_vendor_a':
+# declarative point mapping, zero C code.
+# UNCHECKED: no real-hardware evidence. The OPC-UA NodeIds below are
+# illustrative placeholders for a generic CNC controller exposing string
+# NodeIds (namespace 2, `ns=2;s=...`). The address.addr/reg_type/count
+# fields are UNCHECKED placeholder slots required by the shared
+# edge_point_mapping schema (protocol-native NodeId lives in the extra
+# `opcua_node_id` field and comments); fill every field from the vendor
+# manual and browse the live server before shipping, then:
+#   hx schema validate catalog/seeds/mfg-oee-vibration-pack/profiles/mfg-cnc-opcua-vendor-a.yaml
+#   hx schema gen catalog/seeds/mfg-oee-vibration-pack/profiles/mfg-cnc-opcua-vendor-a.yaml -o <gen-dir>
+# Every point is access RO (read-only): this seed never writes to devices.
+# The OPC-UA codec itself is Wave B work and not merged; these profiles are
+# declarations only, exercised in CI through profile-run device-mapping.
+kind: edge_point_mapping
+name: mfg_cnc_opcua_vendor_a_map
+prefix: mfg_cnc_opcua_vendor_a
+protocol: opc-ua
+schema_version: 1
+points:
+  - handle: 9101
+    name: PLANNED_TIME_S
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "s"
+    min: 0.0
+    max: 31536000.0
+    # UNCHECKED placeholder; native address: ns=2;s=CNC.Line1.PlannedTimeSec
+    address: { addr: 0, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=CNC.Line1.PlannedTimeSec" }
+  - handle: 9102
+    name: RUN_TIME_S
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "s"
+    min: 0.0
+    max: 31536000.0
+    # UNCHECKED placeholder; native address: ns=2;s=CNC.Line1.RunTimeSec
+    address: { addr: 4, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=CNC.Line1.RunTimeSec" }
+  - handle: 9103
+    name: IDEAL_CYCLE_S
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "s"
+    min: 0.0
+    max: 3600.0
+    # UNCHECKED placeholder; native address: ns=2;s=CNC.Line1.IdealCycleSec
+    address: { addr: 8, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=CNC.Line1.IdealCycleSec" }
+  - handle: 9104
+    name: TOTAL_COUNT
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "pcs"
+    min: 0.0
+    max: 1000000000.0
+    # UNCHECKED placeholder; native address: ns=2;s=CNC.Line1.TotalCount
+    address: { addr: 12, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=CNC.Line1.TotalCount" }
+  - handle: 9105
+    name: GOOD_COUNT
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "pcs"
+    min: 0.0
+    max: 1000000000.0
+    # UNCHECKED placeholder; native address: ns=2;s=CNC.Line1.GoodCount
+    address: { addr: 16, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=CNC.Line1.GoodCount" }
+  - handle: 9106
+    name: VIB_SAMPLE
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (m/s^2 acceleration sample)
+    unit: "m/s2"
+    min: -1000.0
+    max: 1000.0
+    # UNCHECKED placeholder; native address: ns=2;s=CNC.Line1.SpindleVibAccel
+    address: { addr: 20, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=CNC.Line1.SpindleVibAccel" }
+  - handle: 9107
+    name: DATA_AGE_S
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder (sample age at gateway)
+    unit: "s"
+    min: 0.0
+    max: 3600.0
+    # UNCHECKED placeholder; native address: ns=2;s=CNC.Line1.DataAgeSec
+    address: { addr: 24, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=CNC.Line1.DataAgeSec" }

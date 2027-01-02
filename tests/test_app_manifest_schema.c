@@ -713,10 +713,69 @@ static void test_script_grants_escape_and_round_trip(void **state) {
     free(info);
 }
 
+static void test_domain_pack_manifest_accepts_fields(void **state) {
+    (void)state;
+    const char *json =
+        "{\"abi\":2,\"id\":\"mfg-oee-vibration-pack\",\"version\":\"1.0.0\","
+        "\"language\":\"c\",\"execution_profile\":\"native\","
+        "\"entry\":\"bin/mfg-oee-vibration-pack\",\"entry_sha256\":\"" SCHEMA_SHA256
+        "\",\"limits\":{\"heapKb\":64,\"storage_kb\":16,\"cpuMsPerSec\":500,"
+        "\"callsPerSec\":100,\"publishPerSec\":10},\"capabilities\":{\"log\":true},"
+        "\"domain\":\"mfg-oee-vibration\",\"protocols\":[\"opc-ua\"],"
+        "\"verification_level\":\"L2_SIM_E2E\","
+        "\"dependencies\":[\"opcua-codec (Wave B, not yet merged); sim point injection only\"]}";
+    char reason[200];
+    app_spec_t spec;
+    assert_int_equal(edge_app_manifest_parse(json, &spec, reason, sizeof(reason)), 0);
+    eapp_manifest_info_t *info = calloc(1, sizeof(*info));
+    assert_non_null(info);
+    assert_int_equal(launcher_parse_eapp_manifest((const uint8_t *)json, strlen(json),
+                                                  "mfg-oee-vibration-pack", info, reason,
+                                                  sizeof(reason)),
+                     0);
+    free(info);
+}
+
+static void test_domain_pack_rejects_bad_fields(void **state) {
+    (void)state;
+    char reason[200];
+    const struct {
+        const char *extra;
+    } cases[] = {
+        {"\"verification_level\":\"L5_UNKNOWN\""},
+        {"\"verification_level\":\"L0_MANIFEST\""},
+        {"\"verification_level\":\"L3_HIL\""},
+        {"\"verification_level\":\"L4_FIELD\""},
+        {"\"verification_level\":\"\""},
+        {"\"verification_level\":5"},
+        {"\"domain\":\"\""},
+        {"\"domain\":7"},
+        {"\"protocols\":\"opc-ua\""},
+        {"\"protocols\":[\"opc-ua\",\"\"]"},
+        {"\"protocols\":[1]"},
+        {"\"dependencies\":\"opcua-codec\""},
+        {"\"dependencies\":[\"ok\",7]"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char json[1024];
+        int n = snprintf(json, sizeof(json),
+                         "{\"abi\":2,\"id\":\"mfg-oee-vibration-pack\",\"version\":\"1.0.0\","
+                         "\"language\":\"c\",\"execution_profile\":\"native\","
+                         "\"entry\":\"bin/app\",\"entry_sha256\":\"" SCHEMA_SHA256
+                         "\",\"limits\":{\"heapKb\":64,\"storage_kb\":16},\"capabilities\":{},"
+                         "%s}",
+                         cases[i].extra);
+        assert_true(n > 0 && (size_t)n < sizeof(json));
+        assert_int_equal(edge_app_manifest_validate_json(json, reason, sizeof(reason)), -1);
+    }
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_schema_agrees_on_canonical_v2),
         cmocka_unit_test(test_schema_accepts_egress_host_port),
+        cmocka_unit_test(test_domain_pack_manifest_accepts_fields),
+        cmocka_unit_test(test_domain_pack_rejects_bad_fields),
         cmocka_unit_test(test_schema_rejects_shared_invalid_manifests),
         cmocka_unit_test(test_json_parser_ignores_description_spoofing),
         cmocka_unit_test(test_launcher_read_eapp_rejects_traversal_and_symlinks),

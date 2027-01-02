@@ -41,6 +41,7 @@ TYPES = {"eapp-native", "eapp-wasm", "eapp-script", "sidecar", "algo-lib",
          "product-example"}
 STATUSES = {"runnable", "validated", "manifest-only", "planned"}
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+VERIFICATION_LEVELS = {"L1_UNIT", "L2_SIM_E2E", "L3_HARDWARE"}
 
 
 def manifest_schema_errors(path):
@@ -80,6 +81,24 @@ def manifest_schema_errors(path):
             errors.append("script profile entry must be the stripped .js product")
     if m.get("language") == "ts" and m.get("execution_profile") != "script":
         errors.append("language ts requires execution_profile script")
+    if "domain" in m:
+        domain = m.get("domain")
+        if not isinstance(domain, str) or not domain.strip():
+            errors.append("domain must be a non-empty string")
+    for field in ("protocols", "dependencies"):
+        if field in m:
+            values = m.get(field)
+            if not isinstance(values, list) or not all(
+                    isinstance(item, str) and item.strip()
+                    for item in values):
+                errors.append(
+                    f"{field} must be an array of non-empty strings")
+    if "verification_level" in m:
+        level = m.get("verification_level")
+        if not isinstance(level, str) or level not in VERIFICATION_LEVELS:
+            errors.append(
+                f"verification_level must be one of "
+                f"{sorted(VERIFICATION_LEVELS)}, got {level!r}")
     egress = (m.get("capabilities") or {}).get("egress")
     if isinstance(egress, dict):
         for host in egress.get("hosts", []):
@@ -88,7 +107,7 @@ def manifest_schema_errors(path):
     # Optional domain-pack metadata (domain-pack-spec-v1); validated only
     # when present so legacy manifests without these fields stay valid.
     protocols_known = {"modbus", "bacnet", "mqtt", "ocpp", "host-tags",
-                       "dlt698", "dlms-cosem", "iec104", "opc-ua"}
+                       "dlt698", "dlms-cosem", "iec104", "opc-ua", "j1939"}
     levels_known = {"L1_UNIT", "L2_SIM_E2E", "L3_HARDWARE"}
     if "domain" in m:
         domain = m.get("domain")
@@ -512,6 +531,24 @@ def selftest(root):
         fake_err = run_verify(root, {
             "kind": "ts-quickjs-run", "manifest": fake_path})
         assert fake_err and "entry_sha256" in fake_err, fake_err
+        # Domain-pack fields: valid values pass, invalid types / unknown
+        # verification_level are rejected when present.
+        domain_ok = dict(fake_manifest, domain="mfg-oee-vibration",
+                         protocols=["opc-ua"],
+                         verification_level="L2_SIM_E2E",
+                         dependencies=["opcua-codec (not merged)"])
+        domain_ok_path = os.path.join(tmp, "domain-ok.json")
+        with open(domain_ok_path, "w", encoding="utf-8") as handle:
+            json.dump(domain_ok, handle)
+        assert manifest_schema_errors(domain_ok_path) == [], \
+            manifest_schema_errors(domain_ok_path)
+        domain_bad = dict(domain_ok, verification_level="L9_FIELD")
+        domain_bad_path = os.path.join(tmp, "domain-bad.json")
+        with open(domain_bad_path, "w", encoding="utf-8") as handle:
+            json.dump(domain_bad, handle)
+        domain_errors = manifest_schema_errors(domain_bad_path)
+        assert any("verification_level" in err for err in domain_errors), \
+            domain_errors
     print(f"selftest ok: doctored index + script profile schema + forged "
           f"ts-quickjs-run evidence rejected with {len(errors)} index errors")
 

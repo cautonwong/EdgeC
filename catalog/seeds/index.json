@@ -894,6 +894,135 @@
      "scenario": "marine-pack"
     }
    ]
+  },
+  {
+   "name": "mfg-oee-vibration-pack",
+   "notes": "gcc-run 决策核手算对账(OEE 可用率/性能钳制<=1/质量对账, 零分母-1 哨兵, 正弦/含脉冲振动 RMS/超额峭度/峰值因子解析值, 迟滞+连续N窗确认告警, 断链/脏数据/配置倒挂/未init fail-closed, NaN 不污染环窗)+eapp-host-run 真构建对 fake host 12 tick 断言(窗口预热/性能钳制/振动告警进/迟滞带保持/坏质量保持告警/回落退出); OPC-UA codec 属 Wave B 未合, 输入为 sim 点位注入, 未接真实机床/PLC; 两份异构 Profile 与 canonical 映射为 UNCHECKED 占位(OPC-UA NodeId 为示例, addr/reg_type 无真机证据, 上站按厂商手册填写); entry_sha256 占位打包填充; 不进 products 闭包; L2_SIM_E2E 仅仿真",
+   "path": "catalog/seeds/mfg-oee-vibration-pack",
+   "purpose": "制造业 OEE + 振动预测维护领域 .eapp:可用率/性能/质量/OEE 计算、窗口振动 RMS/超额峭度/峰值因子、迟滞确认维护告警(OPC-UA 点位输入, 决策核零依赖只吃点位; 不进任何产品二进制)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/mfg-oee-vibration-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/mfg-oee-vibration-pack/mfg_oee_vibration.c",
+      "catalog/seeds/mfg-oee-vibration-pack/mfg_oee_vibration_test.c"
+     ]
+    },
+    {
+     "file": "catalog/seeds/mfg-oee-vibration-pack/profiles/mfg-cnc-opcua-vendor-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/mfg-oee-vibration-pack/profiles/mfg-plc-gateway-opcua-vendor-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/mfg-oee-vibration-pack/config/edge_point_mapping.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "mfg-oee-vibration-pack"
+    }
+   ]
+  },
+  {
+   "name": "hvac-coldchain-pack",
+   "notes": "gcc-run 决策核手算对账(多温区冷链温区判定+边沿迟滞+越界累计/连续计时, AHU 建议状态机 NORMAL/ECONOMY/ALARM/SAFE, SAT 线性重置端点/中点, DCV CO2 分段线性端点, SAFE 连续 N tick 恢复, 断链/脏数据/配置倒挂/未init fail-closed)+eapp-host-run 真构建对 fake host 10 tick 断言(正常带内/经济/高CO2开大/单区越界计时报警/迟滞回带/坏质量SAFE保持/恢复回NORMAL); BACnet codec 属 Wave B 未合, 输入为 sim 点位注入, 未接真实楼宇/冷库控制器; 两份异构 Profile 与 canonical 映射为 UNCHECKED 占位(analog-input vs analog-value 实例段/scale, addr/reg_type 无真机证据, 上站按厂商手册填写); 仅发布建议点位不写设备/不做安全或控制闭环; entry_sha256 占位打包填充; 不进 products 闭包; L2_SIM_E2E 仅仿真",
+   "path": "catalog/seeds/hvac-coldchain-pack",
+   "purpose": "暖通冷链领域 .eapp:多温区冷链温区判定(迟滞与越界累计)、AHU 送风温度重置建议、CO2 需求控制通风开度建议与 NORMAL/ECONOMY/ALARM/SAFE 状态机(BACnet 点位输入, 决策核零依赖只吃点位; 不进任何产品二进制)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/hvac-coldchain-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/hvac-coldchain-pack/hvac_coldchain.c",
+      "catalog/seeds/hvac-coldchain-pack/hvac_coldchain_test.c"
+     ]
+    },
+    {
+     "file": "catalog/seeds/hvac-coldchain-pack/profiles/bacnet-building-ctrl-vendor-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/hvac-coldchain-pack/profiles/bacnet-coldstore-ctrl-vendor-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/hvac-coldchain-pack/config/edge_point_mapping.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "hvac-coldchain-pack"
+    }
+   ]
+  },
+  {
+   "name": "marine-powertrain-pack",
+   "notes": "gcc-run 决策核手算对账(高方向 rpm/扭矩/水温 + 低方向油压双阈值迟滞告警分级与 worst_param 并列顺序, 坏质量/陈旧/NaN/越界/配置倒挂/未init/状态篡改 fail-closed 且不推进迟滞与环存, 弱网 LINK_UP=0 摘要环存覆盖 dropped 与 drain FIFO seq 连续性, 黑匣子事件 seq+CRC16+commit 半写/CRC 错拒读)+eapp-host-run 真构建对 fake host 10 tick 断言(正常/warn/critical/迟滞保持/断连缓存累积/坏质量保持/陈旧/恢复 backlog=3 events=7); J1939 codec 属 Wave B 未合, 输入为 sim 点位注入, 未接真实发动机/ECU; 两份异构 Profile(brand A 源地址0x00 原始U16 偏移口径 vs brand B 源地址0x01 网关预缩放 F64)与 canonical 映射为 UNCHECKED 占位(PGN/SPN/scale/addr 无真机证据, 上站按厂商手册填写); 仅监控告警+记录, 不进推进/操舵控制, 非船级认证; 黑匣子原子性为核层语义模拟, 真落盘由宿主 storage 承担; entry_sha256 占位打包填充; 不进 products 闭包; L2_SIM_E2E 仅仿真",
+   "path": "catalog/seeds/marine-powertrain-pack",
+   "purpose": "船舶动力总成监控领域 .eapp:发动机 J1939 遥测(rpm/扭矩/冷却水温/机油压力)双阈值迟滞告警分级、弱网断连摘要环存与 backlog/drain、黑匣子事件记录(CRC16+commit 原子语义); 与 marine-pack 能量管理边界分离, 只监控不控制(不进任何产品二进制)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/marine-powertrain-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/marine-powertrain-pack/marine_powertrain.c",
+      "catalog/seeds/marine-powertrain-pack/marine_powertrain_test.c"
+     ]
+    },
+    {
+     "file": "catalog/seeds/marine-powertrain-pack/profiles/j1939-engine-ecu-brand-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/marine-powertrain-pack/profiles/j1939-engine-ecu-brand-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/marine-powertrain-pack/config/edge_point_mapping.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "marine-powertrain-pack"
+    }
+   ]
   }
  ],
  "status_legend": {

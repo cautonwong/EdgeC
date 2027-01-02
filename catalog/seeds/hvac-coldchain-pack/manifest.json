@@ -1,0 +1,59 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true,
+  "points": {
+   "publish": [
+    "app.hvac-coldchain-pack.zone1_state",
+    "app.hvac-coldchain-pack.zone2_state",
+    "app.hvac-coldchain-pack.zone3_state",
+    "app.hvac-coldchain-pack.zone4_state",
+    "app.hvac-coldchain-pack.zone_worst_idx",
+    "app.hvac-coldchain-pack.zone_worst_state",
+    "app.hvac-coldchain-pack.excursion_s",
+    "app.hvac-coldchain-pack.sat_setpoint_c",
+    "app.hvac-coldchain-pack.damper_pct",
+    "app.hvac-coldchain-pack.ahu_mode",
+    "app.hvac-coldchain-pack.alarm",
+    "app.hvac-coldchain-pack.valid"
+   ],
+   "reason": "publishes per-zone in_band/high/low states, worst zone and cumulative excursion seconds, advisory supply-air setpoint reset, advisory fresh-air damper opening, AHU state-machine mode, alarm and validity flag"
+  },
+  "tags": {
+   "read": [
+    "ZONE1_TEMP_C",
+    "ZONE2_TEMP_C",
+    "ZONE3_TEMP_C",
+    "ZONE4_TEMP_C",
+    "CO2_PPM",
+    "RETURN_AIR_TEMP_C",
+    "DT_S",
+    "DATA_AGE_S"
+   ],
+   "reason": "synthetic cold-chain zone temperatures, CO2 concentration, return-air temperature, tick period and sample age; read-only, no egress"
+  }
+ },
+ "dependencies": [
+  "bacnet-codec (Wave B, not yet merged); sim point injection only"
+ ],
+ "domain": "hvac-coldchain",
+ "entry": "bin/hvac-coldchain-pack",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "hvac-coldchain-pack",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 4,
+  "publishPerSec": 10,
+  "storage_kb": 16
+ },
+ "protocols": [
+  "bacnet"
+ ],
+ "verification_level": "L2_SIM_E2E",
+ "version": "1.0.0",
+ "verification_evidence": "catalog/seeds/index.json verify: gcc-run unit test + eapp-host-run fake-host sim 'hvac-coldchain-pack'; no real hardware (UNCHECKED)"
+}

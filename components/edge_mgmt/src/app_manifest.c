@@ -84,7 +84,8 @@ static int valid_domain(const char *value) {
 
 static int known_protocol(const char *value) {
     static const char *known[] = {"modbus",     "bacnet",    "mqtt", "ocpp", "host-tags",
-                                  "dlt698",     "dlms-cosem", "iec104", "opc-ua", NULL};
+                                  "dlt698",     "dlms-cosem", "iec104", "opc-ua",
+                                  "j1939", NULL};
     for (int i = 0; known[i]; i++) {
         if (strcmp(value, known[i]) == 0) return 1;
     }
@@ -1149,6 +1150,29 @@ static int validate_execution_profile_binding(cJSON *profile, cJSON *language, c
     return 0;
 }
 
+static int validate_dependencies(cJSON *dependencies, char *reason, size_t size) {
+    if (!dependencies) return 0;
+    if (!cJSON_IsArray(dependencies)) {
+        return fail(reason, size, "dependencies must be an array of strings");
+    }
+    for (cJSON *item = dependencies->child; item; item = item->next) {
+        if (!cJSON_IsString(item) || !item->valuestring[0]) {
+            return fail(reason, size, "dependencies must be an array of strings");
+        }
+    }
+    return 0;
+}
+
+static int validate_tick_ms(cJSON *tick_ms, char *reason, size_t size) {
+    if (!tick_ms) return 0;
+    double value = cJSON_IsNumber(tick_ms) ? tick_ms->valuedouble : 0.0;
+    if (!cJSON_IsNumber(tick_ms) || value < 0.0 || value > 60000.0 ||
+        value != (double)(uint32_t)value || (value != 0.0 && value < 50.0)) {
+        return fail(reason, size, "tick_ms must be 0 or between 50 and 60000");
+    }
+    return 0;
+}
+
 int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_policy_t *policy,
                                         app_spec_t *out, char *reason, size_t reason_size) {
     char dummy[1];
@@ -1174,7 +1198,8 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
         "contributes", "requires",     "fault_policy", "tick_ms",
         "python",      "javascript",   "diagnostics",  "arch",
         "license",     "resources",    "preview",      "domain",
-        "protocols",   "verification_level", "verification_evidence"};
+        "protocols",   "verification_level", "verification_evidence",
+        "dependencies"};
     int rc =
         reject_unknown(root, known, (int)(sizeof(known) / sizeof(known[0])), reason, reason_size);
 
@@ -1248,13 +1273,9 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
         rc = validate_execution_profile_binding(profile, language, entry, entry_sha256, reason,
                                                 reason_size);
     }
-    cJSON *tick_ms = cJSON_GetObjectItemCaseSensitive(root, "tick_ms");
-    if (rc == 0 && tick_ms) {
-        double value = cJSON_IsNumber(tick_ms) ? tick_ms->valuedouble : 0.0;
-        if (!cJSON_IsNumber(tick_ms) || value < 0.0 || value > 60000.0 ||
-            value != (double)(uint32_t)value || (value != 0.0 && value < 50.0)) {
-            rc = fail(reason, reason_size, "tick_ms must be 0 or between 50 and 60000");
-        }
+    if (rc == 0) {
+        rc = validate_tick_ms(cJSON_GetObjectItemCaseSensitive(root, "tick_ms"), reason,
+                              reason_size);
     }
     if (rc == 0) {
         rc = validate_limits(cJSON_GetObjectItemCaseSensitive(root, "limits"), abi_number,
@@ -1302,6 +1323,10 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
             rc = store_string(out ? out->license : NULL, APP_SPEC_LICENSE_SIZE,
                               license->valuestring, "license", reason, reason_size);
         }
+    }
+    if (rc == 0) {
+        rc = validate_dependencies(cJSON_GetObjectItemCaseSensitive(root, "dependencies"), reason,
+                                   reason_size);
     }
     if (rc == 0) {
         rc = validate_preview(cJSON_GetObjectItemCaseSensitive(root, "preview"), policy, out,

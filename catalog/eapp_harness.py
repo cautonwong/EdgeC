@@ -2805,7 +2805,577 @@ def run_datacenter_pack(root):
             "unbalance 400 alarms, read-fail and bad-quality fail-closed; "
             "fake host, not real hardware)")
 
+# --------------------------------------------------------------------------
+# mfg-oee-vibration-pack seed: manufacturing OEE + vibration maintenance
+# twelve-tick assertion with carried ring/window and alarm state
+# --------------------------------------------------------------------------
+
+def run_mfg_oee_vibration_pack(root):
+    input_names = (
+        "PLANNED_TIME_S", "RUN_TIME_S", "IDEAL_CYCLE_S", "TOTAL_COUNT",
+        "GOOD_COUNT", "VIB_SAMPLE", "DATA_AGE_S",
+    )
+    input_handles = {name: 101 + i for i, name in enumerate(input_names)}
+    output_names = (
+        "app.mfg-oee-vibration-pack.availability",
+        "app.mfg-oee-vibration-pack.performance",
+        "app.mfg-oee-vibration-pack.quality",
+        "app.mfg-oee-vibration-pack.oee",
+        "app.mfg-oee-vibration-pack.vib_rms",
+        "app.mfg-oee-vibration-pack.vib_kurtosis",
+        "app.mfg-oee-vibration-pack.vib_crest_factor",
+        "app.mfg-oee-vibration-pack.maint_alarm",
+        "app.mfg-oee-vibration-pack.valid",
+    )
+    output_handles = {name: 111 + i for i, name in enumerate(output_names)}
+
+    # Independent hand-computed expectations from the pack spec.
+    # Default config: high RMS 5, low 1, band 1 (release 2), confirm 2,
+    # window size 4, max |sample| 1000, max age 60 s.
+    # publish tuple order:
+    # (availability, performance, quality, oee, vib_rms, vib_kurtosis,
+    #  vib_crest_factor, maint_alarm, valid)
+    # input tuple order:
+    # (planned_time_s, run_time_s, ideal_cycle_s, total_count, good_count,
+    #  vib_sample, data_age_s)
+    inv = (-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, 2.0, 0.0)
+    # OEE normal: 3000/3600=5/6, 0.8*3000/3000=0.8, 2970/3000=0.99,
+    # 5/6*0.8*0.99 = 0.66.
+    oee_normal = (5.0 / 6.0, 0.8, 0.99, 0.66)
+    # OEE performance clamp: 6600/7200=11/12, raw 0.8*9000/6600=12/11
+    # -> clamped 1.0, 8910/9000=0.99, oee = 11/12*0.99 = 0.9075.
+    oee_clamp = (11.0 / 12.0, 1.0, 0.99, 0.9075)
+    # Window features (window 4):
+    #  {1,-1,1,-1}: rms 1, excess kurtosis -2, crest 1.
+    #  {-1,1,-1,8}: sumsq 67 -> rms sqrt(67/4)=4.092676; mean 1.75,
+    #    m2 13.6875, m4 410.14453125 -> kurt -0.81078376; crest 1.954711.
+    #  {1,-1,8,8}: sumsq 130 -> rms sqrt(32.5)=5.700877; mean 4,
+    #    m2 16.5, m4 304.5 -> kurt -1.88154270; crest 1.40329283.
+    #  {-1,8,8,1}: same multiset -> same features.
+    #  {8,8,1,1}: rms 5.700877; mean 4.5; deviations 3.5,3.5,-3.5,-3.5
+    #    => m2 12.25, m4 150.0625 -> excess 150.0625/150.0625 - 3 = -2.0;
+    #    crest 1.40329283.
+    #  {8,1,1,1}: sumsq 67 -> rms 4.092676; mean 2.75; deviations
+    #    5.25,-1.75,-1.75,-1.75 => m2 9.1875, m4 196.95703125 -> excess
+    #    196.95703125/84.41015625 - 3 = -0.66666667; crest 1.954711.
+    #  {1,1,1,1}: rms 1, variance 0 -> kurtosis sentinel -1, crest 1.
+    rms_t5 = (67.0 / 4.0) ** 0.5
+    rms_t6 = (130.0 / 4.0) ** 0.5
+    ticks = [
+        # t1-t3: fewer than 4 samples -> vib_warmup fail-closed; ring
+        # fills with samples 1,-1,1; outputs are all -1 / data_invalid.
+        dict(inputs=(3600.0, 3000.0, 0.8, 3000.0, 2970.0, 1.0, 0.0),
+             bad=None, publish=inv, alarm="data_invalid",
+             reason="vib_warmup", valid=0),
+        dict(inputs=(3600.0, 3000.0, 0.8, 3000.0, 2970.0, -1.0, 0.0),
+             bad=None, publish=inv, alarm="data_invalid",
+             reason="vib_warmup", valid=0),
+        dict(inputs=(3600.0, 3000.0, 0.8, 3000.0, 2970.0, 1.0, 0.0),
+             bad=None, publish=inv, alarm="data_invalid",
+             reason="vib_warmup", valid=0),
+        # t4: window {1,-1,1,-1}, normal OEE 0.66, normal alarm.
+        dict(inputs=(3600.0, 3000.0, 0.8, 3000.0, 2970.0, -1.0, 0.0),
+             bad=None,
+             publish=oee_normal + (1.0, -2.0, 1.0, 0.0, 1.0),
+             alarm="normal", reason="ok", valid=1),
+        # t5: performance clamp OEE 0.9075; window {-1,1,-1,8} rms 4.093
+        # < 5 -> normal, enter count 0.
+        dict(inputs=(7200.0, 6600.0, 0.8, 9000.0, 8910.0, 8.0, 0.0),
+             bad=None,
+             publish=oee_clamp + (rms_t5, -0.8107837618064679,
+                                  8.0 / rms_t5, 0.0, 1.0),
+             alarm="normal", reason="ok", valid=1),
+        # t6: window {1,-1,8,8} rms 5.701 >= 5 -> enter count 1 of 2,
+        # still normal.
+        dict(inputs=(7200.0, 6600.0, 0.8, 9000.0, 8910.0, 8.0, 0.0),
+             bad=None,
+             publish=oee_clamp + (rms_t6, -1.881542699724518,
+                                  8.0 / rms_t6, 0.0, 1.0),
+             alarm="normal", reason="ok", valid=1),
+        # t7: window {-1,8,8,1} rms 5.701 -> enter count 2 -> ALARM.
+        dict(inputs=(7200.0, 6600.0, 0.8, 9000.0, 8910.0, 1.0, 0.0),
+             bad=None,
+             publish=oee_clamp + (rms_t6, -1.881542699724518,
+                                  8.0 / rms_t6, 1.0, 1.0),
+             alarm="alarm", reason="ok", valid=1),
+        # t8: window {8,8,1,1} rms 5.701 >= 5, alarm stays.
+        dict(inputs=(7200.0, 6600.0, 0.8, 9000.0, 8910.0, 1.0, 0.0),
+             bad=None,
+             publish=oee_clamp + (rms_t6, -2.0, 8.0 / rms_t6, 1.0, 1.0),
+             alarm="alarm", reason="ok", valid=1),
+        # t9: window {8,1,1,1} rms 4.093 in hysteresis band (2, 5):
+        # > release 2, so alarm stays.
+        dict(inputs=(7200.0, 6600.0, 0.8, 9000.0, 8910.0, 1.0, 0.0),
+             bad=None,
+             publish=oee_clamp + (rms_t5, -0.6666666666666666,
+                                  8.0 / rms_t5, 1.0, 1.0),
+             alarm="alarm", reason="ok", valid=1),
+        # t10: bad-quality VIB_SAMPLE read -> quality_good=false, fail
+        # closed: all numeric -1, data_invalid; window/alarm preserved.
+        dict(inputs=(7200.0, 6600.0, 0.8, 9000.0, 8910.0, 1.0, 0.0),
+             bad="VIB_SAMPLE", publish=inv, alarm="data_invalid",
+             reason="quality_bad", valid=0),
+        # t11: window {1,1,1,1} rms 1 <= release 2 -> exit count 1 of 2,
+        # alarm still active; constant window kurtosis sentinel -1.
+        dict(inputs=(7200.0, 6600.0, 0.8, 9000.0, 8910.0, 1.0, 0.0),
+             bad=None,
+             publish=oee_clamp + (1.0, -1.0, 1.0, 1.0, 1.0),
+             alarm="alarm", reason="ok", valid=1),
+        # t12: exit count 2 -> alarm clears to normal.
+        dict(inputs=(7200.0, 6600.0, 0.8, 9000.0, 8910.0, 1.0, 0.0),
+             bad=None,
+             publish=oee_clamp + (1.0, -1.0, 1.0, 0.0, 1.0),
+             alarm="normal", reason="ok", valid=1),
+    ]
+
+    def scenario(host):
+        host.hello()
+        for index, tick in enumerate(ticks):
+            host.send({"id": 9500 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for name in input_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": input_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"mfg-oee-vibration-pack resolve input mismatch: {args!r}")
+                for name in output_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": output_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"mfg-oee-vibration-pack resolve output mismatch: {args!r}")
+            for name, value in zip(input_names, tick["inputs"]):
+                point_quality = "bad" if name == tick["bad"] else "good"
+                args = host.expect_call("point_read", {
+                    "value": {"float": value},
+                    "quality": point_quality,
+                    "source_ts": 1720000000000})
+                if args.get("handle") != input_handles[name]:
+                    raise HarnessError(
+                        f"mfg-oee-vibration-pack tick {index + 1} read handle "
+                        f"mismatch: {args!r}")
+            for name, want in zip(output_names, tick["publish"]):
+                args = host.expect_call("point_publish", {})
+                sample = args.get("sample") or {}
+                value = (sample.get("value") or {}).get("float")
+                if args.get("handle") != output_handles[name] or \
+                        sample.get("quality") != "good" or \
+                        not isinstance(value, (int, float)) or \
+                        abs(value - want) > 1e-6:
+                    raise HarnessError(
+                        f"mfg-oee-vibration-pack tick {index + 1} publish {name} "
+                        f"mismatch: {args!r}, want {want}")
+            args = host.expect_call("log", {})
+            msg = str(args.get("message", ""))
+            if not msg.startswith("mfg-oee-vibration-pack ") or \
+                    f"maint_alarm={tick['alarm']}" not in msg or \
+                    f"reason={tick['reason']}" not in msg or \
+                    f"valid={tick['valid']}" not in msg:
+                raise HarnessError(
+                    f"mfg-oee-vibration-pack tick {index + 1} log mismatch: {args!r}")
+            ack = host.recv()
+            if ack.get("id") != 9500 + index or ack.get("ok") is not True:
+                raise HarnessError(
+                    f"mfg-oee-vibration-pack tick {index + 1} ack mismatch: {ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "mfg-oee-vibration-pack",
+            ["catalog/seeds/mfg-oee-vibration-pack/mfg_oee_vibration_app.c",
+             "catalog/seeds/mfg-oee-vibration-pack/mfg_oee_vibration.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/mfg-oee-vibration-pack",
+             LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("mfg-oee-vibration-pack built, ran, 12 ticks asserted "
+            "(3-tick window warmup fail-closed / OEE 0.66 normal / "
+            "performance clamp 0.9075 / vibration RMS alarm entry after "
+            "2 windows / hysteresis band hold / bad-quality fail-closed "
+            "with alarm preserved / 2-window alarm exit; synthetic "
+            "OPC-UA point injection, codec not merged)")
+
+
+# --------------------------------------------------------------------------
+# hvac-coldchain-pack seed: cold-chain zone adjudication + AHU advisory
+# state machine, ten-tick assertion with carried state
+# --------------------------------------------------------------------------
+
+def run_hvac_coldchain_pack(root):
+    input_names = (
+        "ZONE1_TEMP_C", "ZONE2_TEMP_C", "ZONE3_TEMP_C", "ZONE4_TEMP_C",
+        "CO2_PPM", "RETURN_AIR_TEMP_C", "DT_S", "DATA_AGE_S",
+    )
+    input_handles = {name: 121 + i for i, name in enumerate(input_names)}
+    output_names = (
+        "app.hvac-coldchain-pack.zone1_state",
+        "app.hvac-coldchain-pack.zone2_state",
+        "app.hvac-coldchain-pack.zone3_state",
+        "app.hvac-coldchain-pack.zone4_state",
+        "app.hvac-coldchain-pack.zone_worst_idx",
+        "app.hvac-coldchain-pack.zone_worst_state",
+        "app.hvac-coldchain-pack.excursion_s",
+        "app.hvac-coldchain-pack.sat_setpoint_c",
+        "app.hvac-coldchain-pack.damper_pct",
+        "app.hvac-coldchain-pack.ahu_mode",
+        "app.hvac-coldchain-pack.alarm",
+        "app.hvac-coldchain-pack.valid",
+    )
+    output_handles = {name: 131 + i for i, name in enumerate(output_names)}
+
+    # Independent hand-computed expectations from the pack spec.
+    # Default config: zones 1-2 chilled [2,8] degC (mid 5), zones 3-4 frozen
+    # [-25,-18] degC (mid -21.5), hyst 0.5; SAT 12..18 degC span 3;
+    # DCV CO2 600..1200 ppm -> damper 10..100 %; excursion alarm 300 s;
+    # economy enter <=800 ppm & load<=0.5, exit >=1000 ppm or >=1.5;
+    # SAFE recovery 2 valid ticks.
+    # publish order:
+    # (z1,z2,z3,z4, worst_idx, worst_state, excursion_s, sat, damper,
+    #  ahu_mode, alarm, valid) with zone state 0=in_band/1=high/2=low,
+    #  ahu_mode 0=normal/1=economy/2=alarm/3=safe,
+    #  alarm 0=ok/1=excursion/2=data_invalid.
+    # input order:
+    # (z1,z2,z3,z4, co2, return_air, dt, data_age).
+    mid = (5.0, 5.0, -21.5, -21.5)
+    ticks = [
+        # t1: all mid -> hottest_dev 0 -> SAT 18; CO2 900 -> damper
+        # 10+90*(300/600)=55; CO2 900 > 800 so economy stays false ->
+        # normal; all in band, deviation tie -> worst idx 0, excursion 0.
+        dict(inputs=mid + (900.0, 5.0, 100.0, 0.0), bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 18.0, 55.0,
+                      0.0, 0.0, 1.0),
+             mode="normal", alarm="ok", reason="ok", valid=1),
+        # t2: CO2 600 <= 800 with load_dev 0 <= 0.5 -> ECONOMY;
+        # damper endpoint 10; SAT 18.
+        dict(inputs=mid + (600.0, 5.0, 100.0, 0.0), bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 18.0, 10.0,
+                      1.0, 0.0, 1.0),
+             mode="economy", alarm="ok", reason="ok", valid=1),
+        # t3: CO2 1500 >= exit 1000 -> economy exits; >= 1200 -> damper
+        # endpoint 100; normal.
+        dict(inputs=mid + (1500.0, 5.0, 100.0, 0.0), bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 18.0, 100.0,
+                      0.0, 0.0, 1.0),
+             mode="normal", alarm="ok", reason="ok", valid=1),
+        # t4: zone1 9.0 > high 8 -> HIGH; dt 100 -> excursion 100,
+        # continuous 100 < 300. hottest_dev 9-5=4 -> SAT clamped 12;
+        # CO2 900 -> damper 55; normal.
+        dict(inputs=(9.0, 5.0, -21.5, -21.5, 900.0, 9.0, 100.0, 0.0),
+             bad=None,
+             publish=(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 100.0, 12.0, 55.0,
+                      0.0, 0.0, 1.0),
+             mode="normal", alarm="ok", reason="ok", valid=1),
+        # t5: zone1 stays HIGH -> excursion 200, continuous 200 < 300.
+        dict(inputs=(9.0, 5.0, -21.5, -21.5, 900.0, 9.0, 100.0, 0.0),
+             bad=None,
+             publish=(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 200.0, 12.0, 55.0,
+                      0.0, 0.0, 1.0),
+             mode="normal", alarm="ok", reason="ok", valid=1),
+        # t6: continuous reaches 300 >= alarm 300 -> ALARM; excursion 300.
+        dict(inputs=(9.0, 5.0, -21.5, -21.5, 900.0, 9.0, 100.0, 0.0),
+             bad=None,
+             publish=(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 300.0, 12.0, 55.0,
+                      2.0, 1.0, 1.0),
+             mode="alarm", alarm="excursion", reason="ok", valid=1),
+        # t7: zone1 6.0 < high - hyst 7.5 (and >= low 2) -> IN_BAND;
+        # continuous resets, cumulative kept 300; all in band -> alarm
+        # clears -> normal. hottest_dev 6-5=1 -> SAT 18-6*(1/3)=16;
+        # CO2 900 -> damper 55; worst idx 0 in_band excursion 300.
+        dict(inputs=(6.0, 5.0, -21.5, -21.5, 900.0, 6.0, 100.0, 0.0),
+             bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 300.0, 16.0, 55.0,
+                      0.0, 0.0, 1.0),
+             mode="normal", alarm="ok", reason="ok", valid=1),
+        # t8: ZONE1_TEMP_C quality bad -> quality_good false -> SAFE:
+        # preserved zone states in_band, worst idx 0 (max excursion 300),
+        # excursion 300, SAT midpoint (12+18)/2=15, damper min 10,
+        # valid 0, alarm data_invalid.
+        dict(inputs=mid + (900.0, 5.0, 100.0, 0.0), bad="ZONE1_TEMP_C",
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 300.0, 15.0, 10.0,
+                      3.0, 2.0, 0.0),
+             mode="safe", alarm="data_invalid", reason="quality_bad",
+             valid=0),
+        # t9: valid data, recovery tick 1 of 2 -> stays SAFE, state not
+        # advanced (excursion still 300, not 400), reason safe_recovering.
+        dict(inputs=mid + (900.0, 5.0, 100.0, 0.0), bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 300.0, 15.0, 10.0,
+                      3.0, 2.0, 0.0),
+             mode="safe", alarm="data_invalid", reason="safe_recovering",
+             valid=0),
+        # t10: valid data, recovery tick 2 of 2 -> exits SAFE and runs a
+        # normal evaluation: zone1 6.0 in band, SAT 16, damper 55,
+        # excursion stays 300, worst idx 0 in_band, normal, valid 1.
+        dict(inputs=(6.0, 5.0, -21.5, -21.5, 900.0, 6.0, 100.0, 0.0),
+             bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 300.0, 16.0, 55.0,
+                      0.0, 0.0, 1.0),
+             mode="normal", alarm="ok", reason="ok", valid=1),
+    ]
+
+    def scenario(host):
+        host.hello()
+        for index, tick in enumerate(ticks):
+            host.send({"id": 9700 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for name in input_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": input_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"hvac-coldchain-pack resolve input mismatch: "
+                            f"{args!r}")
+                for name in output_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": output_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"hvac-coldchain-pack resolve output mismatch: "
+                            f"{args!r}")
+            for name, value in zip(input_names, tick["inputs"]):
+                point_quality = "bad" if name == tick["bad"] else "good"
+                args = host.expect_call("point_read", {
+                    "value": {"float": value},
+                    "quality": point_quality,
+                    "source_ts": 1720000000000})
+                if args.get("handle") != input_handles[name]:
+                    raise HarnessError(
+                        f"hvac-coldchain-pack tick {index + 1} read handle "
+                        f"mismatch: {args!r}")
+            for name, want in zip(output_names, tick["publish"]):
+                args = host.expect_call("point_publish", {})
+                sample = args.get("sample") or {}
+                value = (sample.get("value") or {}).get("float")
+                if args.get("handle") != output_handles[name] or \
+                        sample.get("quality") != "good" or \
+                        not isinstance(value, (int, float)) or \
+                        abs(value - want) > 1e-6:
+                    raise HarnessError(
+                        f"hvac-coldchain-pack tick {index + 1} publish "
+                        f"{name} mismatch: {args!r}, want {want}")
+            args = host.expect_call("log", {})
+            msg = str(args.get("message", ""))
+            if not msg.startswith("hvac-coldchain-pack ") or \
+                    f"ahu_mode={tick['mode']}" not in msg or \
+                    f"alarm={tick['alarm']}" not in msg or \
+                    f"reason={tick['reason']}" not in msg or \
+                    f"valid={tick['valid']}" not in msg:
+                raise HarnessError(
+                    f"hvac-coldchain-pack tick {index + 1} log mismatch: "
+                    f"{args!r}")
+            ack = host.recv()
+            if ack.get("id") != 9700 + index or ack.get("ok") is not True:
+                raise HarnessError(
+                    f"hvac-coldchain-pack tick {index + 1} ack mismatch: "
+                    f"{ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "hvac-coldchain-pack",
+            ["catalog/seeds/hvac-coldchain-pack/hvac_coldchain_app.c",
+             "catalog/seeds/hvac-coldchain-pack/hvac_coldchain.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/hvac-coldchain-pack",
+             LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("hvac-coldchain-pack built, ran, 10 ticks asserted "
+            "(in-band normal SAT max / economy DCV min / high CO2 damper "
+            "max & economy exit / zone high excursion timing to alarm / "
+            "hysteresis return keeps cumulative / bad-quality SAFE hold / "
+            "recovery tick / 2-tick recovery exit to normal; synthetic "
+            "BACnet point injection, codec not merged)")
+
+
+# --------------------------------------------------------------------------
+# marine-powertrain-pack seed: vessel propulsion engine J1939 condition
+# monitoring, hysteresis grading + weak-link ring backlog + black-box events,
+# ten-tick assertion with carried state
+# --------------------------------------------------------------------------
+
+def run_marine_powertrain_pack(root):
+    input_names = (
+        "ENGINE_RPM", "TORQUE_PCT", "COOLANT_TEMP_C", "OIL_PRESS_KPA",
+        "LINK_UP", "DT_S", "DATA_AGE_S",
+    )
+    input_handles = {name: 151 + i for i, name in enumerate(input_names)}
+    output_names = (
+        "app.marine-powertrain-pack.alarm_level",
+        "app.marine-powertrain-pack.rpm_state",
+        "app.marine-powertrain-pack.torque_state",
+        "app.marine-powertrain-pack.coolant_state",
+        "app.marine-powertrain-pack.oil_state",
+        "app.marine-powertrain-pack.worst_param",
+        "app.marine-powertrain-pack.backlog",
+        "app.marine-powertrain-pack.dropped",
+        "app.marine-powertrain-pack.event_count",
+        "app.marine-powertrain-pack.valid",
+    )
+    output_handles = {name: 161 + i for i, name in enumerate(output_names)}
+
+    # Independent hand-computed expectations from the pack spec.
+    # Default config: rpm warn 1800 / crit 2400 / hyst 100, torque warn 85 /
+    # crit 95 / hyst 5, coolant warn 90 / crit 100 / hyst 3, oil LOW crit
+    # 200 / warn 350 / hyst 30, ring capacity 128, max age 60 s.
+    # publish order: (alarm_level, rpm_state, torque_state, coolant_state,
+    #  oil_state, worst_param, backlog, dropped, event_count, valid)
+    # input order: (rpm, torque, coolant, oil, link_up, dt_s, data_age_s)
+    # alarm: 0 ok / 1 warn / 2 critical / 3 data_invalid;
+    # states: 0 ok / 1 warn / 2 critical; worst_param: 0 none, 1 rpm,
+    # 2 torque, 3 coolant, 4 oil.
+    ticks = [
+        # t1 normal: 1500<1800, 60<85, 80<90, 450>350 -> all ok, no event.
+        dict(inputs=(1500.0, 60.0, 80.0, 450.0, 1.0, 1.0, 0.0),
+             bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+             alarm="ok", reason="ok", valid=1),
+        # t2 warn: 1900>=1800 -> rpm warn only; worst rpm; ALARM_CHANGE
+        # ok->warn = event 1.
+        dict(inputs=(1900.0, 60.0, 80.0, 450.0, 1.0, 1.0, 0.0),
+             bad=None,
+             publish=(1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0),
+             alarm="warn", reason="ok", valid=1),
+        # t3 critical: 2500>=2400, 96>=95, 105>=100, 150<=200 -> all crit;
+        # worst tie -> rpm; ALARM_CHANGE warn->crit = event 2.
+        dict(inputs=(2500.0, 96.0, 105.0, 150.0, 1.0, 1.0, 0.0),
+             bad=None,
+             publish=(2.0, 2.0, 2.0, 2.0, 2.0, 1.0, 0.0, 0.0, 2.0, 1.0),
+             alarm="critical", reason="ok", valid=1),
+        # t4 hysteresis hold at critical: 2350>=2300, 91>=90, 98>=97,
+        # 220<=230 -> all stay critical, no event.
+        dict(inputs=(2350.0, 91.0, 98.0, 220.0, 1.0, 1.0, 0.0),
+             bad=None,
+             publish=(2.0, 2.0, 2.0, 2.0, 2.0, 1.0, 0.0, 0.0, 2.0, 1.0),
+             alarm="critical", reason="ok", valid=1),
+        # t5 link down + drop below crit release: 2299->warn, 89->warn,
+        # 96->warn, 231->warn; ring write seq1 ts5 alarm1; LINK_DOWN event 3
+        # (value backlog 1) then ALARM_CHANGE crit->warn event 4.
+        dict(inputs=(2299.0, 89.0, 96.0, 231.0, 0.0, 1.0, 0.0),
+             bad=None,
+             publish=(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 4.0, 1.0),
+             alarm="warn", reason="ok", valid=1),
+        # t6 link down warn hold (1900/88/91/340 still warn): ring seq2 ts6,
+        # backlog 2, no event.
+        dict(inputs=(1900.0, 88.0, 91.0, 340.0, 0.0, 1.0, 0.0),
+             bad=None,
+             publish=(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 0.0, 4.0, 1.0),
+             alarm="warn", reason="ok", valid=1),
+        # t7 link down below warn release: 1699<1700, 79<80, 86<87,
+        # 381>380 -> all ok; ring seq3 ts7 alarm0; ALARM_CHANGE warn->ok
+        # = event 5; backlog 3.
+        dict(inputs=(1699.0, 79.0, 86.0, 381.0, 0.0, 1.0, 0.0),
+             bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 5.0, 1.0),
+             alarm="ok", reason="ok", valid=1),
+        # t8 bad quality on COOLANT_TEMP_C -> fail closed: alarm
+        # data_invalid, latched states all ok preserved, ring untouched
+        # (backlog 3), DATA_INVALID edge event 6.
+        dict(inputs=(1500.0, 60.0, 80.0, 450.0, 0.0, 1.0, 0.0),
+             bad="COOLANT_TEMP_C",
+             publish=(3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 6.0, 0.0),
+             alarm="data_invalid", reason="quality_bad", valid=0),
+        # t9 stale sample (age 61 > 60) with link up: still fail closed,
+        # already last_invalid so no extra event (6), backlog 3.
+        dict(inputs=(1500.0, 60.0, 80.0, 450.0, 1.0, 1.0, 61.0),
+             bad=None,
+             publish=(3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 6.0, 0.0),
+             alarm="data_invalid", reason="stale", valid=0),
+        # t10 valid recovery link up: all ok, LINK_UP event 7 (value backlog
+        # 3), no alarm change, backlog 3 pending undrained, dropped 0.
+        dict(inputs=(1500.0, 60.0, 80.0, 450.0, 1.0, 1.0, 0.0),
+             bad=None,
+             publish=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 7.0, 1.0),
+             alarm="ok", reason="ok", valid=1),
+    ]
+
+    def scenario(host):
+        host.hello()
+        for index, tick in enumerate(ticks):
+            host.send({"id": 9800 + index, "fn": "app_on_event",
+                       "args": {"kind": "tick"}})
+            if index == 0:
+                for name in input_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": input_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"marine-powertrain-pack resolve input mismatch: "
+                            f"{args!r}")
+                for name in output_names:
+                    args = host.expect_call(
+                        "point_resolve",
+                        {"handle": output_handles[name], "access": "rw"})
+                    if args.get("name") != name:
+                        raise HarnessError(
+                            f"marine-powertrain-pack resolve output mismatch: "
+                            f"{args!r}")
+            for name, value in zip(input_names, tick["inputs"]):
+                point_quality = "bad" if name == tick["bad"] else "good"
+                args = host.expect_call("point_read", {
+                    "value": {"float": value},
+                    "quality": point_quality,
+                    "source_ts": 1720000000000})
+                if args.get("handle") != input_handles[name]:
+                    raise HarnessError(
+                        f"marine-powertrain-pack tick {index + 1} read "
+                        f"handle mismatch: {args!r}")
+            for name, want in zip(output_names, tick["publish"]):
+                args = host.expect_call("point_publish", {})
+                sample = args.get("sample") or {}
+                value = (sample.get("value") or {}).get("float")
+                if args.get("handle") != output_handles[name] or \
+                        sample.get("quality") != "good" or \
+                        not isinstance(value, (int, float)) or \
+                        abs(value - want) > 1e-6:
+                    raise HarnessError(
+                        f"marine-powertrain-pack tick {index + 1} publish "
+                        f"{name} mismatch: {args!r}, want {want}")
+            args = host.expect_call("log", {})
+            msg = str(args.get("message", ""))
+            if not msg.startswith("marine-powertrain-pack ") or \
+                    f"alarm={tick['alarm']}" not in msg or \
+                    f"reason={tick['reason']}" not in msg or \
+                    f"valid={tick['valid']}" not in msg:
+                raise HarnessError(
+                    f"marine-powertrain-pack tick {index + 1} log mismatch: "
+                    f"{args!r}")
+            ack = host.recv()
+            if ack.get("id") != 9800 + index or ack.get("ok") is not True:
+                raise HarnessError(
+                    f"marine-powertrain-pack tick {index + 1} ack mismatch: "
+                    f"{ack!r}")
+        host.app_stop()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = _gcc_build(
+            root, tmp, "marine-powertrain-pack",
+            ["catalog/seeds/marine-powertrain-pack/marine_powertrain_app.c",
+             "catalog/seeds/marine-powertrain-pack/marine_powertrain.c",
+             "sdk/c/edge_app_sdk.c"],
+            ["sdk/c", "catalog/seeds/marine-powertrain-pack",
+             LOCAL_INCLUDE],
+            libs=[f"{LOCAL_LIB}/libcjson.a", "-lm"])
+        run_app(root, [exe, "--fd", "{fd}"], scenario)
+    return ("marine-powertrain-pack built, ran, 10 ticks asserted "
+            "(normal / rpm warn / all-parameter critical / critical "
+            "hysteresis hold / link-down + crit->warn hysteresis / warn "
+            "hold / warn->ok release / bad-quality fail-closed hold / "
+            "stale fail-closed / link-up recovery backlog 3 with 7 events; "
+            "synthetic J1939 sim injection, codec not merged)")
+
+
 SCENARIOS = {
+    "hvac-coldchain-pack": run_hvac_coldchain_pack,
+    "marine-powertrain-pack": run_marine_powertrain_pack,
     "basestation-energy-pack": run_basestation_energy_pack,
     "marine-pack": run_marine_pack,
     "water-utility-pack": run_water_utility_pack,
@@ -2820,6 +3390,7 @@ SCENARIOS = {
     "microgrid-pack": run_microgrid_pack,
     "taiqu-pack": run_taiqu_pack,
     "waveform-pq": run_waveform_pq,
+    "mfg-oee-vibration-pack": run_mfg_oee_vibration_pack,
     "ref-driver": run_ref_driver,
     "ref-connector": run_ref_connector,
     "sidecar-python": run_sidecar_python,
