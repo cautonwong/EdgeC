@@ -75,29 +75,115 @@ def app_host_uid(pid):
     return int(app_host_status(pid, "Uid:"))
 
 
-def app_host_children(iems_pid):
-    """app-host PIDs under the product *or* the launcher service.
+def proc_children(pid, proc_root=Path("/proc")):
+    """Direct child PIDs of *pid*, across every thread of the parent.
 
-    The real launcher path spawns app-host as a child of edgeos-launcher, so
-    searching only the product's children would report "no app" on a healthy
-    system.
+    Linux records children per task, so a multi-threaded parent that forks
+    from a non-leader thread lists the child under that thread. Missing
+    entries (a process exiting mid-walk) are skipped instead of aborting.
     """
-    pids = []
-    for parent in (iems_pid, LAUNCHER_PID):
-        if not parent:
-            continue
+    children = []
+    task_dir = proc_root / str(pid) / "task"
+    try:
+        tids = list(task_dir.iterdir())
+    except OSError:
+        return children
+    for tid_dir in tids:
         try:
-            children = Path(f"/proc/{parent}/task/{parent}/children").read_text().split()
+            text = (tid_dir / "children").read_text()
         except OSError:
             continue
-        for child in children:
+        for token in text.split():
             try:
-                cmdline = Path(f"/proc/{child}/cmdline").read_bytes().replace(b"\0", b" ")
+                children.append(int(token))
+            except ValueError:
+                continue
+    return children
+
+
+def app_host_children(iems_pid, proc_root=None):
+    """app-host PIDs anywhere below the product *or* the launcher service.
+
+    #652 moved privileged spawning into edgeos-launcher-helper: the launcher
+    forks the helper, and the helper forks app-host, so app-host is a
+    grandchild. Walk all descendants (not just direct children) with a visited
+    set against cycles and tolerate processes vanishing mid-walk; still only
+    accept PIDs whose cmdline names app-host.
+    """
+    if proc_root is None:
+        proc_root = Path("/proc")
+    roots = [pid for pid in (iems_pid, LAUNCHER_PID) if pid]
+    seen = set(roots)
+    queue = list(roots)
+    pids = []
+    while queue:
+        parent = queue.pop(0)
+        for child in proc_children(parent, proc_root):
+            if child in seen:
+                continue
+            seen.add(child)
+            queue.append(child)
+            try:
+                cmdline = (proc_root / str(child) / "cmdline").read_bytes().replace(b"\0", b" ")
             except OSError:
                 continue
             if b"app-host" in cmdline:
-                pids.append(int(child))
+                pids.append(child)
     return pids
+
+
+def _make_fake_proc(proc_root, pid, cmdline, children=(), threads=None):
+    task_dir = proc_root / str(pid) / "task"
+    task_dir.mkdir(parents=True, exist_ok=True)
+    for tid in (threads or [pid]):
+        tdir = task_dir / str(tid)
+        tdir.mkdir(parents=True, exist_ok=True)
+        (tdir / "children").write_text(" ".join(str(c) for c in children))
+    if cmdline is not None:
+        (proc_root / str(pid) / "cmdline").write_bytes(
+            b"\0".join(part.encode() for part in cmdline.split()) + b"\0"
+        )
+
+
+def run_selftest():
+    """Replay descendant discovery against a fake procfs tree."""
+    global LAUNCHER_PID
+    saved_launcher = LAUNCHER_PID
+    try:
+        with tempfile.TemporaryDirectory(prefix="edgeos-e2e-proc-") as tmp:
+            proc = Path(tmp) / "proc"
+            # Direct child (pre-#652 shape); 555 is a vanished process.
+            _make_fake_proc(proc, 100, "iems", children=[200, 555])
+            _make_fake_proc(proc, 200, "app-host --direct")
+            # Post-#652 topology: launcher -> helper -> app-host, with a bogus
+            # back-edge forming a cycle and a child forked by a helper thread.
+            _make_fake_proc(proc, 1000, "edgeos-launcher", children=[1100])
+            _make_fake_proc(proc, 1100, "edgeos-launcher-helper",
+                            children=[1000, 1200, 1201])
+            (proc / "1100" / "task" / "1101").mkdir()
+            (proc / "1100" / "task" / "1101" / "children").write_text("1202")
+            _make_fake_proc(proc, 1200, "/opt/apps/abi-probe/app-host --sandbox")
+            _make_fake_proc(proc, 1201, "not-the-app")
+            _make_fake_proc(proc, 1202, "app-host --threaded")
+            # Unrelated process must never be matched.
+            _make_fake_proc(proc, 1500, "app-host --orphan")
+            # Roots with no app-host at all.
+            _make_fake_proc(proc, 900, "iems", children=[901])
+            _make_fake_proc(proc, 901, "other")
+            _make_fake_proc(proc, 1600, "edgeos-launcher", children=[1700])
+            _make_fake_proc(proc, 1700, "edgeos-launcher-helper", children=[1701])
+            _make_fake_proc(proc, 1701, "other")
+
+            LAUNCHER_PID = 0
+            assert app_host_children(100, proc) == [200], app_host_children(100, proc)
+            LAUNCHER_PID = 1000
+            got = sorted(app_host_children(900, proc))
+            assert got == [1200, 1202], got
+            LAUNCHER_PID = 1600
+            assert app_host_children(900, proc) == [], app_host_children(900, proc)
+        return 0
+    finally:
+        LAUNCHER_PID = saved_launcher
 
 
 class BusSockets:
@@ -178,7 +264,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--build", default="build")
     parser.add_argument("--keep", action="store_true")
+    parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args()
+    if args.selftest:
+        return run_selftest()
 
     skip = preflight_skip_reason()
     if skip:
@@ -605,11 +694,14 @@ def main():
                 print(f"state: {printed.stdout.strip()} {printed.stderr.strip()}", file=sys.stderr)
         except (OSError, subprocess.SubprocessError) as diag:
             print(f"diag failed: {diag}", file=sys.stderr)
-        try:
-            tail = log_path.read_text().splitlines()[-40:]
-            print("\n".join(tail), file=sys.stderr)
-        except OSError:
-            pass
+        for label, path in (("iems.log", log_path), ("launcher.log", root / "launcher.log")):
+            try:
+                tail = path.read_text().splitlines()[-40:]
+            except OSError:
+                continue
+            if tail:
+                print(f"--- {label} (tail) ---", file=sys.stderr)
+                print("\n".join(tail), file=sys.stderr)
         return 1
     finally:
         if proc is not None:
