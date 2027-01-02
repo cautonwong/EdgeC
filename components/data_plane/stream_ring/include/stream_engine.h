@@ -135,6 +135,16 @@ typedef struct {
 typedef struct stream_engine_s stream_engine_t;
 pipeline_stage_t *stream_stage_alloc_node(stream_engine_t *engine);
 
+/**
+ * @brief Release a pooled stage node back to its owning engine arena.
+ *
+ * NULL-safe for both arguments. Caller-owned storage nodes also carry
+ * node_pooled=true but lie outside the engine's stage_pool range, so the
+ * internal pointer-difference bounds check treats them as a no-op; only nodes
+ * allocated by stream_stage_alloc_node from `engine` are returned to the pool.
+ */
+void stream_stage_release_node(stream_engine_t *engine, pipeline_stage_t *s);
+
 typedef struct pipeline_s pipeline_t;
 
 #define STREAM_ENGINE_MAX_STAGES 512

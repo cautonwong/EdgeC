@@ -253,6 +253,146 @@ class TsEappTest(unittest.TestCase):
         self.assertIn("no values configured for read point 'U_A'", proc.stderr)
         self.assertNotIn("[sim] publish", proc.stdout)
 
+    def _manifest_path(self, appdir):
+        return os.path.join(appdir, "manifest.json")
+
+    def _rewrite_manifest(self, appdir, mutate):
+        path = self._manifest_path(appdir)
+        with open(path, encoding="utf-8") as handle:
+            manifest = json.load(handle)
+        mutate(manifest)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(manifest, handle, indent=1, sort_keys=True)
+
+    def test_build_rejects_path_traversal_entries_before_writes(self):
+        def tree_files(root):
+            found = set()
+            for base, _dirs, files in os.walk(root):
+                for name in files:
+                    found.add(os.path.relpath(os.path.join(base, name), root))
+            return found
+
+        bad_entries = ("../evil.js", "sub/dir.js", "/abs/evil.js",
+                       "..\\evil.js", ".js")
+        for index, entry in enumerate(bad_entries):
+            app = os.path.join(self.tmp, f"traversal-{index}")
+            self._init(out=app)
+            with open(os.path.join(app, "main.ts"), encoding="utf-8") as h:
+                scaffold_ts = h.read()
+            # Materialize the traversed .ts source when it lands under the
+            # test tmp tree, so the pre-fix code would actually reach the write.
+            source_name = entry[:-3] + ".ts"
+            fixture = os.path.join(app, source_name)
+            if os.path.commonpath(
+                    [os.path.abspath(self.tmp), os.path.abspath(fixture)]
+            ) == os.path.abspath(self.tmp):
+                os.makedirs(os.path.dirname(fixture), exist_ok=True)
+                with open(fixture, "w", encoding="utf-8", newline="") as h:
+                    h.write(scaffold_ts)
+            self._rewrite_manifest(
+                app, lambda manifest, entry=entry: manifest.update(
+                    {"entry": entry}))
+            before = tree_files(self.tmp)
+            with self.assertRaises(ts_eapp.ToolError, msg=entry):
+                ts_eapp.cmd_build(app, self.pack, True)
+            self.assertFalse(
+                os.path.exists(os.path.join(app, "dist")), entry)
+            self.assertEqual(tree_files(self.tmp), before,
+                             f"failed build wrote files for {entry!r}")
+
+    def test_build_rejects_non_script_execution_profile_before_writes(self):
+        for label, mutate in (
+                ("wasm",
+                 lambda manifest: manifest.update(
+                     {"execution_profile": "wasm"})),
+                ("missing",
+                 lambda manifest: manifest.pop("execution_profile", None))):
+            app = os.path.join(self.tmp, f"profile-{label}")
+            self._init(out=app)
+            self._rewrite_manifest(app, mutate)
+            with self.assertRaises(ts_eapp.ToolError, msg=label):
+                ts_eapp.cmd_build(app, self.pack, True)
+            self.assertFalse(
+                os.path.exists(os.path.join(app, "dist")), label)
+
+    def test_derive_sim_config_rejects_non_script_signed_manifest(self):
+        self._init()
+        path = self._manifest_path(self.app)
+        with open(path, encoding="utf-8") as handle:
+            manifest = json.load(handle)
+        for label, mutate in (
+                ("wasm",
+                 lambda m: m.update({"execution_profile": "wasm"})),
+                ("missing", lambda m: m.pop("execution_profile", None))):
+            bad = dict(manifest)
+            mutate(bad)
+            with self.assertRaises(ts_eapp.ToolError, msg=label):
+                ts_eapp.derive_sim_config(self.app, bad)
+
+    def test_build_rejects_symlink_source_outside_appdir(self):
+        self._init()
+        outside = os.path.join(self.tmp, "outside-main.ts")
+        with open(os.path.join(self.app, "main.ts"), encoding="utf-8") as h:
+            source = h.read()
+        with open(outside, "w", encoding="utf-8", newline="") as handle:
+            handle.write(source)
+        main_ts = os.path.join(self.app, "main.ts")
+        os.remove(main_ts)
+        try:
+            os.symlink(outside, main_ts)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"symlinks unsupported: {exc}")
+        with self.assertRaises(ts_eapp.ToolError):
+            ts_eapp.cmd_build(self.app, self.pack, True)
+        self.assertFalse(os.path.exists(os.path.join(self.app, "dist")))
+
+    def test_build_rejects_symlink_dist_outside_appdir(self):
+        self._init()
+        outside = os.path.join(self.tmp, "outside-dist")
+        os.makedirs(outside)
+        dist = os.path.join(self.app, "dist")
+        try:
+            os.symlink(outside, dist)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"symlinks unsupported: {exc}")
+        with self.assertRaises(ts_eapp.ToolError):
+            ts_eapp.cmd_build(self.app, self.pack, True)
+        self.assertEqual(os.listdir(outside), [])
+
+    def test_sim_host_parse_u32_rejects_signs(self):
+        self._init()
+        try:
+            host = ts_eapp.build_sim_host(self.app)
+        except ts_eapp.ToolError as exc:
+            if "prerequisite" in str(exc) or "gcc not found" in str(exc):
+                self.skipTest(f"sim host prerequisite missing: {exc}")
+            raise
+        payload = os.path.join(self.tmp, "payload.js")
+        with open(payload, "w", encoding="utf-8") as handle:
+            handle.write('edgeos.log("info", "ok");\n')
+
+        def run_config(text):
+            cfg = os.path.join(self.tmp, "sim.cfg")
+            with open(cfg, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            return subprocess.run([host, payload, cfg], capture_output=True,
+                                  text=True, timeout=30)
+
+        good = run_config("log 1\nheap_kb 256\ntimeout_ms 100\n")
+        self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+        self.assertIn("[sim] log info: ok", good.stdout)
+
+        bad_configs = (
+            ("heap_kb -1", "log 1\ntimeout_ms 100\nheap_kb -1\n"),
+            ("timeout_ms +5", "log 1\nheap_kb 256\ntimeout_ms +5\n"),
+            ("timeout_ms -5", "log 1\nheap_kb 256\ntimeout_ms -5\n"),
+            ("heap_kb +16", "log 1\ntimeout_ms 100\nheap_kb +16\n"),
+        )
+        for label, text in bad_configs:
+            proc = run_config(text)
+            self.assertNotEqual(proc.returncode, 0, label)
+            self.assertNotIn("[sim] log info: ok", proc.stdout, label)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

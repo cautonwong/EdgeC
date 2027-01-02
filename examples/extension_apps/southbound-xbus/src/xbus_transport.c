@@ -253,9 +253,11 @@ static int configure_fd(int fd, const xbus_transport_cfg_t *cfg,
     }
     int fdfl = fcntl(fd, F_GETFD);
     if (fdfl < 0) {
+        (void)fcntl(fd, F_SETFL, fl);
         return XBUS_TR_ERR_IO;
     }
     if (fcntl(fd, F_SETFD, fdfl | FD_CLOEXEC) != 0) {
+        (void)fcntl(fd, F_SETFL, fl);
         return XBUS_TR_ERR_IO;
     }
     if (kind == XBUS_TRANSPORT_SERIAL) {
@@ -264,6 +266,9 @@ static int configure_fd(int fd, const xbus_transport_cfg_t *cfg,
         rc = configure_stream(fd, cfg);
     }
     if (rc != XBUS_TR_OK) {
+        /* Roll back flags; a rollback failure must not mask the original rc. */
+        (void)fcntl(fd, F_SETFD, fdfl);
+        (void)fcntl(fd, F_SETFL, fl);
         return rc;
     }
     if (resolved_kind != NULL) {
@@ -336,7 +341,7 @@ int xbus_transport_tx(xbus_transport_t *t, const uint8_t *data, size_t len) {
         return XBUS_TR_OK;
     }
     int is_stream = (t->resolved_kind == XBUS_TRANSPORT_STREAM);
-    uint64_t deadline = monotonic_ms() + (uint64_t)t->cfg.write_timeout_ms;
+    uint64_t deadline = add_sat(monotonic_ms(), t->cfg.write_timeout_ms);
     size_t off = 0;
     while (off < len) {
         ssize_t n = tx_write(t->fd, is_stream, data + off, len - off);
@@ -386,7 +391,8 @@ int xbus_transport_tx(xbus_transport_t *t, const uint8_t *data, size_t len) {
             }
             return XBUS_TR_ERR_IO;
         }
-        /* write()==0 for non-empty buffer: treat as fatal I/O. */
+        /* write()==0 for non-empty buffer: the link is dead, not just busy. */
+        mark_link_down(t);
         return XBUS_TR_ERR_IO;
     }
     return XBUS_TR_OK;
@@ -400,7 +406,7 @@ int xbus_transport_rx(xbus_transport_t *t, uint8_t *buf, size_t cap,
     if (t->fd < 0 || t->link_down) {
         return XBUS_TR_ERR_LINK_DOWN;
     }
-    uint64_t deadline = monotonic_ms() + (uint64_t)timeout_ms;
+    uint64_t deadline = add_sat(monotonic_ms(), timeout_ms);
     for (;;) {
         int timeout = 0;
         if (timeout_ms != 0u) {

@@ -1333,6 +1333,40 @@ done:
     return fail;
 }
 
+/* 17. init 失败时回滚 fd flags（socketpair AF_UNIX + TCP_NODELAY 必失败） */
+static const char *case_fd_flags_rollback(void) {
+    const char *fail = NULL;
+    int sv[2] = {-1, -1};
+    xbus_transport_t t;
+    memset(&t, 0, sizeof(t));
+    REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
+    int fl_before = fcntl(sv[0], F_GETFL);
+    int fdfl_before = fcntl(sv[0], F_GETFD);
+    REQUIRE(fl_before >= 0 && fdfl_before >= 0, "read initial flags");
+    xbus_transport_cfg_t cfg = xbus_transport_cfg_default();
+    cfg.kind = XBUS_TRANSPORT_STREAM;
+    cfg.tcp_nodelay = 1u;
+    int rc = xbus_transport_init(&t, sv[0], &cfg, NULL, NULL);
+    REQUIRE(rc == XBUS_TR_ERR_CONFIG, "TCP_NODELAY on AF_UNIX rejected");
+    int fl_after = fcntl(sv[0], F_GETFL);
+    int fdfl_after = fcntl(sv[0], F_GETFD);
+    REQUIRE(fl_after >= 0 && fdfl_after >= 0, "read flags after failure");
+    REQUIRE((fl_after & O_NONBLOCK) == (fl_before & O_NONBLOCK),
+            "O_NONBLOCK restored");
+    REQUIRE((fdfl_after & FD_CLOEXEC) == (fdfl_before & FD_CLOEXEC),
+            "FD_CLOEXEC restored");
+    REQUIRE(fl_after == fl_before, "F_GETFL flags restored exactly");
+    REQUIRE(fdfl_after == fdfl_before, "F_GETFD flags restored exactly");
+done:
+    if (sv[0] >= 0) {
+        close(sv[0]);
+    }
+    if (sv[1] >= 0) {
+        close(sv[1]);
+    }
+    return fail;
+}
+
 struct scenario {
     const char *name;
     const char *(*fn)(void);
@@ -1357,6 +1391,7 @@ int main(void) {
         {"fw_over_tcp", case_fw_over_tcp},
         {"stream_down_without_cb", case_stream_down_without_cb},
         {"restart_rebuild_transport", case_restart_rebuild_transport},
+        {"fd_flags_rollback_on_init_failure", case_fd_flags_rollback},
     };
     int pass = 0;
     int fail = 0;

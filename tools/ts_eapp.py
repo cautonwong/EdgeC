@@ -460,10 +460,36 @@ def _app_identity(appdir: str) -> tuple[dict, str, str]:
     return manifest, app_id, version
 
 
-def package_path(appdir: str, manifest: dict, app_id: str, version: str) -> str:
+def validate_entry(manifest: dict) -> str:
+    """Validate that ``entry`` is a plain ``.js`` basename inside ``dist/``."""
     entry = manifest.get("entry")
-    if not isinstance(entry, str) or not entry.endswith(".js"):
-        raise ToolError(f"manifest entry must be the stripped .js product, got {entry!r}")
+    if (not isinstance(entry, str) or not entry or "\x00" in entry
+            or "/" in entry or "\\" in entry
+            or os.path.basename(entry) != entry
+            or entry in (".", "..") or not entry.endswith(".js")
+            or not entry[:-3]):
+        raise ToolError(
+            f"manifest entry must be a plain .js basename, got {entry!r}")
+    return entry
+
+
+def validate_execution_profile(manifest: dict) -> None:
+    """Only the ``script`` execution profile is supported by this workflow."""
+    profile = manifest.get("execution_profile")
+    if profile != "script":
+        raise ToolError(
+            f"manifest execution_profile must be 'script', got {profile!r}")
+
+
+def _path_within(root: str, candidate: str) -> bool:
+    try:
+        return os.path.commonpath([root, candidate]) == root
+    except ValueError:
+        return False
+
+
+def package_path(appdir: str, manifest: dict, app_id: str, version: str) -> str:
+    validate_entry(manifest)
     return os.path.join(appdir, "dist", f"{app_id}-{version}.eapp")
 
 
@@ -472,13 +498,28 @@ def cmd_build(appdir: str, pack_bin: str | None, no_auto_build: bool) -> dict:
     if not os.path.isdir(appdir):
         raise ToolError(f"app directory does not exist: {appdir}")
     manifest, app_id, version = _app_identity(appdir)
-    entry = manifest.get("entry")
-    if not isinstance(entry, str) or not entry.endswith(".js"):
-        raise ToolError(f"manifest entry must be the stripped .js product, got {entry!r}")
+    entry = validate_entry(manifest)
+    validate_execution_profile(manifest)
     source_name = entry[:-3] + ".ts"
     source_path = os.path.join(appdir, source_name)
+    appdir_real = os.path.realpath(appdir)
+    if not _path_within(appdir_real, os.path.realpath(source_path)):
+        raise ToolError(
+            f"TypeScript source {source_name} resolves outside app directory: "
+            f"{os.path.realpath(source_path)}")
     if not os.path.isfile(source_path):
         raise ToolError(f"TypeScript source missing: {source_path}")
+    dist_dir = os.path.join(appdir, "dist")
+    js_path = os.path.join(dist_dir, entry)
+    dist_real = os.path.realpath(dist_dir)
+    if not _path_within(appdir_real, dist_real):
+        raise ToolError(
+            f"dist directory {dist_dir} resolves outside app directory: "
+            f"{dist_real}")
+    if not _path_within(dist_real, os.path.realpath(js_path)):
+        raise ToolError(
+            f"compiled output {entry} resolves outside dist directory: "
+            f"{os.path.realpath(js_path)}")
 
     with open(source_path, "r", encoding="utf-8") as handle:
         ts_source = handle.read()
@@ -487,9 +528,7 @@ def cmd_build(appdir: str, pack_bin: str | None, no_auto_build: bool) -> dict:
     except ts_eapp_strip.StripError as exc:
         raise ToolError(
             f"{source_path}:{exc.line}: error: {exc.message}") from exc
-    dist_dir = os.path.join(appdir, "dist")
     os.makedirs(dist_dir, exist_ok=True)
-    js_path = os.path.join(dist_dir, entry)
     with open(js_path, "w", encoding="utf-8", newline="") as handle:
         handle.write(js_source)
     js_bytes = js_source.encode("utf-8")
@@ -603,6 +642,7 @@ def _clamp(value: int, low: int, high: int) -> int:
 
 def derive_sim_config(appdir: str, manifest: dict) -> tuple[str, int]:
     """Build the sim host line-format config from signed manifest + sim.json."""
+    validate_execution_profile(manifest)
     caps = manifest.get("capabilities")
     if caps is None:
         caps = {}
