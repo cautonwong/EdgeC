@@ -773,6 +773,15 @@ TEST_MATRIX = [
         "expect_bad": "stage_ecg_anomaly_create"
     },
     {
+        "guard_name": "check_product_symbol_isolation.py (edge-gateway product)",
+        "script": os.path.join(SCRIPTS_DIR, "check_product_symbol_isolation.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_symbol_isolation"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_symbol_isolation_cross"),
+        "arg_flag": "--build",
+        "extra_args": ["--product", "edge-gateway"],
+        "expect_bad": "dcu_698_init"
+    },
+    {
         "guard_name": "check_component_metadata.py",
         "script": os.path.join(SCRIPTS_DIR, "check_component_metadata.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_component_metadata"),

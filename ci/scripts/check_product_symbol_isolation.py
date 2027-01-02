@@ -13,7 +13,7 @@ import re
 import subprocess
 import sys
 
-PRODUCTS = ("dcu", "iems", "iems-cli", "ftu", "dtu")
+PRODUCTS = ("dcu", "iems", "iems-cli", "ftu", "dtu", "edge-gateway")
 # The unified FTU/DTU binaries must not pull the App Platform or either
 # industrial product's symbols (W3-01 invariant).
 UNIFIED_TERMINAL_PREFIXES = (
@@ -50,6 +50,7 @@ CROSS_PRODUCT = {
     "dcu": ("iems_node_", "iems_app_"),
     "ftu": UNIFIED_TERMINAL_PREFIXES,
     "dtu": UNIFIED_TERMINAL_PREFIXES,
+    "edge-gateway": ("dcu_698_", "dcu_node_", "iems_node_", "iems_app_"),
 }
 PREFIX = "PRODUCT_SYMBOL_ISOLATION"
 

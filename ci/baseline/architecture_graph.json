@@ -3931,7 +3931,7 @@
     {
       "kind": "include-ambiguous",
       "file": "tests/test_iems_config_env_limit.c",
-      "detail": "config_load.h: dcu/dist_terminal/edgeos-launcher/iems",
+      "detail": "config_load.h: dcu/dist_terminal/edge-gateway/edgeos-launcher/iems",
       "reason": "IEMS-only env regression test; target_include_directories resolves targets/iems/app/config_load.h."
     },
     {
@@ -4195,7 +4195,7 @@
     {
       "kind": "include-ambiguous",
       "file": "tests/test_dcu_app_platform.c",
-      "detail": "config_load.h: dcu/dist_terminal/edgeos-launcher/iems",
+      "detail": "config_load.h: dcu/dist_terminal/edge-gateway/edgeos-launcher/iems",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
     },
     {

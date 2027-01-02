@@ -21,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 
-PRODUCTS = ("dcu", "iems", "app-host", "edgeos-launcher", "edgeos-launcher-helper", "ftu", "dtu")
+PRODUCTS = ("dcu", "iems", "app-host", "edgeos-launcher", "edgeos-launcher-helper", "ftu", "dtu", "edge-gateway")
 
 
 def _binary_name(product):

@@ -1,0 +1,40 @@
+# Edge Gateway assembly profile. This is the generic thin gateway shell:
+# shared platform closure only, with no industry protocol hardcoded.
+schema_version: 1
+product: edge-gateway
+license: Apache-2.0
+assembly:
+  components:
+    - edge_io
+    - edge_north
+    - calibration
+    - point_store
+    - stream_ring
+    - edge_core
+    - edge_session
+    - edge_app_host
+    - edge_bootstrap
+  domains: [common, app_governance]
+  infra:
+    - core
+    - crypto
+    - linux_platform
+    - uds_rpc
+    - io_drivers
+    - sqlite_adapters
+    - datahub_bridges
+    - edge_ports
+    - mqtt_transport
+  entry_points:
+    - targets/edge-gateway/app/main.c
+    - targets/edge-gateway/app/assembly.c
+    - targets/edge-gateway/app/config_load.c
+    - products/edge-gateway/product.yaml
+  configs:
+    - targets/edge-gateway/prj.conf
+    - products/edge-gateway/profile.yaml
+northbound:
+  protocol: generic (selected by the second-development profile and point mapping)
+  point_table_source: second-development device profile point mapping
+  point_table_tool: hx/eureka (no new generator)
+  coverage_audit: generic shell; protocol coverage is owned by the second-development profile

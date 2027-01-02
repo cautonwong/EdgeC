@@ -159,8 +159,8 @@ def load_manifest(root, product):
         fail(f"{path}: unsupported schema_version {data['schema_version']!r}")
     if data["product"] != product:
         fail(f"{path}: product is {data['product']!r}, expected {product!r}")
-    if not re.fullmatch(r"[a-z][a-z0-9_]*", data["product"]):
-        fail(f"{path}: product {data['product']!r} must match [a-z][a-z0-9_]*")
+    if not re.fullmatch(r"[a-z][a-z0-9_-]*", data["product"]):
+        fail(f"{path}: product {data['product']!r} must match [a-z][a-z0-9_-]*")
     if data["runtime_profile"] not in RUNTIME_PROFILES:
         fail(f"{path}: unknown runtime_profile {data['runtime_profile']!r}")
     for key in ("domains", "components", "infra"):
