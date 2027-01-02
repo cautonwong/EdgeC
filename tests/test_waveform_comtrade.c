@@ -1271,6 +1271,98 @@ static void test_file_export(void) {
     (void)rmdir(dir);
 }
 
+static void test_tmp_collision(void) {
+    printf("-- pre-existing tmp collision fail-closed --\n");
+    static char tdir[256];
+    static char p_tmp[512];
+    static char p_other_tmp[512];
+    static char p_dat[512];
+    static char p_cfg[512];
+    static unsigned char buf[64];
+    const char *sent_dat = "TMP-DAT-SENTINEL\n";
+    const char *sent_cfg = "TMP-CFG-SENTINEL\n";
+    size_t len = 0;
+
+    /* Case 1: pre-existing <base>.dat.tmp must survive ERR_EXISTS. */
+    expect_int("tmp1 mkdtemp", make_temp_dir(tdir, sizeof(tdir), "tmp1"), 0);
+    expect_int("tmp1 join dat.tmp",
+               join_test_path(p_tmp, sizeof(p_tmp), tdir,
+                              "collide.dat.tmp"),
+               0);
+    expect_int("tmp1 join cfg.tmp",
+               join_test_path(p_other_tmp, sizeof(p_other_tmp), tdir,
+                              "collide.cfg.tmp"),
+               0);
+    expect_int("tmp1 join dat", join_test_path(p_dat, sizeof(p_dat), tdir,
+                                               "collide.dat"),
+               0);
+    expect_int("tmp1 join cfg", join_test_path(p_cfg, sizeof(p_cfg), tdir,
+                                               "collide.cfg"),
+               0);
+    expect_int("tmp1 write dat.tmp",
+               write_file_all(p_tmp, (const unsigned char *)sent_dat,
+                              strlen(sent_dat)),
+               0);
+    wct_result_t res;
+    int rc = wct_export_capture_file(&g_cap, tdir, "collide", "SUBSTN",
+                                     "WPPQ-CAP", TEST_EPOCH_US, &res);
+    expect_int("tmp1 export rc", rc, WCT_ERR_EXISTS);
+    expect_true("tmp1 pre-existing dat.tmp exists", path_exists(p_tmp));
+    expect_int("tmp1 read dat.tmp",
+               read_file_all(p_tmp, buf, sizeof(buf), &len), 0);
+    expect_u64("tmp1 dat.tmp length", len, (uint64_t)strlen(sent_dat));
+    expect_true("tmp1 dat.tmp unchanged",
+                len == strlen(sent_dat) &&
+                    memcmp(buf, sent_dat, len) == 0);
+    expect_true("tmp1 no final dat", !path_exists(p_dat));
+    expect_true("tmp1 no final cfg", !path_exists(p_cfg));
+    expect_true("tmp1 no cfg.tmp created", !path_exists(p_other_tmp));
+
+    unlink_joined(tdir, "collide.dat.tmp");
+    (void)rmdir(tdir);
+
+    /* Case 2: pre-existing <base>.cfg.tmp must survive ERR_EXISTS while our
+     * own newly created <base>.dat.tmp is cleaned up. */
+    expect_int("tmp2 mkdtemp", make_temp_dir(tdir, sizeof(tdir), "tmp2"), 0);
+    expect_int("tmp2 join dat.tmp",
+               join_test_path(p_tmp, sizeof(p_tmp), tdir,
+                              "collide2.dat.tmp"),
+               0);
+    expect_int("tmp2 join cfg.tmp",
+               join_test_path(p_other_tmp, sizeof(p_other_tmp), tdir,
+                              "collide2.cfg.tmp"),
+               0);
+    expect_int("tmp2 join dat", join_test_path(p_dat, sizeof(p_dat), tdir,
+                                               "collide2.dat"),
+               0);
+    expect_int("tmp2 join cfg", join_test_path(p_cfg, sizeof(p_cfg), tdir,
+                                               "collide2.cfg"),
+               0);
+    expect_int("tmp2 write cfg.tmp",
+               write_file_all(p_other_tmp, (const unsigned char *)sent_cfg,
+                              strlen(sent_cfg)),
+               0);
+    rc = wct_export_capture_file(&g_cap, tdir, "collide2", "SUBSTN",
+                                 "WPPQ-CAP", TEST_EPOCH_US, &res);
+    expect_int("tmp2 export rc", rc, WCT_ERR_EXISTS);
+    expect_true("tmp2 pre-existing cfg.tmp exists", path_exists(p_other_tmp));
+    expect_int("tmp2 read cfg.tmp",
+               read_file_all(p_other_tmp, buf, sizeof(buf), &len), 0);
+    expect_u64("tmp2 cfg.tmp length", len, (uint64_t)strlen(sent_cfg));
+    expect_true("tmp2 cfg.tmp unchanged",
+                len == strlen(sent_cfg) &&
+                    memcmp(buf, sent_cfg, len) == 0);
+    expect_true("tmp2 own dat.tmp removed", !path_exists(p_tmp));
+    expect_true("tmp2 no final dat", !path_exists(p_dat));
+    expect_true("tmp2 no final cfg", !path_exists(p_cfg));
+
+    unlink_joined(tdir, "collide2.cfg.tmp");
+    (void)rmdir(tdir);
+    printf("evidence tmp-collision: dat.tmp preexisting -> ERR_EXISTS "
+           "sentinel_unchanged=1 no_cfg_tmp=1; cfg.tmp preexisting -> "
+           "ERR_EXISTS sentinel_unchanged=1 own_dat_tmp_removed=1\n");
+}
+
 static void test_invalid_base(void) {
     printf("-- invalid base validation --\n");
     char dir[256];
@@ -1404,6 +1496,7 @@ int main(void) {
     test_source_failure();
     test_capture_export();
     test_file_export();
+    test_tmp_collision();
     test_invalid_base();
     test_readonly_dir();
     test_capture_overwritten();

@@ -466,6 +466,8 @@ int wct_export_file(const wct_config_t *cfg, wct_frame_fn frame_fn,
 
     int fd_dat = -1;
     int fd_cfg = -1;
+    int tmp_dat_created = 0;
+    int tmp_cfg_created = 0;
     int dat_published = 0;
     int cfg_published = 0;
     int close_rc = 0;
@@ -477,6 +479,7 @@ int wct_export_file(const wct_config_t *cfg, wct_frame_fn frame_fn,
 
     rc = create_tmp_file(tmp_dat, &fd_dat);
     if (rc != WCT_OK) goto cleanup;
+    tmp_dat_created = 1;
     sink_dat.fd = fd_dat;
     rc = write_dat_impl(cfg, frame_fn, frame_ctx, fd_write_cb, &sink_dat,
                         &tmp_res);
@@ -497,6 +500,7 @@ int wct_export_file(const wct_config_t *cfg, wct_frame_fn frame_fn,
 
     rc = create_tmp_file(tmp_cfg, &fd_cfg);
     if (rc != WCT_OK) goto cleanup;
+    tmp_cfg_created = 1;
     sink_cfg.fd = fd_cfg;
     rc = write_cfg_impl(cfg, fd_write_cb, &sink_cfg, &cfg_bytes);
     if (rc != WCT_OK) {
@@ -543,8 +547,8 @@ int wct_export_file(const wct_config_t *cfg, wct_frame_fn frame_fn,
 cleanup:
     if (fd_dat >= 0) (void)close(fd_dat);
     if (fd_cfg >= 0) (void)close(fd_cfg);
-    (void)unlink(tmp_dat);
-    (void)unlink(tmp_cfg);
+    if (tmp_dat_created) (void)unlink(tmp_dat);
+    if (tmp_cfg_created) (void)unlink(tmp_cfg);
     if (cfg_published) (void)unlink(final_cfg);
     if (dat_published) (void)unlink(final_dat);
     if (dat_published || cfg_published) (void)fsync_dir(dir);
