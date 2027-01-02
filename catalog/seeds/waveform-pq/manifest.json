@@ -41,7 +41,7 @@
   "heapKb": 256,
   "pidsMax": 4,
   "publishPerSec": 20,
-  "storage_kb": 16
+  "storage_kb": 128
  },
  "version": "1.0.0"
 }
