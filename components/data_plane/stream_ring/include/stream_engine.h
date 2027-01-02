@@ -318,6 +318,8 @@ pipeline_stage_t *stage_reflex_logic_create(stream_engine_t *engine,
                                             double threshold, bool greater_than, double action_val);
 
 // --- Sprint 3: 工业级算法库扩展 ---
+// Heap-backed moving average rejects window_size > STAGE_MOVING_AVERAGE_MAX_WINDOW
+// (returns NULL); create_in additionally caps at STAGE_MOVING_AVERAGE_INLINE_MAX_WINDOW.
 pipeline_stage_t *stage_moving_average_create(stream_engine_t *engine, uint32_t window_size);
 pipeline_stage_t *stage_rbe_create(stream_engine_t *engine, double threshold_pct);
 
@@ -362,6 +364,13 @@ pipeline_stage_t *stage_kinematics_create_in(pipeline_stage_storage_t *storage, 
 // (2048 - aligned_offsetof(double)) / sizeof(double) = (2048 - 32) / 8 = 252.
 // standard_stages.c _Static_asserts the aligned offset + 252 doubles fit.
 #define STAGE_MOVING_AVERAGE_INLINE_MAX_WINDOW 252
+// Upper bound for the heap-backed moving-average window. params.u1 is
+// config-driven, so without a cap a malformed config could request an
+// arbitrarily large calloc (unbounded allocation / DoS on edge devices, and
+// sanitizer allocator abort on huge requests). 65536 doubles = 512 KiB is far
+// above any real sensor debounce window while remaining bounded. create_in
+// keeps its smaller inline storage cap (STAGE_MOVING_AVERAGE_INLINE_MAX_WINDOW).
+#define STAGE_MOVING_AVERAGE_MAX_WINDOW 65536
 pipeline_stage_t *stage_moving_average_create_in(pipeline_stage_storage_t *storage,
                                                  uint32_t window_size);
 pipeline_stage_t *stage_notch_filter_create_in(pipeline_stage_storage_t *storage, double f0,

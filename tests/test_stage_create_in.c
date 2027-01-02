@@ -616,10 +616,18 @@ static void test_transfer_fn_failure_releases_pool_slot(void **state) {
     assert_non_null(stage_transfer_fn_create(g_engine, &good));
 }
 
-static void test_moving_average_calloc_failure_releases_pool_slot(void **state) {
+static void test_moving_average_oversized_window_rejected_without_pool_leak(void **state) {
     (void)state;
+    /* Oversized windows must be rejected before pool allocation. Previously
+     * this test used UINT32_MAX through the heap path to force calloc(0xFFFFFFFF,
+     * sizeof(double)) to fail, but ASAN/TSAN allocators abort on such requests
+     * instead of returning NULL unless allocator_may_return_null is set. The
+     * calloc-failure release path still shares stream_stage_release_node with
+     * test_transfer_fn_failure_releases_pool_slot, so here we pin the bound
+     * guard: both UINT32_MAX and MAX+1 return NULL without consuming pool slots. */
+    const uint32_t rejected[] = {UINT32_MAX, STAGE_MOVING_AVERAGE_MAX_WINDOW + 1u};
     for (int i = 0; i < STREAM_ENGINE_MAX_STAGES + 8; i++) {
-        assert_null(stage_moving_average_create(g_engine, UINT32_MAX));
+        assert_null(stage_moving_average_create(g_engine, rejected[i % 2]));
     }
     pipeline_stage_t *s = stage_moving_average_create(g_engine, 4);
     assert_non_null(s);
@@ -654,7 +662,7 @@ int main(void) {
         cmocka_unit_test(test_create_in_batch2_storage_reuse),
         cmocka_unit_test(test_transfer_fn_rejects_nonfinite_params),
         cmocka_unit_test(test_transfer_fn_failure_releases_pool_slot),
-        cmocka_unit_test(test_moving_average_calloc_failure_releases_pool_slot),
+        cmocka_unit_test(test_moving_average_oversized_window_rejected_without_pool_leak),
     };
     int rc = cmocka_run_group_tests(tests, NULL, NULL);
     stream_engine_destroy(g_engine);

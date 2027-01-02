@@ -605,7 +605,10 @@ static pipeline_stage_t *_moving_average_build(stream_engine_t *engine,
                                                pipeline_stage_storage_t *storage,
                                                uint32_t window_size) {
     if (window_size == 0) window_size = 1;
-    /* Reject before touching caller storage so a failed create_in leaves it intact. */
+    /* Reject before touching caller storage so a failed create_in leaves it
+     * intact, and before _stage_node so a failed create never holds a pool slot.
+     * The heap path is config-driven (params.u1) and must be bounded too. */
+    if (window_size > STAGE_MOVING_AVERAGE_MAX_WINDOW) return NULL;
     if (storage && window_size > STAGE_MOVING_AVERAGE_INLINE_MAX_WINDOW) return NULL;
     pipeline_stage_t *s = _stage_node(engine, storage, "moving_average", _ma_proc);
     if (!s) return NULL;
