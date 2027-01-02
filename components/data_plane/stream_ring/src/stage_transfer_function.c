@@ -14,6 +14,8 @@ typedef struct {
     double fs;
 } transfer_fn_ctx_t;
 
+_Static_assert(sizeof(transfer_fn_ctx_t) <= 2048, "transfer_fn ctx exceeds stage state storage");
+
 static stage_ret_t _transfer_fn_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
     transfer_fn_ctx_t *ctx = (transfer_fn_ctx_t *)stage->priv_state;
     if (!ctx || !ctx->filter || !ev) return STAGE_ERROR;
@@ -22,14 +24,19 @@ static stage_ret_t _transfer_fn_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
     return STAGE_OK;
 }
 
-/**
- * @brief 算子工厂实现
- * 参数映射: f1=fs, f2=s_num_b0, f3=s_num_b1, u1=s_den_a0 (a1固定为1.0)
- * 或通过更复杂的配置注入。
- */
-pipeline_stage_t *stage_transfer_fn_create(stream_engine_t *engine, const edge_stage_def_t *def) {
-    pipeline_stage_t *s = stream_stage_alloc_node(engine);
-    if (!s) return NULL;
+static pipeline_stage_t *_transfer_fn_build(stream_engine_t *engine,
+                                            pipeline_stage_storage_t *storage,
+                                            const edge_stage_def_t *def) {
+    if (!def) return NULL;
+    pipeline_stage_t *s;
+    if (storage) {
+        s = (pipeline_stage_t *)(void *)storage->raw;
+        memset(s, 0, sizeof(*s));
+        s->node_pooled = true;
+    } else {
+        s = stream_stage_alloc_node(engine);
+        if (!s) return NULL;
+    }
     transfer_fn_ctx_t *ctx = (transfer_fn_ctx_t *)s->storage_state;
     memset(ctx, 0, sizeof(*ctx));
 
@@ -44,10 +51,24 @@ pipeline_stage_t *stage_transfer_fn_create(stream_engine_t *engine, const edge_s
     ctx->filter = dsp_iir_create_in(&ctx->filter_store, 1, z_num, z_den);
     ctx->fs = fs;
 
-    snprintf(s->name, 31, "TF_S_to_Z");
+    snprintf(s->name, sizeof(s->name), "TF_S_to_Z");
     s->process = _transfer_fn_proc;
     s->priv_state = ctx;
     s->cleanup_state = NULL;
-
     return s;
+}
+
+/**
+ * @brief 算子工厂实现
+ * 参数映射: f1=fs, f2=s_num_b0, f3=s_num_b1, u1=s_den_a0 (a1固定为1.0)
+ * 或通过更复杂的配置注入。
+ */
+pipeline_stage_t *stage_transfer_fn_create(stream_engine_t *engine, const edge_stage_def_t *def) {
+    return _transfer_fn_build(engine, NULL, def);
+}
+
+pipeline_stage_t *stage_transfer_fn_create_in(pipeline_stage_storage_t *storage,
+                                              const edge_stage_def_t *def) {
+    if (!storage) return NULL;
+    return _transfer_fn_build(NULL, storage, def);
 }

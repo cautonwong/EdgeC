@@ -331,6 +331,34 @@ pipeline_stage_t *stage_reflex_logic_create_in(pipeline_stage_storage_t *storage
                                                double threshold, bool greater_than, double action_val);
 pipeline_stage_t *stage_rbe_create_in(pipeline_stage_storage_t *storage, double threshold_pct);
 
+// --- Caller-allocated algorithm stage constructors (#412) ---
+// Same ownership contract as the block above: storage == NULL returns NULL and
+// the node lives in storage with node_pooled = true (engine never frees it).
+pipeline_stage_t *stage_advanced_pid_create_in(pipeline_stage_storage_t *storage, double kp,
+                                               double ki, double kd, double setpoint,
+                                               double out_min, double out_max, uint32_t out_tag);
+pipeline_stage_t *stage_battery_guard_create_in(pipeline_stage_storage_t *storage,
+                                                const battery_limit_t *limits);
+pipeline_stage_t *stage_dsp_rms_create_in(pipeline_stage_storage_t *storage, uint32_t output_tag_id);
+pipeline_stage_t *stage_energy_integrator_create_in(pipeline_stage_storage_t *storage,
+                                                    uint32_t state_tag_id);
+pipeline_stage_t *stage_foc_core_create_in(pipeline_stage_storage_t *storage, uint32_t output_tag,
+                                           double v_dc, double dt, double kp_i, double ki_i);
+pipeline_stage_t *stage_iir_filter_create_in(pipeline_stage_storage_t *storage, uint32_t order,
+                                             const double *b, const double *a);
+pipeline_stage_t *stage_kinematics_create_in(pipeline_stage_storage_t *storage, uint32_t output_tag,
+                                             double l1, double l2);
+// Max moving-average window that fits in storage_state after _ma_st_t:
+// (2048 - aligned_offsetof(double)) / sizeof(double) = (2048 - 32) / 8 = 252.
+// standard_stages.c _Static_asserts the aligned offset + 252 doubles fit.
+#define STAGE_MOVING_AVERAGE_INLINE_MAX_WINDOW 252
+pipeline_stage_t *stage_moving_average_create_in(pipeline_stage_storage_t *storage,
+                                                 uint32_t window_size);
+pipeline_stage_t *stage_notch_filter_create_in(pipeline_stage_storage_t *storage, double f0,
+                                               double fs, double q_factor, uint32_t output_tag);
+pipeline_stage_t *stage_transfer_fn_create_in(pipeline_stage_storage_t *storage,
+                                              const edge_stage_def_t *def);
+
 // --- Stage factories (declared so definitions and callers share one signature) ---
 void stream_engine_register_sim_pipeline(stream_engine_t *engine, const stream_bus_port_t *bus, uint32_t trigger_tag, uint32_t target_tag);
 pipeline_stage_t *stage_energy_integrator_create(uint32_t state_tag_id);

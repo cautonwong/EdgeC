@@ -20,6 +20,8 @@ typedef struct {
     uint32_t output_tag;
 } notch_filter_ctx_t;
 
+_Static_assert(sizeof(notch_filter_ctx_t) <= 2048, "notch filter ctx exceeds stage state storage");
+
 /**
  * @brief 计算陷波器 IIR 系数
  * @param f0 陷波频率 (Hz)
@@ -66,12 +68,39 @@ static stage_ret_t _notch_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
     return STAGE_DROP;
 }
 
-static void _notch_cleanup(void *priv) {
-    notch_filter_ctx_t *ctx = (notch_filter_ctx_t *)priv;
-    if (ctx) {
-        if (ctx->iir) dsp_iir_free(ctx->iir);
-        free(ctx);
+static pipeline_stage_t *_notch_filter_build(pipeline_stage_storage_t *storage, double f0,
+                                             double fs, double q_factor, uint32_t output_tag) {
+    pipeline_stage_t *s;
+    if (storage) {
+        s = (pipeline_stage_t *)(void *)storage->raw;
+        memset(s, 0, sizeof(*s));
+        s->node_pooled = true;
+    } else {
+        s = calloc(1, sizeof(pipeline_stage_t));
+        if (!s) return NULL;
     }
+    notch_filter_ctx_t *ctx = (notch_filter_ctx_t *)s->storage_state;
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->output_tag = output_tag;
+
+    double b[3], a[3];
+    calc_notch_coeffs(f0, fs, q_factor, b, a);
+
+    // Order is 2, so arrays are size 3; storage lives in this stage instance.
+    ctx->iir = dsp_iir_create_in(&ctx->iir_storage, 2, b, a);
+    if (!ctx->iir) {
+        if (!storage) free(s);
+        return NULL;
+    }
+
+    strncpy(s->name, "NOTCH_FILTER", sizeof(s->name) - 1);
+    s->name[sizeof(s->name) - 1] = '\0';
+    s->process = _notch_proc;
+    s->priv_state = ctx;
+    s->cleanup_state = NULL;
+
+    LOG_INFO(LOG_CAT_CORE, "Notch Filter Stage Created: F0=%.1fHz, Fs=%.1fHz, Q=%.1f", f0, fs, q_factor);
+    return s;
 }
 
 /**
@@ -82,34 +111,13 @@ static void _notch_cleanup(void *priv) {
  * @param output_tag 输出 Tag
  */
 pipeline_stage_t *stage_notch_filter_create(double f0, double fs, double q_factor, uint32_t output_tag) {
-    pipeline_stage_t *s = calloc(1, sizeof(pipeline_stage_t));
-    if (!s) return NULL;
-    notch_filter_ctx_t *ctx = calloc(1, sizeof(notch_filter_ctx_t));
-    if (!ctx) {
-        free(s);
-        return NULL;
-    }
+    return _notch_filter_build(NULL, f0, fs, q_factor, output_tag);
+}
 
-    ctx->output_tag = output_tag;
-
-    double b[3], a[3];
-    calc_notch_coeffs(f0, fs, q_factor, b, a);
-    
-    // Order is 2, so arrays are size 3; storage lives in this stage instance.
-    ctx->iir = dsp_iir_create_in(&ctx->iir_storage, 2, b, a);
-    if (!ctx->iir) {
-        free(ctx);
-        free(s);
-        return NULL;
-    }
-
-    strncpy(s->name, "NOTCH_FILTER", 31);
-    s->process = _notch_proc;
-    s->priv_state = ctx;
-    s->cleanup_state = _notch_cleanup;
-
-    LOG_INFO(LOG_CAT_CORE, "Notch Filter Stage Created: F0=%.1fHz, Fs=%.1fHz, Q=%.1f", f0, fs, q_factor);
-    return s;
+pipeline_stage_t *stage_notch_filter_create_in(pipeline_stage_storage_t *storage, double f0,
+                                               double fs, double q_factor, uint32_t output_tag) {
+    if (!storage) return NULL;
+    return _notch_filter_build(storage, f0, fs, q_factor, output_tag);
 }
 
 pipeline_stage_t *stage_notch_filter_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *loader_ctx) {

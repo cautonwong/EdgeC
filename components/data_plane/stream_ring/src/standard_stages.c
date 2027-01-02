@@ -116,6 +116,13 @@ _Static_assert(sizeof(_sink_cfg_t) <= STAGE_STATE_CAP, "sink cfg exceeds stage s
 _Static_assert(sizeof(_ma_st_t) <= STAGE_STATE_CAP, "ma state exceeds stage state storage");
 _Static_assert(sizeof(_rbe_st_t) <= STAGE_STATE_CAP, "rbe state exceeds stage state storage");
 _Static_assert(sizeof(_kf_st_t) <= STAGE_STATE_CAP, "kf state exceeds stage state storage");
+/* Inline moving-average window sits in storage_state after _ma_st_t, aligned
+ * to double. STAGE_MOVING_AVERAGE_INLINE_MAX_WINDOW (stream_engine.h) must
+ * exactly fit inside STAGE_STATE_CAP. */
+#define MA_INLINE_WINDOW_OFFSET \
+    (((sizeof(_ma_st_t) + _Alignof(double) - 1) / _Alignof(double)) * _Alignof(double))
+_Static_assert(MA_INLINE_WINDOW_OFFSET + STAGE_MOVING_AVERAGE_INLINE_MAX_WINDOW * sizeof(double) <= STAGE_STATE_CAP,
+               "moving_average inline window capacity exceeds stage state storage");
 
 // --- Process Callbacks ---
 
@@ -594,18 +601,39 @@ pipeline_stage_t *stage_reflex_create_v2(const edge_stage_def_t *def, pipeline_l
                          (def->params.f2 > 0.5), def->params.f3);
 }
 
-pipeline_stage_t *stage_moving_average_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL;
-    uint32_t window_size = (uint32_t)def->params.u1;
+static pipeline_stage_t *_moving_average_build(stream_engine_t *engine,
+                                               pipeline_stage_storage_t *storage,
+                                               uint32_t window_size) {
     if (window_size == 0) window_size = 1;
-    pipeline_stage_t *s = _stage_node(engine, NULL, "moving_average", _ma_proc);
+    /* Reject before touching caller storage so a failed create_in leaves it intact. */
+    if (storage && window_size > STAGE_MOVING_AVERAGE_INLINE_MAX_WINDOW) return NULL;
+    pipeline_stage_t *s = _stage_node(engine, storage, "moving_average", _ma_proc);
     if (!s) return NULL;
     _ma_st_t *st = (_ma_st_t *)s->storage_state;
     memset(st, 0, sizeof(*st));
     st->size = window_size;
-    st->window = calloc(window_size, sizeof(double));
+    if (storage) {
+        double *window = (double *)(void *)(s->storage_state + MA_INLINE_WINDOW_OFFSET);
+        memset(window, 0, window_size * sizeof(double));
+        st->window = window;
+    } else {
+        st->window = calloc(window_size, sizeof(double));
+        if (!st->window) return NULL;
+        s->cleanup_state = _ma_cleanup;
+    }
     s->priv_state = st;
-    s->cleanup_state = _ma_cleanup;
     return s;
+}
+
+pipeline_stage_t *stage_moving_average_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
+    stream_engine_t *engine = ctx ? ctx->engine : NULL;
+    return _moving_average_build(engine, NULL, (uint32_t)def->params.u1);
+}
+
+pipeline_stage_t *stage_moving_average_create_in(pipeline_stage_storage_t *storage,
+                                                 uint32_t window_size) {
+    if (!storage) return NULL;
+    return _moving_average_build(NULL, storage, window_size);
 }
 
 static pipeline_stage_t *_rbe_build(stream_engine_t *engine, pipeline_stage_storage_t *storage,
@@ -676,14 +704,38 @@ pipeline_stage_t *stage_battery_guard_create_v2(const edge_stage_def_t *def, pip
 
 // --- V1 Wrappers (Compatibility) ---
 
-pipeline_stage_t *stage_battery_guard_create(battery_limit_t *limits) {
-    pipeline_stage_t *s = calloc(1, sizeof(pipeline_stage_t));
-    if (!s) return NULL;
+static pipeline_stage_t *_battery_guard_build(pipeline_stage_storage_t *storage,
+                                              const battery_limit_t *limits) {
+    pipeline_stage_t *s;
+    if (storage) {
+        if (!limits) return NULL;
+        s = (pipeline_stage_t *)(void *)storage->raw;
+        memset(s, 0, sizeof(*s));
+        s->node_pooled = true;
+        battery_limit_t *dst = (battery_limit_t *)s->storage_cfg;
+        memset(dst, 0, sizeof(*dst));
+        *dst = *limits;
+        s->priv_cfg = dst;
+    } else {
+        s = calloc(1, sizeof(pipeline_stage_t));
+        if (!s) return NULL;
+        s->priv_cfg = (void *)limits;
+        s->cleanup_cfg = free;
+    }
     strncpy(s->name, "batt_guard", 31);
+    s->name[sizeof(s->name) - 1] = '\0';
     s->process = _batt_proc;
-    s->priv_cfg = limits;
-    s->cleanup_cfg = free;
     return s;
+}
+
+pipeline_stage_t *stage_battery_guard_create(battery_limit_t *limits) {
+    return _battery_guard_build(NULL, limits);
+}
+
+pipeline_stage_t *stage_battery_guard_create_in(pipeline_stage_storage_t *storage,
+                                                const battery_limit_t *limits) {
+    if (!storage) return NULL;
+    return _battery_guard_build(storage, limits);
 }
 
 pipeline_stage_t *stage_filter_create(stream_engine_t *engine, uint32_t tag_id) {

@@ -13,6 +13,8 @@ typedef struct {
     uint64_t trace_counter;
 } dsp_rms_ctx_t;
 
+_Static_assert(sizeof(dsp_rms_ctx_t) <= 2048, "dsp_rms ctx exceeds stage state storage");
+
 /**
  * @brief RMS (均方根) 算法算子
  * 处理 PIPEMSG_TYPE_REF 类型的高频波形数据
@@ -56,26 +58,35 @@ static stage_ret_t _dsp_rms_proc(pipeline_stage_t *s, pipe_msg_t *msg) {
     return STAGE_OK;
 }
 
-static void _dsp_rms_cleanup(void *p) {
-    free(p);
+static pipeline_stage_t *_dsp_rms_build(pipeline_stage_storage_t *storage, uint32_t output_tag_id) {
+    pipeline_stage_t *s;
+    if (storage) {
+        s = (pipeline_stage_t *)(void *)storage->raw;
+        memset(s, 0, sizeof(*s));
+        s->node_pooled = true;
+    } else {
+        s = calloc(1, sizeof(pipeline_stage_t));
+        if (!s) return NULL;
+    }
+    dsp_rms_ctx_t *ctx = (dsp_rms_ctx_t *)s->storage_state;
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->output_tag_id = output_tag_id;
+
+    strncpy(s->name, "dsp_rms", sizeof(s->name) - 1);
+    s->name[sizeof(s->name) - 1] = '\0';
+    s->process = _dsp_rms_proc;
+    s->priv_state = ctx;
+    s->cleanup_state = NULL;
+    return s;
 }
 
 pipeline_stage_t *stage_dsp_rms_create(uint32_t output_tag_id) {
-    pipeline_stage_t *s = calloc(1, sizeof(pipeline_stage_t));
-    if (!s) return NULL;
-    strncpy(s->name, "dsp_rms", 31);
-    s->process = _dsp_rms_proc;
+    return _dsp_rms_build(NULL, output_tag_id);
+}
 
-    dsp_rms_ctx_t *ctx = calloc(1, sizeof(dsp_rms_ctx_t));
-    if (!ctx) {
-        free(s);
-        return NULL;
-    }
-    ctx->output_tag_id = output_tag_id;
-
-    s->priv_state = ctx;
-    s->cleanup_state = _dsp_rms_cleanup;
-    return s;
+pipeline_stage_t *stage_dsp_rms_create_in(pipeline_stage_storage_t *storage, uint32_t output_tag_id) {
+    if (!storage) return NULL;
+    return _dsp_rms_build(storage, output_tag_id);
 }
 
 pipeline_stage_t *stage_dsp_rms_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
