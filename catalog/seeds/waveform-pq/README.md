@@ -366,6 +366,56 @@ wpq_shm_decode + wpq_push`（含每 1024 帧一次的完整分析）：
     原语义覆盖旧捕获。格式是 **1999 版**（非 2013），无数字通道、无 CFF/INF
     伴随文件、无时标通道、无 2013 的 time_code / 采样率扩展。
 
+## 共享内存 → COMTRADE 导出（SHM meta 透传）
+
+`waveform_shm_comtrade.{h,c}` 把共享内存消费者的触发帧元数据接到 COMTRADE
+导出（不耦合进 `waveform_shm.h` 热路径头文件；零堆、无可变全局，只调用
+`wct_export_capture_file` 原子落盘）。
+
+- **meta 透传**：`wpq_shm_frame_meta_t {seq, ts_ns, device_id}` 来自每帧 64B
+  槽的 `seq / ts / device_id`。接受帧后更新 `consumer.last_frame`（`have_last_frame`），
+  窗口 / 事件回调除旧的 `on_window/on_event` 外新增 `on_window_meta/on_event_meta`
+  （`wpq_shm_consumer_set_meta_callbacks` 设置，`consumer_init` 清空；顺序为先旧
+  回调后 meta 回调；meta 为完成该窗 / 事件的那一帧）。`last_frame` 在回调前更新。
+  getter `wpq_shm_consumer_last_frame` / `..._capture_trigger` 在无有效值或参数
+  NULL 时返回 -1 且不写 `out`。
+- **消费者一致性门**（在 decode 通过之后、`wpq_push` 之前，先 device 后 ts）：
+  - **单设备绑定**：首帧被核接受后绑定 `device_id`；后续异设备帧计入
+    `rejected_device_mismatch` 并跳过；换设备或对核 `wpq_init/wpq_reset` 后须重新
+    `wpq_shm_consumer_init`。
+  - **ts 严格递增**：`ts_ns <= last_frame.ts_ns`（含等值）计入
+    `rejected_ts_rollback` 并跳过；不同采样时刻不得共用 ts。
+  - 拒绝帧不进核、不更新 `last_frame / capture_trigger / 绑定`、不触发回调；
+    其 `seq` 在核内形成与 CRC 拒绝同口径的缺口（受影响窗口 invalid，不产假特征）。
+  - `capture_trigger` meta 只在 `wpq_push` 接受该帧且
+    `capture_armed && capture_trigger_seq == seq && capture_trigger_index ==
+    push 前 frame_count` 时提交（重触发覆盖；index 判定防重复 seq 后帧误覆盖）。
+- **导出契约**（`wpq_shm_export_capture_comtrade(consumer, dir, base, station,
+  result)`，返回 `WCT_*` 码）：`consumer/core` 为 NULL、`!capture_ready`、
+  `!have_capture_trigger`、`capture_trigger.seq != wpq_capture_trigger_seq(core)`、
+  绑定 device 与触发帧 device 不一致均 `WCT_ERR_SOURCE` 且不建任何文件；
+  `dir/base/station` NULL/空（或 base/station 非法）返回 `WCT_ERR_ARG` 不建文件。
+  - CFG 行 1 `device_id` 字段 = 触发帧 `device_id` 的十进制 `"%u"`（有界栈缓冲）。
+  - `trigger_epoch_us = capture_trigger.ts_ns / 1000`（**亚微秒截断**，向下取整：
+    触发帧的 `ts_ns % 1000` 纳秒余数被丢弃；12800 SPS 的 78125 ns 采样间隔即
+    78.125 µs，截断后为 78 µs）；
+    `start_epoch_us = trigger_epoch_us - 80000`，CFG trigger 行解析回该值。
+  - `ts_ns` 必须为 Unix epoch 纳秒；胶水层把触发 epoch 限制在
+    `2000-01-01T00:00:00Z .. 2100-01-01T00:00:00Z`（与 DCU 698 epoch 下限同口径），
+    相对时间戳（如 `(seq-1)*78125` 落在 1970 年）以及溢出 / 越界值直接
+    `WCT_ERR_ARG`，不建文件；不修改既有 `waveform_comtrade` 校验范围。
+  - **边界**：不校验 `ts_ns` 与 `seq` 的速率精确关系（`ts_ns(seq) - ts_ns(seq-1)`
+    不必等于 78125 ns；生产者时钟抖动、gap 与回退/重复策略由上式约束）；DAT
+    相对时间戳仍由 `fs` 合成（既有口径），不来自逐帧元数据。
+- 测试：`tests/test_waveform_shm_comtrade_e2e.c`（ctest
+  `test_waveform_shm_comtrade_e2e` 与 catalog gcc-run）覆盖正向（epoch
+  2027-01-02T03:04:05.123456Z、device 424242、8 正常 + 6 Va 0.5pu sag + 4 恢复、
+  分块 encode→假环→pump、meta 对账、CFG 行 1/trigger/start/DAT 61460B/无 tmp/
+  不覆写）与负向（sag 段 CRC 翻位、device 不一致、ts 等值回退、相对 ts、篡改
+  capture_trigger meta / 参数与未就绪 fail-closed），断言计数与目录零残留。
+  `waveform_shm_test.c` 另补单元：meta 透传、首帧绑定、首帧被拒不解绑 / 不绑定、
+  单帧 device 不一致与 ts 等值/回退拒绝后同设备正 ts 帧仍可接受。
+
 ## 验证
 
 ```sh
@@ -393,8 +443,18 @@ gcc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
   catalog/seeds/waveform-pq/waveform_pq.c \
   catalog/seeds/waveform-pq/waveform_shm.c \
   catalog/seeds/waveform-pq/waveform_shm_test.c -lm -o /tmp/wpq_shmt_asan && /tmp/wpq_shmt_asan
+# 共享内存 → COMTRADE 端到端（gcc-run；meta 透传/绑定/回退/epoch/负向）
+gcc -std=c11 -Wall -Wextra -Werror \
+  -I catalog/seeds/waveform-pq -I components/edge_core/include \
+  catalog/seeds/waveform-pq/waveform_pq.c \
+  catalog/seeds/waveform-pq/waveform_shm.c \
+  catalog/seeds/waveform-pq/waveform_comtrade.c \
+  catalog/seeds/waveform-pq/waveform_shm_comtrade.c \
+  tests/test_waveform_shm_comtrade_e2e.c -lm -o /tmp/wpq_shm_ct_e2e && /tmp/wpq_shm_ct_e2e
 # 真 shmring 热路径 ctest（跨进程/背压/篡改/bench）
 ctest --test-dir build -R '^test_waveform_shm_hotpath$' --output-on-failure
+# SHM→COMTRADE e2e ctest
+ctest --test-dir build -R '^test_waveform_shm_comtrade_e2e$' --output-on-failure
 # catalog 全量（16 种子，含 eapp-host-run）
 python3 catalog/check_catalog.py
 # 单独 harness 场景

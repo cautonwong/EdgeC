@@ -20,6 +20,14 @@ if(ENABLE_ASAN OR ENABLE_TSAN OR ENABLE_UBSAN)
     target_compile_definitions(test_waveform_shm_hotpath PRIVATE EDGE_SANITIZER_BUILD=1)
 endif()
 
+add_edge_test(test_waveform_shm_comtrade_e2e test_waveform_shm_comtrade_e2e.c
+    ${CMAKE_SOURCE_DIR}/catalog/seeds/waveform-pq/waveform_pq.c
+    ${CMAKE_SOURCE_DIR}/catalog/seeds/waveform-pq/waveform_shm.c
+    ${CMAKE_SOURCE_DIR}/catalog/seeds/waveform-pq/waveform_comtrade.c
+    ${CMAKE_SOURCE_DIR}/catalog/seeds/waveform-pq/waveform_shm_comtrade.c)
+target_include_directories(test_waveform_shm_comtrade_e2e PRIVATE
+    ${CMAKE_SOURCE_DIR}/catalog/seeds/waveform-pq)
+
 add_edge_test(test_edge_tlv test_edge_tlv.c)
 
 add_edge_test(test_arbiter test_arbiter.c)

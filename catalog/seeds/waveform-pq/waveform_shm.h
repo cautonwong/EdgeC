@@ -121,6 +121,49 @@ typedef int (*wpq_shm_read_fn)(void *ctx, uint64_t *cursor,
 typedef void (*wpq_shm_window_fn)(void *user, const wpq_features_t *f);
 typedef void (*wpq_shm_event_fn)(void *user, const wpq_event_t *ev);
 
+/* Metadata carried by one accepted frame.  seq/ts_ns/device_id are the values
+ * decoded from that frame's 64-byte slot. */
+typedef struct {
+    uint64_t seq;
+    uint64_t ts_ns;
+    uint32_t device_id;
+} wpq_shm_frame_meta_t;
+
+/* Extended callbacks receive the meta of the frame that completed the window
+ * or event.  When both an old and a meta callback are registered, the old
+ * callback is invoked first, then the meta callback. */
+typedef void (*wpq_shm_window_meta_fn)(void *user, const wpq_features_t *f,
+                                       const wpq_shm_frame_meta_t *meta);
+typedef void (*wpq_shm_event_meta_fn)(void *user, const wpq_event_t *ev,
+                                      const wpq_shm_frame_meta_t *meta);
+
+/* Consumer state.  The meta/consistency fields below were appended after the
+ * pre-existing fields (existing field order and offsets are unchanged), so
+ * source code that only touches the old fields keeps compiling, but the struct
+ * size changed and every translation unit using it MUST be recompiled and the
+ * consumer MUST be initialised via wpq_shm_consumer_init() (setters may be
+ * called afterwards).
+ *
+ * Consistency contract (enforced in wpq_shm_pump after decode succeeds and
+ * before wpq_push):
+ *   - single device binding: the first frame accepted by the core binds
+ *     bound_device_id; any later frame with a different device_id is rejected
+ *     as rejected_device_mismatch.  Switching devices (or calling wpq_reset /
+ *     wpq_init on the core) requires a fresh wpq_shm_consumer_init.
+ *   - timestamps must be strictly increasing: a frame with
+ *     ts_ns <= last_frame.ts_ns is rejected as rejected_ts_rollback (equal is
+ *     also rejected; distinct samples must carry distinct timestamps).
+ *   - rejected frames never enter the core, never update last_frame /
+ *     capture_trigger / binding and never fire callbacks.  Because they never
+ *     reach wpq_push, a rejected frame's seq becomes a seq gap in the core
+ *     exactly like a CRC-rejected frame (the affected window is marked
+ *     invalid; no fake features or events).
+ *   - last_frame and (on a new capture trigger) capture_trigger are committed
+ *     only after wpq_push accepts the frame, before window/event callbacks.
+ *   - ts_ns is an opaque producer timestamp for the analysis core; to export a
+ *     capture to COMTRADE through waveform_shm_comtrade it MUST be a Unix
+ *     epoch timestamp in nanoseconds.
+ */
 typedef struct {
     wpq_state_t *core;          /* caller-owned analysis core */
     uint64_t cursor;            /* ring read cursor handed to read_fn */
@@ -137,13 +180,39 @@ typedef struct {
     wpq_shm_window_fn on_window;
     wpq_shm_event_fn on_event;
     void *user;
+    /* Appended fields (see contract above). */
+    uint64_t rejected_device_mismatch;
+    uint64_t rejected_ts_rollback;
+    wpq_shm_frame_meta_t last_frame;
+    int have_last_frame;
+    uint32_t bound_device_id;
+    int have_bound_device;
+    wpq_shm_frame_meta_t capture_trigger;
+    int have_capture_trigger;
+    wpq_shm_window_meta_fn on_window_meta;
+    wpq_shm_event_meta_fn on_event_meta;
 } wpq_shm_consumer_t;
 
-/* Initialise a consumer: cursor/frames_ok/counters zeroed, callbacks attached
- * (either callback may be NULL). */
+/* Initialise a consumer: cursor/frames_ok/counters and meta state zeroed,
+ * callbacks attached (any callback may be NULL; the meta callbacks start
+ * NULL and can be set with wpq_shm_consumer_set_meta_callbacks). */
 void wpq_shm_consumer_init(wpq_shm_consumer_t *consumer, wpq_state_t *core,
                            wpq_shm_window_fn on_window,
                            wpq_shm_event_fn on_event, void *user);
+
+/* Attach or clear the extended meta callbacks (either may be NULL).  Does not
+ * change the old callbacks or any state/counters. */
+void wpq_shm_consumer_set_meta_callbacks(
+    wpq_shm_consumer_t *consumer, wpq_shm_window_meta_fn on_window_meta,
+    wpq_shm_event_meta_fn on_event_meta);
+
+/* Copy the metadata of the last accepted frame / the capture trigger frame.
+ * Return 0 on success; return -1 without writing *out when consumer or out is
+ * NULL or no valid frame / capture trigger has been recorded. */
+int wpq_shm_consumer_last_frame(const wpq_shm_consumer_t *consumer,
+                                wpq_shm_frame_meta_t *out);
+int wpq_shm_consumer_capture_trigger(const wpq_shm_consumer_t *consumer,
+                                     wpq_shm_frame_meta_t *out);
 
 /* Pump up to max_frames slots from the ring into the analysis core.
  * max_frames == 0 performs no read and returns 0 (bounded backpressure).
@@ -152,8 +221,15 @@ void wpq_shm_consumer_init(wpq_shm_consumer_t *consumer, wpq_state_t *core,
  * counted by reason and the pump continues with the next slot without
  * blocking; frames skipped by ring overwrite are added to ring_dropped.
  * wpq_push() results are dispatched: WINDOW increments windows (and
- * windows_invalid when features.valid is false) then calls on_window; EVENT
- * increments events then calls on_event.  features/event live on the stack. */
+ * windows_invalid when features.valid is false) then calls on_window and
+ * on_window_meta in that order; EVENT increments events then calls on_event
+ * and on_event_meta in that order.  features/event live on the stack.
+ * After decode, device binding and timestamp monotonicity are checked (device
+ * first, then ts); rejected frames are counted in rejected_device_mismatch /
+ * rejected_ts_rollback and skipped without touching the core or meta state.
+ * On a new capture trigger (core capture_armed && capture_trigger_seq == seq
+ * && capture_trigger_index == pre-push frame_count), capture_trigger is
+ * recorded from that frame's meta (a later trigger overwrites it). */
 int wpq_shm_pump(wpq_shm_consumer_t *consumer, wpq_shm_read_fn read_fn,
                  void *ctx, uint32_t max_frames);
 
