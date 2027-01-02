@@ -417,7 +417,7 @@ static UA_StatusCode _method_trampoline(UA_Server *server, const UA_NodeId *sess
         }
         const UA_String *s = (const UA_String *)input[i].data;
         if (!s || s->length >= sizeof(argbuf[i])) return UA_STATUSCODE_BADINVALIDARGUMENT;
-        memcpy(argbuf[i], s->data, s->length);
+        if (s->length > 0) memcpy(argbuf[i], s->data, s->length);
         argbuf[i][s->length] = '\0';
         args[i] = argbuf[i];
     }

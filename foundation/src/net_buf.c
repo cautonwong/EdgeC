@@ -218,7 +218,8 @@ void *net_buf_simple_add(struct net_buf_simple *buf, size_t len) {
 void *net_buf_simple_add_mem(struct net_buf_simple *buf, const void *mem, size_t len) {
     void *ptr = net_buf_simple_add(buf, len);
     if (!ptr) return NULL;
-    return memcpy(ptr, mem, len);
+    if (len > 0u) memcpy(ptr, mem, len);
+    return ptr;
 }
 
 void *net_buf_simple_pull(struct net_buf_simple *buf, size_t len) {

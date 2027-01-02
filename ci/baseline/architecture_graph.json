@@ -4099,7 +4099,7 @@
     {
       "kind": "include-ambiguous",
       "file": "infra/core/include/datahub_ops.h",
-      "detail": "datahub_ops.h: acq/bacnet_codec/calibration/can_j1939_codec/control/dlms_cosem_codec/dlt698_codec/edge_api/edge_app_host/edge_core/edge_io/edge_mcp/edge_mgmt/edge_north/edge_runtime/edge_session/event/modbus_codec/ota_state_machine/paramset/time/wal_ring_store",
+      "detail": "datahub_ops.h: acq/bacnet_codec/calibration/can_j1939_codec/control/dlms_cosem_codec/dlt698_codec/edge_api/edge_app_host/edge_core/edge_io/edge_mcp/edge_mgmt/edge_north/edge_runtime/edge_session/event/modbus_codec/opcua_client/ota_state_machine/paramset/time/wal_ring_store",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
     },
     {
