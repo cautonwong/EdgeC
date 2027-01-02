@@ -38,7 +38,8 @@ manifest `entry_sha256`, and `lang/ts/fake_host.c` runs the stripped product on
 sliding average publishes 221.0. The host component is linked into
 `targets/app-host` (iems product closure and full build), and the signed
 `.eapp` packaging/install/launcher path is documented in `sdk/README.md`; it is
-not verified on real hardware.
+not verified on real hardware. 二开者从零生成脚手架到签名打包 + 本地仿真的
+一条命令流程见 `docs/ts-eapp-quickstart.md`。
 
 ## Northbound samples
 
