@@ -839,6 +839,49 @@ static int copy_file(const char *src, const char *dst) {
     return 0;
 }
 
+/* Make the TSan suppressions file reachable after the launcher drops to an
+ * unprivileged uid: the workspace path in TSAN_OPTIONS is not readable by
+ * nobody. Copy it into g_tmp (0755) as 0644 and replace only the
+ * suppressions= value, preserving all other options verbatim. Returns 1 when
+ * an override was prepared, 0 when TSAN_OPTIONS is unset or has no
+ * suppressions entry, -1 on error. */
+static int prepare_unprivileged_tsan_options(char *out, size_t out_cap) {
+    const char *tsan = getenv("TSAN_OPTIONS");
+    if (!tsan || !tsan[0]) return 0;
+    static const char key[] = "suppressions=";
+    const char *found = NULL;
+    for (const char *p = tsan; *p;) {
+        if (strncmp(p, key, sizeof(key) - 1) == 0) {
+            found = p;
+            break;
+        }
+        const char *colon = strchr(p, ':');
+        if (!colon) break;
+        p = colon + 1;
+    }
+    if (!found) return 0;
+    const char *value = found + sizeof(key) - 1;
+    const char *value_end = strchr(value, ':');
+    if (!value_end) value_end = value + strlen(value);
+    size_t src_len = (size_t)(value_end - value);
+    if (src_len == 0 || src_len >= 1024) return -1;
+    char src[1024];
+    memcpy(src, value, src_len);
+    src[src_len] = '\0';
+    char dst[256];
+    int dn = snprintf(dst, sizeof(dst), "%s/tsan.supp", g_tmp);
+    if (dn <= 0 || (size_t)dn >= sizeof(dst)) return -1;
+    if (copy_file(src, dst) != 0 || chmod(dst, 0644) != 0) return -1;
+    size_t prefix_len = (size_t)(value - tsan);
+    size_t dst_len = strlen(dst);
+    size_t suffix_len = strlen(value_end);
+    if (prefix_len + dst_len + suffix_len + 1 > out_cap) return -1;
+    memcpy(out, tsan, prefix_len);
+    memcpy(out + prefix_len, dst, dst_len);
+    memcpy(out + prefix_len + dst_len, value_end, suffix_len + 1);
+    return 1;
+}
+
 /* Copy non-system shared libraries needed by the launcher into a directory
  * readable by the unprivileged test uid: build trees link .local libraries
  * with mode 0770, which the dropped uid cannot open once the launcher is
@@ -2657,9 +2700,18 @@ static void test_unprivileged_launcher_via_root_helper(void **state) {
              launcher_copy_dir, old_ld && old_ld[0] ? ":" : "",
              old_ld && old_ld[0] ? old_ld : "");
 
+    char launcher_tsan_options[1024];
+    int tsan_override =
+        prepare_unprivileged_tsan_options(launcher_tsan_options, sizeof(launcher_tsan_options));
+    assert_true(tsan_override >= 0);
+
     pid_t launcher_pid = fork();
     assert_true(launcher_pid >= 0);
     if (launcher_pid == 0) {
+        if (tsan_override > 0 &&
+            setenv("TSAN_OPTIONS", launcher_tsan_options, 1) != 0) {
+            _exit(123);
+        }
         setenv("LD_LIBRARY_PATH", launcher_prefix_libs, 1);
         gid_t groups[8];
         int ngroups = 0;
