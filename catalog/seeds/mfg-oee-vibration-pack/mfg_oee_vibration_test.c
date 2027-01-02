@@ -307,7 +307,7 @@ static void test_vib_sine_analytic(void) {
     cfg.confirm_windows = 1;
     cfg.vib_window_size = 256;
     const double pi = 3.14159265358979323846;
-    double samples[256];
+    static double samples[256];
     for (int n = 0; n < 256; n++) {
         samples[n] = 2.0 * sin(2.0 * pi * (double)n / 256.0);
     }
@@ -349,7 +349,7 @@ static void test_vib_impulse_analytic(void) {
     cfg.maint_hysteresis_band = 1.0;
     cfg.confirm_windows = 1;
     cfg.vib_window_size = 256;
-    double samples[256];
+    static double samples[256];
     samples[0] = 100.0;
     for (int i = 1; i < 256; i++) samples[i] = 0.0;
     mfg_state_t st;
