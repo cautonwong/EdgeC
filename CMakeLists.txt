@@ -450,6 +450,7 @@ else()
         components/event
         components/time
         components/control
+        components/calibration
         components/paramset
         components/wal_ring_store
         components/ota_state_machine
