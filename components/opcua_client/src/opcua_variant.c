@@ -270,7 +270,7 @@ void oua_decode_variant_r(oua_reader_t *r, opcua_variant_t *out, int depth) {
         r->st = OPCUA_CLIENT_ERR_TOO_LARGE;
         return;
     }
-    if (count > r->len - r->pos) {
+    if (r->pos > r->len || count > r->len - r->pos) {
         r->st = OPCUA_CLIENT_ERR_PROTOCOL;
         return;
     }

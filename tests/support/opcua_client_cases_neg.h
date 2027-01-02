@@ -708,4 +708,141 @@ static void test_neg_result_cap_exceeded(void **state) {
     test_ctx_teardown(&t);
 }
 
+static void test_neg_empty_chunk_body(void **state) {
+    (void)state;
+    char scratch[64];
+    opcua_nodeid_t node;
+    assert_int_equal(opcua_nodeid_parse("ns=2;s=EmptyChunk", &node, scratch,
+                                        sizeof(scratch)), 0);
+    opcua_read_request_t req = {&node, OPCUA_ATTRIBUTE_ID_VALUE};
+    {
+        test_ctx_t t;
+        test_ctx_setup(&t, NULL);
+        test_handshake(&t, 100, 400000);
+        assert_int_equal(opcua_client_start_read(t.client, 200, &req, 1,
+                                                 OPCUA_TIMESTAMPS_NEITHER, 0.0), 0);
+        assert_int_equal(opcua_client_poll(t.client, 200), 0);
+        assert_true(test_server_read(&t, 500));
+        /* Zero-length intermediate ('C') chunk must be rejected fail-closed. */
+        test_srv_send_sym_frame(t.sfd, "MSG", 'C', t.channel, t.token,
+                                t.server_seq++, t.last_reqid, NULL, 0);
+        assert_int_equal(opcua_client_poll(t.client, 200),
+                         OPCUA_CLIENT_ERR_PROTOCOL);
+        assert_int_equal(t.last_err, OPCUA_CLIENT_ERR_PROTOCOL);
+        assert_int_equal(t.error_count, 1);
+        assert_int_equal(opcua_client_state(t.client), OPCUA_CLIENT_STATE_BACKOFF);
+        assert_int_equal(t.response_count, 0);
+        test_ctx_teardown(&t);
+    }
+    {
+        test_ctx_t t;
+        test_ctx_setup(&t, NULL);
+        test_handshake(&t, 100, 400000);
+        assert_int_equal(opcua_client_start_read(t.client, 200, &req, 1,
+                                                 OPCUA_TIMESTAMPS_NEITHER, 0.0), 0);
+        assert_int_equal(opcua_client_poll(t.client, 200), 0);
+        assert_true(test_server_read(&t, 500));
+        /* Zero-length final ('F') chunk must be rejected fail-closed. */
+        test_srv_send_sym_frame(t.sfd, "MSG", 'F', t.channel, t.token,
+                                t.server_seq++, t.last_reqid, NULL, 0);
+        assert_int_equal(opcua_client_poll(t.client, 200),
+                         OPCUA_CLIENT_ERR_PROTOCOL);
+        assert_int_equal(t.last_err, OPCUA_CLIENT_ERR_PROTOCOL);
+        assert_int_equal(t.error_count, 1);
+        assert_int_equal(opcua_client_state(t.client), OPCUA_CLIENT_STATE_BACKOFF);
+        assert_int_equal(t.response_count, 0);
+        test_ctx_teardown(&t);
+    }
+}
+
+static void test_neg_empty_policy_id(void **state) {
+    (void)state;
+    test_ctx_t t;
+    test_ctx_setup(&t, NULL);
+    assert_int_equal(opcua_client_start(t.client, 100), 0);
+    assert_int_equal(opcua_client_poll(t.client, 100), 0);
+    assert_true(test_server_read(&t, 500));
+    assert_int_equal(memcmp(t.frame.type, "HEL", 3), 0);
+    test_srv_send_ack(t.sfd, 8192, 8192, 65536, 64);
+    assert_int_equal(opcua_client_poll(t.client, 100), 0);
+    assert_true(test_server_read(&t, 500));
+    assert_int_equal(memcmp(t.frame.type, "OPN", 3), 0);
+    test_send_opn_response(&t, 1, 1, 400000);
+    assert_int_equal(opcua_client_poll(t.client, 100), 0);
+    assert_true(test_server_read(&t, 500));
+    assert_int_equal(memcmp(t.frame.type, "MSG", 3), 0);
+    {
+        bw_t body;
+        bw_init(&body);
+        bw_typeid(&body, 464);
+        bw_create_session_resp_body_policy(&body, "");
+        test_send_msg_body(&t, body.b, body.n);
+    }
+    assert_int_equal(opcua_client_poll(t.client, 100), 0);
+    assert_int_equal(opcua_client_state(t.client),
+                     OPCUA_CLIENT_STATE_ACTIVATING);
+    assert_int_equal(t.error_count, 0);
+    assert_true(test_server_read(&t, 500));
+    assert_int_equal(memcmp(t.frame.type, "MSG", 3), 0);
+    assert_int_equal(t.frame.chunk, 'F');
+    {
+        br_t r;
+        br_init(&r, t.frame.body, t.frame.body_len);
+        uint32_t id = 0;
+        assert_true(br_read_typeid(&r, &id));
+        assert_int_equal(id, 467); /* ActivateSessionRequest */
+        br_skip_request_header(&r);
+        br_skip_string(&r); /* clientSignature.algorithm */
+        br_skip_string(&r); /* clientSignature.signature */
+        assert_int_equal(br_u32(&r), 0); /* clientSoftwareCertificates */
+        assert_int_equal(br_u32(&r), 0); /* localeIds */
+        br_skip_nodeid(&r);              /* AnonymousIdentityToken type id */
+        assert_int_equal(br_u8(&r), 1);  /* binary body */
+        assert_int_equal(br_u32(&r), 4); /* empty policyId string length */
+        const char *pid = NULL;
+        size_t pid_len = 99;
+        bool pid_null = true;
+        br_read_string(&r, &pid, &pid_len, &pid_null);
+        assert_false(r.err);
+        assert_false(pid_null);
+        assert_int_equal(pid_len, 0u);
+    }
+    test_send_activate_response(&t);
+    assert_int_equal(opcua_client_poll(t.client, 100), 0);
+    assert_int_equal(opcua_client_state(t.client), OPCUA_CLIENT_STATE_ACTIVE);
+    assert_int_equal(t.error_count, 0);
+
+    /* Session remains usable after an empty policy id. */
+    char scratch[64];
+    opcua_nodeid_t node;
+    assert_int_equal(opcua_nodeid_parse("ns=2;s=AfterEmptyPolicy", &node, scratch,
+                                        sizeof(scratch)), 0);
+    opcua_read_request_t req = {&node, OPCUA_ATTRIBUTE_ID_VALUE};
+    assert_int_equal(opcua_client_start_read(t.client, 200, &req, 1,
+                                             OPCUA_TIMESTAMPS_NEITHER, 0.0), 0);
+    assert_int_equal(opcua_client_poll(t.client, 200), 0);
+    assert_true(test_server_read(&t, 500));
+    {
+        bw_t body;
+        bw_init(&body);
+        bw_typeid(&body, 634);
+        bw_response_header(&body, 0, 0);
+        bw_i32(&body, 1);
+        bw_u8(&body, 0x01);
+        bw_variant_double(&body, 4.5);
+        bw_i32(&body, 0);
+        test_send_msg_body(&t, body.b, body.n);
+    }
+    assert_int_equal(opcua_client_poll(t.client, 200), 0);
+    assert_int_equal(t.response_count, 1);
+    {
+        double got = 0.0;
+        assert_int_equal(opcua_variant_get_double(
+                             &t.last_result.read.values[0].value, 0, &got),
+                         0);
+        assert_true(got == 4.5);
+    }
+    test_ctx_teardown(&t);
+}
+
 #endif /* EDGEC_OPCUA_CLIENT_CASES_NEG_H */

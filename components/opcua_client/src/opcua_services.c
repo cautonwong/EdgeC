@@ -336,7 +336,9 @@ static void _decode_endpoint_description(oua_reader_t *r,
         if (endpoint_none && token_type == 0u && !out->has_policy_id &&
             !policy_id.is_null && policy_id.data != NULL &&
             policy_id.len <= sizeof(out->policy_id)) {
-            memcpy(out->policy_id, policy_id.data, policy_id.len);
+            if (policy_id.len > 0u) {
+                memcpy(out->policy_id, policy_id.data, policy_id.len);
+            }
             out->policy_id_len = policy_id.len;
             out->has_policy_id = true;
         }

@@ -1169,6 +1169,8 @@ int main(void) {
         cmocka_unit_test(test_timeout_backoff_reconnect_renew),
         cmocka_unit_test(test_dual_profile_yaml_read_wire),
         cmocka_unit_test(test_neg_result_cap_exceeded),
+        cmocka_unit_test(test_neg_empty_chunk_body),
+        cmocka_unit_test(test_neg_empty_policy_id),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

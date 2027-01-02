@@ -153,7 +153,9 @@ int oua_client_rx_bytes(opcua_client_t *client, uint64_t now_ms,
         if (!client->rx_in_payload) {
             size_t need = 8u - client->rx_hdr_have;
             size_t take = len - off < need ? len - off : need;
-            memcpy(client->rx_hdr + client->rx_hdr_have, data + off, take);
+            if (take > 0u) {
+                memcpy(client->rx_hdr + client->rx_hdr_have, data + off, take);
+            }
             client->rx_hdr_have += take;
             off += take;
             if (client->rx_hdr_have < 8u) continue;
@@ -491,7 +493,7 @@ static int _handle_symmetric_chunk(opcua_client_t *c, uint64_t now_ms, char chun
             return oua_cli_fail_set(fail, OPCUA_CLIENT_ERR_TOO_LARGE, 0,
                                     "message exceeds local buffer");
         }
-        memcpy(c->rx_msg_buf + c->rx_msg_len, body, body_len);
+        if (body_len > 0u) memcpy(c->rx_msg_buf + c->rx_msg_len, body, body_len);
         c->rx_msg_len += body_len;
         return OPCUA_CLIENT_OK;
     }
@@ -711,7 +713,9 @@ static int _process_message(opcua_client_t *c, uint64_t now_ms, const uint8_t *b
             }
             c->has_auth_token = true;
             if (res.has_policy_id && res.policy_id_len <= sizeof(c->user_token_policy_id)) {
-                memcpy(c->user_token_policy_id, res.policy_id, res.policy_id_len);
+                if (res.policy_id_len > 0u) {
+                    memcpy(c->user_token_policy_id, res.policy_id, res.policy_id_len);
+                }
                 c->user_token_policy_id_len = res.policy_id_len;
                 c->has_user_token_policy_id = true;
             }

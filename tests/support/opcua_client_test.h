@@ -171,7 +171,7 @@ static inline void bw_open_secure_channel_resp_body(
     bw_null_bytes(w); /* serverNonce */
 }
 
-static inline void bw_create_session_resp_body(bw_t *w) {
+static inline void bw_create_session_resp_body_policy(bw_t *w, const char *policy_id) {
     bw_response_header(w, 0, 0);
     bw_nodeid_num(w, 1, 10); /* sessionId */
     bw_nodeid_num(w, 1, 11); /* authenticationToken */
@@ -191,7 +191,7 @@ static inline void bw_create_session_resp_body(bw_t *w) {
     bw_u32(w, 1);     /* securityMode = None */
     bw_str(w, "http://opcfoundation.org/UA/SecurityPolicy#None");
     bw_i32(w, 1); /* userIdentityTokens count */
-    bw_str(w, "anonymous");
+    bw_str(w, policy_id);
     bw_u32(w, 0); /* Anonymous */
     bw_null_str(w); /* issuedTokenType */
     bw_null_str(w); /* issuerEndpointUrl */
@@ -202,6 +202,10 @@ static inline void bw_create_session_resp_body(bw_t *w) {
     bw_null_str(w);   /* serverSignature.algorithm */
     bw_null_bytes(w); /* serverSignature.signature */
     bw_u32(w, 0);     /* maxRequestMessageSize */
+}
+
+static inline void bw_create_session_resp_body(bw_t *w) {
+    bw_create_session_resp_body_policy(w, "anonymous");
 }
 
 static inline void bw_activate_session_resp_body(bw_t *w) {

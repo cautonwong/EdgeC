@@ -217,7 +217,7 @@ void oua_rd_string(oua_reader_t *r, size_t max_len, opcua_string_t *out) {
         r->st = OPCUA_CLIENT_ERR_TOO_LARGE;
         return;
     }
-    if (len > r->len - r->pos) {
+    if (r->pos > r->len || len > r->len - r->pos) {
         r->st = OPCUA_CLIENT_ERR_PROTOCOL;
         return;
     }
@@ -245,7 +245,7 @@ void oua_rd_bytes(oua_reader_t *r, size_t max_len, opcua_bytes_t *out) {
         r->st = OPCUA_CLIENT_ERR_TOO_LARGE;
         return;
     }
-    if (len > r->len - r->pos) {
+    if (r->pos > r->len || len > r->len - r->pos) {
         r->st = OPCUA_CLIENT_ERR_PROTOCOL;
         return;
     }
@@ -275,7 +275,7 @@ void oua_rd_array_count(oua_reader_t *r, size_t max_items, bool *is_null,
         r->st = OPCUA_CLIENT_ERR_TOO_LARGE;
         return;
     }
-    if (c > r->len - r->pos) {
+    if (r->pos > r->len || c > r->len - r->pos) {
         r->st = OPCUA_CLIENT_ERR_PROTOCOL;
         return;
     }
