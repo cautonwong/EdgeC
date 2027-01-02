@@ -422,6 +422,8 @@ void xbus_slave_fill_image(xbus_slave_t *s, const uint8_t *image, uint16_t len,
 void xbus_bus_init(xbus_bus_t *bus);
 xbus_slave_t *xbus_bus_add_slave(xbus_bus_t *bus, uint8_t addr, uint32_t serial);
 int xbus_bus_master_tx(void *ctx, const uint8_t *data, size_t len);
+/* Deliver queued master requests to slaves (master->slaves half only). */
+void xbus_bus_dispatch(xbus_bus_t *bus, uint64_t now_ms);
 void xbus_bus_pump(xbus_bus_t *bus, xbus_master_t *m, uint64_t now_ms);
 
 /* ---- 场景套件（tests/test_xbus.c 与 main.c --selftest 共用） ---- */
