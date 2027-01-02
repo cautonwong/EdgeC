@@ -3002,6 +3002,9 @@ bacnet_codec_t *bacnet_codec_create_in(void *storage, size_t storage_size,
     if (!storage || storage_size < sizeof(struct bacnet_codec_s)) {
         return NULL;
     }
+    if (((uintptr_t)storage % _Alignof(struct bacnet_codec_s)) != 0u) {
+        return NULL;
+    }
     if (!cfg_valid(cfg)) {
         return NULL;
     }
@@ -3504,6 +3507,9 @@ int bacnet_handle_apdu(bacnet_codec_t *st, const uint8_t *apdu, size_t len, uint
     }
     *resp_len = 0;
     *has_response = false;
+    if (len == 0u) {
+        return BACNET_ERR_MALFORMED;
+    }
     bacnet_apdu_header_t hdr;
     int rc = bacnet_apdu_decode_header(apdu, len, &hdr);
     if (rc != BACNET_OK) {
@@ -3859,7 +3865,7 @@ int bacnet_wrap_ip(uint8_t function, const uint8_t *origin_addr, bool expecting_
     if (!bvll_function_valid(function)) {
         return BACNET_ERR_UNSUPPORTED;
     }
-    if (apdu_len > 0 && !apdu) {
+    if (apdu_len == 0u || !apdu) {
         return BACNET_ERR_ARG;
     }
     if (function == BACNET_BVLL_FORWARDED_NPDU && !origin_addr) {
@@ -3915,6 +3921,9 @@ int bacnet_unwrap_ip(const uint8_t *buf, size_t len, uint8_t *function,
         *apdu_len = 0;
         return BACNET_OK;
     }
+    if (npdu->payload_len == 0u) {
+        return BACNET_ERR_MALFORMED;
+    }
     *apdu = npdu->payload;
     *apdu_len = npdu->payload_len;
     return BACNET_OK;
@@ -3924,6 +3933,11 @@ int bacnet_unwrap_ip(const uint8_t *buf, size_t len, uint8_t *function,
 /* MS/TP frame codec                                                          */
 /* ------------------------------------------------------------------------- */
 
+/*
+ * Header CRC-8 per ASHRAE 135 Annex G: reflected (LSB-first) polynomial
+ * x^8 + x^7 + 1, i.e. reflected constant 0x81, init 0xFF, xorout 0xFF.
+ * Standard vector: crc8(00 05 04 00 00) == 0x37.
+ */
 uint8_t bacnet_mstp_crc8(const uint8_t *buf, size_t len) {
     if (!buf && len > 0) {
         return 0;
@@ -3932,16 +3946,24 @@ uint8_t bacnet_mstp_crc8(const uint8_t *buf, size_t len) {
     for (size_t i = 0; i < len; i++) {
         crc ^= buf[i];
         for (unsigned bit = 0; bit < 8u; bit++) {
-            if ((crc & 0x80u) != 0) {
-                crc = (uint8_t)((uint8_t)(crc << 1) ^ 0x07u);
+            if ((crc & 0x01u) != 0) {
+                crc = (uint8_t)((crc >> 1) ^ 0x81u);
             } else {
-                crc = (uint8_t)(crc << 1);
+                crc = (uint8_t)(crc >> 1);
             }
         }
     }
     return (uint8_t)(crc ^ 0xFFu);
 }
 
+/*
+ * Data CRC-16 per ASHRAE 135 Annex G: reflected polynomial 0x8408
+ * (x^16 + x^12 + x^5 + 1), init 0xFFFF, xorout 0xFFFF.
+ * Standard vector: crc16(01 00 10 08) == 0xF9BC.
+ * The returned value is NOT byte-swapped: on the wire it is transmitted
+ * little-endian (low byte first), so 0xF9BC is written BC F9 by
+ * bacnet_mstp_encode() and reassembled little-endian by bacnet_mstp_decode().
+ */
 uint16_t bacnet_mstp_crc16(const uint8_t *buf, size_t len) {
     if (!buf && len > 0) {
         return 0;
@@ -3951,7 +3973,7 @@ uint16_t bacnet_mstp_crc16(const uint8_t *buf, size_t len) {
         crc ^= (uint16_t)buf[i];
         for (unsigned bit = 0; bit < 8u; bit++) {
             if ((crc & 0x0001u) != 0) {
-                crc = (uint16_t)((crc >> 1) ^ 0xA001u);
+                crc = (uint16_t)((crc >> 1) ^ 0x8408u);
             } else {
                 crc = (uint16_t)(crc >> 1);
             }
@@ -4004,6 +4026,7 @@ int bacnet_mstp_encode(uint8_t frame_type, uint8_t dest, uint8_t src, const uint
     if (data_len > 0) {
         memcpy(out + 8, data, data_len);
         uint16_t crc16 = bacnet_mstp_crc16(out + 8, data_len);
+        /* CRC-16 wire byte order is little-endian: low byte (crc16 & 0xFF) first. */
         out[8 + data_len] = (uint8_t)(crc16 & 0xFFu);
         out[9 + data_len] = (uint8_t)(crc16 >> 8);
     }
@@ -4044,6 +4067,7 @@ int bacnet_mstp_decode(const uint8_t *buf, size_t len, bacnet_mstp_frame_t *out)
     }
     if (data_len > 0) {
         uint16_t expected = bacnet_mstp_crc16(buf + 8, (size_t)data_len);
+        /* Reassemble the wire CRC-16 little-endian (low byte first) to compare. */
         uint16_t got = (uint16_t)((uint16_t)buf[8 + data_len] |
                                   ((uint16_t)buf[9 + data_len] << 8));
         if (expected != got) {

@@ -547,6 +547,15 @@ typedef struct {
     const uint8_t *data; /* view into input; NULL when data_len == 0 */
 } bacnet_mstp_frame_t;
 
+/*
+ * MS/TP CRCs per ASHRAE 135 Annex G (standard vectors):
+ * - bacnet_mstp_crc8(): reflected poly 0x81 (x^8+x^7+1), init 0xFF,
+ *   xorout 0xFF; crc8(00 05 04 00 00) == 0x37.
+ * - bacnet_mstp_crc16(): reflected poly 0x8408, init 0xFFFF, xorout 0xFFFF;
+ *   crc16(01 00 10 08) == 0xF9BC. The return value is NOT byte-swapped:
+ *   on the wire the CRC-16 is little-endian, so 0xF9BC is sent as BC F9
+ *   (low byte first) and decode reassembles little-endian (BC F9 -> 0xF9BC).
+ */
 uint8_t bacnet_mstp_crc8(const uint8_t *buf, size_t len);
 uint16_t bacnet_mstp_crc16(const uint8_t *buf, size_t len);
 int bacnet_mstp_encode(uint8_t frame_type, uint8_t dest, uint8_t src, const uint8_t *data,

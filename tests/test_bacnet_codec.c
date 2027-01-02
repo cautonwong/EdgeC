@@ -1,6 +1,7 @@
 #include <cmocka.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -1592,22 +1593,35 @@ static void test_error_reject_abort_dispatch(void **state) {
 
 static void test_mstp(void **state) {
     (void)state;
+    /* ASHRAE 135 Annex G standard vectors:
+       - CRC-8 is reflected (LSB-first) with polynomial 0x81, init 0xFF,
+         xorout 0xFF; crc8(00 05 04 00 00) == 0x37.
+       - CRC-16 is reflected with polynomial 0x8408, init 0xFFFF,
+         xorout 0xFFFF; crc16(01 00 10 08) == 0xF9BC. The function returns the
+         unswapped value; the wire byte order is little-endian, so 0xF9BC is
+         sent as BC F9 (low byte first) and decode reassembles BC F9 -> 0xF9BC. */
+    static const uint8_t std_crc8_header[5] = {0x00u, 0x05u, 0x04u, 0x00u, 0x00u};
+    assert_int_equal(bacnet_mstp_crc8(std_crc8_header, sizeof(std_crc8_header)), 0x37u);
+    static const uint8_t std_crc16_payload[4] = {0x01u, 0x00u, 0x10u, 0x08u};
+    assert_int_equal(bacnet_mstp_crc16(std_crc16_payload, sizeof(std_crc16_payload)),
+                     0xF9BCu);
+
     /* Golden token frame: preamble 55 FF, type 00, dest 02, src 01, len 0000.
-       Header CRC8 input bytes are 00 02 01 00 00. Running the 0x07 MSB-first
-       CRC with init 0xFF gives intermediate register values F3,D9,06,12,7E;
-       final XOR 0xFF -> 0x81. Total: 55 FF 00 02 01 00 00 81. */
+       Header CRC8 over 00 02 01 00 00 is 0x73.
+       Total: 55 FF 00 02 01 00 00 73. */
     static const uint8_t golden_token[8] = {0x55, 0xFF, 0x00, 0x02,
-                                            0x01, 0x00, 0x00, 0x81};
+                                            0x01, 0x00, 0x00, 0x73};
     /* Golden data frame: type 06, dest 02, src 01, len 0002, data 10 08.
-       Header CRC8 0xC4; CRC16 over 10 08 is 0x49F2 (init 0xFFFF, reflected
-       polynomial 0xA001, final XOR 0xFFFF), transmitted low byte first F2 49. */
+       Header CRC8 over 06 02 01 00 02 is 0x9D. CRC16 over 10 08 is 0x169E,
+       transmitted little-endian low byte first: 9E 16.
+       Total: 55 FF 06 02 01 00 02 9D 10 08 9E 16. */
     static const uint8_t golden_data[12] = {0x55, 0xFF, 0x06, 0x02, 0x01, 0x00,
-                                            0x02, 0xC4, 0x10, 0x08, 0xF2, 0x49};
+                                            0x02, 0x9D, 0x10, 0x08, 0x9E, 0x16};
 
     static const uint8_t token_header[5] = {0x00u, 0x02u, 0x01u, 0x00u, 0x00u};
-    assert_int_equal(bacnet_mstp_crc8(token_header, sizeof(token_header)), 0x81u);
+    assert_int_equal(bacnet_mstp_crc8(token_header, sizeof(token_header)), 0x73u);
     static const uint8_t data_payload[2] = {0x10u, 0x08u};
-    assert_int_equal(bacnet_mstp_crc16(data_payload, sizeof(data_payload)), 0x49F2u);
+    assert_int_equal(bacnet_mstp_crc16(data_payload, sizeof(data_payload)), 0x169Eu);
 
     uint8_t frame[64];
     size_t frame_len = 0;
@@ -1637,6 +1651,21 @@ static void test_mstp(void **state) {
     assert_int_equal(dec.data_len, 2u);
     assert_non_null(dec.data);
     assert_memory_equal(dec.data, data_payload, 2);
+
+    /* CRC-16 wire order is little-endian: crc16(01 00 10 08) == 0xF9BC is
+       encoded as BC F9 (low byte first) and decode reassembles and accepts it. */
+    static const uint8_t wire_crc_payload[4] = {0x01u, 0x00u, 0x10u, 0x08u};
+    assert_int_equal(bacnet_mstp_encode(BACNET_MSTP_DATA_EXPECTING_REPLY, 0x02, 0x01,
+                                        wire_crc_payload, sizeof(wire_crc_payload), frame,
+                                        sizeof(frame), &frame_len),
+                     BACNET_OK);
+    assert_int_equal(frame_len, 8u + sizeof(wire_crc_payload) + 2u);
+    assert_int_equal(frame[frame_len - 2u], 0xBCu);
+    assert_int_equal(frame[frame_len - 1u], 0xF9u);
+    assert_int_equal(bacnet_mstp_decode(frame, frame_len, &dec), BACNET_OK);
+    assert_int_equal(dec.frame_type, BACNET_MSTP_DATA_EXPECTING_REPLY);
+    assert_int_equal(dec.data_len, sizeof(wire_crc_payload));
+    assert_memory_equal(dec.data, wire_crc_payload, sizeof(wire_crc_payload));
 
     /* CRC8 and CRC16 corruption are rejected. */
     uint8_t bad[16];
@@ -1732,6 +1761,62 @@ static void test_mstp(void **state) {
     trailing[8] = 0x00u;
     assert_int_equal(bacnet_mstp_decode(trailing, sizeof(trailing), &dec),
                      BACNET_ERR_MALFORMED);
+}
+
+/* ------------------------------------------------------------------------- */
+/* 11b. Zero-length APDU and BVLL/NPDU boundary cases                         */
+/* ------------------------------------------------------------------------- */
+
+static void test_zero_length_apdu(void **state) {
+    (void)state;
+    test_env_t env;
+    env_init_basic(&env);
+    uint8_t apdu[4] = {0x10u, 0x08u, 0x00u, 0x00u};
+    uint8_t resp[16];
+    size_t resp_len = 77;
+    bool has_resp = true;
+    assert_int_equal(bacnet_handle_apdu(env.st, apdu, 0u, resp, sizeof(resp), &resp_len,
+                                        &has_resp),
+                     BACNET_ERR_MALFORMED);
+    assert_false(has_resp);
+    assert_int_equal(resp_len, 0u);
+
+    /* bacnet_wrap_ip rejects a zero-length APDU (and a NULL APDU pointer). */
+    uint8_t out[64];
+    size_t out_len = 123;
+    static const uint8_t payload[2] = {0x10u, 0x08u};
+    assert_int_equal(bacnet_wrap_ip(BACNET_BVLL_ORIGINAL_UNICAST_NPDU, NULL, false, payload,
+                                    0u, out, sizeof(out), &out_len),
+                     BACNET_ERR_ARG);
+    assert_int_equal(out_len, 0u);
+    out_len = 123;
+    assert_int_equal(bacnet_wrap_ip(BACNET_BVLL_ORIGINAL_UNICAST_NPDU, NULL, false, NULL, 0u,
+                                    out, sizeof(out), &out_len),
+                     BACNET_ERR_ARG);
+    assert_int_equal(out_len, 0u);
+
+    /* Hand-built BVLL + NPDU with no APDU bytes: non-network-message is malformed. */
+    static const uint8_t npdu_no_apdu[6] = {0x81u, 0x0Au, 0x00u, 0x06u, 0x01u, 0x00u};
+    uint8_t fn = 0;
+    const uint8_t *origin = NULL;
+    bacnet_npdu_t npdu;
+    const uint8_t *got_apdu = (const uint8_t *)1;
+    size_t got_len = 99;
+    assert_int_equal(bacnet_unwrap_ip(npdu_no_apdu, sizeof(npdu_no_apdu), &fn, &origin,
+                                      &npdu, &got_apdu, &got_len),
+                     BACNET_ERR_MALFORMED);
+
+    /* A network-message NPDU with no APDU bytes stays valid with apdu_len == 0. */
+    static const uint8_t npdu_network_msg[7] = {0x81u, 0x0Au, 0x00u, 0x07u,
+                                                0x01u, 0x80u, 0x10u};
+    got_apdu = (const uint8_t *)1;
+    got_len = 99;
+    assert_int_equal(bacnet_unwrap_ip(npdu_network_msg, sizeof(npdu_network_msg), &fn,
+                                      &origin, &npdu, &got_apdu, &got_len),
+                     BACNET_OK);
+    assert_true(npdu.is_network_message);
+    assert_null(got_apdu);
+    assert_int_equal(got_len, 0u);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1930,6 +2015,16 @@ static void test_fd_adapter(void **state) {
     assert_int_equal(bacnet_fd_init(&bad, -1, BACNET_FD_UDP), -1);
     assert_int_equal(bacnet_fd_init(&bad, 999999, BACNET_FD_UDP), -1);
     assert_int_equal(bacnet_fd_init(&bad, pfd[0], (bacnet_fd_kind_t)7), -1);
+
+    /* Oversized length is rejected before dispatch for both UDP and serial. */
+    static const uint8_t tiny[1] = {0x00u};
+    size_t too_big = (size_t)SSIZE_MAX + 1u;
+    errno = 0;
+    assert_int_equal(bacnet_fd_send(&h0, tiny, too_big), -1);
+    assert_int_equal(errno, EINVAL);
+    errno = 0;
+    assert_int_equal(bacnet_fd_send(&hwrite, tiny, too_big), -1);
+    assert_int_equal(errno, EINVAL);
 
     /* Adapter never closed any descriptor. */
     assert_true(fcntl(sv[0], F_GETFD) >= 0);
@@ -2585,6 +2680,8 @@ static void test_create_in_and_invoke_id(void **state) {
     assert_null(bacnet_codec_create_in(NULL, sizeof(storage), &cfg));
     assert_null(bacnet_codec_create_in(storage, bacnet_codec_storage_size() - 1u, &cfg));
     assert_null(bacnet_codec_create_in(storage, sizeof(storage), NULL));
+    /* Misaligned storage (base is max_align_t aligned; +1 breaks alignment). */
+    assert_null(bacnet_codec_create_in(storage + 1u, sizeof(storage) - 1u, &cfg));
 
     bacnet_cfg_t bad = cfg;
     bad.device_instance = 0x400000u;
@@ -2653,6 +2750,7 @@ int main(void) {
         cmocka_unit_test(test_error_reject_abort_dispatch),
         cmocka_unit_test(test_mstp),
         cmocka_unit_test(test_negative_codec),
+        cmocka_unit_test(test_zero_length_apdu),
         cmocka_unit_test(test_fd_adapter),
         cmocka_unit_test(test_profile_dual_device),
         cmocka_unit_test(test_create_in_and_invoke_id),

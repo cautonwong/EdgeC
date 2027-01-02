@@ -22,6 +22,12 @@ state (`bacnet_codec_storage_size` / `bacnet_codec_create_in`).
 - **MS/TP is a frame codec only.** Preamble, header CRC8, data CRC16, frame
   types and a preamble resync helper are implemented. There is **no
   token-passing / master state machine**, no polling, no retry timers.
+  CRCs follow ASHRAE 135 Annex G: header CRC-8 is reflected (LSB-first)
+  polynomial 0x81, init 0xFF, xorout 0xFF (`crc8(00 05 04 00 00) == 0x37`);
+  data CRC-16 is reflected polynomial 0x8408, init 0xFFFF, xorout 0xFFFF
+  (`crc16(01 00 10 08) == 0xF9BC`). `bacnet_mstp_crc16()` returns the
+  unswapped value 0xF9BC; on the wire it is sent little-endian as `BC F9`
+  (low byte first), and decode reassembles little-endian before comparing.
 - WriteProperty supports one application value with matching scalar type
   (Boolean/Unsigned/Signed/Real/Double/Enumerated) on writable table rows;
   priority 1..16 is accepted and ignored (no priority array). Array writes,

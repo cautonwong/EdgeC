@@ -56,10 +56,6 @@ static ssize_t fd_write_all_serial(bacnet_fd_t *handle, const uint8_t *buf, size
         }
         sent += (size_t)n;
     }
-    if (len > (size_t)SSIZE_MAX) {
-        errno = EINVAL;
-        return -1;
-    }
     return (ssize_t)len;
 }
 
@@ -68,11 +64,11 @@ ssize_t bacnet_fd_send(bacnet_fd_t *handle, const uint8_t *buf, size_t len) {
         errno = EINVAL;
         return -1;
     }
+    if (len > (size_t)SSIZE_MAX) {
+        errno = EINVAL;
+        return -1;
+    }
     if (handle->kind == BACNET_FD_UDP) {
-        if (len > (size_t)SSIZE_MAX) {
-            errno = EINVAL;
-            return -1;
-        }
         return fd_send_udp(handle, buf, len);
     }
     if (handle->kind == BACNET_FD_SERIAL) {
