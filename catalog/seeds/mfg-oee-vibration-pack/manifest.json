@@ -1,0 +1,54 @@
+{
+ "abi": 2,
+ "capabilities": {
+  "log": true,
+  "points": {
+   "publish": [
+    "app.mfg-oee-vibration-pack.availability",
+    "app.mfg-oee-vibration-pack.performance",
+    "app.mfg-oee-vibration-pack.quality",
+    "app.mfg-oee-vibration-pack.oee",
+    "app.mfg-oee-vibration-pack.vib_rms",
+    "app.mfg-oee-vibration-pack.vib_kurtosis",
+    "app.mfg-oee-vibration-pack.vib_crest_factor",
+    "app.mfg-oee-vibration-pack.maint_alarm",
+    "app.mfg-oee-vibration-pack.valid"
+   ],
+   "reason": "publishes OEE factors, vibration RMS/excess kurtosis/crest factor, maintenance alarm enum and validity flag; advisory monitoring only"
+  },
+  "tags": {
+   "read": [
+    "PLANNED_TIME_S",
+    "RUN_TIME_S",
+    "IDEAL_CYCLE_S",
+    "TOTAL_COUNT",
+    "GOOD_COUNT",
+    "VIB_SAMPLE",
+    "DATA_AGE_S"
+   ],
+   "reason": "synthetic OEE cumulative counters, one vibration sample per tick and sample age; read-only, no egress"
+  }
+ },
+ "dependencies": [
+  "opcua-codec (Wave B, not yet merged); sim point injection only"
+ ],
+ "domain": "manufacturing",
+ "entry": "bin/mfg-oee-vibration-pack",
+ "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "execution_profile": "native",
+ "id": "mfg-oee-vibration-pack",
+ "language": "c",
+ "limits": {
+  "callsPerSec": 100,
+  "cpuMsPerSec": 500,
+  "heapKb": 64,
+  "pidsMax": 4,
+  "publishPerSec": 10,
+  "storage_kb": 16
+ },
+ "protocols": [
+  "opc-ua"
+ ],
+ "verification_level": "L2_SIM_E2E",
+ "version": "1.0.0"
+}

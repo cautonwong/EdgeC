@@ -894,6 +894,49 @@
      "scenario": "marine-pack"
     }
    ]
+  },
+  {
+   "name": "mfg-oee-vibration-pack",
+   "notes": "gcc-run 决策核手算对账(OEE 可用率/性能钳制<=1/质量对账, 零分母-1 哨兵, 正弦/含脉冲振动 RMS/超额峭度/峰值因子解析值, 迟滞+连续N窗确认告警, 断链/脏数据/配置倒挂/未init fail-closed, NaN 不污染环窗)+eapp-host-run 真构建对 fake host 12 tick 断言(窗口预热/性能钳制/振动告警进/迟滞带保持/坏质量保持告警/回落退出); OPC-UA codec 属 Wave B 未合, 输入为 sim 点位注入, 未接真实机床/PLC; 两份异构 Profile 与 canonical 映射为 UNCHECKED 占位(OPC-UA NodeId 为示例, addr/reg_type 无真机证据, 上站按厂商手册填写); entry_sha256 占位打包填充; 不进 products 闭包; L2_SIM_E2E 仅仿真",
+   "path": "catalog/seeds/mfg-oee-vibration-pack",
+   "purpose": "制造业 OEE + 振动预测维护领域 .eapp:可用率/性能/质量/OEE 计算、窗口振动 RMS/超额峭度/峰值因子、迟滞确认维护告警(OPC-UA 点位输入, 决策核零依赖只吃点位; 不进任何产品二进制)",
+   "status": "runnable",
+   "type": "eapp-native",
+   "verify": [
+    {
+     "kind": "manifest-schema",
+     "manifest": "catalog/seeds/mfg-oee-vibration-pack/manifest.json"
+    },
+    {
+     "kind": "gcc-run",
+     "libs": [
+      "-lm"
+     ],
+     "sources": [
+      "catalog/seeds/mfg-oee-vibration-pack/mfg_oee_vibration.c",
+      "catalog/seeds/mfg-oee-vibration-pack/mfg_oee_vibration_test.c"
+     ]
+    },
+    {
+     "file": "catalog/seeds/mfg-oee-vibration-pack/profiles/mfg-cnc-opcua-vendor-a.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/mfg-oee-vibration-pack/profiles/mfg-plc-gateway-opcua-vendor-b.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "file": "catalog/seeds/mfg-oee-vibration-pack/config/edge_point_mapping.yaml",
+     "kind": "profile-run",
+     "profile_kind": "device-mapping"
+    },
+    {
+     "kind": "eapp-host-run",
+     "scenario": "mfg-oee-vibration-pack"
+    }
+   ]
   }
  ],
  "status_legend": {

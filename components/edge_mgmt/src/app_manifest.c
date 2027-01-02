@@ -84,7 +84,8 @@ static int valid_domain(const char *value) {
 
 static int known_protocol(const char *value) {
     static const char *known[] = {"modbus",     "bacnet",    "mqtt", "ocpp", "host-tags",
-                                  "dlt698",     "dlms-cosem", "iec104", "opc-ua", NULL};
+                                  "dlt698",     "dlms-cosem", "iec104", "opc-ua",
+                                  "j1939", NULL};
     for (int i = 0; known[i]; i++) {
         if (strcmp(value, known[i]) == 0) return 1;
     }
@@ -1174,7 +1175,8 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
         "contributes", "requires",     "fault_policy", "tick_ms",
         "python",      "javascript",   "diagnostics",  "arch",
         "license",     "resources",    "preview",      "domain",
-        "protocols",   "verification_level", "verification_evidence"};
+        "protocols",   "verification_level", "verification_evidence",
+        "dependencies"};
     int rc =
         reject_unknown(root, known, (int)(sizeof(known) / sizeof(known[0])), reason, reason_size);
 
@@ -1301,6 +1303,43 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
         } else {
             rc = store_string(out ? out->license : NULL, APP_SPEC_LICENSE_SIZE,
                               license->valuestring, "license", reason, reason_size);
+        }
+    }
+    cJSON *domain = cJSON_GetObjectItemCaseSensitive(root, "domain");
+    if (rc == 0 && domain) {
+        if (!cJSON_IsString(domain) || !domain->valuestring[0]) {
+            rc = fail(reason, reason_size, "domain must be a non-empty string");
+        }
+    }
+    cJSON *protocols = cJSON_GetObjectItemCaseSensitive(root, "protocols");
+    if (rc == 0 && protocols) {
+        if (!cJSON_IsArray(protocols)) {
+            rc = fail(reason, reason_size, "protocols must be an array of strings");
+        } else {
+            for (cJSON *item = protocols->child; item && rc == 0; item = item->next) {
+                if (!cJSON_IsString(item) || !item->valuestring[0]) {
+                    rc = fail(reason, reason_size, "protocols must be an array of strings");
+                }
+            }
+        }
+    }
+    cJSON *verification = cJSON_GetObjectItemCaseSensitive(root, "verification_level");
+    if (rc == 0 && verification) {
+        if (!cJSON_IsString(verification) ||
+            !known_verification_level(verification->valuestring)) {
+            rc = fail(reason, reason_size, "verification_level is invalid");
+        }
+    }
+    cJSON *dependencies = cJSON_GetObjectItemCaseSensitive(root, "dependencies");
+    if (rc == 0 && dependencies) {
+        if (!cJSON_IsArray(dependencies)) {
+            rc = fail(reason, reason_size, "dependencies must be an array of strings");
+        } else {
+            for (cJSON *item = dependencies->child; item && rc == 0; item = item->next) {
+                if (!cJSON_IsString(item) || !item->valuestring[0]) {
+                    rc = fail(reason, reason_size, "dependencies must be an array of strings");
+                }
+            }
         }
     }
     if (rc == 0) {

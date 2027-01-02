@@ -1,0 +1,86 @@
+# mfg-oee-vibration-pack canonical point mapping: one point per decision-core
+# input tag, declarative, zero C code.
+# UNCHECKED: no real-hardware evidence. addr/reg_type/count are placeholder
+# slots required by the shared edge_point_mapping schema; protocol-native
+# OPC-UA NodeIds are examples in comments / the extra `opcua_node_id` field.
+# The OPC-UA codec is Wave B work and not merged; CI injects sim points.
+# Fill from the target device manual, then:
+#   hx schema validate catalog/seeds/mfg-oee-vibration-pack/config/edge_point_mapping.yaml
+#   hx schema gen catalog/seeds/mfg-oee-vibration-pack/config/edge_point_mapping.yaml -o <gen-dir>
+# Every point is access RO (read-only): this seed never writes to devices.
+kind: edge_point_mapping
+name: mfg_oee_vibration_canonical_map
+prefix: mfg_oee_vibration
+protocol: opc-ua
+schema_version: 1
+points:
+  - handle: 9301
+    name: PLANNED_TIME_S
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "s"
+    min: 0.0
+    max: 31536000.0
+    # UNCHECKED placeholder; example NodeId: ns=2;s=Machine.PlannedTimeSec
+    address: { addr: 0, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=Machine.PlannedTimeSec" }
+  - handle: 9302
+    name: RUN_TIME_S
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "s"
+    min: 0.0
+    max: 31536000.0
+    # UNCHECKED placeholder; example NodeId: ns=2;s=Machine.RunTimeSec
+    address: { addr: 4, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=Machine.RunTimeSec" }
+  - handle: 9303
+    name: IDEAL_CYCLE_S
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "s"
+    min: 0.0
+    max: 3600.0
+    # UNCHECKED placeholder; example NodeId: ns=2;s=Machine.IdealCycleSec
+    address: { addr: 8, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=Machine.IdealCycleSec" }
+  - handle: 9304
+    name: TOTAL_COUNT
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "pcs"
+    min: 0.0
+    max: 1000000000.0
+    # UNCHECKED placeholder; example NodeId: ns=2;s=Machine.TotalCount
+    address: { addr: 12, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=Machine.TotalCount" }
+  - handle: 9305
+    name: GOOD_COUNT
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "pcs"
+    min: 0.0
+    max: 1000000000.0
+    # UNCHECKED placeholder; example NodeId: ns=2;s=Machine.GoodCount
+    address: { addr: 16, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=Machine.GoodCount" }
+  - handle: 9306
+    name: VIB_SAMPLE
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "m/s2"
+    min: -1000.0
+    max: 1000.0
+    # UNCHECKED placeholder; example NodeId: ns=2;s=Machine.SpindleVibAccel
+    address: { addr: 20, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=Machine.SpindleVibAccel" }
+  - handle: 9307
+    name: DATA_AGE_S
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "s"
+    min: 0.0
+    max: 3600.0
+    # UNCHECKED placeholder; example NodeId: ns=2;s=Machine.DataAgeSec
+    address: { addr: 24, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=Machine.DataAgeSec" }

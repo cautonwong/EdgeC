@@ -1,0 +1,90 @@
+# mfg-oee-vibration-pack PLC gateway profile 'mfg_plc_gateway_opcua_vendor_b':
+# declarative point mapping, zero C code.
+# UNCHECKED: no real-hardware evidence. This second profile is deliberately
+# heterogeneous versus vendor A: numeric NodeIds (namespace 4, `ns=4;i=...`)
+# in a flat object layout, integer register slots (U32/I32/U16), millisecond
+# / centi-unit scaling and different offsets. The address.addr/reg_type/count
+# fields are UNCHECKED placeholder slots; the protocol-native NodeId is kept
+# in the extra `opcua_node_id` field and comments. Fill every field from the
+# vendor manual before shipping, then:
+#   hx schema validate catalog/seeds/mfg-oee-vibration-pack/profiles/mfg-plc-gateway-opcua-vendor-b.yaml
+#   hx schema gen catalog/seeds/mfg-oee-vibration-pack/profiles/mfg-plc-gateway-opcua-vendor-b.yaml -o <gen-dir>
+# Every point is access RO (read-only): this seed never writes to devices.
+# The OPC-UA codec itself is Wave B work and not merged; these profiles are
+# declarations only, exercised in CI through profile-run device-mapping.
+kind: edge_point_mapping
+name: mfg_plc_gateway_opcua_vendor_b_map
+prefix: mfg_plc_gateway_opcua_vendor_b
+protocol: opc-ua
+schema_version: 1
+points:
+  - handle: 9201
+    name: PLANNED_TIME_S
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder (raw deci-seconds)
+    unit: "s"
+    min: 0.0
+    max: 100000000.0
+    # UNCHECKED placeholder; native address: ns=4;i=101
+    address: { addr: 2000, reg_type: U32, count: 2, opcua_node_id: "ns=4;i=101" }
+  - handle: 9202
+    name: RUN_TIME_S
+    value_type: F64
+    access: RO
+    scale: 0.1            # UNCHECKED placeholder (raw deci-seconds)
+    unit: "s"
+    min: 0.0
+    max: 100000000.0
+    # UNCHECKED placeholder; native address: ns=4;i=102
+    address: { addr: 2002, reg_type: U32, count: 2, opcua_node_id: "ns=4;i=102" }
+  - handle: 9203
+    name: IDEAL_CYCLE_S
+    value_type: F64
+    access: RO
+    scale: 0.001          # UNCHECKED placeholder (raw milliseconds)
+    unit: "s"
+    min: 0.0
+    max: 3600.0
+    # UNCHECKED placeholder; native address: ns=4;i=103
+    address: { addr: 2004, reg_type: U32, count: 2, opcua_node_id: "ns=4;i=103" }
+  - handle: 9204
+    name: TOTAL_COUNT
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "pcs"
+    min: 0.0
+    max: 1000000000.0
+    # UNCHECKED placeholder; native address: ns=4;i=104
+    address: { addr: 2006, reg_type: U32, count: 2, opcua_node_id: "ns=4;i=104" }
+  - handle: 9205
+    name: GOOD_COUNT
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "pcs"
+    min: 0.0
+    max: 1000000000.0
+    # UNCHECKED placeholder; native address: ns=4;i=105
+    address: { addr: 2008, reg_type: U32, count: 2, opcua_node_id: "ns=4;i=105" }
+  - handle: 9206
+    name: VIB_SAMPLE
+    value_type: F64
+    access: RO
+    scale: 0.01           # UNCHECKED placeholder (raw centi-m/s^2, signed)
+    unit: "m/s2"
+    min: -1000.0
+    max: 1000.0
+    # UNCHECKED placeholder; native address: ns=4;i=106
+    address: { addr: 2010, reg_type: I32, count: 2, opcua_node_id: "ns=4;i=106" }
+  - handle: 9207
+    name: DATA_AGE_S
+    value_type: F64
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "s"
+    min: 0.0
+    max: 3600.0
+    # UNCHECKED placeholder; native address: ns=4;i=107
+    address: { addr: 2012, reg_type: U16, count: 1, opcua_node_id: "ns=4;i=107" }
