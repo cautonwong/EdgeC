@@ -259,131 +259,179 @@ static void bw_unsigned_like(bw_t *w, uint8_t tag, bool context, uint32_t value)
     bw_bytes(w, bytes, n);
 }
 
+typedef int (*encode_app_value_fn)(bw_t *w, const bacnet_value_t *v);
+
+static int encode_app_null_w(bw_t *w, const bacnet_value_t *v) {
+    (void)v;
+    bw_tag_primitive_header(w, 0u, false, 0);
+    return w->err;
+}
+
+static int encode_app_boolean_w(bw_t *w, const bacnet_value_t *v) {
+    uint8_t b = (uint8_t)(0x10u | (v->boolean ? 1u : 0u));
+    bw_u8(w, b);
+    return w->err;
+}
+
+static int encode_app_unsigned_w(bw_t *w, const bacnet_value_t *v) {
+    bw_unsigned_like(w, 2u, false, v->unsigned_);
+    return w->err;
+}
+
+static int encode_app_signed_w(bw_t *w, const bacnet_value_t *v) {
+    int64_t sv = (int64_t)v->signed_;
+    size_t n;
+    if (sv >= -128 && sv <= 127) {
+        n = 1;
+    } else if (sv >= -32768 && sv <= 32767) {
+        n = 2;
+    } else if (sv >= -8388608 && sv <= 8388607) {
+        n = 3;
+    } else {
+        n = 4;
+    }
+    uint32_t bits = (uint32_t)v->signed_;
+    uint8_t bytes[4];
+    for (size_t i = 0; i < n; i++) {
+        unsigned shift = (unsigned)(8u * (n - 1u - i));
+        bytes[i] = (uint8_t)((bits >> shift) & 0xFFu);
+    }
+    bw_tag_primitive_header(w, 3u, false, n);
+    bw_bytes(w, bytes, n);
+    return w->err;
+}
+
+static int encode_app_real_w(bw_t *w, const bacnet_value_t *v) {
+    if (!isfinite(v->real)) {
+        bw_fail(w, BACNET_ERR_VALUE);
+        return BACNET_ERR_VALUE;
+    }
+    uint32_t bits = 0;
+    memcpy(&bits, &v->real, sizeof(bits));
+    bw_tag_primitive_header(w, 4u, false, 4);
+    bw_u32(w, bits);
+    return w->err;
+}
+
+static int encode_app_double_w(bw_t *w, const bacnet_value_t *v) {
+    if (!isfinite(v->double_)) {
+        bw_fail(w, BACNET_ERR_VALUE);
+        return BACNET_ERR_VALUE;
+    }
+    uint64_t bits = 0;
+    memcpy(&bits, &v->double_, sizeof(bits));
+    bw_tag_primitive_header(w, 5u, false, 8);
+    bw_u64(w, bits);
+    return w->err;
+}
+
+static int encode_app_octet_string_w(bw_t *w, const bacnet_value_t *v) {
+    if (v->octets.len > 0 && !v->octets.data) {
+        bw_fail(w, BACNET_ERR_ARG);
+        return BACNET_ERR_ARG;
+    }
+    bw_tag_primitive_header(w, 6u, false, (size_t)v->octets.len);
+    bw_bytes(w, v->octets.data, (size_t)v->octets.len);
+    return w->err;
+}
+
+static int encode_app_character_string_w(bw_t *w, const bacnet_value_t *v) {
+    if (v->chars.len > 0 && !v->chars.data) {
+        bw_fail(w, BACNET_ERR_ARG);
+        return BACNET_ERR_ARG;
+    }
+    if (v->chars.len == UINT32_MAX) {
+        bw_fail(w, BACNET_ERR_ARG);
+        return BACNET_ERR_ARG;
+    }
+    bw_tag_primitive_header(w, 7u, false, (size_t)v->chars.len + 1u);
+    bw_u8(w, 0u);
+    bw_bytes(w, v->chars.data, (size_t)v->chars.len);
+    return w->err;
+}
+
+static int encode_app_bit_string_w(bw_t *w, const bacnet_value_t *v) {
+    if (v->bits.unused > 7u) {
+        bw_fail(w, BACNET_ERR_VALUE);
+        return BACNET_ERR_VALUE;
+    }
+    if (v->bits.len == 0 && v->bits.unused != 0) {
+        bw_fail(w, BACNET_ERR_VALUE);
+        return BACNET_ERR_VALUE;
+    }
+    if (v->bits.len > 0 && !v->bits.data) {
+        bw_fail(w, BACNET_ERR_ARG);
+        return BACNET_ERR_ARG;
+    }
+    if (v->bits.len == UINT32_MAX) {
+        bw_fail(w, BACNET_ERR_ARG);
+        return BACNET_ERR_ARG;
+    }
+    bw_tag_primitive_header(w, 8u, false, (size_t)v->bits.len + 1u);
+    bw_u8(w, v->bits.unused);
+    bw_bytes(w, v->bits.data, (size_t)v->bits.len);
+    return w->err;
+}
+
+static int encode_app_enumerated_w(bw_t *w, const bacnet_value_t *v) {
+    bw_unsigned_like(w, 9u, false, v->enumerated);
+    return w->err;
+}
+
+static int encode_app_date_w(bw_t *w, const bacnet_value_t *v) {
+    bw_tag_primitive_header(w, 10u, false, 4);
+    bw_bytes(w, v->date, 4);
+    return w->err;
+}
+
+static int encode_app_time_w(bw_t *w, const bacnet_value_t *v) {
+    bw_tag_primitive_header(w, 11u, false, 4);
+    bw_bytes(w, v->time, 4);
+    return w->err;
+}
+
+static int encode_app_object_identifier_w(bw_t *w, const bacnet_value_t *v) {
+    if (v->object_id.type > 0x3FFu || v->object_id.instance > 0x3FFFFFu) {
+        bw_fail(w, BACNET_ERR_VALUE);
+        return BACNET_ERR_VALUE;
+    }
+    bw_tag_primitive_header(w, 12u, false, 4);
+    bw_u32(w, bacnet_object_id_to_u32(v->object_id));
+    return w->err;
+}
+
+#define BACNET_APP_TYPE_COUNT ((size_t)BACNET_APP_OBJECT_IDENTIFIER + 1u)
+
+static const encode_app_value_fn encode_app_value_table[BACNET_APP_TYPE_COUNT] = {
+    [BACNET_APP_NULL] = encode_app_null_w,
+    [BACNET_APP_BOOLEAN] = encode_app_boolean_w,
+    [BACNET_APP_UNSIGNED] = encode_app_unsigned_w,
+    [BACNET_APP_SIGNED] = encode_app_signed_w,
+    [BACNET_APP_REAL] = encode_app_real_w,
+    [BACNET_APP_DOUBLE] = encode_app_double_w,
+    [BACNET_APP_OCTET_STRING] = encode_app_octet_string_w,
+    [BACNET_APP_CHARACTER_STRING] = encode_app_character_string_w,
+    [BACNET_APP_BIT_STRING] = encode_app_bit_string_w,
+    [BACNET_APP_ENUMERATED] = encode_app_enumerated_w,
+    [BACNET_APP_DATE] = encode_app_date_w,
+    [BACNET_APP_TIME] = encode_app_time_w,
+    [BACNET_APP_OBJECT_IDENTIFIER] = encode_app_object_identifier_w,
+};
+
 static int encode_app_value_w(bw_t *w, const bacnet_value_t *v) {
     if (!w || !v) {
         return BACNET_ERR_ARG;
     }
-    switch (v->type) {
-    case BACNET_APP_NULL:
-        bw_tag_primitive_header(w, 0u, false, 0);
-        return w->err;
-    case BACNET_APP_BOOLEAN: {
-        uint8_t b = (uint8_t)(0x10u | (v->boolean ? 1u : 0u));
-        bw_u8(w, b);
-        return w->err;
-    }
-    case BACNET_APP_UNSIGNED:
-        bw_unsigned_like(w, 2u, false, v->unsigned_);
-        return w->err;
-    case BACNET_APP_SIGNED: {
-        int64_t sv = (int64_t)v->signed_;
-        size_t n;
-        if (sv >= -128 && sv <= 127) {
-            n = 1;
-        } else if (sv >= -32768 && sv <= 32767) {
-            n = 2;
-        } else if (sv >= -8388608 && sv <= 8388607) {
-            n = 3;
-        } else {
-            n = 4;
-        }
-        uint32_t bits = (uint32_t)v->signed_;
-        uint8_t bytes[4];
-        for (size_t i = 0; i < n; i++) {
-            unsigned shift = (unsigned)(8u * (n - 1u - i));
-            bytes[i] = (uint8_t)((bits >> shift) & 0xFFu);
-        }
-        bw_tag_primitive_header(w, 3u, false, n);
-        bw_bytes(w, bytes, n);
-        return w->err;
-    }
-    case BACNET_APP_REAL: {
-        if (!isfinite(v->real)) {
-            bw_fail(w, BACNET_ERR_VALUE);
-            return BACNET_ERR_VALUE;
-        }
-        uint32_t bits = 0;
-        memcpy(&bits, &v->real, sizeof(bits));
-        bw_tag_primitive_header(w, 4u, false, 4);
-        bw_u32(w, bits);
-        return w->err;
-    }
-    case BACNET_APP_DOUBLE: {
-        if (!isfinite(v->double_)) {
-            bw_fail(w, BACNET_ERR_VALUE);
-            return BACNET_ERR_VALUE;
-        }
-        uint64_t bits = 0;
-        memcpy(&bits, &v->double_, sizeof(bits));
-        bw_tag_primitive_header(w, 5u, false, 8);
-        bw_u64(w, bits);
-        return w->err;
-    }
-    case BACNET_APP_OCTET_STRING:
-        if (v->octets.len > 0 && !v->octets.data) {
-            bw_fail(w, BACNET_ERR_ARG);
-            return BACNET_ERR_ARG;
-        }
-        bw_tag_primitive_header(w, 6u, false, (size_t)v->octets.len);
-        bw_bytes(w, v->octets.data, (size_t)v->octets.len);
-        return w->err;
-    case BACNET_APP_CHARACTER_STRING:
-        if (v->chars.len > 0 && !v->chars.data) {
-            bw_fail(w, BACNET_ERR_ARG);
-            return BACNET_ERR_ARG;
-        }
-        if (v->chars.len == UINT32_MAX) {
-            bw_fail(w, BACNET_ERR_ARG);
-            return BACNET_ERR_ARG;
-        }
-        bw_tag_primitive_header(w, 7u, false, (size_t)v->chars.len + 1u);
-        bw_u8(w, 0u);
-        bw_bytes(w, v->chars.data, (size_t)v->chars.len);
-        return w->err;
-    case BACNET_APP_BIT_STRING:
-        if (v->bits.unused > 7u) {
-            bw_fail(w, BACNET_ERR_VALUE);
-            return BACNET_ERR_VALUE;
-        }
-        if (v->bits.len == 0 && v->bits.unused != 0) {
-            bw_fail(w, BACNET_ERR_VALUE);
-            return BACNET_ERR_VALUE;
-        }
-        if (v->bits.len > 0 && !v->bits.data) {
-            bw_fail(w, BACNET_ERR_ARG);
-            return BACNET_ERR_ARG;
-        }
-        if (v->bits.len == UINT32_MAX) {
-            bw_fail(w, BACNET_ERR_ARG);
-            return BACNET_ERR_ARG;
-        }
-        bw_tag_primitive_header(w, 8u, false, (size_t)v->bits.len + 1u);
-        bw_u8(w, v->bits.unused);
-        bw_bytes(w, v->bits.data, (size_t)v->bits.len);
-        return w->err;
-    case BACNET_APP_ENUMERATED:
-        bw_unsigned_like(w, 9u, false, v->enumerated);
-        return w->err;
-    case BACNET_APP_DATE:
-        bw_tag_primitive_header(w, 10u, false, 4);
-        bw_bytes(w, v->date, 4);
-        return w->err;
-    case BACNET_APP_TIME:
-        bw_tag_primitive_header(w, 11u, false, 4);
-        bw_bytes(w, v->time, 4);
-        return w->err;
-    case BACNET_APP_OBJECT_IDENTIFIER:
-        if (v->object_id.type > 0x3FFu || v->object_id.instance > 0x3FFFFFu) {
-            bw_fail(w, BACNET_ERR_VALUE);
-            return BACNET_ERR_VALUE;
-        }
-        bw_tag_primitive_header(w, 12u, false, 4);
-        bw_u32(w, bacnet_object_id_to_u32(v->object_id));
-        return w->err;
-    default:
+    if ((size_t)v->type >= BACNET_APP_TYPE_COUNT) {
         bw_fail(w, BACNET_ERR_UNSUPPORTED);
         return BACNET_ERR_UNSUPPORTED;
     }
+    encode_app_value_fn fn = encode_app_value_table[v->type];
+    if (!fn) {
+        bw_fail(w, BACNET_ERR_UNSUPPORTED);
+        return BACNET_ERR_UNSUPPORTED;
+    }
+    return fn(w, v);
 }
 
 int bacnet_encode_app_value(const bacnet_value_t *value, uint8_t *out, size_t cap,
