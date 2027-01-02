@@ -1305,31 +1305,6 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
                               license->valuestring, "license", reason, reason_size);
         }
     }
-    cJSON *domain = cJSON_GetObjectItemCaseSensitive(root, "domain");
-    if (rc == 0 && domain) {
-        if (!cJSON_IsString(domain) || !domain->valuestring[0]) {
-            rc = fail(reason, reason_size, "domain must be a non-empty string");
-        }
-    }
-    cJSON *protocols = cJSON_GetObjectItemCaseSensitive(root, "protocols");
-    if (rc == 0 && protocols) {
-        if (!cJSON_IsArray(protocols)) {
-            rc = fail(reason, reason_size, "protocols must be an array of strings");
-        } else {
-            for (cJSON *item = protocols->child; item && rc == 0; item = item->next) {
-                if (!cJSON_IsString(item) || !item->valuestring[0]) {
-                    rc = fail(reason, reason_size, "protocols must be an array of strings");
-                }
-            }
-        }
-    }
-    cJSON *verification = cJSON_GetObjectItemCaseSensitive(root, "verification_level");
-    if (rc == 0 && verification) {
-        if (!cJSON_IsString(verification) ||
-            !known_verification_level(verification->valuestring)) {
-            rc = fail(reason, reason_size, "verification_level is invalid");
-        }
-    }
     cJSON *dependencies = cJSON_GetObjectItemCaseSensitive(root, "dependencies");
     if (rc == 0 && dependencies) {
         if (!cJSON_IsArray(dependencies)) {

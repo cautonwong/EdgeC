@@ -24,71 +24,215 @@ schema_version: 1
 points:
   - handle: 7301
     name: ENGINE_RPM
+    semantic_id: marine-powertrain.input.engine_rpm
     value_type: F64
     access: RO
     scale: 1.0            # UNCHECKED placeholder (engineering rpm after decode)
     unit: "rpm"
     min: 0.0
     max: 10000.0
+    source: input
     # UNCHECKED placeholder; candidate native: EEC1 PGN 61444 SPN 190
     address: { addr: 0, reg_type: F64, count: 4, j1939_pgn: 61444, j1939_spn: 190 }
   - handle: 7302
     name: TORQUE_PCT
+    semantic_id: marine-powertrain.input.torque_pct
     value_type: F64
     access: RO
     scale: 1.0            # UNCHECKED placeholder
     unit: "%"
     min: 0.0
     max: 100.0
+    source: input
     # UNCHECKED placeholder; candidate native: EEC1 PGN 61444 SPN 513
     address: { addr: 4, reg_type: F64, count: 4, j1939_pgn: 61444, j1939_spn: 513 }
   - handle: 7303
     name: COOLANT_TEMP_C
+    semantic_id: marine-powertrain.input.coolant_temp_c
     value_type: F64
     access: RO
     scale: 1.0            # UNCHECKED placeholder
     unit: "degC"
     min: -40.0
     max: 150.0
+    source: input
     # UNCHECKED placeholder; candidate native: ET1 PGN 65262 SPN 110
     address: { addr: 8, reg_type: F64, count: 4, j1939_pgn: 65262, j1939_spn: 110 }
   - handle: 7304
     name: OIL_PRESS_KPA
+    semantic_id: marine-powertrain.input.oil_press_kpa
     value_type: F64
     access: RO
     scale: 1.0            # UNCHECKED placeholder
     unit: "kPa"
     min: 0.0
     max: 1000.0
+    source: input
     # UNCHECKED placeholder; candidate native: EFL/P1 PGN 65263 SPN 100
     address: { addr: 12, reg_type: F64, count: 4, j1939_pgn: 65263, j1939_spn: 100 }
   - handle: 7305
     name: LINK_UP
+    semantic_id: marine-powertrain.input.link_up
     value_type: F64
     access: RO
     scale: 1.0            # UNCHECKED placeholder (1 up / 0 down)
     unit: ""
     min: 0.0
     max: 1.0
+    source: input
     # UNCHECKED placeholder; gateway-local northbound link flag, not a SPN
     address: { addr: 16, reg_type: F64, count: 4, gateway_local: true }
   - handle: 7306
     name: DT_S
+    semantic_id: marine-powertrain.input.dt_s
     value_type: F64
     access: RO
     scale: 1.0            # UNCHECKED placeholder
     unit: "s"
     min: 0.0
     max: 3600.0
+    source: input
     # UNCHECKED placeholder; gateway-local tick period, not a SPN
     address: { addr: 20, reg_type: F64, count: 4, gateway_local: true }
   - handle: 7307
     name: DATA_AGE_S
+    semantic_id: marine-powertrain.input.data_age_s
     value_type: F64
     access: RO
     scale: 1.0            # UNCHECKED placeholder
     unit: "s"
     min: 0.0
     max: 3600.0
+    source: input
     # UNCHECKED placeholder; gateway-local sample age, not a SPN
     address: { addr: 24, reg_type: F64, count: 4, gateway_local: true }
+  - handle: 7308
+    name: alarm_level
+    semantic_id: marine-powertrain.output.alarm_level
+    value_type: Enumerated
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 3.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3000, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Worst alarm level: 0=ok, 1=warn, 2=critical, 3=data_invalid"
+  - handle: 7309
+    name: rpm_state
+    semantic_id: marine-powertrain.output.rpm_state
+    value_type: Enumerated
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3004, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Engine RPM hysteresis state: 0=ok, 1=warn, 2=critical"
+  - handle: 7310
+    name: torque_state
+    semantic_id: marine-powertrain.output.torque_state
+    value_type: Enumerated
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3008, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Torque hysteresis state: 0=ok, 1=warn, 2=critical"
+  - handle: 7311
+    name: coolant_state
+    semantic_id: marine-powertrain.output.coolant_state
+    value_type: Enumerated
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3012, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Coolant temperature hysteresis state: 0=ok, 1=warn, 2=critical"
+  - handle: 7312
+    name: oil_state
+    semantic_id: marine-powertrain.output.oil_state
+    value_type: Enumerated
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3016, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Oil pressure low-direction hysteresis state: 0=ok, 1=warn, 2=critical"
+  - handle: 7313
+    name: worst_param
+    semantic_id: marine-powertrain.output.worst_param
+    value_type: Enumerated
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 4.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3020, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Worst parameter: 0=none, 1=rpm, 2=torque, 3=coolant, 4=oil"
+  - handle: 7314
+    name: backlog
+    semantic_id: marine-powertrain.output.backlog
+    value_type: Unsigned
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 128.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3024, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Summary ring entries pending drain"
+  - handle: 7315
+    name: dropped
+    semantic_id: marine-powertrain.output.dropped
+    value_type: Unsigned
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 4294967295.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3028, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Cumulative dropped summary records when ring is full"
+  - handle: 7316
+    name: event_count
+    semantic_id: marine-powertrain.output.event_count
+    value_type: Unsigned
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 4294967295.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3032, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Cumulative committed black-box events"
+  - handle: 7317
+    name: valid
+    semantic_id: marine-powertrain.output.valid
+    value_type: Boolean
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3036, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Tick output validity: 1=valid, 0=fail-closed"

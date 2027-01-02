@@ -721,7 +721,7 @@ static void test_domain_pack_manifest_accepts_fields(void **state) {
         "\"entry\":\"bin/mfg-oee-vibration-pack\",\"entry_sha256\":\"" SCHEMA_SHA256
         "\",\"limits\":{\"heapKb\":64,\"storage_kb\":16,\"cpuMsPerSec\":500,"
         "\"callsPerSec\":100,\"publishPerSec\":10},\"capabilities\":{\"log\":true},"
-        "\"domain\":\"manufacturing\",\"protocols\":[\"opc-ua\"],"
+        "\"domain\":\"mfg-oee-vibration\",\"protocols\":[\"opc-ua\"],"
         "\"verification_level\":\"L2_SIM_E2E\","
         "\"dependencies\":[\"opcua-codec (Wave B, not yet merged); sim point injection only\"]}";
     char reason[200];
@@ -743,6 +743,9 @@ static void test_domain_pack_rejects_bad_fields(void **state) {
         const char *extra;
     } cases[] = {
         {"\"verification_level\":\"L5_UNKNOWN\""},
+        {"\"verification_level\":\"L0_MANIFEST\""},
+        {"\"verification_level\":\"L3_HIL\""},
+        {"\"verification_level\":\"L4_FIELD\""},
         {"\"verification_level\":\"\""},
         {"\"verification_level\":5"},
         {"\"domain\":\"\""},

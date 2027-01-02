@@ -41,8 +41,7 @@ TYPES = {"eapp-native", "eapp-wasm", "eapp-script", "sidecar", "algo-lib",
          "product-example"}
 STATUSES = {"runnable", "validated", "manifest-only", "planned"}
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-VERIFICATION_LEVELS = {"L0_MANIFEST", "L1_UNIT", "L2_SIM_E2E",
-                       "L3_HIL", "L4_FIELD"}
+VERIFICATION_LEVELS = {"L1_UNIT", "L2_SIM_E2E", "L3_HARDWARE"}
 
 
 def manifest_schema_errors(path):
@@ -108,7 +107,7 @@ def manifest_schema_errors(path):
     # Optional domain-pack metadata (domain-pack-spec-v1); validated only
     # when present so legacy manifests without these fields stay valid.
     protocols_known = {"modbus", "bacnet", "mqtt", "ocpp", "host-tags",
-                       "dlt698", "dlms-cosem", "iec104", "opc-ua"}
+                       "dlt698", "dlms-cosem", "iec104", "opc-ua", "j1939"}
     levels_known = {"L1_UNIT", "L2_SIM_E2E", "L3_HARDWARE"}
     if "domain" in m:
         domain = m.get("domain")
@@ -534,7 +533,7 @@ def selftest(root):
         assert fake_err and "entry_sha256" in fake_err, fake_err
         # Domain-pack fields: valid values pass, invalid types / unknown
         # verification_level are rejected when present.
-        domain_ok = dict(fake_manifest, domain="manufacturing",
+        domain_ok = dict(fake_manifest, domain="mfg-oee-vibration",
                          protocols=["opc-ua"],
                          verification_level="L2_SIM_E2E",
                          dependencies=["opcua-codec (not merged)"])

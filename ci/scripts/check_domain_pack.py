@@ -47,10 +47,13 @@ DOMAIN_ENUM = (
     "mining-oilgas",
     "taiqu",
     "water-utility",
+    "mfg-oee-vibration",
+    "hvac-coldchain",
+    "marine-powertrain",
 )
 PROTOCOLS = {
     "modbus", "bacnet", "mqtt", "ocpp", "host-tags",
-    "dlt698", "dlms-cosem", "iec104", "opc-ua",
+    "dlt698", "dlms-cosem", "iec104", "opc-ua", "j1939",
 }
 EXECUTION_PROFILES = {"native", "wasm", "script", "sidecar"}
 VERIFICATION_LEVELS = {"L1_UNIT", "L2_SIM_E2E", "L3_HARDWARE"}

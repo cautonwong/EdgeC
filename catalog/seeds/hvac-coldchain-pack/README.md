@@ -16,7 +16,7 @@ injection only"]`。
 
 - **L2_SIM_E2E，非真机**：没有真实楼宇控制器、冷库控制器、温度/CO2
   传感器或 BACnet 台架；证据仅为手算对账单元测试（ASAN/UBSAN）与
-  fake-host 仿真场景。不声称 L3_HIL / L4_FIELD。
+  fake-host 仿真场景。不声称 L3_HARDWARE 真机证据。
 - **BACnet codec 属 Wave B，未合入**：本包不解析 BACnet/IP 或 MS/TP
   帧、不建 Who-Is/ReadProperty 会话；输入全部是 sim 点位注入，决策核
   只吃 `hvac_input_t` 结构体，与协议层解耦。
@@ -65,6 +65,13 @@ injection only"]`。
 | `profiles/bacnet-building-ctrl-vendor-a.yaml` | 异构 Profile A：BACnet 楼宇控制器 analog-input 布局（**UNCHECKED**） |
 | `profiles/bacnet-coldstore-ctrl-vendor-b.yaml` | 异构 Profile B：冷库控制器 analog-value 实例段/不同 scale（**UNCHECKED**） |
 | `README.md` | 本说明 |
+
+### Domain pack 边界（domain-pack-spec-v1）
+
+- 适用：暖通/冷链多温区温度带判定与 AHU 节能建议（迟滞防抖、越界累计/连续计时、SAT 重置、DCV 风阀开度、NORMAL/ECONOMY/ALARM/SAFE 状态机）。
+- 不支持：不发送 BACnet WriteProperty，不直控阀门/风机/压缩机，不做安全/控制闭环；不含 BACnet/IP 或 MS/TP 编解码/会话（codec 属 Wave B 未合）；不替代 HACCP 审计/合规记录。
+- 依赖：宿主 tag 输入（manifest `capabilities.tags.read` 的 8 个点位）、`config/edge_point_mapping.yaml` 点位契约、profiles 下两份 UNCHECKED BACnet 模板、Wave B 的 `bacnet-codec`（未合入，输入为 sim 点位注入）。
+- 实测状态：verification_level=L2_SIM_E2E；catalog/seeds/index.json 证据为 gcc-run 单测 + eapp-host-run fake-host 场景 `hvac-coldchain-pack`；未真机，profiles 与 canonical 映射为 UNCHECKED 模板，未接真实楼宇/冷库控制器。
 
 ## 输入点位（`tags.read`，每 tick 全读 8 个不短路）
 

@@ -16,71 +16,202 @@ schema_version: 1
 points:
   - handle: 9301
     name: PLANNED_TIME_S
+    semantic_id: mfg-oee-vibration.input.planned_time_s
     value_type: F64
     access: RO
     scale: 1.0            # UNCHECKED placeholder
     unit: "s"
     min: 0.0
     max: 31536000.0
+    source: input
     # UNCHECKED placeholder; example NodeId: ns=2;s=Machine.PlannedTimeSec
     address: { addr: 0, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=Machine.PlannedTimeSec" }
   - handle: 9302
     name: RUN_TIME_S
+    semantic_id: mfg-oee-vibration.input.run_time_s
     value_type: F64
     access: RO
     scale: 1.0            # UNCHECKED placeholder
     unit: "s"
     min: 0.0
     max: 31536000.0
+    source: input
     # UNCHECKED placeholder; example NodeId: ns=2;s=Machine.RunTimeSec
     address: { addr: 4, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=Machine.RunTimeSec" }
   - handle: 9303
     name: IDEAL_CYCLE_S
+    semantic_id: mfg-oee-vibration.input.ideal_cycle_s
     value_type: F64
     access: RO
     scale: 1.0            # UNCHECKED placeholder
     unit: "s"
     min: 0.0
     max: 3600.0
+    source: input
     # UNCHECKED placeholder; example NodeId: ns=2;s=Machine.IdealCycleSec
     address: { addr: 8, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=Machine.IdealCycleSec" }
   - handle: 9304
     name: TOTAL_COUNT
+    semantic_id: mfg-oee-vibration.input.total_count
     value_type: F64
     access: RO
     scale: 1.0            # UNCHECKED placeholder
     unit: "pcs"
     min: 0.0
     max: 1000000000.0
+    source: input
     # UNCHECKED placeholder; example NodeId: ns=2;s=Machine.TotalCount
     address: { addr: 12, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=Machine.TotalCount" }
   - handle: 9305
     name: GOOD_COUNT
+    semantic_id: mfg-oee-vibration.input.good_count
     value_type: F64
     access: RO
     scale: 1.0            # UNCHECKED placeholder
     unit: "pcs"
     min: 0.0
     max: 1000000000.0
+    source: input
     # UNCHECKED placeholder; example NodeId: ns=2;s=Machine.GoodCount
     address: { addr: 16, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=Machine.GoodCount" }
   - handle: 9306
     name: VIB_SAMPLE
+    semantic_id: mfg-oee-vibration.input.vib_sample
     value_type: F64
     access: RO
     scale: 1.0            # UNCHECKED placeholder
     unit: "m/s2"
     min: -1000.0
     max: 1000.0
+    source: input
     # UNCHECKED placeholder; example NodeId: ns=2;s=Machine.SpindleVibAccel
     address: { addr: 20, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=Machine.SpindleVibAccel" }
   - handle: 9307
     name: DATA_AGE_S
+    semantic_id: mfg-oee-vibration.input.data_age_s
     value_type: F64
     access: RO
     scale: 1.0            # UNCHECKED placeholder
     unit: "s"
     min: 0.0
     max: 3600.0
+    source: input
     # UNCHECKED placeholder; example NodeId: ns=2;s=Machine.DataAgeSec
     address: { addr: 24, reg_type: F64, count: 4, opcua_node_id: "ns=2;s=Machine.DataAgeSec" }
+  - handle: 9308
+    name: availability
+    semantic_id: mfg-oee-vibration.output.availability
+    value_type: Real
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: -1.0
+    max: 1.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3000, reg_type: F64, count: 4, gateway_local: true }
+    doc: "OEE availability = RUN_TIME_S / PLANNED_TIME_S; -1 when denominator is 0 or invalid"
+  - handle: 9309
+    name: performance
+    semantic_id: mfg-oee-vibration.output.performance
+    value_type: Real
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: -1.0
+    max: 1.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3004, reg_type: F64, count: 4, gateway_local: true }
+    doc: "OEE performance = IDEAL_CYCLE_S * TOTAL_COUNT / RUN_TIME_S clamped <= 1; -1 when denominator is 0 or invalid"
+  - handle: 9310
+    name: quality
+    semantic_id: mfg-oee-vibration.output.quality
+    value_type: Real
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: -1.0
+    max: 1.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3008, reg_type: F64, count: 4, gateway_local: true }
+    doc: "OEE quality = GOOD_COUNT / TOTAL_COUNT; -1 when denominator is 0 or invalid"
+  - handle: 9311
+    name: oee
+    semantic_id: mfg-oee-vibration.output.oee
+    value_type: Real
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: -1.0
+    max: 1.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3012, reg_type: F64, count: 4, gateway_local: true }
+    doc: "OEE = availability * performance * quality; -1 if any factor is -1 or invalid"
+  - handle: 9312
+    name: vib_rms
+    semantic_id: mfg-oee-vibration.output.vib_rms
+    value_type: Real
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: "m/s2"
+    min: -1.0
+    max: 1000.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3016, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Window RMS = sqrt(mean(x^2)); -1 when window insufficient or invalid"
+  - handle: 9313
+    name: vib_kurtosis
+    semantic_id: mfg-oee-vibration.output.vib_kurtosis
+    value_type: Real
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: -3.0
+    max: 1000.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3020, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Excess kurtosis of trailing window; -1 when window insufficient, degenerate variance or invalid"
+  - handle: 9314
+    name: vib_crest_factor
+    semantic_id: mfg-oee-vibration.output.vib_crest_factor
+    value_type: Real
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: -1.0
+    max: 1000.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3024, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Crest factor = max|x| / RMS; -1 when window insufficient or invalid"
+  - handle: 9315
+    name: maint_alarm
+    semantic_id: mfg-oee-vibration.output.maint_alarm
+    value_type: Enumerated
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 2.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3028, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Maintenance alarm: 0=normal, 1=alarm, 2=data_invalid"
+  - handle: 9316
+    name: valid
+    semantic_id: mfg-oee-vibration.output.valid
+    value_type: Boolean
+    access: RO
+    scale: 1.0            # UNCHECKED placeholder
+    unit: ""
+    min: 0.0
+    max: 1.0
+    source: derived
+    # UNCHECKED placeholder derived output slot (gateway-local, not a bus point)
+    address: { addr: 3032, reg_type: F64, count: 4, gateway_local: true }
+    doc: "Tick output validity: 1=valid, 0=fail-closed"

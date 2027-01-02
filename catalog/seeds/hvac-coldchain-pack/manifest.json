@@ -54,5 +54,6 @@
   "bacnet"
  ],
  "verification_level": "L2_SIM_E2E",
- "version": "1.0.0"
+ "version": "1.0.0",
+ "verification_evidence": "catalog/seeds/index.json verify: gcc-run unit test + eapp-host-run fake-host sim 'hvac-coldchain-pack'; no real hardware (UNCHECKED)"
 }

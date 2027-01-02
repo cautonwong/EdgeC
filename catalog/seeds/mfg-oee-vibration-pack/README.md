@@ -9,7 +9,7 @@
 
 - **L2_SIM_E2E，非真机**：`verification_level: "L2_SIM_E2E"`。没有
   真实 CNC 机床、PLC 网关、振动传感器或 OPC-UA 服务器台架；证据仅为
-  手算对账测试 + fake-host 仿真场景。不声称 L3_HIL / L4_FIELD。
+  手算对账测试 + fake-host 仿真场景。不声称 L3_HARDWARE 真机证据。
 - **OPC-UA codec 属 Wave B，未合入**：`protocols: ["opc-ua"]`，
   `dependencies` 声明 `opcua-codec (Wave B, not yet merged); sim point
   injection only`。本包不解析 OPC-UA 帧、不建会话；输入全部是 sim
@@ -29,6 +29,13 @@
   不是 FFT/包络解调/阶次分析，也不做轴承故障频率诊断。
 - **`entry_sha256` 占位**：64 个 0，打包/签名时填充。
 - **不进 products 闭包**：种子独立于 `products/`，不进任何产品二进制。
+
+### Domain pack 边界（domain-pack-spec-v1）
+
+- 适用：制造业产线 OEE（可用率/性能/质量/OEE）与振动预测维护监测：累计计数快照 OEE 计算、合成振动样本窗 RMS/超额峭度/峰值因子、迟滞+连续确认维护告警与 fail-closed 有效性输出。
+- 不支持：不做设备控制/停机/联锁闭环，不接安全仪表或保护回路；不做 FFT/包络解调/阶次分析或轴承故障频率诊断；不含 OPC-UA 编解码/会话（codec 属 Wave B 未合），不写设备。
+- 依赖：宿主 tag 输入（manifest `capabilities.tags.read` 的 7 个点位）、`config/edge_point_mapping.yaml` 点位契约、profiles 下两份 UNCHECKED OPC-UA 模板、Wave B 的 `opcua-codec`（未合入，输入为 sim 点位注入）。
+- 实测状态：verification_level=L2_SIM_E2E；catalog/seeds/index.json 证据为 gcc-run 单测 + eapp-host-run fake-host 场景 `mfg-oee-vibration-pack`；未真机，profiles 与 canonical 映射为 UNCHECKED 模板，未接真实 CNC/PLC/传感器。
 
 ## 输入点位（`tags.read`，每 tick 全读 7 个不短路）
 

@@ -48,7 +48,14 @@ Profile + canonical 点位映射。只做**监控告警、弱网断连摘要缓�
   scale/reg_type/PGN/SPN 为占位，上站按厂商手册填写）。
 - **`entry_sha256` 占位**：64 个 0，打包/签名时填充。
 - **不进 products 闭包**：种子独立于 `products/`，不进任何产品二进制。
-- **`verification_level: L2_SIM_E2E`**：仅仿真 E2E，非 HIL/真机。
+- **`verification_level: L2_SIM_E2E`**：仅仿真 E2E，非 L3_HARDWARE 真机。
+
+### Domain pack 边界（domain-pack-spec-v1）
+
+- 适用：船舶推进动力总成（发动机 J1939 遥测）监控：RPM/扭矩/冷却水温/机油压力迟滞告警分级、弱网断连摘要缓存与黑匣子事件记录。
+- 不支持：不做设备控制，不输出控制指令，不写 J1939 总线；不做船级认证/型式认可，不进推进/操舵/DP/安全系统控制；不做能量管理/电池/岸电逻辑（见 marine-pack）；不含 J1939 报文编解码（codec 属 Wave B 未合）。
+- 依赖：宿主 tag 输入（manifest `capabilities.tags.read` 的 7 个点位）、`config/edge_point_mapping.yaml` 点位契约、profiles 下两份 UNCHECKED J1939 模板、Wave B 的 `j1939-codec`（未合入，输入为 sim 点位注入）。
+- 实测状态：verification_level=L2_SIM_E2E；catalog/seeds/index.json 证据为 gcc-run 单测 + eapp-host-run fake-host 场景 `marine-powertrain-pack`；未真机，profiles 与 canonical 映射为 UNCHECKED 模板，未接真实发动机/ECU。
 
 ## 输入点位（`tags.read`，每 tick 全读 7 个不短路）
 
