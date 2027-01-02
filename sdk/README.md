@@ -150,6 +150,10 @@ deterministic single-file JavaScript payload:
 python3 tools/ts_eapp_strip.py --output main.js examples/extension_apps/lang/ts/main.ts
 ```
 
+One-command scaffold, signed package build/verify and local QuickJS simulation
+(`tools/ts_eapp.py init|build|sim|all`) are documented in
+`docs/ts-eapp-quickstart.md`.
+
 Supported subset: variable/parameter/return type annotations, `interface`,
 `type` aliases, `import type`, `as` assertions (including `as const`), generic
 parameter lists on functions/classes/methods and generic call/new type

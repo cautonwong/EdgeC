@@ -15,7 +15,11 @@ One command proves, on every CI run:
   5. the TypeScript script-profile seed (examples/extension_apps/lang/ts):
      tools/ts_eapp_strip.py strips main.ts deterministically, the manifest
      entry_sha256 matches the stripped product, and the embedded QuickJS
-     host + fake host build and assert the published sliding average;
+     host + fake host build and assert the published sliding average; plus
+     tools/test_ts_eapp.py end-to-end tests for the one-command workflow
+     (tools/ts_eapp.py init/build/sim/all, signed .eapp verify, tamper
+     rejection, key non-overwrite); when no edgeos-pack binary exists the
+     tests auto-build it into build-ts-eapp (~22s configure+target build);
   6. the waveform-pq domain .eapp (FFT harmonics/THD, unbalance, IEEE 1159
      events + fault capture) built and run against the fake host with
      stream_pull/publish/alarm assertions;
@@ -271,6 +275,13 @@ def ts_quickjs(root):
     except Exception as exc:
         print(f"❌ [EAPP_CI] ts-quickjs-run: {exc}")
         ok = False
+    # One-command TypeScript .eapp workflow (init/build/sim/all + signed
+    # package tamper rejection).  CI has no prebuilt edgeos-pack, so the test
+    # triggers its auto-build into <root>/build-ts-eapp; configure + target
+    # build is ~22s, acceptable for this gate.
+    ok = _run("ts eapp one-command tests", [
+        sys.executable, os.path.join(root, "tools", "test_ts_eapp.py")],
+        root) and ok
     return ok
 
 
