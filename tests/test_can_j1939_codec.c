@@ -653,15 +653,39 @@ static void test_tp_rx_bam(void **state) {
     dt.data[0] = 0; /* seq 0 */
     assert_true(can_j1939_tp_rx_feed(rx, &dt, 410, &res) < 0);
 
+    /* Unrelated DT (wrong SA / wrong DA) is ignored, session stays active. */
     assert_int_equal(can_j1939_tp_build_bam(0x00, 0xF004u, 10, &cm), CAN_J1939_OK);
     assert_int_equal(can_j1939_tp_rx_feed(rx, &cm, 500, &res), CAN_J1939_OK);
     assert_int_equal(can_j1939_tp_build_dt(0x01, 0xFF, 1, d1, &dt), CAN_J1939_OK);
-    assert_true(can_j1939_tp_rx_feed(rx, &dt, 510, &res) < 0); /* wrong SA */
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 510, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_NONE);
+    assert_int_equal(res.pgn, 0xF004u);
+    assert_int_equal(res.source_addr, 0x00);
+    assert_int_equal(res.message_size, 10);
+    assert_null(res.message);
+    assert_false(res.has_tx_frame);
+    assert_int_equal(can_j1939_tp_build_dt(0x00, 0xFF, 1, d1, &dt), CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 520, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_IN_PROGRESS);
+    assert_int_equal(can_j1939_tp_build_dt(0x00, 0xFF, 2, d2, &dt), CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 530, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_COMPLETE);
+    assert_int_equal(res.message_size, 10);
+    assert_memory_equal(res.message, msg, 10);
 
     assert_int_equal(can_j1939_tp_build_bam(0x00, 0xF004u, 10, &cm), CAN_J1939_OK);
     assert_int_equal(can_j1939_tp_rx_feed(rx, &cm, 600, &res), CAN_J1939_OK);
     assert_int_equal(can_j1939_tp_build_dt(0x00, 0x11, 1, d1, &dt), CAN_J1939_OK);
-    assert_true(can_j1939_tp_rx_feed(rx, &dt, 610, &res) < 0); /* wrong DA */
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 610, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_NONE);
+    assert_int_equal(can_j1939_tp_build_dt(0x00, 0xFF, 1, d1, &dt), CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 620, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_IN_PROGRESS);
+    assert_int_equal(can_j1939_tp_build_dt(0x00, 0xFF, 2, d2, &dt), CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 630, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_COMPLETE);
+    assert_int_equal(res.message_size, 10);
+    assert_memory_equal(res.message, msg, 10);
 
     /* Busy: different SA/PGN CM rejected while existing session continues. */
     assert_int_equal(can_j1939_tp_build_bam(0x00, 0xF004u, 10, &cm), CAN_J1939_OK);
@@ -730,12 +754,33 @@ static void test_tp_rx_rts(void **state) {
     assert_int_equal(parsed.total_size, 20);
     assert_int_equal(parsed.total_packets, 3);
 
-    /* DT addressed to wrong peer rejected. */
+    /* DT addressed to a wrong peer is ignored; session still completes. */
     assert_int_equal(can_j1939_tp_build_rts(0x00, 0x10, 0xFEEEu, 20, 2, &cm),
                      CAN_J1939_OK);
     assert_int_equal(can_j1939_tp_rx_feed(rx, &cm, 100, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_SEND_CTS);
     assert_int_equal(can_j1939_tp_build_dt(0x00, 0x11, 1, d1, &dt), CAN_J1939_OK);
-    assert_true(can_j1939_tp_rx_feed(rx, &dt, 110, &res) < 0);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 110, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_NONE);
+    assert_int_equal(res.pgn, 0xFEEEu);
+    assert_int_equal(res.source_addr, 0x00);
+    assert_int_equal(res.message_size, 20);
+    assert_null(res.message);
+    assert_false(res.has_tx_frame);
+    assert_int_equal(can_j1939_tp_build_dt(0x00, 0x10, 1, d1, &dt), CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 120, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_IN_PROGRESS);
+    assert_int_equal(can_j1939_tp_build_dt(0x00, 0x10, 2, d2, &dt), CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 130, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_SEND_CTS);
+    assert_int_equal(can_j1939_tp_build_dt(0x00, 0x10, 3, d3, &dt), CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 140, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_COMPLETE);
+    assert_int_equal(res.message_size, 20);
+    assert_memory_equal(res.message, msg, 20);
+    assert_true(res.has_tx_frame);
+    assert_int_equal(can_j1939_tp_parse_cm(&res.tx_frame, &parsed), CAN_J1939_OK);
+    assert_int_equal(parsed.control, 0x13);
 
     /* DT outside granted window / out of order. */
     assert_int_equal(can_j1939_tp_build_rts(0x00, 0x10, 0xFEEEu, 14, 1, &cm),
@@ -746,12 +791,13 @@ static void test_tp_rx_rts(void **state) {
     assert_int_equal(can_j1939_tp_build_dt(0x00, 0x10, 2, d2, &dt), CAN_J1939_OK);
     assert_true(can_j1939_tp_rx_feed(rx, &dt, 210, &res) < 0);
 
-    /* RTS to a foreign DA rejected; RTS to broadcast 0xFF accepted. */
+    /* RTS to a foreign DA rejected; RTS to broadcast 0xFF rejected too. */
     assert_int_equal(can_j1939_tp_build_rts(0x00, 0x22, 0xFEEEu, 14, 1, &cm),
                      CAN_J1939_OK);
     assert_int_equal(can_j1939_tp_rx_feed(rx, &cm, 300, &res),
                      CAN_J1939_ERR_INVALID);
-    assert_int_equal(can_j1939_tp_build_rts(0x00, 0xFF, 0xFEEEu, 14, 1, &cm),
+    assert_true(can_j1939_tp_build_rts(0x00, 0xFF, 0xFEEEu, 14, 1, &cm) < 0);
+    assert_int_equal(can_j1939_tp_build_rts(0x00, 0x10, 0xFEEEu, 14, 1, &cm),
                      CAN_J1939_OK);
     assert_int_equal(can_j1939_tp_rx_feed(rx, &cm, 310, &res), CAN_J1939_OK);
     assert_int_equal(res.event, CAN_J1939_TP_EVT_SEND_CTS);
@@ -782,6 +828,8 @@ static void test_tp_rx_timeout_and_init(void **state) {
     assert_null(can_j1939_tp_rx_init_in(storage, sz - 1u, &cfg));
     assert_null(can_j1939_tp_rx_init_in((uint8_t *)storage + 1u, sz, &cfg));
     can_j1939_tp_rx_cfg_t bad = {0, 1000, 0x10};
+    assert_null(can_j1939_tp_rx_init_in(storage, sz, &bad));
+    bad.max_message_size = 8;
     assert_null(can_j1939_tp_rx_init_in(storage, sz, &bad));
     bad.max_message_size = 1786;
     assert_null(can_j1939_tp_rx_init_in(storage, sz, &bad));
@@ -972,6 +1020,317 @@ static void test_tp_tx(void **state) {
                      CAN_J1939_OK);
     assert_true(can_j1939_tp_rts_tx_feed(tx, &wrong_da, 10, &ev) < 0);
     free(storage);
+}
+
+static void test_tp_size_bounds(void **state) {
+    (void)state;
+    can_frame_t f;
+    for (uint16_t sz = 0; sz <= 8u; sz++) {
+        assert_true(can_j1939_tp_build_bam(0x10, 0xF004u, sz, &f) < 0);
+        assert_true(
+            can_j1939_tp_build_rts(0x00, 0x10, 0xF004u, sz, 2, &f) < 0);
+        assert_true(
+            can_j1939_tp_build_eom_ack(0x10, 0x00, 0xF004u, sz, &f) < 0);
+    }
+    assert_true(can_j1939_tp_build_bam(0x10, 0xF004u, 1786, &f) < 0);
+    assert_true(can_j1939_tp_build_rts(0x00, 0x10, 0xF004u, 1786, 2, &f) < 0);
+    assert_true(can_j1939_tp_build_eom_ack(0x10, 0x00, 0xF004u, 1786, &f) < 0);
+    assert_int_equal(can_j1939_tp_build_bam(0x10, 0xF004u, 9, &f), CAN_J1939_OK);
+    assert_int_equal(
+        can_j1939_tp_build_rts(0x00, 0x10, 0xF004u, 9, 2, &f), CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_build_eom_ack(0x10, 0x00, 0xF004u, 9, &f),
+                     CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_build_bam(0x10, 0xF004u, 1785, &f),
+                     CAN_J1939_OK);
+    assert_int_equal(
+        can_j1939_tp_build_rts(0x00, 0x10, 0xF004u, 1785, 2, &f),
+        CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_build_eom_ack(0x10, 0x00, 0xF004u, 1785, &f),
+                     CAN_J1939_OK);
+
+    can_j1939_tp_rx_t *rx = new_rx(1785, 1000, 0x10);
+    can_j1939_tp_rx_result_t res;
+    can_j1939_tp_cm_t cm;
+    const uint16_t bad_totals[2] = {8, 1};
+    const uint8_t bad_packets[2] = {2, 1};
+    for (size_t v = 0; v < 2; v++) {
+        can_frame_t fr;
+        assert_int_equal(can_j1939_tp_build_bam(0x10, 0xF004u, 10, &fr),
+                         CAN_J1939_OK);
+        fr.data[1] = (uint8_t)bad_totals[v];
+        fr.data[2] = 0;
+        fr.data[3] = bad_packets[v];
+        assert_true(can_j1939_tp_parse_cm(&fr, &cm) < 0);
+        assert_true(can_j1939_tp_rx_feed(rx, &fr, 100, &res) < 0);
+
+        assert_int_equal(can_j1939_tp_build_rts(0x00, 0x10, 0xF004u, 10, 2,
+                                                &fr),
+                         CAN_J1939_OK);
+        fr.data[1] = (uint8_t)bad_totals[v];
+        fr.data[2] = 0;
+        fr.data[3] = bad_packets[v];
+        assert_true(can_j1939_tp_parse_cm(&fr, &cm) < 0);
+        assert_true(can_j1939_tp_rx_feed(rx, &fr, 100, &res) < 0);
+
+        assert_int_equal(can_j1939_tp_build_eom_ack(0x10, 0x00, 0xF004u, 10,
+                                                    &fr),
+                         CAN_J1939_OK);
+        fr.data[1] = (uint8_t)bad_totals[v];
+        fr.data[2] = 0;
+        fr.data[3] = bad_packets[v];
+        assert_true(can_j1939_tp_parse_cm(&fr, &cm) < 0);
+        assert_true(can_j1939_tp_rx_feed(rx, &fr, 100, &res) < 0);
+    }
+    /* No session was started by any rejected CM. */
+    const uint8_t d1[7] = {1, 2, 3, 4, 5, 6, 7};
+    can_frame_t dt;
+    assert_int_equal(can_j1939_tp_build_dt(0x00, 0xFF, 1, d1, &dt), CAN_J1939_OK);
+    assert_true(can_j1939_tp_rx_feed(rx, &dt, 110, &res) < 0);
+    free(rx);
+
+    uint8_t payload[1785];
+    for (size_t i = 0; i < sizeof(payload); i++) {
+        payload[i] = (uint8_t)((i * 13u + 7u) & 0xFFu);
+    }
+    can_j1939_tp_bam_tx_t bam;
+    assert_true(can_j1939_tp_bam_tx_init(&bam, 0xFEEEu, 0x22, payload, 8) < 0);
+    assert_int_equal(can_j1939_tp_bam_tx_init(&bam, 0xFEEEu, 0x22, payload, 9),
+                     CAN_J1939_OK);
+
+    size_t rsz = can_j1939_tp_rts_tx_storage_size();
+    void *rstorage = malloc(rsz);
+    assert_non_null(rstorage);
+    can_j1939_tp_rts_tx_cfg_t rcfg = {0xF004u, 0x22, 0x10, 2, 500, payload, 8};
+    assert_null(can_j1939_tp_rts_tx_init_in(rstorage, rsz, &rcfg));
+    rcfg.size = 9;
+    assert_non_null(can_j1939_tp_rts_tx_init_in(rstorage, rsz, &rcfg));
+    free(rstorage);
+
+    size_t xsz = can_j1939_tp_rx_storage_size();
+    void *xstorage = malloc(xsz);
+    assert_non_null(xstorage);
+    can_j1939_tp_rx_cfg_t xcfg = {8, 1000, 0x10};
+    assert_null(can_j1939_tp_rx_init_in(xstorage, xsz, &xcfg));
+    xcfg.max_message_size = 9;
+    can_j1939_tp_rx_t *rx9 = can_j1939_tp_rx_init_in(xstorage, xsz, &xcfg);
+    assert_non_null(rx9);
+
+    /* Full 9-byte BAM roundtrip through receiver with max_message_size 9. */
+    assert_int_equal(can_j1939_tp_bam_tx_init(&bam, 0xFEEEu, 0x22, payload, 9),
+                     CAN_J1939_OK);
+    can_frame_t fr;
+    int completed = 0;
+    int emitted = 0;
+    uint64_t now = 2000;
+    for (;;) {
+        int rc = can_j1939_tp_bam_tx_next(&bam, &fr);
+        assert_true(rc >= 0);
+        if (rc == 0) {
+            break;
+        }
+        emitted++;
+        assert_int_equal(can_j1939_tp_rx_feed(rx9, &fr, now, &res),
+                         CAN_J1939_OK);
+        now += 10;
+        if (res.event == CAN_J1939_TP_EVT_COMPLETE) {
+            assert_int_equal(res.message_size, 9);
+            assert_memory_equal(res.message, payload, 9);
+            completed++;
+        }
+    }
+    assert_int_equal(emitted, 3);
+    assert_int_equal(completed, 1);
+
+    /* Full 9-byte RTS roundtrip. */
+    can_j1939_tp_rx_reset(rx9);
+    void *rtsstore = malloc(rsz);
+    assert_non_null(rtsstore);
+    can_j1939_tp_rts_tx_cfg_t rcfg9 = {0xFEEEu, 0x22, 0x10, 2, 500, payload, 9};
+    can_j1939_tp_rts_tx_t *rtx =
+        can_j1939_tp_rts_tx_init_in(rtsstore, rsz, &rcfg9);
+    assert_non_null(rtx);
+    completed = 0;
+    now = 3000;
+    can_j1939_tp_tx_event_t ev = CAN_J1939_TP_TX_EVT_NONE;
+    for (int step = 0; step < 20; step++) {
+        int rc = can_j1939_tp_rts_tx_next(rtx, now, &fr);
+        if (rc != 1) {
+            break;
+        }
+        assert_int_equal(can_j1939_tp_rx_feed(rx9, &fr, now, &res),
+                         CAN_J1939_OK);
+        now += 10;
+        if (res.event == CAN_J1939_TP_EVT_COMPLETE) {
+            assert_int_equal(res.message_size, 9);
+            assert_memory_equal(res.message, payload, 9);
+            completed = 1;
+        }
+        if (res.has_tx_frame) {
+            assert_int_equal(
+                can_j1939_tp_rts_tx_feed(rtx, &res.tx_frame, now, &ev),
+                CAN_J1939_OK);
+            now += 10;
+        }
+    }
+    assert_int_equal(completed, 1);
+    assert_int_equal(can_j1939_tp_rts_tx_status(rtx),
+                     CAN_J1939_TP_TX_STATUS_DONE);
+    free(rtsstore);
+    free(xstorage);
+}
+
+static void test_tp_rts_rejects_global(void **state) {
+    (void)state;
+    can_frame_t f;
+    assert_true(can_j1939_tp_build_rts(0x00, 0xFF, 0xFEEEu, 14, 1, &f) < 0);
+
+    /* Hand-patched RTS CM frame with dest 0xFF. */
+    assert_int_equal(can_j1939_tp_build_rts(0x00, 0x22, 0xFEEEu, 14, 1, &f),
+                     CAN_J1939_OK);
+    uint32_t id = 0;
+    assert_int_equal(
+        can_j1939_build_id(7, CAN_J1939_PGN_TP_CM, 0x00, 0xFF, &id),
+        CAN_J1939_OK);
+    f.id = id;
+    can_j1939_tp_cm_t cm;
+    assert_true(can_j1939_tp_parse_cm(&f, &cm) < 0);
+
+    can_j1939_tp_rx_t *rx = new_rx(1785, 1000, 0x10);
+    can_j1939_tp_rx_result_t res;
+    assert_true(can_j1939_tp_rx_feed(rx, &f, 10, &res) < 0);
+    /* Rejected RTS started no session: valid RTS to local_sa succeeds. */
+    assert_int_equal(can_j1939_tp_build_rts(0x00, 0x10, 0xFEEEu, 14, 1, &f),
+                     CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &f, 20, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_SEND_CTS);
+    free(rx);
+
+    size_t sz = can_j1939_tp_rts_tx_storage_size();
+    void *storage = malloc(sz);
+    assert_non_null(storage);
+    uint8_t payload[14] = {0};
+    can_j1939_tp_rts_tx_cfg_t cfg = {0xFEEEu, 0x00, 0xFF, 2, 500, payload, 14};
+    assert_null(can_j1939_tp_rts_tx_init_in(storage, sz, &cfg));
+    cfg.da = 0x10;
+    assert_non_null(can_j1939_tp_rts_tx_init_in(storage, sz, &cfg));
+    free(storage);
+}
+
+static void test_tp_unrelated_dt(void **state) {
+    (void)state;
+    can_j1939_tp_rx_t *rx = new_rx(1785, 1000, 0x10);
+    can_j1939_tp_rx_result_t res;
+    can_frame_t cm, dt;
+    can_j1939_tp_cm_t parsed;
+    uint8_t msg[20];
+    for (int i = 0; i < 20; i++) {
+        msg[i] = (uint8_t)(0x60 + i);
+    }
+    uint8_t d1[7], d2[7], d3[7];
+    memcpy(d1, msg, 7);
+    memcpy(d2, msg + 7, 7);
+    memcpy(d3, msg + 14, 6);
+    d3[6] = 0xFF;
+
+    /* BAM session: wrong SA / wrong DA DT (including seq 0) is ignored. */
+    assert_int_equal(can_j1939_tp_build_bam(0x00, 0xF004u, 10, &cm),
+                     CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &cm, 100, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_IN_PROGRESS);
+
+    assert_int_equal(can_j1939_tp_build_dt(0x01, 0xFF, 1, d1, &dt),
+                     CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 110, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_NONE);
+    assert_int_equal(res.pgn, 0xF004u);
+    assert_int_equal(res.source_addr, 0x00);
+    assert_int_equal(res.message_size, 10);
+    assert_null(res.message);
+    assert_false(res.has_tx_frame);
+
+    assert_int_equal(can_j1939_tp_build_dt(0x00, 0x11, 1, d1, &dt),
+                     CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 120, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_NONE);
+
+    assert_int_equal(can_j1939_tp_build_dt(0x02, 0xFF, 1, d1, &dt),
+                     CAN_J1939_OK);
+    dt.data[0] = 0;
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 130, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_NONE);
+    assert_int_equal(can_j1939_tp_build_dt(0x00, 0x12, 1, d1, &dt),
+                     CAN_J1939_OK);
+    dt.data[0] = 0;
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 140, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_NONE);
+
+    /* Correct DTs complete the BAM session with exact bytes. */
+    assert_int_equal(can_j1939_tp_build_dt(0x00, 0xFF, 1, d1, &dt),
+                     CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 150, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_IN_PROGRESS);
+    assert_int_equal(can_j1939_tp_build_dt(0x00, 0xFF, 2, d2, &dt),
+                     CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 160, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_COMPLETE);
+    assert_int_equal(res.message_size, 10);
+    assert_memory_equal(res.message, msg, 10);
+
+    /* Unrelated DT does not refresh the session timeout. */
+    assert_int_equal(can_j1939_tp_build_bam(0x00, 0xF004u, 10, &cm),
+                     CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &cm, 1000, &res), CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_build_dt(0x01, 0xFF, 1, d1, &dt),
+                     CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 1990, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_NONE);
+    assert_int_equal(can_j1939_tp_rx_tick(rx, 1999, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_NONE);
+    assert_int_equal(can_j1939_tp_rx_tick(rx, 2000, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_TIMEOUT);
+
+    /* RTS session: wrong-peer DT ignored; session still completes. */
+    assert_int_equal(can_j1939_tp_build_rts(0x00, 0x10, 0xFEEEu, 20, 2, &cm),
+                     CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &cm, 3000, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_SEND_CTS);
+    assert_int_equal(can_j1939_tp_build_dt(0x00, 0x11, 1, d1, &dt),
+                     CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 3010, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_NONE);
+    assert_int_equal(res.pgn, 0xFEEEu);
+    assert_int_equal(res.source_addr, 0x00);
+    assert_int_equal(res.message_size, 20);
+    assert_null(res.message);
+    assert_false(res.has_tx_frame);
+    assert_int_equal(can_j1939_tp_build_dt(0x01, 0x10, 1, d1, &dt),
+                     CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 3015, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_NONE);
+
+    assert_int_equal(can_j1939_tp_build_dt(0x00, 0x10, 1, d1, &dt),
+                     CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 3020, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_IN_PROGRESS);
+    assert_int_equal(can_j1939_tp_build_dt(0x00, 0x10, 2, d2, &dt),
+                     CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 3030, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_SEND_CTS);
+    assert_int_equal(can_j1939_tp_build_dt(0x00, 0x10, 3, d3, &dt),
+                     CAN_J1939_OK);
+    assert_int_equal(can_j1939_tp_rx_feed(rx, &dt, 3040, &res), CAN_J1939_OK);
+    assert_int_equal(res.event, CAN_J1939_TP_EVT_COMPLETE);
+    assert_int_equal(res.message_size, 20);
+    assert_memory_equal(res.message, msg, 20);
+    assert_true(res.has_tx_frame);
+    assert_int_equal(can_j1939_tp_parse_cm(&res.tx_frame, &parsed),
+                     CAN_J1939_OK);
+    assert_int_equal(parsed.control, CAN_J1939_TP_CTRL_EOM_ACK);
+    assert_int_equal(parsed.source_addr, 0x10);
+    assert_int_equal(parsed.dest_addr, 0x00);
+    assert_int_equal(parsed.total_size, 20);
+    assert_true(can_j1939_tp_rx_feed(rx, &dt, 3050, &res) < 0);
+    free(rx);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1218,14 +1577,20 @@ static void test_canopen_pdo(void **state) {
         CANOPEN_PDO_TPDO1, CANOPEN_PDO_TPDO2, CANOPEN_PDO_TPDO3,
         CANOPEN_PDO_TPDO4, CANOPEN_PDO_RPDO1, CANOPEN_PDO_RPDO2,
         CANOPEN_PDO_RPDO3, CANOPEN_PDO_RPDO4};
-    const uint32_t bases[8] = {0x180, 0x280, 0x380, 0x400,
-                               0x200, 0x300, 0x480, 0x500};
+    const uint32_t bases[8] = {0x180, 0x280, 0x380, 0x480,
+                               0x200, 0x300, 0x400, 0x500};
     for (int i = 0; i < 8; i++) {
         uint32_t id = 0;
         assert_int_equal(canopen_pdo_cob_id(kinds[i], 5, &id), CAN_J1939_OK);
         assert_int_equal(id, bases[i] + 5u);
     }
     uint32_t id = 0;
+    assert_int_equal(canopen_pdo_cob_id(CANOPEN_PDO_TPDO4, 7, &id),
+                     CAN_J1939_OK);
+    assert_int_equal(id, 0x487u);
+    assert_int_equal(canopen_pdo_cob_id(CANOPEN_PDO_RPDO3, 7, &id),
+                     CAN_J1939_OK);
+    assert_int_equal(id, 0x407u);
     assert_true(canopen_pdo_cob_id(CANOPEN_PDO_TPDO1, 0, &id) < 0);
     assert_true(canopen_pdo_cob_id(CANOPEN_PDO_TPDO1, 128, &id) < 0);
     assert_true(canopen_pdo_cob_id((canopen_pdo_kind_t)99, 1, &id) < 0);
@@ -1821,7 +2186,7 @@ static void test_profiles_custom_text(void **state) {
                                               grp->entries, grp->count, &v, 1,
                                               &pdo),
                      CAN_J1939_OK);
-    assert_int_equal(pdo.id, 0x480u + 7u);
+    assert_int_equal(pdo.id, 0x400u + 7u);
     double dec = 0;
     size_t dc = 0;
     assert_int_equal(canopen_pdo_decode(&pdo, grp->entries, grp->count, &dec, 1,
@@ -2060,6 +2425,9 @@ int main(void) {
         cmocka_unit_test(test_tp_rx_rts),
         cmocka_unit_test(test_tp_rx_timeout_and_init),
         cmocka_unit_test(test_tp_tx),
+        cmocka_unit_test(test_tp_size_bounds),
+        cmocka_unit_test(test_tp_rts_rejects_global),
+        cmocka_unit_test(test_tp_unrelated_dt),
         cmocka_unit_test(test_canopen_nmt_heartbeat),
         cmocka_unit_test(test_canopen_sdo),
         cmocka_unit_test(test_canopen_pdo),

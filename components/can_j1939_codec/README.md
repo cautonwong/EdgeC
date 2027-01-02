@@ -31,10 +31,13 @@ parser. No heap allocation, no writable globals; constant lookup tables only.
     (`BAM 0x20`, `RTS 0x10`, `CTS 0x11`, `EOM_ACK 0x13`, `ABORT 0xFF`, `DT`).
   - Caller-allocated receiver state machine (`can_j1939_tp_rx_storage_size()`
     / `can_j1939_tp_rx_init_in()`; storage embeds up to 1785 bytes of
-    reassembly buffer). Handles BAM and RTS (emits CTS frames and a final
-    EndOfMsgAck), strict in-order DT reception, abort, tick/feed timeout and
-    reuse after timeout/abort/error. Misaligned/undersized storage or invalid
-    config returns NULL.
+    reassembly buffer). Handles BAM and RTS (point-to-point only, RTS to
+    0xFF rejected; emits CTS frames and a final EndOfMsgAck), strict in-order
+    DT reception (unrelated TP.DT traffic is ignored without disturbing the
+    active session), abort, tick/feed timeout and reuse after
+    timeout/abort/error. TP message size is strictly 9..1785 bytes (single
+    CAN frame messages do not use TP). Misaligned/undersized storage or
+    invalid config returns NULL.
   - BAM sender iterator (`can_j1939_tp_bam_tx_*`) and caller-allocated RTS
     sender state machine (`can_j1939_tp_rts_tx_storage_size()/_init_in()`,
     `_next()`, `_feed()`, `_tick()`, `_status()`).
@@ -47,8 +50,8 @@ parser. No heap allocation, no writable globals; constant lookup tables only.
     reject response frames fed to request decoding and vice versa; frames must
     be standard 11-bit with DLC 8.
   - Mapping-table-driven PDO encode/decode over any of TPDO1-4
-    (0x180/0x280/0x380/0x400 + node) and RPDO1-4
-    (0x200/0x300/0x480/0x500 + node), little-endian bit packing, overlap
+    (0x180/0x280/0x380/0x480 + node) and RPDO1-4
+    (0x200/0x300/0x400/0x500 + node), little-endian bit packing, overlap
     rejection and NaN/range validation.
 - `include/can_j1939_transport.h`
   - Local 16-byte SocketCAN frame layout matching Linux `struct can_frame`

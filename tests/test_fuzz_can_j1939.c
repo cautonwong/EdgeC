@@ -377,6 +377,11 @@ static void test_fuzz_all_entries(void **state) {
                         cm.control == CAN_J1939_TP_CTRL_ABORT);
             assert_int_equal(can_j1939_pgn_valid(cm.pgn), CAN_J1939_OK);
             assert_true(cm.total_size <= CAN_J1939_TP_MAX_MESSAGE);
+            if (cm.control == CAN_J1939_TP_CTRL_RTS ||
+                cm.control == CAN_J1939_TP_CTRL_EOM_ACK ||
+                cm.control == CAN_J1939_TP_CTRL_BAM) {
+                assert_true(cm.total_size >= CAN_J1939_TP_MIN_MESSAGE);
+            }
         }
 
         /* D. Receiver feed with mutated frame: error leaves out untouched. */
@@ -391,7 +396,7 @@ static void test_fuzz_all_entries(void **state) {
                         res.event <= CAN_J1939_TP_EVT_TIMEOUT);
             if (res.event == CAN_J1939_TP_EVT_COMPLETE) {
                 assert_non_null(res.message);
-                assert_true(res.message_size >= 1u &&
+                assert_true(res.message_size >= CAN_J1939_TP_MIN_MESSAGE &&
                             res.message_size <= CAN_J1939_TP_MAX_MESSAGE);
                 assert_int_equal(can_j1939_pgn_valid(res.pgn), CAN_J1939_OK);
             }
@@ -412,7 +417,8 @@ static void test_fuzz_all_entries(void **state) {
 
         /* E. BAM send iterator -> receiver roundtrip. */
         {
-            uint16_t msglen = (uint16_t)(1u + (rng_next(&rng) % 80u));
+            uint16_t msglen =
+                (uint16_t)(CAN_J1939_TP_MIN_MESSAGE + (rng_next(&rng) % 72u));
             can_j1939_tp_bam_tx_t bam;
             assert_int_equal(can_j1939_tp_bam_tx_init(&bam, 0xF004u, 0x22,
                                                       payload, msglen),
@@ -444,7 +450,8 @@ static void test_fuzz_all_entries(void **state) {
 
         /* F. RTS sender <-> receiver handshake roundtrip. */
         {
-            uint16_t mlen = (uint16_t)(1u + (rng_next(&rng) % 120u));
+            uint16_t mlen =
+                (uint16_t)(CAN_J1939_TP_MIN_MESSAGE + (rng_next(&rng) % 112u));
             uint8_t win = (uint8_t)(1u + (rng_next(&rng) % 4u));
             can_j1939_tp_rts_tx_cfg_t tcfg = {0xF004u, 0x22u, 0x10u, win, 50u,
                                               payload, mlen};

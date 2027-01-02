@@ -29,6 +29,7 @@
 extern "C" {
 #endif
 
+#define CAN_J1939_TP_MIN_MESSAGE 9u
 #define CAN_J1939_TP_MAX_MESSAGE 1785u
 #define CAN_J1939_TP_MAX_PACKETS 255u
 
@@ -54,6 +55,9 @@ typedef struct {
 } can_j1939_tp_cm_t;
 
 /* ---- Frame builders (return 0 or negative error) ---- */
+/* All TP message sizes are strictly 9..1785 bytes (messages that fit in a
+ * single CAN frame do not use the transport protocol). RTS is point-to-point:
+ * DA == 0xFF is rejected. */
 
 int can_j1939_tp_build_bam(uint8_t sa, uint32_t pgn, uint16_t total_size,
                            can_frame_t *out);
@@ -71,7 +75,8 @@ int can_j1939_tp_build_dt(uint8_t sa, uint8_t da, uint8_t seq,
                           const uint8_t data[7], can_frame_t *out);
 
 /** Parse a TP.CM frame (ctrl in BAM/RTS/CTS/EOM_ACK/ABORT). Validates all
- *  reserved bytes, packet-count arithmetic, PGN and control field. */
+ *  reserved bytes, packet-count arithmetic, PGN and control field. BAM, RTS
+ *  and EOM_ACK require total_size in 9..1785; RTS dest 0xFF is rejected. */
 int can_j1939_tp_parse_cm(const can_frame_t *frame, can_j1939_tp_cm_t *out);
 
 /** Parse a TP.DT frame. Rejects seq == 0, wrong PGN, dlc != 8, rtr/std. */
@@ -81,7 +86,7 @@ int can_j1939_tp_parse_dt(const can_frame_t *frame, uint8_t *out_seq,
 /* ---- Receiver state machine (caller-allocated) ---- */
 
 typedef struct {
-    uint16_t max_message_size; /**< 1..1785 */
+    uint16_t max_message_size; /**< 9..1785 */
     uint32_t timeout_ms;       /**< > 0 */
     uint8_t local_sa;
 } can_j1939_tp_rx_cfg_t;
@@ -116,12 +121,17 @@ can_j1939_tp_rx_t *can_j1939_tp_rx_init_in(void *storage, size_t storage_size,
  * Feed one TP frame at now_ms.
  *
  * Rules:
- *  - BAM requires DA == 0xFF; RTS requires DA == local_sa or 0xFF.
+ *  - BAM requires DA == 0xFF; RTS requires DA == local_sa (RTS to 0xFF is
+ *    rejected).
  *  - A second BAM/RTS while a session is active returns CAN_J1939_ERR_BUSY and
  *    leaves the active session untouched.
- *  - DT without a session, wrong source/destination, seq 0, seq > packets,
- *    duplicate/out-of-order seq, or seq outside the granted RTS window clears
- *    the session and returns a negative error (out untouched).
+ *  - DT without a session, seq 0, seq > packets, duplicate/out-of-order seq,
+ *    or seq outside the granted RTS window clears the session and returns a
+ *    negative error (out untouched).
+ *  - A DT whose source/destination does not match the active session (other
+ *    nodes' traffic on a shared bus) is ignored: returns 0 with EVENT_NONE
+ *    describing the active session and leaves the session untouched
+ *    (including its timeout timestamp).
  *  - Abort clears a session and reports EVENT_ABORTED (returns 0).
  *  - On EVENT_COMPLETE message points at the reassembled bytes. In RTS mode
  *    tx_frame carries EndOfMsgAck. Initial RTS and each exhausted RTS window
@@ -168,7 +178,7 @@ typedef struct {
     uint8_t window;      /**< Max packets per CTS request, 1..255. */
     uint32_t timeout_ms; /**< > 0 */
     const uint8_t *payload;
-    uint16_t size; /**< 1..1785 */
+    uint16_t size; /**< 9..1785 */
 } can_j1939_tp_rts_tx_cfg_t;
 
 typedef struct can_j1939_tp_rts_tx_s can_j1939_tp_rts_tx_t;

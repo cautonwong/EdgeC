@@ -44,7 +44,8 @@ int can_j1939_tp_build_bam(uint8_t sa, uint32_t pgn, uint16_t total_size,
     if (out == NULL) {
         return CAN_J1939_ERR_INVALID;
     }
-    if (total_size == 0u || total_size > CAN_J1939_TP_MAX_MESSAGE) {
+    if (total_size < CAN_J1939_TP_MIN_MESSAGE ||
+        total_size > CAN_J1939_TP_MAX_MESSAGE) {
         return CAN_J1939_ERR_RANGE;
     }
     if (can_j1939_pgn_valid(pgn) != CAN_J1939_OK) {
@@ -67,11 +68,15 @@ int can_j1939_tp_build_rts(uint8_t sa, uint8_t da, uint32_t pgn,
     if (out == NULL) {
         return CAN_J1939_ERR_INVALID;
     }
-    if (total_size == 0u || total_size > CAN_J1939_TP_MAX_MESSAGE) {
+    if (total_size < CAN_J1939_TP_MIN_MESSAGE ||
+        total_size > CAN_J1939_TP_MAX_MESSAGE) {
         return CAN_J1939_ERR_RANGE;
     }
     if (max_per_window == 0u) {
         return CAN_J1939_ERR_RANGE;
+    }
+    if (da == CAN_J1939_ADDR_GLOBAL) {
+        return CAN_J1939_ERR_INVALID;
     }
     if (can_j1939_pgn_valid(pgn) != CAN_J1939_OK) {
         return CAN_J1939_ERR_PGN;
@@ -113,7 +118,8 @@ int can_j1939_tp_build_eom_ack(uint8_t sa, uint8_t da, uint32_t pgn,
     if (out == NULL) {
         return CAN_J1939_ERR_INVALID;
     }
-    if (total_size == 0u || total_size > CAN_J1939_TP_MAX_MESSAGE) {
+    if (total_size < CAN_J1939_TP_MIN_MESSAGE ||
+        total_size > CAN_J1939_TP_MAX_MESSAGE) {
         return CAN_J1939_ERR_RANGE;
     }
     if (can_j1939_pgn_valid(pgn) != CAN_J1939_OK) {
@@ -201,7 +207,8 @@ int can_j1939_tp_parse_cm(const can_frame_t *frame, can_j1939_tp_cm_t *out) {
         if (cm.dest_addr != CAN_J1939_ADDR_GLOBAL || frame->data[4] != 0xFFu) {
             return CAN_J1939_ERR_INVALID;
         }
-        if (total == 0u || total > CAN_J1939_TP_MAX_MESSAGE ||
+        if (total < CAN_J1939_TP_MIN_MESSAGE ||
+            total > CAN_J1939_TP_MAX_MESSAGE ||
             packets != tp_packet_count(total)) {
             return CAN_J1939_ERR_RANGE;
         }
@@ -210,10 +217,14 @@ int can_j1939_tp_parse_cm(const can_frame_t *frame, can_j1939_tp_cm_t *out) {
         cm.window = 0xFFu;
         break;
     case CAN_J1939_TP_CTRL_RTS:
+        if (cm.dest_addr == CAN_J1939_ADDR_GLOBAL) {
+            return CAN_J1939_ERR_INVALID;
+        }
         if (frame->data[4] == 0u) {
             return CAN_J1939_ERR_INVALID;
         }
-        if (total == 0u || total > CAN_J1939_TP_MAX_MESSAGE ||
+        if (total < CAN_J1939_TP_MIN_MESSAGE ||
+            total > CAN_J1939_TP_MAX_MESSAGE ||
             packets != tp_packet_count(total)) {
             return CAN_J1939_ERR_RANGE;
         }
@@ -233,7 +244,8 @@ int can_j1939_tp_parse_cm(const can_frame_t *frame, can_j1939_tp_cm_t *out) {
         if (frame->data[4] != 0xFFu) {
             return CAN_J1939_ERR_INVALID;
         }
-        if (total == 0u || total > CAN_J1939_TP_MAX_MESSAGE ||
+        if (total < CAN_J1939_TP_MIN_MESSAGE ||
+            total > CAN_J1939_TP_MAX_MESSAGE ||
             packets != tp_packet_count(total)) {
             return CAN_J1939_ERR_RANGE;
         }
@@ -336,7 +348,7 @@ can_j1939_tp_rx_t *can_j1939_tp_rx_init_in(void *storage, size_t storage_size,
     if (((uintptr_t)storage % _Alignof(can_j1939_tp_rx_t)) != 0u) {
         return NULL;
     }
-    if (cfg->max_message_size == 0u ||
+    if (cfg->max_message_size < CAN_J1939_TP_MIN_MESSAGE ||
         cfg->max_message_size > CAN_J1939_TP_MAX_MESSAGE ||
         cfg->timeout_ms == 0u) {
         return NULL;
@@ -426,8 +438,7 @@ int can_j1939_tp_rx_feed(can_j1939_tp_rx_t *rx, const can_frame_t *frame,
         if (bam && cm.dest_addr != CAN_J1939_ADDR_GLOBAL) {
             return CAN_J1939_ERR_INVALID;
         }
-        if (rts && cm.dest_addr != rx->cfg.local_sa &&
-            cm.dest_addr != CAN_J1939_ADDR_GLOBAL) {
+        if (rts && cm.dest_addr != rx->cfg.local_sa) {
             return CAN_J1939_ERR_INVALID;
         }
         if (cm.total_size > rx->cfg.max_message_size) {
@@ -461,16 +472,20 @@ int can_j1939_tp_rx_feed(can_j1939_tp_rx_t *rx, const can_frame_t *frame,
         if (!rx->active) {
             return CAN_J1939_ERR_STATE;
         }
+        if (id.sa != rx->source_addr || id.ps != rx->local_dest) {
+            /* Another node's transfer on a shared bus: ignore untouched. */
+            can_j1939_tp_rx_result_t res;
+            rx_result_common(&res, CAN_J1939_TP_EVT_NONE, rx->pgn,
+                             rx->source_addr, rx->total_size);
+            *out = res;
+            return CAN_J1939_OK;
+        }
         uint8_t seq = 0;
         uint8_t dt_data[7];
         rc = can_j1939_tp_parse_dt(frame, &seq, dt_data);
         if (rc != CAN_J1939_OK) {
             rx->active = false;
             return rc;
-        }
-        if (id.sa != rx->source_addr || id.ps != rx->local_dest) {
-            rx->active = false;
-            return CAN_J1939_ERR_INVALID;
         }
         if (seq == 0u || seq > rx->total_packets || seq != rx->next_seq) {
             rx->active = false;
@@ -585,7 +600,7 @@ int can_j1939_tp_bam_tx_init(can_j1939_tp_bam_tx_t *tx, uint32_t pgn,
     if (tx == NULL || payload == NULL) {
         return CAN_J1939_ERR_INVALID;
     }
-    if (size == 0u || size > CAN_J1939_TP_MAX_MESSAGE) {
+    if (size < CAN_J1939_TP_MIN_MESSAGE || size > CAN_J1939_TP_MAX_MESSAGE) {
         return CAN_J1939_ERR_RANGE;
     }
     if (can_j1939_pgn_valid(pgn) != CAN_J1939_OK) {
@@ -669,9 +684,10 @@ can_j1939_tp_rts_tx_init_in(void *storage, size_t storage_size,
     if (((uintptr_t)storage % _Alignof(can_j1939_tp_rts_tx_t)) != 0u) {
         return NULL;
     }
-    if (cfg->payload == NULL || cfg->size == 0u ||
+    if (cfg->payload == NULL ||
+        cfg->size < CAN_J1939_TP_MIN_MESSAGE ||
         cfg->size > CAN_J1939_TP_MAX_MESSAGE || cfg->window == 0u ||
-        cfg->timeout_ms == 0u) {
+        cfg->timeout_ms == 0u || cfg->da == CAN_J1939_ADDR_GLOBAL) {
         return NULL;
     }
     if (can_j1939_pgn_valid(cfg->pgn) != CAN_J1939_OK) {

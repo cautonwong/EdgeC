@@ -459,7 +459,7 @@ static int pdo_base(canopen_pdo_kind_t kind, uint32_t *base) {
         *base = 0x380u;
         return CAN_J1939_OK;
     case CANOPEN_PDO_TPDO4:
-        *base = 0x400u;
+        *base = 0x480u;
         return CAN_J1939_OK;
     case CANOPEN_PDO_RPDO1:
         *base = 0x200u;
@@ -468,7 +468,7 @@ static int pdo_base(canopen_pdo_kind_t kind, uint32_t *base) {
         *base = 0x300u;
         return CAN_J1939_OK;
     case CANOPEN_PDO_RPDO3:
-        *base = 0x480u;
+        *base = 0x400u;
         return CAN_J1939_OK;
     case CANOPEN_PDO_RPDO4:
         *base = 0x500u;
