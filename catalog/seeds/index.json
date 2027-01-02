@@ -353,6 +353,9 @@
      ]
     },
     {
+     "includes": [
+      "catalog/seeds/waveform-pq"
+     ],
      "kind": "gcc-run",
      "libs": [
       "-lm"
@@ -360,7 +363,7 @@
      "sources": [
       "catalog/seeds/waveform-pq/waveform_pq.c",
       "catalog/seeds/waveform-pq/waveform_comtrade.c",
-      "catalog/seeds/waveform-pq/waveform_comtrade_test.c"
+      "tests/test_waveform_comtrade.c"
      ]
     },
     {

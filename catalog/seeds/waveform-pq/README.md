@@ -276,10 +276,10 @@ gcc -std=c11 -Wall -Wextra -Werror \
   catalog/seeds/waveform-pq/waveform_pq.c \
   catalog/seeds/waveform-pq/waveform_pq_test.c -lm -o /tmp/wpqt && /tmp/wpqt
 # COMTRADE 导出 + 独立解析回读 + 原子落盘/负向用例
-gcc -std=c11 -Wall -Wextra -Werror \
+gcc -std=c11 -Wall -Wextra -Werror -I catalog/seeds/waveform-pq \
   catalog/seeds/waveform-pq/waveform_pq.c \
   catalog/seeds/waveform-pq/waveform_comtrade.c \
-  catalog/seeds/waveform-pq/waveform_comtrade_test.c -lm -o /tmp/wct && /tmp/wct
+  tests/test_waveform_comtrade.c -lm -o /tmp/wct && /tmp/wct
 # ASAN + UBSAN
 gcc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
   catalog/seeds/waveform-pq/waveform_pq.c \
