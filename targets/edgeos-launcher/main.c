@@ -260,8 +260,13 @@ static void terminate_slot(app_slot_t *slot) {
     if (slot->helper_fd >= 0 && slot->pid > 0) {
         helper_event_t stash[MAX_PENDING_EVENTS];
         size_t sc = 0;
-        (void)helper_client_terminate(slot->helper_fd, slot->app_id, slot->uid, slot->gid, stash,
-                                      &sc, MAX_PENDING_EVENTS);
+        int trc = helper_client_terminate(slot->helper_fd, slot->app_id, slot->uid, slot->gid,
+                                          stash, &sc, MAX_PENDING_EVENTS);
+        if (trc != EDGEC_LAUNCH_OK) {
+            char detail[160];
+            snprintf(detail, sizeof(detail), "%s (code %d)", slot->app_id, trc);
+            log_msg("helper terminate failed", detail);
+        }
         stash_pending_events(slot, stash, sc);
         if (process_pending_events(slot)) return;
     }
@@ -692,6 +697,9 @@ static void handle_client(int fd) {
     }
     rc = prepare_data_dir_via_helper(hfd, &spec, minfo);
     if (rc != EDGEC_LAUNCH_OK) {
+        char detail[160];
+        snprintf(detail, sizeof(detail), "%s (code %d)", spec.app_id, rc);
+        log_msg("data_dir preparation rejected", detail);
         close(hfd);
         if (target_fd >= 0) close(target_fd);
         if (script_fd >= 0) close(script_fd);
@@ -734,6 +742,9 @@ static void handle_client(int fd) {
     free(script_argv.grants);
     close_received(received, total_fds);
     if (rc != EDGEC_LAUNCH_OK) {
+        char detail[160];
+        snprintf(detail, sizeof(detail), "%s (code %d)", spec.app_id, rc);
+        log_msg("helper spawn rejected", detail);
         close(hfd);
         free(minfo);
         (void)report(fd, rc, degraded, 0);
@@ -1206,8 +1217,9 @@ int main(int argc, char **argv) {
         int slot_index[2 + 2 * MAX_APPS];
         uint8_t roles[2 + 2 * MAX_APPS];
         int count = 0;
-        if (g_listen_fd >= 0) {
-            pfds[count] = (struct pollfd){.fd = g_listen_fd, .events = POLLIN};
+        int listen_fd = g_listen_fd;
+        if (listen_fd >= 0) {
+            pfds[count] = (struct pollfd){.fd = listen_fd, .events = POLLIN};
             slot_index[count] = -1;
             roles[count++] = 0;
         }
@@ -1233,11 +1245,14 @@ int main(int argc, char **argv) {
         if (pr < 0 && errno != EINTR) break;
 
         if (pr > 0) {
-            for (int i = 0; i < count; i++) {
+            /* Drain existing slots before accepting new launch requests: a
+             * stop->start on the same app_id closes the old control fd before
+             * the new connect, so the terminate must reach the helper first. */
+            int first_non_listen = listen_fd >= 0 ? 1 : 0;
+            int listen_ready = listen_fd >= 0 && (pfds[0].revents & POLLIN);
+            for (int i = first_non_listen; i < count; i++) {
                 if (!pfds[i].revents) continue;
-                if (roles[i] == 0 && pfds[i].fd == g_listen_fd) {
-                    if (pfds[i].revents & POLLIN) accept_clients();
-                } else if (roles[i] == 0) {
+                if (roles[i] == 0) {
                     handle_signal_events();
                 } else {
                     app_slot_t *slot = &g_apps[slot_index[i]];
@@ -1249,6 +1264,7 @@ int main(int argc, char **argv) {
                     }
                 }
             }
+            if (listen_ready && g_listen_fd == listen_fd) accept_clients();
         }
         reap_children();
         enforce_deadlines();

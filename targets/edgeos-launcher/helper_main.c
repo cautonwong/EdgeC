@@ -781,6 +781,49 @@ static int send_response_checked(int fd, const helper_request_t *req, int error_
     return error_code == EDGEC_LAUNCH_OK ? 1 : 0;
 }
 
+/* Serialize spawns per app_id. A live instance that has not been asked to
+ * stop is a concurrent duplicate and is rejected. A slot whose child already
+ * exited (SIGCHLD not processed yet) or that is already terminating is
+ * drained and released first: stop->start on the same app_id (upgrade,
+ * crash restart) must not be refused by the old instance's teardown window. */
+static int spawn_resolve_same_app(int ci, const helper_request_t *req) {
+    for (int i = 0; i < HELPER_MAX_APPS; i++) {
+        helper_slot_t *slot = &g_slots[i];
+        if (!slot->used || strcmp(slot->app_id, req->app_id) != 0) continue;
+        int status = 0;
+        int reaped = 0;
+        int gone = slot->pid <= 0;
+        if (!gone) {
+            pid_t got;
+            do {
+                got = waitpid(slot->pid, &status, WNOHANG);
+            } while (got < 0 && errno == EINTR);
+            if (got == slot->pid) {
+                reaped = 1;
+                gone = 1;
+            } else if (got < 0 && errno == ECHILD) {
+                gone = 1;
+            }
+        }
+        if (!gone && slot->kill_deadline_ms == 0) {
+            log_msg("rejected duplicate active app spawn", req->app_id);
+            send_response(g_conns[ci].fd, req, EDGEC_LAUNCH_ERR_PRIVILEGE, 0, 0, 0);
+            return 0;
+        }
+        log_msg(gone ? "reaping stale app slot for" : "reclaiming terminating app slot",
+                req->app_id);
+        if (!gone) {
+            reaped = slot_force_kill(slot, &status);
+        } else {
+            stop_broker(slot);
+            stop_listener(slot);
+        }
+        slot_send_exit_event(slot, reaped, status);
+        slot_free(slot);
+    }
+    return 1;
+}
+
 static int handle_spawn(int ci, const helper_request_t *req, const helper_tail_strings_t *ts,
                         int fds[], size_t fd_count) {
     helper_conn_t *conn = &g_conns[ci];
@@ -788,12 +831,7 @@ static int handle_spawn(int ci, const helper_request_t *req, const helper_tail_s
         send_response(conn->fd, req, EDGEC_LAUNCH_ERR_PROTOCOL, 0, 0, 0);
         return 0;
     }
-    for (int i = 0; i < HELPER_MAX_APPS; i++) {
-        if (g_slots[i].used && strcmp(g_slots[i].app_id, req->app_id) == 0) {
-            send_response(conn->fd, req, EDGEC_LAUNCH_ERR_PRIVILEGE, 0, 0, 0);
-            return 0;
-        }
-    }
+    if (!spawn_resolve_same_app(ci, req)) return 0;
     size_t extra_target = (req->target_kind == HELPER_TARGET_APP_HOST ||
                            req->target_kind == HELPER_TARGET_APP_HOST_SCRIPT)
                               ? 0u

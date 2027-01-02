@@ -268,6 +268,10 @@ static int launcher_probe(const char *mode, const char *arg) {
         sleep(arg ? (unsigned)atoi(arg) : 30u);
         return 0;
     }
+    if (strcmp(mode, "ignore-term") == 0) {
+        signal(SIGTERM, SIG_IGN);
+        for (;;) poll(NULL, 0, -1);
+    }
     if (strcmp(mode, "device-fds") == 0) {
         const char *fds = getenv("EDGEC_DEVICE_FDS");
         if (!fds || strcmp(fds, "4,5") != 0) return 20;
@@ -2846,6 +2850,114 @@ static void test_helper_cross_app_and_duplicate_rejections(void **state) {
     assert_string_equal(vk_buf, "0\n");
 }
 
+static int proc_ignores_sigterm(pid_t pid) {
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/status", (int)pid);
+    char status[4096];
+    if (read_text(path, status, sizeof(status)) != 0) return 0;
+    char *line = strstr(status, "\nSigIgn:");
+    if (!line) return 0;
+    unsigned long long mask = 0;
+    if (sscanf(line + 1, "SigIgn: %llx", &mask) != 1) return 0;
+    return (mask & (1ULL << (SIGTERM - 1))) != 0;
+}
+
+static void test_helper_same_app_respawn_lifecycle(void **state) {
+    (void)state;
+    if (!g_root) {
+        skip();
+        return;
+    }
+    const char *socket_path = getenv("EDGEC_LAUNCHER_SOCKET");
+    const char *long_args[] = {"--launcher-probe", "sleep", "30"};
+    const char *hold_args[] = {"--launcher-probe", "ignore-term"};
+
+    /* Old instance ignores SIGTERM, so a stop leaves a live terminating slot
+     * until the grace deadline. Spawning the same app_id right after
+     * terminate must still succeed by draining that slot first. */
+    launch_spec_t hold = base_spec("probe");
+    hold.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    hold.argv_count = 2;
+    launch_result_t first;
+    assert_int_equal(edge_launcher_spawn(socket_path, &hold, hold_args, NULL, NULL, &first),
+                     EDGEC_LAUNCH_OK);
+    pid_t first_pid = first.pid;
+    assert_true(proc_running(first_pid));
+    int ignored = 0;
+    for (int i = 0; i < 300 && !ignored; i++) {
+        ignored = proc_ignores_sigterm(first_pid);
+        if (!ignored) usleep(10 * 1000);
+    }
+    assert_int_equal(ignored, 1);
+
+    /* Concurrent duplicate while the first instance is active stays rejected. */
+    launch_spec_t dup_spec = base_spec("probe");
+    dup_spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    dup_spec.argv_count = 2;
+    launch_result_t dup;
+    assert_int_not_equal(edge_launcher_spawn(socket_path, &dup_spec, hold_args, NULL, NULL, &dup),
+                         EDGEC_LAUNCH_OK);
+    assert_int_equal(dup.pid, 0);
+    assert_int_equal(dup.control_fd, -1);
+
+    edge_launcher_release(&first);
+    launch_spec_t respawn = base_spec("probe");
+    respawn.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    respawn.argv_count = 3;
+    launch_result_t second;
+    assert_int_equal(edge_launcher_spawn(socket_path, &respawn, long_args, NULL, NULL, &second),
+                     EDGEC_LAUNCH_OK);
+    assert_true(second.pid > 0 && second.pid != first_pid);
+    assert_true(proc_running(second.pid));
+    int first_alive = 1;
+    for (int i = 0; i < 500 && first_alive; i++) {
+        first_alive = proc_running(first_pid);
+        if (first_alive) usleep(10 * 1000);
+    }
+    assert_int_equal(first_alive, 0);
+
+    /* Crash-path: kill the child, wait for the exit notice, respawn. */
+    assert_int_equal(kill(second.pid, SIGKILL), 0);
+    launch_exit_t notice;
+    assert_int_equal(edge_launcher_wait(&second, 5000, &notice), 0);
+    edge_launcher_release(&second);
+    launch_spec_t after_kill = base_spec("probe");
+    after_kill.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    after_kill.argv_count = 3;
+    launch_result_t third;
+    assert_int_equal(edge_launcher_spawn(socket_path, &after_kill, long_args, NULL, NULL, &third),
+                     EDGEC_LAUNCH_OK);
+    assert_true(third.pid > 0);
+
+    /* Natural-exit path: let the app finish, then respawn the same app_id. */
+    launch_spec_t quick = base_spec("probe");
+    quick.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    const char *quick_args[] = {"--launcher-probe", "sleep", "0"};
+    quick.argv_count = 3;
+    launch_result_t fourth;
+    pid_t third_pid = third.pid;
+    edge_launcher_release(&third);
+    int third_alive = 1;
+    for (int i = 0; i < 500 && third_alive; i++) {
+        third_alive = proc_running(third_pid);
+        if (third_alive) usleep(10 * 1000);
+    }
+    assert_int_equal(third_alive, 0);
+    assert_int_equal(edge_launcher_spawn(socket_path, &quick, quick_args, NULL, NULL, &fourth),
+                     EDGEC_LAUNCH_OK);
+    assert_true(fourth.pid > 0);
+    assert_int_equal(edge_launcher_wait(&fourth, 5000, &notice), 0);
+    edge_launcher_release(&fourth);
+    launch_spec_t final = base_spec("probe");
+    final.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    final.argv_count = 3;
+    launch_result_t last;
+    assert_int_equal(edge_launcher_spawn(socket_path, &final, long_args, NULL, NULL, &last),
+                     EDGEC_LAUNCH_OK);
+    assert_true(last.pid > 0);
+    assert_int_equal(app_terminate(&last), 0);
+}
+
 static int wait_child_exit_code(pid_t pid) {
     int status = 0;
     if (waitpid(pid, &status, 0) != pid) return -1;
@@ -3182,6 +3294,7 @@ int main(int argc, char **argv) {
         cmocka_unit_test(test_launcher_startup_refusals),
         cmocka_unit_test(test_unprivileged_launcher_via_root_helper),
         cmocka_unit_test(test_helper_cross_app_and_duplicate_rejections),
+        cmocka_unit_test(test_helper_same_app_respawn_lifecycle),
     };
     return cmocka_run_group_tests(tests, setup, teardown);
 }

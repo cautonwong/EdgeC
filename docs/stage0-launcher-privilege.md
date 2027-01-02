@@ -106,8 +106,13 @@ helper 边界、逐项验收状态与证据，以及残留风险（grant 设备�
   SIGKILL 进程组 + 回收；`TERMINATE` 做 SIGTERM 进程组 + 停
   broker/listener；helper 对断开连接/超时同样 fail-closed 执行
   TERMINATE→KILL 宽限。
-- **并发槽位**：同一 `app_id` 已有活跃槽位时，后续 `SPAWN` 直接拒绝
-  （不能同时跑两个同 id 实例）；连接绑定与断开 fail-closed 终止语义不变。
+- **并发槽位**：同一 `app_id` 已有活跃且未请求终止的槽位时，后续 `SPAWN`
+  直接拒绝（不能同时跑两个同 id 实例）；若旧槽位已自然退出（尚未回收）或
+  已处于 `TERMINATE` 宽限期，则先回收/强杀旧槽位再启动新实例，保证升级
+  stop→start 与崩溃重启复用同一 `app_id` 不被旧槽位误拒。launcher 事件
+  循环先处理既有 slot 的断开/退出事件，再 accept 新请求，确保旧控制连接
+  关闭先于同 `app_id` 新 `SPAWN` 送达 helper；连接绑定与断开 fail-closed
+  终止语义不变。
 - **launcher 侧**：`helper_client.{c,h}` 负责连接/PREPARE/QUERY/SPAWN/
   TERMINATE/KILL/读 EXIT 事件；slot 持 `helper_fd` 并纳入 poll；配额周期
   检查经 `QUERY_USAGE`；退出通知/peer SIGCHLD 语义不变。
