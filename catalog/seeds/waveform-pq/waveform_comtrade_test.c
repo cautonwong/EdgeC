@@ -473,7 +473,7 @@ static void test_hand_scaling_and_cfg(void) {
     fill_cfg(&cfg, "TESTSTN", "WCT-DEV", TEST_FS, 50.0, TEST_EPOCH_US, 1u, 3u);
     expect_int("hand config valid", wct_validate_config(&cfg), WCT_OK);
 
-    unsigned char cfg_buf[2048];
+    static unsigned char cfg_buf[2048];
     unsigned char dat_buf[256];
     memset(cfg_buf, 0, sizeof(cfg_buf));
     memset(dat_buf, 0, sizeof(dat_buf));
@@ -592,7 +592,7 @@ static void test_hand_scaling_and_cfg(void) {
 static void check_date_string(int64_t epoch_us, const char *want) {
     wct_config_t cfg;
     fill_cfg(&cfg, "S", "D", TEST_FS, 50.0, epoch_us, 0u, 1u);
-    unsigned char buf[1024];
+    static unsigned char buf[1024];
     memset(buf, 0, sizeof(buf));
     mem_sink_t sink = {buf, sizeof(buf), 0, 0, 0};
     uint64_t bytes = 0;
@@ -748,7 +748,7 @@ static void test_sink_failure(void) {
     expect_u64("sink failure result frames zero", res.frames, 0u);
     expect_u64("sink failure result dat_bytes zero", res.dat_bytes, 0u);
 
-    unsigned char cfg_buf[1024];
+    static unsigned char cfg_buf[1024];
     memset(cfg_buf, 0, sizeof(cfg_buf));
     mem_sink_t cfg_sink = {cfg_buf, sizeof(cfg_buf), 0, 1, 5u};
     uint64_t cfg_bytes = 777u;
@@ -766,7 +766,7 @@ static void test_source_failure(void) {
     wct_config_t cfg;
     fill_cfg(&cfg, "STN", "DEV", TEST_FS, 50.0, TEST_EPOCH_US, 0u, 3u);
 
-    unsigned char cfg_buf[2048];
+    static unsigned char cfg_buf[2048];
     unsigned char dat_buf[256];
     memset(cfg_buf, 0, sizeof(cfg_buf));
     memset(dat_buf, 0, sizeof(dat_buf));
