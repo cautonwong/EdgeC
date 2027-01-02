@@ -146,6 +146,30 @@ void wpq_shm_consumer_init(wpq_shm_consumer_t *consumer, wpq_state_t *core,
     consumer->on_window = on_window;
     consumer->on_event = on_event;
     consumer->user = user;
+    consumer->on_window_meta = NULL;
+    consumer->on_event_meta = NULL;
+}
+
+void wpq_shm_consumer_set_meta_callbacks(
+    wpq_shm_consumer_t *consumer, wpq_shm_window_meta_fn on_window_meta,
+    wpq_shm_event_meta_fn on_event_meta) {
+    if (!consumer) return;
+    consumer->on_window_meta = on_window_meta;
+    consumer->on_event_meta = on_event_meta;
+}
+
+int wpq_shm_consumer_last_frame(const wpq_shm_consumer_t *consumer,
+                                wpq_shm_frame_meta_t *out) {
+    if (!consumer || !out || !consumer->have_last_frame) return -1;
+    *out = consumer->last_frame;
+    return 0;
+}
+
+int wpq_shm_consumer_capture_trigger(const wpq_shm_consumer_t *consumer,
+                                     wpq_shm_frame_meta_t *out) {
+    if (!consumer || !out || !consumer->have_capture_trigger) return -1;
+    *out = consumer->capture_trigger;
+    return 0;
 }
 
 int wpq_shm_pump(wpq_shm_consumer_t *consumer, wpq_shm_read_fn read_fn,
@@ -175,14 +199,26 @@ int wpq_shm_pump(wpq_shm_consumer_t *consumer, wpq_shm_read_fn read_fn,
             }
             continue;
         }
-        (void)ts_ns;
-        (void)device_id;
+        /* Consistency gates after decode, before the core: device binding
+         * first, then strict ts monotonicity.  Rejected frames never enter
+         * the core and never touch meta state or callbacks. */
+        if (consumer->have_bound_device &&
+            device_id != consumer->bound_device_id) {
+            consumer->rejected_device_mismatch++;
+            continue;
+        }
+        if (consumer->have_last_frame &&
+            ts_ns <= consumer->last_frame.ts_ns) {
+            consumer->rejected_ts_rollback++;
+            continue;
+        }
 
         /* wpq_push() fills features only on WPQ_PUSH_WINDOW (analyze_window
          * zeroes it) and event only on WPQ_PUSH_EVENT; zeroing the ~4 KiB
          * features struct on every frame would dominate the hot path. */
         wpq_features_t features;
         wpq_event_t event;
+        uint64_t pre_frame_count = consumer->core->frame_count;
         int flags = wpq_push(consumer->core, seq, samples, &features, &event);
         if (flags == WPQ_PUSH_REJECTED) {
             /* Defensive: decode already rejects non-finite samples. */
@@ -191,17 +227,43 @@ int wpq_shm_pump(wpq_shm_consumer_t *consumer, wpq_shm_read_fn read_fn,
         }
         fed++;
         consumer->frames_ok++;
+        if (!consumer->have_bound_device) {
+            consumer->bound_device_id = device_id;
+            consumer->have_bound_device = 1;
+        }
+        wpq_shm_frame_meta_t meta;
+        meta.seq = seq;
+        meta.ts_ns = ts_ns;
+        meta.device_id = device_id;
+        consumer->last_frame = meta;
+        consumer->have_last_frame = 1;
+        /* Capture trigger is committed only when the core accepted the frame
+         * and armed a capture at this exact accepted-frame index/seq.  The
+         * index check prevents a duplicate-seq later frame from overwriting
+         * the recorded trigger meta. */
+        if (consumer->core->capture_armed &&
+            consumer->core->capture_trigger_seq == seq &&
+            consumer->core->capture_trigger_index == pre_frame_count) {
+            consumer->capture_trigger = meta;
+            consumer->have_capture_trigger = 1;
+        }
         if (flags & WPQ_PUSH_WINDOW) {
             consumer->windows++;
             if (!features.valid) consumer->windows_invalid++;
             if (consumer->on_window) {
                 consumer->on_window(consumer->user, &features);
             }
+            if (consumer->on_window_meta) {
+                consumer->on_window_meta(consumer->user, &features, &meta);
+            }
         }
         if (flags & WPQ_PUSH_EVENT) {
             consumer->events++;
             if (consumer->on_event) {
                 consumer->on_event(consumer->user, &event);
+            }
+            if (consumer->on_event_meta) {
+                consumer->on_event_meta(consumer->user, &event, &meta);
             }
         }
     }

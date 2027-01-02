@@ -154,6 +154,39 @@ static void on_event(void *user, const wpq_event_t *ev) {
     g_event_calls++;
 }
 
+/* Extended meta callbacks: verify old-before-meta ordering and capture meta. */
+static wpq_shm_frame_meta_t g_last_window_meta;
+static wpq_shm_frame_meta_t g_last_event_meta;
+static int g_window_meta_calls;
+static int g_event_meta_calls;
+static int g_callback_order_ok;
+
+static void on_window_meta(void *user, const wpq_features_t *f,
+                           const wpq_shm_frame_meta_t *meta) {
+    (void)user;
+    (void)f;
+    if (g_window_calls != g_window_meta_calls + 1) g_callback_order_ok = 0;
+    g_last_window_meta = *meta;
+    g_window_meta_calls++;
+}
+
+static void on_event_meta(void *user, const wpq_event_t *ev,
+                          const wpq_shm_frame_meta_t *meta) {
+    (void)user;
+    (void)ev;
+    if (g_event_calls != g_event_meta_calls + 1) g_callback_order_ok = 0;
+    g_last_event_meta = *meta;
+    g_event_meta_calls++;
+}
+
+static void reset_meta_state(void) {
+    memset(&g_last_window_meta, 0, sizeof(g_last_window_meta));
+    memset(&g_last_event_meta, 0, sizeof(g_last_event_meta));
+    g_window_meta_calls = 0;
+    g_event_meta_calls = 0;
+    g_callback_order_ok = 1;
+}
+
 static void begin_test(void) {
     wpq_init(&g_state, NULL);
     memset(&g_last_window, 0, sizeof(g_last_window));
@@ -170,6 +203,22 @@ static int write_frame(fake_ring_t *ring, uint64_t seq, uint64_t sample_index,
     if (wpq_shm_encode(&ev, seq, sample_index * 78125ULL, 7u, quality,
                        samples) != 0) {
         fprintf(stderr, "FAIL encode frame seq=%llu\n",
+                (unsigned long long)seq);
+        g_failures++;
+        return -1;
+    }
+    fake_ring_write(ring, &ev);
+    return 0;
+}
+
+static int write_frame_meta(fake_ring_t *ring, uint64_t seq, uint64_t ts_ns,
+                            uint32_t device_id, uint64_t sample_index,
+                            uint8_t quality) {
+    float samples[WPQ_CHANNELS];
+    gen_frame(sample_index, samples);
+    stream_event_t ev;
+    if (wpq_shm_encode(&ev, seq, ts_ns, device_id, quality, samples) != 0) {
+        fprintf(stderr, "FAIL encode meta frame seq=%llu\n",
                 (unsigned long long)seq);
         g_failures++;
         return -1;
@@ -597,6 +646,221 @@ static void test_slots_for_ms(void) {
            4096u * 88u + 64u, 16384u * 88u + 64u);
 }
 
+static void test_meta_passthrough_and_binding(void) {
+    printf("-- meta passthrough / first-frame binding / callback order --\n");
+    fake_ring_init(&g_ring, 2048);
+    begin_test();
+    reset_meta_state();
+    wpq_shm_consumer_t consumer;
+    wpq_shm_consumer_init(&consumer, &g_state, on_window, on_event, NULL);
+    wpq_shm_consumer_set_meta_callbacks(&consumer, on_window_meta,
+                                        on_event_meta);
+    expect_true("meta init cleared have_last",
+                consumer.have_last_frame == 0 &&
+                    consumer.have_bound_device == 0 &&
+                    consumer.have_capture_trigger == 0);
+    wpq_shm_frame_meta_t before;
+    memset(&before, 0xA5, sizeof(before));
+    expect_true("meta getter last before frames -1",
+                wpq_shm_consumer_last_frame(&consumer, &before) == -1);
+    expect_true("meta getter trigger before frames -1",
+                wpq_shm_consumer_capture_trigger(&consumer, &before) == -1);
+    int sentinel_ok = 1;
+    const uint8_t *raw = (const uint8_t *)&before;
+    for (size_t i = 0; i < sizeof(before); i++) {
+        if (raw[i] != 0xA5u) sentinel_ok = 0;
+    }
+    expect_true("meta getters do not write out on -1", sentinel_ok);
+    expect_true("meta getter NULL out -1",
+                wpq_shm_consumer_last_frame(&consumer, NULL) == -1 &&
+                    wpq_shm_consumer_capture_trigger(&consumer, NULL) == -1);
+    expect_true("meta getter NULL consumer -1",
+                wpq_shm_consumer_last_frame(NULL, &before) == -1 &&
+                    wpq_shm_consumer_capture_trigger(NULL, &before) == -1);
+
+    const uint64_t base = 1798859045123456ULL * 1000ULL;
+    const uint32_t dev = 424242u;
+    for (uint64_t n = 0; n < WPQ_N; n++) {
+        uint64_t seq = n + 1u;
+        if (write_frame_meta(&g_ring, seq, base + n * 78125ULL, dev, n, 0u) !=
+            0) {
+            return;
+        }
+    }
+    int fed = wpq_shm_pump(&consumer, fake_ring_read, &g_ring, 2048);
+    expect_true("meta fed 1024", fed == 1024);
+    expect_true("meta first frame bound device",
+                consumer.have_bound_device == 1 &&
+                    consumer.bound_device_id == dev);
+    expect_true("meta no rejects",
+                consumer.rejected_device_mismatch == 0 &&
+                    consumer.rejected_ts_rollback == 0);
+    wpq_shm_frame_meta_t last;
+    memset(&last, 0, sizeof(last));
+    expect_true("meta last getter ok",
+                wpq_shm_consumer_last_frame(&consumer, &last) == 0);
+    expect_true("meta last seq 1024", last.seq == 1024u);
+    expect_true("meta last ts formula",
+                last.ts_ns == base + 1023ULL * 78125ULL);
+    expect_true("meta last device", last.device_id == dev);
+    expect_true("meta window old+meta once",
+                g_window_calls == 1 && g_window_meta_calls == 1);
+    expect_true("meta callback old before meta", g_callback_order_ok);
+    expect_true("meta window seq = end_frame_seq",
+                g_last_window_meta.seq == g_last_window.end_seq &&
+                    g_last_window_meta.seq == 1024u);
+    expect_true("meta window ts formula",
+                g_last_window_meta.ts_ns == base + 1023ULL * 78125ULL);
+    expect_true("meta window device", g_last_window_meta.device_id == dev);
+    wpq_shm_frame_meta_t trig;
+    expect_true("meta trigger getter -1 without capture",
+                wpq_shm_consumer_capture_trigger(&consumer, &trig) == -1);
+    printf("evidence shm meta: last=(seq=%llu ts=%llu dev=%u) "
+           "window_meta=(seq=%llu ts=%llu dev=%u) cursor=%llu "
+           "old_then_meta=%d bound_dev=%u\n",
+           (unsigned long long)last.seq, (unsigned long long)last.ts_ns,
+           last.device_id, (unsigned long long)g_last_window_meta.seq,
+           (unsigned long long)g_last_window_meta.ts_ns,
+           g_last_window_meta.device_id, (unsigned long long)consumer.cursor,
+           g_callback_order_ok, consumer.bound_device_id);
+}
+
+static void test_first_frame_rejected_does_not_bind(void) {
+    printf("-- rejected first frame does not bind device --\n");
+    fake_ring_init(&g_ring, 64);
+    float samples[WPQ_CHANNELS] = {220.0f, -110.0f, -110.0f, 5.0f, -2.5f, -2.5f};
+    stream_event_t ev;
+    expect_true("bind reject base encode",
+                wpq_shm_encode(&ev, 1, 1000ULL, 9u, 0u, samples) == 0);
+    ((uint8_t *)&ev)[WPQ_SHM_SAMPLES_OFFSET] ^= 0x01u;
+    fake_ring_write(&g_ring, &ev);
+    begin_test();
+    wpq_shm_consumer_t consumer;
+    wpq_shm_consumer_init(&consumer, &g_state, on_window, on_event, NULL);
+    int fed = wpq_shm_pump(&consumer, fake_ring_read, &g_ring, 16);
+    expect_true("bind reject fed 0", fed == 0);
+    expect_true("bind reject crc 1", consumer.rejected_crc == 1);
+    expect_true("bind reject no binding",
+                consumer.have_bound_device == 0 &&
+                    consumer.have_last_frame == 0);
+    expect_true("bind reject no core frame", g_state.frame_count == 0);
+
+    if (write_frame_meta(&g_ring, 2, 2000ULL, 11u, 1, 0u) != 0) return;
+    fed = wpq_shm_pump(&consumer, fake_ring_read, &g_ring, 16);
+    expect_true("bind second fed 1", fed == 1);
+    expect_true("bind second binds 11",
+                consumer.have_bound_device == 1 &&
+                    consumer.bound_device_id == 11u);
+    expect_true("bind second last seq 2",
+                consumer.have_last_frame == 1 &&
+                    consumer.last_frame.seq == 2u &&
+                    consumer.last_frame.ts_ns == 2000ULL &&
+                    consumer.last_frame.device_id == 11u);
+    printf("evidence shm bind: rejected_crc=%llu bound_dev=%u "
+           "last=(seq=%llu ts=%llu)\n",
+           (unsigned long long)consumer.rejected_crc,
+           consumer.bound_device_id,
+           (unsigned long long)consumer.last_frame.seq,
+           (unsigned long long)consumer.last_frame.ts_ns);
+}
+
+static void test_device_mismatch_single_frame(void) {
+    printf("-- device mismatch single frame reject then same device ok --\n");
+    fake_ring_init(&g_ring, 128);
+    begin_test();
+    reset_meta_state();
+    wpq_shm_consumer_t consumer;
+    wpq_shm_consumer_init(&consumer, &g_state, on_window, on_event, NULL);
+    wpq_shm_consumer_set_meta_callbacks(&consumer, on_window_meta,
+                                        on_event_meta);
+    if (write_frame_meta(&g_ring, 1, 1000ULL, 5u, 0, 0u) != 0) return;
+    int fed = wpq_shm_pump(&consumer, fake_ring_read, &g_ring, 16);
+    expect_true("dev prime fed 1", fed == 1);
+    wpq_shm_frame_meta_t base_last = consumer.last_frame;
+    uint64_t base_frames_ok = consumer.frames_ok;
+    uint64_t base_core_count = g_state.frame_count;
+    uint64_t base_core_last_seq = g_state.last_seq;
+
+    if (write_frame_meta(&g_ring, 2, 2000ULL, 6u, 1, 0u) != 0) return;
+    fed = wpq_shm_pump(&consumer, fake_ring_read, &g_ring, 16);
+    expect_true("dev mismatch fed 0", fed == 0);
+    expect_true("dev mismatch count 1",
+                consumer.rejected_device_mismatch == 1 &&
+                    consumer.rejected_ts_rollback == 0);
+    expect_true("dev mismatch state unchanged",
+                consumer.frames_ok == base_frames_ok &&
+                    g_state.frame_count == base_core_count &&
+                    g_state.last_seq == base_core_last_seq &&
+                    memcmp(&consumer.last_frame, &base_last,
+                           sizeof(base_last)) == 0 &&
+                    consumer.bound_device_id == 5u);
+    expect_true("dev mismatch no callback",
+                g_window_calls == 0 && g_window_meta_calls == 0);
+
+    if (write_frame_meta(&g_ring, 3, 3000ULL, 5u, 2, 0u) != 0) return;
+    fed = wpq_shm_pump(&consumer, fake_ring_read, &g_ring, 16);
+    expect_true("dev same fed 1", fed == 1);
+    expect_true("dev same last seq 3",
+                consumer.last_frame.seq == 3u &&
+                    consumer.last_frame.ts_ns == 3000ULL &&
+                    consumer.last_frame.device_id == 5u);
+    expect_true("dev same core count 2", g_state.frame_count == 2);
+    printf("evidence shm device-mismatch: rejected=%llu "
+           "core_unchanged=%llu last=(seq=%llu ts=%llu dev=%u)\n",
+           (unsigned long long)consumer.rejected_device_mismatch,
+           (unsigned long long)base_core_count,
+           (unsigned long long)consumer.last_frame.seq,
+           (unsigned long long)consumer.last_frame.ts_ns,
+           consumer.last_frame.device_id);
+}
+
+static void test_ts_rollback_single_frame(void) {
+    printf("-- ts equal/rollback reject then increasing ts ok --\n");
+    fake_ring_init(&g_ring, 128);
+    begin_test();
+    reset_meta_state();
+    wpq_shm_consumer_t consumer;
+    wpq_shm_consumer_init(&consumer, &g_state, on_window, on_event, NULL);
+    wpq_shm_consumer_set_meta_callbacks(&consumer, on_window_meta,
+                                        on_event_meta);
+    if (write_frame_meta(&g_ring, 1, 1000ULL, 5u, 0, 0u) != 0) return;
+    int fed = wpq_shm_pump(&consumer, fake_ring_read, &g_ring, 16);
+    expect_true("ts prime fed 1", fed == 1);
+
+    if (write_frame_meta(&g_ring, 2, 1000ULL, 5u, 1, 0u) != 0) return;
+    fed = wpq_shm_pump(&consumer, fake_ring_read, &g_ring, 16);
+    expect_true("ts equal fed 0", fed == 0);
+    expect_true("ts equal reject count 1",
+                consumer.rejected_ts_rollback == 1 &&
+                    consumer.rejected_device_mismatch == 0);
+    expect_true("ts equal core unchanged",
+                g_state.frame_count == 1 &&
+                    consumer.last_frame.seq == 1u &&
+                    consumer.last_frame.ts_ns == 1000ULL);
+
+    if (write_frame_meta(&g_ring, 3, 999ULL, 5u, 2, 0u) != 0) return;
+    fed = wpq_shm_pump(&consumer, fake_ring_read, &g_ring, 16);
+    expect_true("ts rollback fed 0", fed == 0);
+    expect_true("ts rollback reject count 2",
+                consumer.rejected_ts_rollback == 2);
+    expect_true("ts rollback core unchanged",
+                g_state.frame_count == 1 &&
+                    consumer.last_frame.seq == 1u);
+
+    if (write_frame_meta(&g_ring, 4, 2000ULL, 5u, 3, 0u) != 0) return;
+    fed = wpq_shm_pump(&consumer, fake_ring_read, &g_ring, 16);
+    expect_true("ts increasing fed 1", fed == 1);
+    expect_true("ts increasing last seq 4",
+                consumer.last_frame.seq == 4u &&
+                    consumer.last_frame.ts_ns == 2000ULL &&
+                    g_state.frame_count == 2);
+    printf("evidence shm ts-monotonic: rejected_equal=1 rejected_rollback=2 "
+           "last=(seq=%llu ts=%llu) core_frames=%llu\n",
+           (unsigned long long)consumer.last_frame.seq,
+           (unsigned long long)consumer.last_frame.ts_ns,
+           (unsigned long long)g_state.frame_count);
+}
+
 int main(void) {
     test_codec_roundtrip();
     test_e2e_thd();
@@ -605,6 +869,10 @@ int main(void) {
     test_tamper_negatives();
     test_max_frames();
     test_slots_for_ms();
+    test_meta_passthrough_and_binding();
+    test_first_frame_rejected_does_not_bind();
+    test_device_mismatch_single_frame();
+    test_ts_rollback_single_frame();
     if (g_failures) {
         fprintf(stderr, "waveform-pq shm test FAIL (%d failures)\n",
                 g_failures);
