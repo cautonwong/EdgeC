@@ -23,8 +23,10 @@ One command proves, on every CI run:
      package builds warning-free, and its seeded synthetic regression
      (clean / unbalanced / loss+theft injections) stays in baseline;
   8. southbound-xbus (专有多从站串行总线 .eapp 范例) manifest is
-     schema-valid, its loopback scenario suite builds warning-free and
-     passes plain + ASAN/UBSAN, and the semantic mapping three-way check
+     schema-valid, its loopback scenario suite and fd transport fault-
+     injection suite build warning-free and pass plain + ASAN/UBSAN, its
+     product binary passes --selftest and fails closed without a grant /
+     with a fake grant, and the semantic mapping three-way check
      (xbus.h / edge_point_mapping.yaml / manifest.json) passes with its
      tamper selftest;
   9. the ess-pv-pack domain .eapp (工商业储能+分布式光伏: anti-reverse
@@ -310,7 +312,8 @@ def taiqu_algo(root):
 
 
 def southbound_xbus(root):
-    """Southbound XBus example: manifest, loopback suite (+san), mapping."""
+    """Southbound XBus example: manifest, loopback + transport suites (+san),
+    product binary selftest/fail-closed checks, mapping."""
     import check_catalog
 
     ok = True
@@ -330,8 +333,41 @@ def southbound_xbus(root):
         os.path.join(pkg, "src/xbus_scenarios.c"),
         os.path.join(pkg, "tests/test_xbus.c"),
     ]
+    transport_sources = [
+        os.path.join(pkg, "src/xbus_frame.c"),
+        os.path.join(pkg, "src/xbus_master.c"),
+        os.path.join(pkg, "src/xbus_slave_sim.c"),
+        os.path.join(pkg, "src/xbus_transport.c"),
+        os.path.join(pkg, "tests/test_xbus_transport.c"),
+    ]
+    main_sources = [
+        os.path.join(pkg, "src/xbus_frame.c"),
+        os.path.join(pkg, "src/xbus_master.c"),
+        os.path.join(pkg, "src/xbus_slave_sim.c"),
+        os.path.join(pkg, "src/xbus_scenarios.c"),
+        os.path.join(pkg, "src/xbus_transport.c"),
+        os.path.join(pkg, "src/main.c"),
+    ]
     mapping = os.path.join(
         pkg, "tools/check_mapping.py")
+
+    def _expect_fail_closed(label, cmd, unset=(), extra_env=None):
+        env = dict(os.environ, EDGEC_SOURCE_DIR=root)
+        for key in unset:
+            env.pop(key, None)
+        if extra_env:
+            env.update(extra_env)
+        proc = subprocess.run(cmd, cwd=root, env=env, capture_output=True,
+                              text=True, timeout=600)
+        if proc.returncode == 0:
+            print(f"❌ [EAPP_CI] {label}: expected non-zero exit, got 0")
+            print(proc.stdout)
+            return False
+        tail = (proc.stdout + proc.stderr).strip().splitlines()
+        summary = tail[-1] if tail else ""
+        print(f"  ok {label}: rc={proc.returncode} ({summary})")
+        return True
+
     with tempfile.TemporaryDirectory() as tmp:
         for label, extra in (("xbus build", []),
                              ("xbus asan/ubsan build",
@@ -344,6 +380,39 @@ def southbound_xbus(root):
                 ok = False
                 continue
             ok = _run(label.replace("build", "run"), [exe], root) and ok
+        for label, extra in (
+                ("xbus transport build", []),
+                ("xbus transport asan/ubsan build",
+                 ["-fsanitize=address,undefined"])):
+            exe = os.path.join(
+                tmp, "test_xbus_transport_san" if extra
+                else "test_xbus_transport")
+            built = _run(label, [
+                _tool("gcc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{pkg}/include"] + extra + transport_sources +
+                ["-o", exe], root)
+            if not built:
+                ok = False
+                continue
+            ok = _run(label.replace("build", "run"), [exe], root) and ok
+        main_exe = os.path.join(tmp, "southbound-xbus")
+        built = _run("xbus main build", [
+            _tool("gcc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+            f"-I{pkg}/include"] + main_sources + ["-o", main_exe], root)
+        if not built:
+            ok = False
+        else:
+            ok = _run("xbus main selftest", [main_exe, "--selftest"],
+                      root) and ok
+            ok = _expect_fail_closed(
+                "xbus main no grant", [main_exe],
+                unset=("EDGEC_DEVICE_FDS",)) and ok
+            ok = _expect_fail_closed(
+                "xbus main fake grant 99", [main_exe],
+                extra_env={"EDGEC_DEVICE_FDS": "99"}) and ok
+            ok = _expect_fail_closed(
+                "xbus main unopened grant 9", [main_exe],
+                extra_env={"EDGEC_DEVICE_FDS": "9"}) and ok
         ok = _run("xbus check_mapping",
                   [sys.executable, mapping], root) and ok
         ok = _run("xbus check_mapping selftest",
